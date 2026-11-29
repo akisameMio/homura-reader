@@ -78,6 +78,10 @@
       grid-column: 3;
       justify-content: flex-end;
     }
+    .md-reader-topbar-group,
+    .reader-page-arrow:hover {
+      background: color-mix(in oklab, var(--md-reader-ink) 6%, transparent);
+    }
     .md-reader-topbar-group {
       display: flex;
       align-items: center;
@@ -85,7 +89,6 @@
       margin-left: 0;
       padding: 4px;
       border-radius: 999px;
-      background: color-mix(in oklab, var(--md-reader-ink) 6%, transparent);
       box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-reader-ink) 7%, transparent);
     }
     /* 顶栏图标比常规按钮收一档，保持书眉轻盈 */
@@ -469,7 +472,6 @@
     /* 悬停才给一个无边框、无阴影的浅色胶囊；静止时只有箭头本身 */
     .reader-page-arrow:hover {
       color: var(--md-reader-ink);
-      background: var(--md-surface-high);
       box-shadow: none;
       transform: translate3d(0, -50%, 0) scale(1);
     }
@@ -478,12 +480,6 @@
     .reader-page-arrow.is-dim:focus-visible {
       opacity: 0.35;
       pointer-events: none;
-    }
-    .reader-stage-shell.is-cover-turning .reader-page-arrow,
-    .reader-stage-shell.is-cover-turning .reader-page-arrow.is-dim {
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 120ms ease;
     }
 
     /* 触屏没有悬停语义；窄窗口是手机布局，箭头会压到正文，也一并收起 */

@@ -438,6 +438,10 @@
               </div>
             </div>
           </header>
+          <div
+            class="settings-detail-scroll"
+            :style="isCompact ? { paddingTop: 'calc(var(--settings-detail-topbar-height, 104px) + env(safe-area-inset-top, 0px))' } : null"
+          >
           <div class="settings-detail">
             <template v-if="activeSection === 'appearance'">
               <div class="settings-detail-hero settings-surface-hero">
@@ -1017,6 +1021,16 @@
                       <b>{{ t('导入时询问创建书库') }}</b>
                     </span>
                   </MdSwitch>
+                  <MdSwitch
+                    v-if="nativeImportEnabled"
+                    class="settings-list-row"
+                    :model-value="settings.importInPlace"
+                    @update:model-value="settings.setImportInPlace"
+                  >
+                    <span class="settings-value-copy">
+                      <b>{{ t('原位置入库') }}</b>
+                    </span>
+                  </MdSwitch>
                 </div>
               </section>
             </template>
@@ -1030,12 +1044,12 @@
                 <div class="settings-list">
                   <MdSwitch
                     class="settings-list-row"
-                    :model-value="settings.debugAutoUpdateCheck"
-                    @update:model-value="settings.setDebugAutoUpdateCheck"
+                    :model-value="settings.blockStartupUpdateCheck"
+                    @update:model-value="settings.setBlockStartupUpdateCheck"
                   >
                     <span class="settings-debug-switch-label">
                       <span class="settings-row-icon"><MdIcon name="update" /></span>
-                      <span class="settings-value-copy"><b>{{ t('启动时静默检查更新') }}</b></span>
+                      <span class="settings-value-copy"><b>{{ t('启动时屏蔽自动检查更新') }}</b></span>
                     </span>
                   </MdSwitch>
                   <MdSwitch
@@ -1074,6 +1088,7 @@
             <span>{{ t('作品保存在本机，同步由你选择。') }}</span>
             <span>HOMURA · ACGN GO</span>
           </footer>
+          </div>
         </div>
       </div>
     </section>
@@ -1127,6 +1142,7 @@ import { storeToRefs } from 'pinia';
 import packageInfo from '../../package.json';
 import { createDemoManga, createDemoNovel } from '../services/demo.ts';
 import { HomuraStore } from '../services/storage.ts';
+import { canUseNativeImport } from '../services/nativeImport.ts';
 import { canUseNativeStorage } from '../services/nativeStorage.ts';
 import { buildStorageSegments, readDiskStorageStats } from '../services/storageStats.ts';
 import type { DiskStorageStats } from '../services/storageStats.ts';
@@ -1276,6 +1292,7 @@ const isScrollDefault = computed(() => readerDefaults.direction === 'vertical');
 const storageInfo = ref<{ usage: number; quota: number; ratio: number } | null>(null);
 const diskStats = ref<DiskStorageStats | null>(null);
 const storageRevealing = ref(false);
+const nativeImportEnabled = canUseNativeImport();
 const nativeStorageEnabled = canUseNativeStorage();
 const storageLoading = ref(true);
 const actionNote = ref('');
@@ -1931,11 +1948,28 @@ onBeforeUnmount(() => {
 }
 
 .settings-transition-clip > .settings-page {
-  overflow: auto;
-  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: transparent;
   opacity: 0;
   visibility: hidden;
+}
+
+.has-detail > .settings-topbar {
+  position: absolute;
+  inset: 0 0 auto;
+}
+
+.settings-detail-scroll {
+  --settings-detail-topbar-height: 104px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-top: var(--settings-detail-topbar-height);
+  scroll-padding-top: var(--settings-detail-topbar-height);
 }
 
 .settings-transition-layer.is-settled .settings-transition-clip > .settings-page {
@@ -3412,6 +3446,10 @@ button.settings-list-row {
 }
 
 @container settings (max-width: 699px) {
+  .settings-detail-scroll {
+    --settings-detail-topbar-height: 92px;
+  }
+
   .has-detail .settings-topbar-inner {
     min-height: 92px;
     padding: 18px 16px;

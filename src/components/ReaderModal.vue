@@ -89,6 +89,7 @@
       <ReaderTocDrawer />
       <ReaderSettingsDrawer />
       <ReaderFontDrawer />
+      <ReaderImagePreview />
       <Transition
         enter-active-class="md-fade-enter-active"
         enter-from-class="opacity-0"
@@ -135,8 +136,11 @@ import type { Book } from '../types.ts';
 import MdIcon from './MdIcon.vue';
 import ReaderTopBar from './ReaderTopBar.vue';
 import ReaderTocDrawer from './ReaderTocDrawer.vue';
+import { isAndroid } from '../services/platform.ts';
+import { readerImageAtPoint, type ReaderImagePreviewTarget } from '../services/readerImagePreview.ts';
 import ReaderSettingsDrawer from './ReaderSettingsDrawer.vue';
 import ReaderFontDrawer from './ReaderFontDrawer.vue';
+import ReaderImagePreview from './ReaderImagePreview.vue';
 import PaginatedView from './PaginatedView.vue';
 import WebtoonView from './WebtoonView.vue';
 import { useI18n } from '../composables/useI18n.ts';
@@ -176,23 +180,41 @@ const {
 // 桌面：鼠标贴近上边缘唤出顶栏；顶栏可见时，移动鼠标会重新计时
 function onMouseMove(e: PointerEvent) {
   if (e.pointerType !== 'mouse' || e.buttons) return;
-  if (!reader.currentBook || props.opening || !ui.readerChromeEngaged) return;
+  if (!reader.currentBook || props.opening || ui.imagePreview || !ui.readerChromeEngaged) return;
   const nearEdge = e.clientY <= 88;
   if (nearEdge || ui.readerChromeVisible) ui.showChrome();
 }
 
 // 条漫保留原生纵向滚动，鼠标按住正文也可上下拖动，短点沿用四分区。
-const tapInfo = { active: false, pointerId: null as number | null, x: 0, y: 0, t: 0, maxDistance: 0, scrollTop: 0 };
+const tapInfo = { active: false, pointerId: null as number | null, x: 0, y: 0, lastX: 0, lastY: 0, t: 0, maxDistance: 0, scrollTop: 0 };
+let lastWebtoonImgTap: { t: number; x: number; y: number; target: ReaderImagePreviewTarget } | null = null;
 
 function onTouchStart(e: PointerEvent) {
-  if (reader.layoutConfig.direction !== 'vertical' || e.isPrimary === false) return;
-  if (ui.readerDrawerOpen) return;
+  if (reader.layoutConfig.direction !== 'vertical') return;
+  if (ui.readerDrawerOpen || props.opening || reader.openingBook) return;
+  if (e.isPrimary === false) {
+    // 安卓条漫双指触控命中图片时直接进入图片预览，便于直接双指缩放。
+    if (isAndroid && e.pointerType === 'touch' && tapInfo.active && tapInfo.pointerId !== null) {
+      const target = readerImageAtPoint(viewportRef.value?.querySelector('[data-reader-scroll]'), e.clientX, e.clientY);
+      if (target) {
+        tapInfo.active = false;
+        ui.openImagePreview({
+          ...target,
+          openingPointers: [
+            { id: tapInfo.pointerId, x: tapInfo.lastX, y: tapInfo.lastY },
+            { id: e.pointerId, x: e.clientX, y: e.clientY }
+          ]
+        });
+      }
+    }
+    return;
+  }
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   if ((e.target as HTMLElement | null)?.closest?.('button, input, a, select, textarea, [role="dialog"]')) return;
   tapInfo.active = true;
   tapInfo.pointerId = e.pointerId;
-  tapInfo.x = e.clientX;
-  tapInfo.y = e.clientY;
+  tapInfo.x = tapInfo.lastX = e.clientX;
+  tapInfo.y = tapInfo.lastY = e.clientY;
   tapInfo.t = Date.now();
   tapInfo.maxDistance = 0;
   tapInfo.scrollTop = viewportRef.value!.querySelector('[data-reader-scroll]')?.scrollTop || 0;
@@ -201,6 +223,8 @@ function onTouchStart(e: PointerEvent) {
 function onViewportPointerMove(e: PointerEvent) {
   onMouseMove(e);
   if (!tapInfo.active || tapInfo.pointerId !== e.pointerId) return;
+  tapInfo.lastX = e.clientX;
+  tapInfo.lastY = e.clientY;
   const dx = e.clientX - tapInfo.x;
   const dy = e.clientY - tapInfo.y;
   tapInfo.maxDistance = Math.max(tapInfo.maxDistance, Math.abs(dx), Math.abs(dy));
@@ -218,6 +242,25 @@ function onTouchEnd(e: PointerEvent) {
   const bounds = viewportRef.value!.getBoundingClientRect();
   const result = classifyReaderGesture({ dx: e.clientX - tapInfo.x, dy: e.clientY - tapInfo.y, duration: Date.now() - tapInfo.t, maxDistance: tapInfo.maxDistance, width: bounds.width, x: e.clientX - bounds.left });
   if (ui.readerDrawerOpen || result.type === 'cancel') return;
+  if (isAndroid && result.type === 'tap') {
+    const target = readerImageAtPoint(viewportRef.value?.querySelector('[data-reader-scroll]'), e.clientX, e.clientY);
+    if (target) {
+      if (!target.isMangaImage) {
+        ui.openImagePreview(target);
+        return;
+      }
+      const now = Date.now();
+      const previous = lastWebtoonImgTap;
+      const isDoubleTap = previous && previous.target.sourceEl === target.sourceEl && previous.target.src === target.src
+        && now - previous.t <= 300 && Math.hypot(e.clientX - previous.x, e.clientY - previous.y) <= 32;
+      if (isDoubleTap) {
+        lastWebtoonImgTap = null;
+        ui.openImagePreview(target);
+        return;
+      }
+      lastWebtoonImgTap = { t: now, x: e.clientX, y: e.clientY, target };
+    }
+  }
   if (result.zone === 'left') reader.onLeftButtonClick();
   else if (result.zone === 'right') reader.onRightButtonClick();
   else ui.toggleChrome();

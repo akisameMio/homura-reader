@@ -32,9 +32,11 @@ interface UiLike {
   settingsOpen: boolean;
   tocOpen: boolean;
   fontMenuOpen?: boolean;
+  imagePreview?: unknown;
   closeSettings: () => void;
   closeToc: () => void;
   closeFontMenu?: () => void;
+  closeImagePreview?: () => void;
 }
 interface BackGesture {
   pointerId: number;
@@ -234,7 +236,8 @@ export function useReaderBackDismiss(
   }
 
   function closeOpenDrawer() {
-    if (ui.fontMenuOpen) ui.closeFontMenu?.();
+    if (ui.imagePreview) ui.closeImagePreview?.();
+    else if (ui.fontMenuOpen) ui.closeFontMenu?.();
     else if (ui.settingsOpen) ui.closeSettings();
     else if (ui.tocOpen) ui.closeToc();
   }

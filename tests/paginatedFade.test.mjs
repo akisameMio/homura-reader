@@ -57,6 +57,7 @@ async function fixture(run) {
     activeBufferSlot: 0, activeTransitionAnims: [], renderToken: 0,
     layoutConfig: reactive({ direction: 'ltr', spread: 1 }),
     effectiveDouble: false, touchProgress() {}, handleViewportChange() {},
+    isNavigationInverted() { return this.layoutConfig.direction === 'rtl'; },
     getSpreadPair(index) { return [this.activePages[index]]; }
   });
   const theme = reactive({ transitionStyle: 'fade' });

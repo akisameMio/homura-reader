@@ -16,8 +16,10 @@ import { TRANSITION_OPTIONS, useThemeStore } from './theme.ts';
 const READER_DEFAULTS_KEY = 'homura_reader_defaults';
 const SHOW_FULLSCREEN_BUTTON_KEY = 'homura_show_fullscreen_button';
 const LEGACY_FORCE_FULLSCREEN_KEY = 'homura_debug_force_fullscreen';
-const DEBUG_AUTO_UPDATE_CHECK_KEY = 'homura_debug_auto_update_check';
+const BLOCK_STARTUP_UPDATE_CHECK_KEY = 'homura_block_startup_update_check';
+const LEGACY_DEBUG_AUTO_UPDATE_CHECK_KEY = 'homura_debug_auto_update_check';
 const IMPORT_COLLECTION_PROMPT_KEY = 'homura_import_collection_prompt';
+const IMPORT_IN_PLACE_KEY = 'homura_import_in_place';
 const VOLUME_KEYS_TURN_PAGE_KEY = 'homura_volume_keys_turn_page';
 const RUNTIME_LOG_LEVEL_KEY = 'homura_runtime_log_level';
 const RUNTIME_LOG_CAPTURE_KEY = 'homura_runtime_log_capture';
@@ -101,10 +103,12 @@ function readShowFullscreenButton() {
   }
 }
 
-function readDebugAutoUpdateCheck() {
+function readBlockStartupUpdateCheck() {
   try {
-    return localStorage.getItem(DEBUG_AUTO_UPDATE_CHECK_KEY) === '1';
-  } catch (err) {
+    const saved = localStorage.getItem(BLOCK_STARTUP_UPDATE_CHECK_KEY);
+    if (saved === '1' || saved === '0') return saved === '1';
+    return localStorage.getItem(LEGACY_DEBUG_AUTO_UPDATE_CHECK_KEY) === '0';
+  } catch {
     return false;
   }
 }
@@ -113,6 +117,14 @@ function readImportCollectionPrompt() {
   try {
     return localStorage.getItem(IMPORT_COLLECTION_PROMPT_KEY) === '1';
   } catch (err) {
+    return false;
+  }
+}
+
+function readImportInPlace() {
+  try {
+    return localStorage.getItem(IMPORT_IN_PLACE_KEY) === '1';
+  } catch {
     return false;
   }
 }
@@ -151,8 +163,9 @@ export const useSettingsStore = defineStore('settings', () => {
   const readerDefaults = reactive(readReaderDefaults());
   const transitionStyle = computed(() => readerDefaults.direction === 'vertical' ? 'scroll' : theme.transitionStyle);
   const showFullscreenButton = ref(readShowFullscreenButton());
-  const debugAutoUpdateCheck = ref(readDebugAutoUpdateCheck());
+  const blockStartupUpdateCheck = ref(readBlockStartupUpdateCheck());
   const importCollectionPrompt = ref(readImportCollectionPrompt());
+  const importInPlace = ref(readImportInPlace());
   // 默认关闭：不主动劫持 Android 硬件音量键，用户手动打开后才交给阅读器翻页
   const volumeKeysTurnPage = ref(readVolumeKeysTurnPage());
   const runtimeLogLevel = ref<RuntimeLogLevel>(readRuntimeLogLevel());
@@ -196,13 +209,12 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  function setDebugAutoUpdateCheck(value: unknown) {
-    const next = !!value;
-    debugAutoUpdateCheck.value = next;
+  function setBlockStartupUpdateCheck(value: boolean) {
+    blockStartupUpdateCheck.value = value;
     try {
-      localStorage.setItem(DEBUG_AUTO_UPDATE_CHECK_KEY, next ? '1' : '0');
+      localStorage.setItem(BLOCK_STARTUP_UPDATE_CHECK_KEY, value ? '1' : '0');
     } catch (err) {
-      console.warn('[HOMURA] 更新检测开关保存失败', err);
+      console.warn('[HOMURA] 启动更新检查偏好保存失败', err);
     }
   }
 
@@ -213,6 +225,15 @@ export const useSettingsStore = defineStore('settings', () => {
       localStorage.setItem(IMPORT_COLLECTION_PROMPT_KEY, next ? '1' : '0');
     } catch (err) {
       console.warn('[HOMURA] 导入书库提示开关保存失败', err);
+    }
+  }
+
+  function setImportInPlace(value: boolean) {
+    importInPlace.value = value;
+    try {
+      localStorage.setItem(IMPORT_IN_PLACE_KEY, value ? '1' : '0');
+    } catch (err) {
+      console.warn('[HOMURA] 原位置入库偏好保存失败', err);
     }
   }
 
@@ -270,8 +291,9 @@ export const useSettingsStore = defineStore('settings', () => {
     readerDefaults,
     transitionStyle,
     showFullscreenButton,
-    debugAutoUpdateCheck,
+    blockStartupUpdateCheck,
     importCollectionPrompt,
+    importInPlace,
     volumeKeysTurnPage,
     runtimeLogLevel,
     runtimeLogCapture,
@@ -281,8 +303,9 @@ export const useSettingsStore = defineStore('settings', () => {
     setTransitionStyle,
     resetReaderDefaults,
     setShowFullscreenButton,
-    setDebugAutoUpdateCheck,
+    setBlockStartupUpdateCheck,
     setImportCollectionPrompt,
+    setImportInPlace,
     setVolumeKeysTurnPage,
     setRuntimeLogLevel,
     setRuntimeLogCapture,

@@ -29,7 +29,7 @@
       <template v-if="activeNav === 'settings'">
         <SettingsView ref="settingsViewRef" @detail-change="settingsDetailOpen = $event">
           <template #status>
-            <ImportStatusBar v-if="isCompact" @retry="retryFailedImport" />
+            <ImportStatusBar v-if="isCompact && !isAndroid" @retry="retryFailedImport" />
           </template>
         </SettingsView>
       </template>
@@ -59,7 +59,7 @@
           </template>
         </LibraryHeader>
 
-        <div v-if="isCompact" class="library-import-status relative z-[19] flex-none">
+        <div v-if="isCompact && !isAndroid" class="library-import-status relative z-[19] flex-none">
           <ImportStatusBar @retry="retryFailedImport" />
         </div>
 
@@ -111,7 +111,6 @@
     :style="bookDetailOpen && pendingShelfDialog ? { zIndex: 48 } : null"
     :active-nav="activeNav"
     v-model:menu-open="importMenuOpen"
-    v-model:import-in-place="importInPlace"
     @back-to-import-menu="backToImportMenu"
     @create-collection="createCollection"
     @pick-files="pickFiles"
@@ -174,7 +173,6 @@
   <ShelfDialogSheet
     v-if="isCompact"
     v-model:menu-open="importMenuOpen"
-    v-model:import-in-place="importInPlace"
     @back-to-import-menu="backToImportMenu"
     @create-collection="createCollection"
     @pick-files="pickFiles"
@@ -258,8 +256,7 @@ const bookShelfRef = shallowRef(null);
 const fileInput = ref(null);
 const folderInput = ref(null);
 const importMenuOpen = ref(false);
-const importInPlace = ref(true);
-const importMode = computed(() => importInPlace.value ? 'reference' : 'copy');
+const importMode = computed(() => settings.importInPlace ? 'reference' : 'copy');
 const shelfFilterOpen = ref(false);
 const activeNav = ref(readSettingsSection(window.history.state) ? 'settings' : 'shelf');
 const containedShelfScroll = computed(() => isMacOSTauri && !isCompact.value && activeNav.value !== 'settings');
@@ -663,7 +660,7 @@ async function openFilePicker() {
       if (isNativeImportCancelled(err)) return;
       if (mode === 'reference') {
         console.warn('[HOMURA] 原位置入库选择失败', err);
-        shelf.error = t('无法读取原位置。请重新选择，或在「添加内容」中关闭「原位置入库」后重试。');
+        shelf.error = t('无法读取原位置。请重新选择，或在「导入偏好」中关闭「原位置入库」后重试。');
         return;
       }
       if (!shouldFallbackNativeImport(err) || err?.nativeSavedCount > 0) {
@@ -697,7 +694,7 @@ async function openFolderPicker() {
     } catch (err) {
       if (isNativeImportCancelled(err)) return;
       if (mode === 'reference') {
-        shelf.error = t('无法读取原位置。请重新选择，或在「添加内容」中关闭「原位置入库」后重试。');
+        shelf.error = t('无法读取原位置。请重新选择，或在「导入偏好」中关闭「原位置入库」后重试。');
         return;
       }
       if (isAndroid || !shouldFallbackNativeImport(err)) {
@@ -838,7 +835,7 @@ onMounted(async () => {
   window.addEventListener('keydown', onFullscreenKeydown);
   // 关窗 / 切后台时兜底刷写进度，防止防抖窗口内的最后一次翻页丢失
   uninstallProgressFlushHooks = installProgressFlushHooks(reader, shelf);
-  if (settings.debugAutoUpdateCheck) {
+  if (!settings.blockStartupUpdateCheck) {
     updates.checkForUpdates({ startup: true });
   }
 

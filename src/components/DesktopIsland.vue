@@ -44,7 +44,6 @@
           <ImportMenuContent
             v-if="surface === 'menu'"
             ref="menuContentRef"
-            v-model:import-in-place="importInPlace"
             desktop
             @pick-files="emit('pick-files')"
             @pick-folder="emit('pick-folder')"
@@ -278,7 +277,6 @@ const skipButtonRef = shallowRef<HTMLButtonElement | null>(null);
 const cancelButtonRef = shallowRef<HTMLButtonElement | null>(null);
 
 const menuOpen = defineModel('menuOpen', { type: Boolean, required: true });
-const importInPlace = defineModel('importInPlace', { type: Boolean, required: true });
 const restoreFocusTarget = shallowRef<HTMLElement | null>(null);
 type IslandAction = { label: string; icon: string; variant: string; disabled: boolean };
 const heldAction = shallowRef<IslandAction | null>(null);

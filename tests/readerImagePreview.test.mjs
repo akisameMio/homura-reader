@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { createPinia, disposePinia } from 'pinia';
+import { useUiStore } from '../src/stores/ui.ts';
+import {
+  clampPreviewPan,
+  computeFittedRect,
+  computeSourceTransform,
+  readerImageAtPoint,
+  rubberBandRange,
+  shouldDismissImagePreview,
+  shouldOpenPreviewOnTap
+} from '../src/services/readerImagePreview.ts';
+
+test('预览退场期间保持阅读手势锁定，退场结束后解锁', () => {
+  const { window } = new JSDOM();
+  const previousDocument = globalThis.document;
+  globalThis.document = window.document;
+  const pinia = createPinia();
+  try {
+    const ui = useUiStore(pinia);
+    const target = { src: 'blob:page', sourceEl: null, naturalWidth: 800, naturalHeight: 1200 };
+    ui.openImagePreview(target);
+    ui.closeImagePreview();
+    ui.closeImagePreview();
+    assert.equal(ui.imagePreviewClosing, true);
+    assert.equal(ui.imagePreview, target);
+    assert.equal(ui.readerDrawerOpen, true);
+    ui.clearImagePreview();
+    assert.equal(ui.readerDrawerOpen, false);
+    ui.openImagePreview(target);
+    assert.equal(ui.imagePreviewClosing, false);
+  } finally {
+    disposePinia(pinia);
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+    window.close();
+  }
+});
+
+test('computeFittedRect 与 computeSourceTransform 准确对齐原图飞入几何', () => {
+  const fitted = computeFittedRect(400, 800, 1000, 500);
+  assert.deepEqual(fitted, { left: 0, top: 300, width: 400, height: 200 });
+
+  const from = computeSourceTransform({ left: 100, top: 150, width: 200, height: 100 }, fitted);
+  assert.equal(from.tx, 0);
+  assert.equal(from.ty, -200);
+  assert.equal(from.scale, 0.5);
+});
+
+test('clampPreviewPan 与 rubberBandRange 在缩放状态下正确限制边界并施加阻尼', () => {
+  const locked = clampPreviewPan(80, -60, 1, 300, 500, 400, 800);
+  assert.equal(locked.tx, 0);
+  assert.equal(locked.ty, 0);
+
+  const zoomed = clampPreviewPan(500, -500, 2, 300, 500, 400, 800);
+  assert.equal(zoomed.maxX, 100);
+  assert.equal(zoomed.maxY, 100);
+  assert.equal(zoomed.tx, 100);
+  assert.equal(zoomed.ty, -100);
+
+  assert.equal(rubberBandRange(50, -100, 100), 50);
+  assert.ok(rubberBandRange(220, -100, 100, 120) > 100 && rubberBandRange(220, -100, 100, 120) < 220);
+});
+
+test('shouldDismissImagePreview 同时支持下滑位移与甩手速度判定', () => {
+  assert.equal(shouldDismissImagePreview(-20, 1, 800), false);
+  assert.equal(shouldDismissImagePreview(40, 0.1, 800), false);
+  assert.equal(shouldDismissImagePreview(140, 0.1, 800), true);
+  assert.equal(shouldDismissImagePreview(36, 0.7, 800), true);
+});
+
+test('readerImageAtPoint 命中有效插图并按宽度区分单击预览与边缘翻页', () => {
+  const { window } = new JSDOM('<div id="stage"><img id="pic" src="blob:demo" /><img id="manga" class="manga-page-img" src="blob:page" /></div>');
+  try {
+    const stage = window.document.querySelector('#stage');
+    const pic = window.document.querySelector('#pic');
+    const manga = window.document.querySelector('#manga');
+    Object.defineProperty(pic, 'naturalWidth', { value: 600 });
+    Object.defineProperty(pic, 'naturalHeight', { value: 400 });
+    pic.getBoundingClientRect = () => ({ left: 50, top: 100, right: 350, bottom: 300, width: 300, height: 200 });
+    Object.defineProperty(manga, 'naturalWidth', { value: 800 });
+    Object.defineProperty(manga, 'naturalHeight', { value: 1200 });
+    manga.getBoundingClientRect = () => ({ left: 0, top: 0, right: 400, bottom: 800, width: 400, height: 800 });
+
+    const hitManga = readerImageAtPoint(stage, 200, 400);
+    assert.equal(hitManga?.src, 'blob:page');
+    assert.equal(hitManga?.isMangaImage, true);
+    assert.equal(shouldOpenPreviewOnTap(hitManga, 200, 0, 400), false);
+
+    manga.getBoundingClientRect = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 });
+    const hitPic = readerImageAtPoint(stage, 200, 200);
+    assert.equal(hitPic?.src, 'blob:demo');
+    assert.equal(hitPic?.isMangaImage, false);
+    assert.equal(shouldOpenPreviewOnTap(hitPic, 60, 0, 400), true);
+
+    pic.getBoundingClientRect = () => ({ left: 0, top: 100, right: 360, bottom: 300, width: 360, height: 200 });
+    assert.equal(shouldOpenPreviewOnTap(hitPic, 30, 0, 400), false);
+    assert.equal(shouldOpenPreviewOnTap(hitPic, 200, 0, 400), true);
+  } finally {
+    window.close();
+  }
+});

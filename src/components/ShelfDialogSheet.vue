@@ -8,7 +8,7 @@
     @back="onCancel" @close="close" @cancel="onCancel" @panel-keydown="onPanelKeydown"
     @opened="focusRequest" @closed="clearDisplay">
     <ShelfDialogContent v-if="displayRequest" ref="contentRef" :request="displayRequest" @resolve="resolve" />
-    <ImportMenuContent v-else ref="menuRef" v-model:import-in-place="importInPlace"
+    <ImportMenuContent v-else ref="menuRef"
       @pick-files="emit('pick-files')"
       @pick-folder="emit('pick-folder')" @create-collection="emit('create-collection')" />
     <template #footer>
@@ -38,7 +38,6 @@ import { useI18n } from '../composables/useI18n.ts';
 
 const { t } = useI18n();
 const menuOpen = defineModel('menuOpen', { type: Boolean, required: true });
-const importInPlace = defineModel('importInPlace', { type: Boolean, required: true });
 const emit = defineEmits(['back-to-import-menu', 'pick-files', 'pick-folder', 'create-collection']);
 
 const { pendingShelfDialog, resolveShelfDialog } = useShelfDialogs();

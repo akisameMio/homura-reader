@@ -21,6 +21,10 @@ class SystemBarsOptions {
 @TauriPlugin
 class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity) {
   override fun load(webView: WebView) {
+    // 禁用 WebView 双指捏合与内置缩放，避免整页缩放破坏移动端布局与悬浮底栏。
+    webView.settings.setSupportZoom(false)
+    webView.settings.builtInZoomControls = false
+    webView.settings.displayZoomControls = false
     var lastVisibleHeight = 0
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
       val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom

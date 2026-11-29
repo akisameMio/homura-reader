@@ -5,7 +5,8 @@
    ========================================================================== */
 
 import { defineStore } from 'pinia';
-import { ref, computed } from 'vue';
+import { ref, shallowRef, computed } from 'vue';
+import type { ReaderImagePreviewTarget } from '../services/readerImagePreview.ts';
 
 const AUTO_HIDE_DELAY = 2200;
 
@@ -16,9 +17,11 @@ export const useUiStore = defineStore('ui', () => {
   const tocOpen = ref(false);
   // 字体浮层：贴顶栏的小菜单，打开期间等同抽屉，钉住工具栏并收起箭头
   const fontMenuOpen = ref(false);
+  const imagePreview = shallowRef<ReaderImagePreviewTarget | null>(null);
+  const imagePreviewClosing = ref(false);
   // 拖动阅读滑条等连续操作期间钉住工具栏，避免 2.2 秒自动隐藏打断手指
   const chromePinned = ref(false);
-  const readerDrawerOpen = computed(() => settingsOpen.value || tocOpen.value || fontMenuOpen.value);
+  const readerDrawerOpen = computed(() => settingsOpen.value || tocOpen.value || fontMenuOpen.value || !!imagePreview.value);
   const fullscreen = ref(false);
   let hideTimer: ReturnType<typeof setTimeout> | null = null;
   let fullscreenBusy = false;
@@ -110,8 +113,28 @@ export const useUiStore = defineStore('ui', () => {
     else openFontMenu();
   }
 
+  function openImagePreview(target: ReaderImagePreviewTarget) {
+    if (imagePreview.value) return;
+    settingsOpen.value = false;
+    tocOpen.value = false;
+    fontMenuOpen.value = false;
+    readerChromeVisible.value = false;
+    clearHideTimer();
+    imagePreview.value = target;
+  }
+
+  function closeImagePreview() {
+    if (imagePreview.value) imagePreviewClosing.value = true;
+  }
+
+  function clearImagePreview() {
+    imagePreview.value = null;
+    imagePreviewClosing.value = false;
+  }
+
   // 打开/关闭书籍时复位，避免抽屉状态残留到下一本
   function resetReaderUi() {
+    clearImagePreview();
     fontMenuOpen.value = false;
     chromePinned.value = false;
     clearHideTimer();
@@ -162,6 +185,11 @@ export const useUiStore = defineStore('ui', () => {
     openFontMenu,
     closeFontMenu,
     toggleFontMenu,
+    imagePreview,
+    imagePreviewClosing,
+    openImagePreview,
+    closeImagePreview,
+    clearImagePreview,
     fullscreen,
     showChrome,
     hideChrome,

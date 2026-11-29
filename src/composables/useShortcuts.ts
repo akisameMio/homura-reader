@@ -30,6 +30,13 @@ export function useShortcuts(
     if (target && ['INPUT', 'TEXTAREA'].includes(target.tagName)) return;
 
     if (!reader.currentBook) return;
+    if (ui.imagePreview) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        ui.closeImagePreview();
+      }
+      return;
+    }
     if (ui.readerDrawerOpen && e.key !== 'Escape') return;
     if (e.key === 'ArrowLeft') {
       e.preventDefault();

@@ -81,6 +81,7 @@ import { isAndroid } from '../services/platform.ts';
 import { ensurePageUrlLoaded, decodePageImage, releaseDistantPageUrls, type MangaPageItem } from '../services/pagination.ts';
 import { resolveProseStyle, resolveReaderMetrics, resolveReaderFolios, type ReaderFolio } from '../services/readerLayout.ts';
 import { epubLinkAtPoint } from '../services/epubLinks.ts';
+import { readerImageAtPoint, shouldOpenPreviewOnTap, type ReaderImagePreviewTarget } from '../services/readerImagePreview.ts';
 import { classifyReaderGesture } from '../services/readerGestures.ts';
 import { logRuntimeOperation } from '../services/runtimeLogs.ts';
 import { createPageTurn, type PageTurnController } from '../services/pageTurn.ts';
@@ -163,7 +164,6 @@ const queuedTurns: { direction: string; index: number }[] = [];
 let settlingCover = false;
 const coverEnabled = () => theme.transitionStyle === 'slide' && !prefersReducedMotion();
 const mobileCover = () => isCompact.value || isAndroid;
-const coverClass = (active: boolean) => pageStage.value?.parentElement?.classList.toggle('is-cover-turning', active);
 interface GesturePreview {
   targetIndex: number;
   nextSlot: number;
@@ -306,7 +306,6 @@ function stopPaperTurn() {
   activePaperTurn?.destroy();
   activePaperTurn = null;
   settlingCover = false;
-  coverClass(false);
   showSlot(reader.activeBufferSlot);
 }
 
@@ -315,7 +314,6 @@ function finishPaperTurn(controller: PageTurnController, slot: number) {
   controller.destroy();
   activePaperTurn = null;
   settlingCover = false;
-  coverClass(false);
   showSlot(slot);
 }
 
@@ -340,7 +338,6 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
   if (!preview) {
     endPointer();
     stopPaperTurn();
-    if (isDirectionalTurn(transitionDir) && coverEnabled()) coverClass(true);
   }
   const valid = () => myToken === reader.renderToken && reader.currentBook === book;
   const total = reader.activePages.length;
@@ -417,7 +414,6 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
   } finally {
     if (pendingRender === myToken) {
       pendingRender = 0;
-      if (!activePaperTurn) coverClass(false);
     }
   }
 }
@@ -505,7 +501,6 @@ function prepareGestureTurn() {
   };
   if (style === 'slide') {
     createController(true);
-    coverClass(true);
   }
   preview.ready = prepareSlot(nextSlot, pair, reader.activePages.length, valid).then(ready => {
     if (!ready) return false;
@@ -642,15 +637,54 @@ function turnFromCanvas(zone: 'left' | 'right', originY: number) {
   if (reader.currentIndex === index) turnOriginY = null;
 }
 
+let lastMangaImgTap: { t: number; x: number; y: number; target: ReaderImagePreviewTarget } | null = null;
+
+function tryOpenAndroidImagePreview(x: number, y: number, bounds: DOMRect) {
+  if (!isAndroid) return false;
+  const target = readerImageAtPoint(activeStageEl(), x, y);
+  if (!target) return false;
+  if (shouldOpenPreviewOnTap(target, x, bounds.left, bounds.width)) {
+    ui.openImagePreview(target);
+    return true;
+  }
+  if (target.isMangaImage) {
+    const now = Date.now();
+    const previous = lastMangaImgTap;
+    const isDoubleTap = previous && previous.target.sourceEl === target.sourceEl && previous.target.src === target.src
+      && now - previous.t <= 300 && Math.hypot(x - previous.x, y - previous.y) <= 32;
+    if (isDoubleTap) {
+      lastMangaImgTap = null;
+      ui.openImagePreview(target);
+      return true;
+    }
+    lastMangaImgTap = { t: now, x, y, target };
+  }
+  return false;
+}
+
 function onPointerDown(e: PointerEvent) {
-  if (!reader.currentBook || reader.openingBook || pendingRender || ui.readerDrawerOpen || document.querySelector('dialog[open]')) return;
-  if (e.isPrimary === false) { onPointerCancel(undefined); return; }
-  if (drag.active || (e.pointerType === 'mouse' && e.button !== 0)) return;
-  // 阻止鼠标在纸面拖拽翻页时触发 WebKit 原生文字选中与拖拽中断。
-  if (e.pointerType === 'mouse') {
+  if (e.pointerType === 'mouse' && e.button === 0) {
     e.preventDefault();
     window.getSelection?.()?.removeAllRanges?.();
   }
+  if (!reader.currentBook || reader.openingBook || pendingRender || ui.readerDrawerOpen || document.querySelector('dialog[open]')) return;
+  if (e.isPrimary === false) {
+    const firstPointer = drag.active && drag.pointerId !== null
+      ? { id: drag.pointerId, x: drag.startX + drag.dx, y: drag.startY + drag.dy }
+      : null;
+    onPointerCancel(undefined);
+    if (isAndroid && e.pointerType === 'touch' && firstPointer) {
+      const target = readerImageAtPoint(activeStageEl(), e.clientX, e.clientY);
+      if (target) {
+        ui.openImagePreview({
+          ...target,
+          openingPointers: [firstPointer, { id: e.pointerId, x: e.clientX, y: e.clientY }]
+        });
+      }
+    }
+    return;
+  }
+  if (drag.active || (e.pointerType === 'mouse' && e.button !== 0)) return;
   lastPointerType = e.pointerType;
   allowMouseClick = false;
   suppressMouseClick = false;
@@ -728,12 +762,10 @@ function onPointerMove(e: PointerEvent) {
     if (isBoundaryDrag()) {
       if (gesturePreview) stopPaperTurn();
       resetStageTransform();
-      coverClass(false);
       return;
     }
     if (!prepareGestureTurn()) {
       if (gesturePreview) stopPaperTurn();
-      if (drag.style === 'slide') coverClass(true);
       const el = activeStageEl();
       if (el) el.style.transform = `translate3d(${dampedOffset(drag.dx)}px, 0, 0)`;
     }
@@ -773,7 +805,6 @@ function onPointerUp(e: PointerEvent) {
   if (result.type === 'swipe' || result.type === 'tap') {
     if (!gesturePreview?.controller) resetStageTransform();
     if (gesturePreview) gesturePreview.velocity = velocity;
-    else coverClass(false);
     // 鼠标点击由原生 click 事件处理，避免 pointerup 的严格手势阈值吞掉普通点击。
     // 鼠标拖拽仍在这里翻页，并拦截浏览器随后合成的 click，防止重复翻页。
     if (e.pointerType === 'mouse' && result.type === 'tap') {
@@ -782,6 +813,7 @@ function onPointerUp(e: PointerEvent) {
     }
     if (e.pointerType === 'mouse') suppressMouseClick = true;
     if (result.type === 'tap' && activateLink(e.clientX, e.clientY)) return;
+    if (result.type === 'tap' && tryOpenAndroidImagePreview(e.clientX, e.clientY, bounds)) return;
     if (result.zone === 'left' || result.zone === 'right') {
       turnFromCanvas(result.zone, drag.startY - bounds.top);
     } else {
@@ -811,13 +843,11 @@ function onPointerUp(e: PointerEvent) {
     bounce.onfinish = () => {
       if (reader.activeTransitionAnims[0] === bounce) {
         reader.activeTransitionAnims = [];
-        coverClass(false);
       }
     };
   } else {
     if (e.pointerType === 'mouse') suppressMouseClick = true;
     resetStageTransform();
-    coverClass(false);
   }
 }
 
@@ -870,7 +900,7 @@ function onPointerCancel(event?: PointerEvent) {
   allowMouseClick = false;
   suppressMouseClick = true;
   if (gesturePreview) cancelGestureTurn();
-  else { resetStageTransform(); coverClass(false); }
+  else resetStageTransform();
 }
 
 onMounted(() => {
