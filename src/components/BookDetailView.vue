@@ -422,6 +422,7 @@ watch(() => props.column, (column, _, onCleanup) => {
     if (entry.value) measure();
   });
   observer.observe(column);
+  if (column.previousElementSibling instanceof HTMLElement) observer.observe(column.previousElementSibling);
   onCleanup(() => observer.disconnect());
 });
 watch(() => shelf.library, () => {

@@ -548,7 +548,13 @@ const sortOptions = [
 }
 .has-contained-shelf-scroll .library-header-bar {
   position: absolute;
-  inset: 0 0 auto;
+  inset: 0 0 auto var(--homura-sidenav-space, 0px);
+  transition: inset-inline-start 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .has-contained-shelf-scroll .library-header-bar {
+    transition: none;
+  }
 }
 .has-contained-shelf-scroll .library-header-bar::before {
   inset-inline-end: var(--md-scrollbar-size);

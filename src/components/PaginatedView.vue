@@ -10,11 +10,12 @@
     @pointerup="onPointerUp"
     @pointercancel="onPointerCancel"
     @lostpointercapture="onPointerCancel"
+    @dragstart.prevent
     @contextmenu.prevent
   ></div>
 
   <!-- Hardware-Accelerated Double-Buffer Stage -->
-  <div ref="pageStage" data-reader-stage @click="onContentLink" class="relative w-full h-full overflow-hidden">
+  <div ref="pageStage" data-reader-stage @click="onContentLink" class="relative w-full h-full overflow-hidden select-none">
     <div
       v-for="slot in [0, 1]"
       :key="slot"
@@ -629,8 +630,8 @@ function resetStageTransform() {
   if (el) el.style.transform = 'translate3d(0, 0, 0)';
 }
 
-function isAndroidBoundaryDrag() {
-  return isAndroid && drag.dx !== 0 && reader.isAtPagedBoundary((drag.dx < 0) !== reader.isNavigationInverted());
+function isBoundaryDrag() {
+  return drag.dx !== 0 && reader.isAtPagedBoundary((drag.dx < 0) !== reader.isNavigationInverted());
 }
 
 function turnFromCanvas(zone: 'left' | 'right', originY: number) {
@@ -638,13 +639,18 @@ function turnFromCanvas(zone: 'left' | 'right', originY: number) {
   turnOriginY = originY;
   if (zone === 'left') reader.onLeftButtonClick();
   else reader.onRightButtonClick();
-  if (isAndroid && reader.currentIndex === index) turnOriginY = null;
+  if (reader.currentIndex === index) turnOriginY = null;
 }
 
 function onPointerDown(e: PointerEvent) {
   if (!reader.currentBook || reader.openingBook || pendingRender || ui.readerDrawerOpen || document.querySelector('dialog[open]')) return;
   if (e.isPrimary === false) { onPointerCancel(undefined); return; }
   if (drag.active || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  // 阻止鼠标在纸面拖拽翻页时触发 WebKit 原生文字选中与拖拽中断。
+  if (e.pointerType === 'mouse') {
+    e.preventDefault();
+    window.getSelection?.()?.removeAllRanges?.();
+  }
   lastPointerType = e.pointerType;
   allowMouseClick = false;
   suppressMouseClick = false;
@@ -719,7 +725,7 @@ function onPointerMove(e: PointerEvent) {
     drag.axis = 'x';
   }
   if (drag.axis === 'x') {
-    if (isAndroidBoundaryDrag()) {
+    if (isBoundaryDrag()) {
       if (gesturePreview) stopPaperTurn();
       resetStageTransform();
       coverClass(false);
@@ -754,6 +760,13 @@ function onPointerUp(e: PointerEvent) {
     } else if (result.type === 'tap') {
       result = { type: 'cancel', zone: null };
     }
+  } else if (drag.style === 'curl' && drag.axis === 'x') {
+    // 卷页允许斜向拎起书角（带明显纵向 lift），已进入跟手卷页后按横向位移或甩手速度决定提交，避免斜拖松手弹回。
+    const absX = Math.abs(dx);
+    const threshold = Math.max(48, bounds.width * 0.14);
+    result = (absX > threshold || (absX / dt > 0.45 && absX > 24))
+      ? { type: 'swipe', zone: dx > 0 ? 'left' : 'right' }
+      : { type: 'cancel', zone: null };
   }
   const el = activeStageEl();
 
@@ -784,7 +797,7 @@ function onPointerUp(e: PointerEvent) {
     return;
   }
   // 长按未移动不翻页；拖动不足距离时回弹，且不补发点击。
-  if (drag.axis === 'x' && dx && !isAndroidBoundaryDrag() && el && el.animate && !prefersReducedMotion()) {
+  if (drag.axis === 'x' && dx && !isBoundaryDrag() && el && el.animate && !prefersReducedMotion()) {
     if (e.pointerType === 'mouse') suppressMouseClick = true;
     el.style.transform = 'translate3d(0, 0, 0)';
     const bounce = el.animate(

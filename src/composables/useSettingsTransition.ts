@@ -12,8 +12,12 @@ const OPEN_SHAPE_EASE = 'cubic-bezier(0.55, 0, 0.65, 0.88)';
 export function measureSettingsTransition(page: HTMLElement, card: HTMLElement | null) {
   const column = page.closest<HTMLElement>('[data-app-scroll]') ?? page;
   const bounds = column.getBoundingClientRect();
+  const insetHost = column.classList.contains('is-settings')
+    ? column
+    : column.querySelector<HTMLElement>('.library-scroll') ?? column;
+  const insetStart = parseFloat(getComputedStyle(insetHost).paddingLeft) || 0;
   const viewportWidth = document.documentElement.clientWidth;
-  const left = Math.max(0, bounds.left);
+  const left = Math.max(0, bounds.left + insetStart);
   const right = Math.min(viewportWidth, bounds.right);
   const insets = { left: `${left}px`, right: `${viewportWidth - right}px` };
   const rect = card?.getBoundingClientRect();

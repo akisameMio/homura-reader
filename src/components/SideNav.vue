@@ -564,6 +564,10 @@ onBeforeUnmount(() => {
     transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
+  .sidenav::-webkit-scrollbar {
+    display: none;
+  }
+
   .sidenav.is-collapsed {
     width: calc(var(--sidenav-row-height) + 2 * var(--sidenav-padding));
   }

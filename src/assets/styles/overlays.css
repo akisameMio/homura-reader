@@ -427,9 +427,6 @@
       width: 100%;
       height: 100%;
     }
-    @media (min-width: 900px) {
-      .reader-stage-shell.is-obscured { width: calc(100% - var(--md-side-sheet-width)); }
-    }
     .reader-page-arrow {
       position: absolute;
       top: 50%;

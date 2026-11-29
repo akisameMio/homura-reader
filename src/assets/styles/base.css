@@ -141,35 +141,56 @@
 
     .has-contained-shelf-scroll,
     .has-contained-settings-scroll {
+      --homura-sidenav-space: 252px;
+      position: relative;
       flex: none;
       height: 100vh;
       height: 100dvh;
       overflow: clip;
     }
 
+    .has-contained-shelf-scroll:has(> .sidenav.is-collapsed),
+    .has-contained-settings-scroll:has(> .sidenav.is-collapsed) {
+      --homura-sidenav-space: 108px;
+    }
+
+    /* 浮动侧栏脱离 flex 挤压，保持右侧滚动容器宽度与右边缘恒定，避免 WebKit 切换时滚动条亚像素抖动。 */
     .has-contained-shelf-scroll > .sidenav,
     .has-contained-settings-scroll > .sidenav {
-      position: relative;
-      top: auto;
+      position: absolute;
+      inset: max(16px, var(--homura-window-titlebar-inset)) auto 16px 16px;
       height: auto;
-      margin-block-start: max(16px, var(--homura-window-titlebar-inset));
+      margin: 0;
     }
 
     .has-contained-settings-scroll > .library-main-column.is-settings {
+      width: 100%;
       min-height: 0;
+      padding-inline-start: var(--homura-sidenav-space);
       overflow-y: auto;
       overscroll-behavior-y: contain;
       background: var(--md-surface-low);
+      transition: padding-inline-start 240ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .has-contained-shelf-scroll .library-scroll {
+      width: 100%;
       min-height: 0;
+      padding-inline-start: var(--homura-sidenav-space);
       padding-block-start: var(--library-topbar-height);
       scroll-padding-block-start: var(--library-topbar-height);
       overflow-y: auto;
       overscroll-behavior-y: none;
       /* 阅读期间由 inert 挡住操作。WebKit 切到 hidden 会收走滚动槽位。 */
       scrollbar-gutter: stable;
+      transition: padding-inline-start 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .has-contained-settings-scroll > .library-main-column.is-settings,
+      .has-contained-shelf-scroll .library-scroll {
+        transition: none;
+      }
     }
 
     /* 手机书架：整页固定外壳，只有内容列滚动。

@@ -256,17 +256,21 @@ export const useReaderStore = defineStore('reader', () => {
 
   // ---- 纯派生逻辑（原 reader.js 的查询函数） ----
 
-  function canUseDoubleSpread() {
-    if (layoutConfig.spread !== 2) return false;
+  function isDoubleSpreadFor(book: Book | null, layout: ReaderLayout) {
+    if (layout.spread !== 2) return false;
     if (typeof window === 'undefined') return true;
-    if (currentBook.value?.type === 'manga') return window.innerWidth >= DOUBLE_SPREAD_MIN_WIDTH;
+    if (book?.type === 'manga') return window.innerWidth >= DOUBLE_SPREAD_MIN_WIDTH;
     const stage = document.querySelector<HTMLElement>('[data-reader-stage]');
     return resolveReaderMetrics({
       width: stage?.clientWidth || window.innerWidth,
       height: stage?.clientHeight || window.innerHeight,
-      layout: layoutConfig,
+      layout: { ...layout, pageMargin: typeof layout.pageMargin === 'string' ? layout.pageMargin : undefined },
       compact: window.innerWidth < 900
     }).isDouble;
+  }
+
+  function canUseDoubleSpread() {
+    return isDoubleSpreadFor(currentBook.value, layoutConfig);
   }
 
   // 同步「当前实际是否双页」，供顶栏状态与窗口尺寸变化判断复用
@@ -458,22 +462,52 @@ export const useReaderStore = defineStore('reader', () => {
     }
 
     const targetChapter = Math.min(chapters.length - 1, Math.max(0, anchor?.chapterIndex ?? 0));
+    const paginatedChapters = new Set<number>([targetChapter]);
     yield* paginator.paginateChapterSteps(targetChapter);
-    const pages = paginator.buildPages({ provisional: true }) as unknown as ReaderPage[];
-    const restoredIndex = findAnchorIndex(pages, { chapterIndex: targetChapter, ratio: anchor?.ratio ?? 0 });
+    let pages = paginator.buildPages({ provisional: true }) as unknown as ReaderPage[];
+    let restoredIndex = Math.max(0, findAnchorIndex(pages, { chapterIndex: targetChapter, ratio: anchor?.ratio ?? 0 }));
+    // 双页模式下首屏配对页可能落在相邻章（如封面 + 插图章）；揭幕前将同屏可见章一并正式分页，避免先闪占位页再弹跳。
+    if (isDoubleSpreadFor(book, layout) && pages.length > 1) {
+      const bounds = spreadBounds(restoredIndex, pages.length, true, layout.coverOffset);
+      for (let i = bounds.start; i <= bounds.end; i++) {
+        const page = pages[i];
+        if (page?.provisional && typeof page.chapterIndex === 'number' && !paginatedChapters.has(page.chapterIndex)) {
+          paginatedChapters.add(page.chapterIndex);
+          yield* paginator.paginateChapterSteps(page.chapterIndex);
+        }
+      }
+      if (paginatedChapters.size > 1) {
+        pages = paginator.buildPages({ provisional: true }) as unknown as ReaderPage[];
+        restoredIndex = Math.max(0, findAnchorIndex(pages, { chapterIndex: targetChapter, ratio: anchor?.ratio ?? 0 }));
+      }
+    }
+    if (paginator.isComplete()) {
+      const finalPages = paginator.commitCache() as unknown as ReaderPage[];
+      const finalIndex = Math.max(0, findAnchorIndex(finalPages, { chapterIndex: targetChapter, ratio: anchor?.ratio ?? 0 }));
+      return { pages: finalPages, incremental: true, restoredIndex: finalIndex, key, job: null };
+    }
     const order: number[] = [];
     for (let distance = 1; distance < chapters.length; distance++) {
-      if (targetChapter + distance < chapters.length) order.push(targetChapter + distance);
-      if (targetChapter - distance >= 0) order.push(targetChapter - distance);
+      if (targetChapter + distance < chapters.length && !paginatedChapters.has(targetChapter + distance)) order.push(targetChapter + distance);
+      if (targetChapter - distance >= 0 && !paginatedChapters.has(targetChapter - distance)) order.push(targetChapter - distance);
     }
 
     return {
       pages,
       incremental: true,
-      restoredIndex: Math.max(0, restoredIndex),
+      restoredIndex,
       key,
       job: { bookId: book.id, paginator, order, cursor: 0, idle: null, timer: null }
     };
+  }
+
+  function hasProvisionalInVisibleSpread(pages: ReaderPage[], index: number) {
+    if (!pages.length) return false;
+    const bounds = spreadBounds(index, pages.length, effectiveDouble.value, layoutConfig.coverOffset);
+    for (let i = bounds.start; i <= bounds.end; i++) {
+      if (pages[i]?.provisional) return true;
+    }
+    return false;
   }
 
   function updatePendingPageIndicator(pages: ReaderPage[]) {
@@ -489,15 +523,15 @@ export const useReaderStore = defineStore('reader', () => {
   function applyNovelPaginationBatch(pages: ReaderPage[], done: boolean) {
     const oldPages = activePages.value;
     const anchor = novelAnchorFromPages(oldPages, currentIndex.value);
-    const wasProvisional = !!oldPages[currentIndex.value]?.provisional;
+    const wasProvisional = hasProvisionalInVisibleSpread(oldPages, currentIndex.value);
     const nextIndex = findAnchorIndex(pages, anchor);
     activePages.value = pages;
     if (nextIndex >= 0) currentIndex.value = Math.min(pages.length - 1, nextIndex);
     else currentIndex.value = Math.min(currentIndex.value, Math.max(0, pages.length - 1));
     sliderValue.value = currentIndex.value;
     updatePendingPageIndicator(pages);
-    // 当前章从整章占位换成正式分页时重绘一次；其它切片只改页码，不动 DOM。
-    if (!done && wasProvisional && !pages[currentIndex.value]?.provisional) requestRender('none');
+    // 当前可见屏（含双页配对页）从整章占位换成正式分页时重绘一次；其它切片只改页码，不动 DOM。
+    if (!done && wasProvisional && !hasProvisionalInVisibleSpread(pages, currentIndex.value)) requestRender('none');
   }
 
   function scheduleNovelPagination() {
