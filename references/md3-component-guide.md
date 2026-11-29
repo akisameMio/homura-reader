@@ -32,7 +32,7 @@
 | 设置列表 / 目录条目 | `.md-drawer-list-item` | 临时拼 `div + @click` |
 | 漫画页码 | `.md-toc-grid` + `.md-toc-page` | 五颜六色的页码按钮 |
 | 通用手机 / 自适应面板 | `MobileBottomSheet.vue` + `.md-mobile-sheet-*` | 私写 dialog / 遮罩 / 进出动画 |
-| 阅读器设置 / 目录 / 字体抽屉 | `.md-drawer` + `ReaderDrawerHeader.vue` | 新写一套抽屉外壳 |
+| 阅读器设置 / 目录 / 字体抽屉 | `MobileBottomSheet.vue` 的 `reader` 模式 | 新写一套抽屉外壳 |
 | 遮罩 | `.md-scrim` / `.md-scrim-soft` | 新建半透明黑色 |
 | 书架 / 书库内容卡 | `.md-card` + `.md-shelf-card` / `.md-collection-card` | 私有圆角、私有阴影 |
 | 书架网格 | `.md-shelf-grid` + `.md-featured-cell` | 组件内另写 `grid-cols-*` |
@@ -286,12 +286,12 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 护眼 / 夜间三
 
 ### 3.9 抽屉与 Sheet 入口
 
-**所有新增或重做 bottom sheet 必须完整遵守 [bottom-sheet-spec.md](./bottom-sheet-spec.md)**，禁止自造 fixed 外壳或 `.md-sheet-enter-active` 固定时长动画：
+浮层分流遵守 [双端浮层规范](./homura.md)。所有新增或重做 bottom sheet 必须遵守 [bottom-sheet-spec.md](./bottom-sheet-spec.md)，禁止自造 fixed 外壳或 `.md-sheet-enter-active` 固定时长动画：
 
 | 场景 | 必须使用 | 典型组件 |
 | --- | --- | --- |
 | 页面级 / 全局流程 / 自适应面板 | `MobileBottomSheet.vue`（桌面可用 `desktop-side`） | `ImportProgressSheet.vue`、`ShelfDialogSheet.vue`、`DuplicateImportSheet.vue`、`UpdateDialog.vue` |
-| 阅读器内部、与阅读状态互斥的抽屉 | `.md-drawer` + `ReaderDrawerHeader.vue` | `ReaderSettingsDrawer.vue`、`ReaderFontDrawer.vue`、`ReaderTocDrawer.vue` |
+| 阅读器内部、与阅读状态互斥的抽屉 | `MobileBottomSheet.vue` 的 `reader` 模式 | `ReaderSettingsDrawer.vue`、`ReaderFontDrawer.vue`、`ReaderTocDrawer.vue` |
 
 通用手机流程直接使用 `MobileBottomSheet.vue`（保持外壳挂载，用 `open=false` 触发退场、禁止 `v-if="open"` 直接卸载；业务 payload 与列表清理延后到 `closed` 事件；`busy` 时如需点击遮罩收起并后台继续，传 `scrim-closeable`）：
 
@@ -317,7 +317,7 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 护眼 / 夜间三
 </MobileBottomSheet>
 ```
 
-阅读器抽屉使用 `.md-scrim`（`z-40`）+ `<aside class="md-drawer">`（`z-50`）+ `ReaderDrawerHeader`（新抽屉传 `prominent`，含同行页签时加 `inline-tabs` 并在 `#status` 放 `ReaderDrawerTabs.vue`），进出场统一 `useSheetSpring()`，拖拽统一 `useSheetDrag()`（整卡可起手，向上吸附展开到 `100dvh - safe-area-top - 8px`，向下先回默认 `78dvh` 再下拉关闭）；打开时禁止背景滚动、暂停工具栏自动隐藏，关闭后恢复焦点与滚动位置。阅读目录、字体选择、更新日志保留当前设计。
+阅读器抽屉传 `reader`，由共享组件处理遮罩、进出场、拖拽和焦点，桌面仍为右侧栏。同行页签传 `inline-tabs`，并放入 `status` 插槽。阅读器继续管理抽屉互斥、工具栏和 Android 返回。
 
 ### 3.10 列表项与页格
 

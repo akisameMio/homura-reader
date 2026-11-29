@@ -1,19 +1,18 @@
 <template>
-  <section :class="{ 'is-island': desktop }" :aria-busy="status === 'loading' || status === 'downloading'">
-    <p v-if="!desktop" class="md-mobile-sheet-label">{{ t('HOMURA · 稳定通道') }}</p>
-    <div class="md-mobile-sheet-card">
+  <section ref="panelRef" class="update-island-content" :class="{ 'is-island': desktop }" tabindex="-1" :aria-busy="status === 'loading' || status === 'downloading'">
+    <div v-if="status === 'available' || status === 'latest'" class="md-mobile-sheet-card">
       <div class="md-mobile-sheet-row">
-        <span class="md-mobile-sheet-icon is-accent"><MdIcon :name="status === 'downloaded' || status === 'latest' ? 'check' : 'update'" /></span>
+        <span class="md-mobile-sheet-icon is-accent"><MdIcon :name="status === 'latest' ? 'check' : 'update'" /></span>
         <span class="md-mobile-sheet-copy">
-          <b>{{ desktop && status === 'available' && release ? `HOMURA v${release.version}` : status === 'downloaded' ? t('v{0} 已准备就绪', { 0: download.version }) : status === 'downloading' ? t('正在下载 v{0}', { 0: release?.version || currentVersion }) : title }}</b>
-          <small>{{ desktop && status === 'available' ? t('稳定通道') : t('当前版本 v{0}', { 0: currentVersion }) }}<template v-if="release?.dateLabel"> · {{ release.dateLabel }}</template></small>
+          <b>{{ status === 'available' && release ? t('发现新版本 {0}', { 0: release.version }) : t('已是最新版本') }}</b>
+          <small>{{ t('当前版本 v{0}', { 0: currentVersion }) }}<template v-if="release?.dateLabel"> · {{ release.dateLabel }}</template></small>
         </span>
       </div>
     </div>
     <template v-if="status === 'loading'">
       <div class="md-mobile-sheet-card md-mobile-sheet-notice" role="status">
         <span class="update-spinner" aria-hidden="true"></span>
-        <span class="md-mobile-sheet-copy"><b>{{ t('正在连接 GitHub Releases') }}</b><small>{{ t('读取稳定版本与安装包信息，请稍候。') }}</small></span>
+        <span class="md-mobile-sheet-copy">{{ t('正在连接 GitHub Releases') }}</span>
       </div>
     </template>
     <template v-else-if="status === 'available' && release">
@@ -23,11 +22,10 @@
         <p v-else class="md-mobile-sheet-hint">{{ t('该版本没有提供可展示的更新摘要。') }}</p>
       </div>
       <div class="md-mobile-sheet-card">
-        <component :is="desktop ? 'button' : 'div'" :type="desktop ? 'button' : undefined"
-          class="md-mobile-sheet-row" @click="desktop && $emit('download')">
+        <div class="md-mobile-sheet-row">
           <span class="md-mobile-sheet-icon"><MdIcon name="download" /></span>
           <span class="md-mobile-sheet-copy"><b>{{ t(packageInfo.label) }}</b><small>{{ t(packageInfo.note) }}</small></span>
-        </component>
+        </div>
         <button v-if="!desktop" type="button" class="md-mobile-sheet-row" @click="openDetails">
           <span class="md-mobile-sheet-copy"><b>{{ t('查看完整更新说明') }}</b></span><MdIcon name="chevron_right" />
         </button>
@@ -35,29 +33,24 @@
     </template>
     <template v-else-if="status === 'downloading'">
       <div class="md-mobile-sheet-card is-padded">
+        <b class="update-download-file">{{ download.fileName || t('正在下载 v{0}', { 0: release?.version || currentVersion }) }}</b>
         <div class="update-progress-meta"><b>{{ downloadPercentLabel }}</b><span>{{ downloadSizeLabel }}</span></div>
         <div class="update-track" role="progressbar" :aria-label="t('更新下载进度')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(downloadPercent * 10) / 10">
           <i :style="{ transform: `scaleX(${downloadPercent / 100})` }"></i>
         </div>
       </div>
-      <div class="md-mobile-sheet-card md-mobile-sheet-notice">
-        <MdIcon name="download" /><span class="md-mobile-sheet-copy"><b>{{ download.fileName || t(packageInfo.label) }}</b><small>{{ t('下载完成后可立即安装。') }}</small></span>
-      </div>
     </template>
     <template v-else-if="status === 'downloaded'">
       <div class="md-mobile-sheet-card md-mobile-sheet-notice">
-        <MdIcon name="info" /><span class="md-mobile-sheet-copy"><b>{{ t('安装提示') }}</b><small>{{ installWarning }}</small></span>
+        <MdIcon name="info" /><span class="md-mobile-sheet-copy"><b>{{ t('v{0} 已准备就绪', { 0: download.version }) }}</b><small>{{ installWarning }}</small></span>
       </div>
       <p class="md-mobile-sheet-label">{{ t('文件位置') }}</p>
       <div class="md-mobile-sheet-card is-padded md-mobile-sheet-hint">{{ download.path }}</div>
-      <p v-if="downloadError" class="md-mobile-sheet-field-error" role="alert">{{ t(downloadErrorMessage) }}</p>
     </template>
-    <div v-else-if="status === 'latest'" class="md-mobile-sheet-card md-mobile-sheet-notice">
-      <MdIcon name="check" /><span class="md-mobile-sheet-copy"><b>{{ t('已经是最新稳定版') }}</b><small>{{ t('当前安装的 HOMURA 与 GitHub 最新版本一致。') }}</small></span>
-    </div>
-    <div v-else class="md-mobile-sheet-card md-mobile-sheet-notice is-danger" role="alert">
+    <div v-else-if="status === 'error' || status === 'download-error'" class="md-mobile-sheet-card md-mobile-sheet-notice is-danger" role="alert">
       <MdIcon name="error" /><span class="md-mobile-sheet-copy"><b>{{ status === 'download-error' ? t('下载没有完成') : t('暂时无法检查更新') }}</b><small>{{ t(errorMessage) }}</small></span>
     </div>
+    <p v-if="downloadError && (status === 'available' || status === 'downloaded')" class="md-mobile-sheet-field-error" role="alert">{{ t(downloadErrorMessage) }}</p>
     <div v-if="status === 'error'" class="md-mobile-sheet-card">
       <button type="button" class="md-mobile-sheet-row" @click="openReleasePage(RELEASES_PAGE_URL)">
         <span class="md-mobile-sheet-copy"><b>{{ t('在 GitHub 查看全部发布') }}</b></span><MdIcon name="chevron_right" />
@@ -68,7 +61,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import type { PropType } from 'vue';
 import { openGitHubUrl } from '../services/external.ts';
 import { formatBytes } from '../services/platform.ts';
@@ -106,14 +99,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'retry', 'changelog', 'download', 'cancel-download', 'install']);
 
 const linkError = ref('');
-
-const title = computed(() => {
-  if (props.status === 'loading') return t('正在检查更新');
-  if (props.status === 'available' && props.release) return t('发现新版本 {0}', { 0: props.release.version });
-  if (props.status === 'latest') return t('已是最新版本');
-  if (props.status === 'download-error') return t('下载未完成');
-  return t('检查更新失败');
-});
+const panelRef = shallowRef<HTMLElement | null>(null);
 
 const downloadErrorMessage = computed(() => getDownloadErrorMessage(props.downloadError));
 const errorMessage = computed(() => (
@@ -130,7 +116,7 @@ const downloadPercentLabel = computed(() => (
 ));
 const downloadSizeLabel = computed(() => {
   const total = Number(props.download.totalBytes) || Number(props.download.size) || 0;
-  if (!total) return props.packageInfo.note || '';
+  if (!total) return t(props.packageInfo.note);
   const done = Number(props.download.downloadedBytes) || 0;
   return `${formatBytes(done)} / ${formatBytes(total)}`;
 });
@@ -255,10 +241,18 @@ function runPrimaryAction() {
   if (props.status !== 'loading') emit('close');
 }
 
-defineExpose({ openDetails, primaryAction, runPrimaryAction });
+function focusInitial(primaryButton?: HTMLButtonElement | null) {
+  const target = primaryButton && !primaryButton.disabled ? primaryButton : panelRef.value;
+  target?.focus({ preventScroll: true });
+  return !!target;
+}
+
+defineExpose({ openDetails, primaryAction, runPrimaryAction, focusInitial });
 </script>
 
 <style scoped>
+.update-island-content { font-variant-numeric: tabular-nums; }
+.update-download-file { font-size: 13px; overflow-wrap: anywhere; }
 .update-track {
   height: 5px;
   overflow: hidden;
@@ -297,8 +291,11 @@ defineExpose({ openDetails, primaryAction, runPrimaryAction });
   font-size: 10px;
 }
 
-.is-island .update-progress-meta { margin: 0 0 12px; }
+.is-island .update-progress-meta { margin: 8px 0 12px; }
 .is-island .mobile-update-notes { list-style: disc; font-size: 12px; }
 .is-island .mobile-update-notes li + li { margin-top: 3px; }
 .is-island .mobile-update-notes li::marker { color: var(--md-primary); }
+@media (prefers-reduced-motion: reduce) {
+  .update-track i { transition: none; }
+}
 </style>

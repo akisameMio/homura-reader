@@ -1,12 +1,11 @@
 <template>
-  <form v-if="request" ref="formRef" @submit.prevent="submitName">
+  <form v-if="request" ref="formRef" class="shelf-dialog-content" @submit.prevent="submitName">
     <template v-if="request.kind === 'name'">
-      <p v-if="!desktop" class="md-mobile-sheet-label">{{ t('书库设置') }}</p>
       <div class="md-mobile-sheet-card is-padded">
         <label for="mobile-collection-name" class="md-mobile-sheet-field-label">{{ t('书库名称') }}</label>
         <input id="mobile-collection-name" ref="nameInput" v-model="name" class="md-mobile-sheet-field"
-          maxlength="80" autocomplete="off" :aria-invalid="!!error" aria-describedby="mobile-collection-name-error" />
-        <div class="md-mobile-sheet-field-meta md-mobile-sheet-hint" :class="{ 'justify-end': desktop }"><span v-if="!desktop">{{ t('为作品取一个好找的名字') }}</span><span>{{ name.length }} / 80</span></div>
+          maxlength="80" autocomplete="off" :aria-invalid="!!error" :aria-describedby="error ? 'mobile-collection-name-error' : undefined" />
+        <div class="md-mobile-sheet-field-meta md-mobile-sheet-hint justify-end">{{ name.length }} / 80</div>
         <p v-if="error" id="mobile-collection-name-error" role="alert" class="md-mobile-sheet-field-error">{{ t(error) }}</p>
       </div>
       <div v-if="request.message" class="md-mobile-sheet-card md-mobile-sheet-notice">
@@ -37,17 +36,6 @@
           <button type="button" class="md-text-button" @click="previewLimit += 100">{{ t('查看更多目录') }}</button>
         </li>
       </ul>
-      <template v-else-if="!request.folders">
-        <p class="md-mobile-sheet-label">{{ t('推荐整理方式') }}</p>
-        <div class="md-mobile-sheet-card">
-          <div class="md-mobile-sheet-row">
-            <span class="md-mobile-sheet-icon is-accent"><MdIcon name="create_new_folder" /></span>
-            <span class="md-mobile-sheet-copy"><b>{{ t('创建一个新书库') }}</b><small>{{ t('目录名会作为书库名，作品会自动归档') }}</small></span>
-            <MdIcon name="check" />
-          </div>
-        </div>
-        <p class="md-mobile-sheet-hint px-3">{{ request.message }}</p>
-      </template>
     </template>
     <template v-else-if="request.kind === 'move'">
       <p class="md-mobile-sheet-label">{{ request.message || t('选择目标书库') }}</p>
@@ -60,18 +48,9 @@
       </div>
     </template>
     <template v-else>
-      <p class="md-mobile-sheet-label">{{ isDestructive ? t('请确认影响范围') : t('收藏管理') }}</p>
-      <div class="md-mobile-sheet-card">
-        <div class="md-mobile-sheet-row">
-          <span class="md-mobile-sheet-icon" :class="isDestructive ? 'is-danger' : 'is-accent'"><MdIcon :name="dialogIcon" /></span>
-          <span class="md-mobile-sheet-copy"><b>{{ request.title }}</b><small>{{ request.message }}</small></span>
-        </div>
-      </div>
-      <div class="md-mobile-sheet-card md-mobile-sheet-notice" :class="{ 'is-danger': isDestructive }">
-        <MdIcon :name="isDestructive ? 'warning' : 'info'" />
-        <span class="md-mobile-sheet-copy"><b>{{ isDestructive ? t('删除后无法恢复') : t('只调整收藏状态') }}</b>
-          <small>{{ isDestructive ? (removesLocalFiles ? t('本地内容与阅读记录会一起移除，请确认后继续。') : t('请确认上方列出的内容后继续。')) : t('作品与阅读记录仍保留在本机书架。') }}</small>
-        </span>
+      <div v-if="confirmationMessage" class="md-mobile-sheet-card md-mobile-sheet-notice" :class="{ 'is-danger': isDestructive }">
+        <MdIcon :name="request.confirmIcon || (isDestructive ? 'warning' : 'info')" />
+        <p class="md-mobile-sheet-copy">{{ confirmationMessage }}</p>
       </div>
     </template>
   </form>
@@ -99,14 +78,11 @@ const error = ref('');
 const isDestructive = computed(() => (
   props.request?.kind === 'confirm' && props.request.intent === 'delete'
 ));
-const removesLocalFiles = computed(() => (
-  isDestructive.value && props.request?.removesFiles
-));
-const dialogIcon = computed(() => {
-  if (props.request?.kind === 'confirm') return isDestructive.value ? 'delete' : 'star';
-  if (props.request?.kind === 'folder') return 'folder_open';
-  if (props.request?.kind === 'name') return 'create_new_folder';
-  return 'local_library';
+const confirmationMessage = computed(() => {
+  const request = props.request;
+  if (request?.message) return request.message;
+  if (!isDestructive.value) return '';
+  return request?.removesFiles ? t('本地内容与阅读记录会一起移除') : t('删除后无法恢复');
 });
 const requestCountLabel = computed(() => props.request?.bookCount ?? 0);
 const previewLimit = ref(100);
@@ -165,14 +141,19 @@ watch(
   { immediate: true }
 );
 
-async function focusInitial() {
+async function focusInitial(cancelButton?: HTMLElement | null) {
   await nextTick();
+  if (!formRef.value?.isConnected) return false;
+  if (cancelButton?.isConnected) {
+    cancelButton.focus({ preventScroll: true });
+    return true;
+  }
   if (nameInput.value) {
-    nameInput.value.focus();
+    nameInput.value.focus({ preventScroll: true });
     nameInput.value.select();
     return true;
   }
-  const target = formRef.value?.querySelector<HTMLElement>('button:not([hidden])');
+  const target = formRef.value.querySelector<HTMLElement>('button:not([hidden])');
   target?.focus();
   return !!target;
 }
@@ -203,6 +184,9 @@ defineExpose({ focusInitial, primaryAction, runPrimaryAction });
 </script>
 
 <style scoped>
+.shelf-dialog-content { font-variant-numeric: tabular-nums; }
+.shelf-dialog-content .md-mobile-sheet-field-meta { justify-content: flex-end; }
+.shelf-dialog-content .md-mobile-sheet-notice p { margin: 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .folder-preview {
   list-style: none;
   margin-inline: 0;

@@ -1,19 +1,21 @@
 <template>
-  <MobileBottomSheet :open="!!pendingDuplicate" :title="t('发现同名书本')" title-id="mobile-duplicate-import-title" :busy="!!displayPending?.busy"
-    @close="resolveImport()" @cancel="resolveImport()" @opened="skipButtonRefFocus()" @closed="clearDisplay">
-    <DuplicateImportContent :pending="displayPending" @resolve="resolveImport" />
+  <MobileBottomSheet :open="!!pendingDuplicate" :title="t('发现同名书本')" title-id="mobile-duplicate-import-title"
+    panel-id="mobile-duplicate-import" :busy="!!displayPending?.busy"
+    @close="resolve()" @cancel="resolve()" @opened="focusSkip" @closed="clearDisplay">
+    <DuplicateImportContent ref="contentRef" :pending="displayPending" @resolve="resolve" />
     <template #footer>
-      <button type="button" class="md-filled-button" :disabled="displayPending?.busy" @click="resolveImport(true)"><MdIcon name="upload_file" />{{ t('仍然导入') }}</button>
+      <button v-if="primaryAction" type="button" class="md-filled-button" :disabled="primaryAction.disabled"
+        @click="runPrimaryAction"><MdIcon :name="primaryAction.icon" />{{ primaryAction.label }}</button>
       <div class="md-mobile-sheet-actions">
-        <button ref="skipButtonRef" type="button" class="md-tonal-button" :disabled="displayPending?.busy" @click="resolveImport()">{{ displayPending?.batch ? t('跳过这批') : t('跳过此书') }}</button>
-        <button type="button" class="md-text-button" :disabled="displayPending?.busy" @click="resolveImport(DUPLICATE_SKIP_ALL)">{{ t('全部跳过') }}</button>
+        <button ref="skipButtonRef" type="button" class="md-tonal-button" :disabled="displayPending?.busy" @click="resolve()">{{ displayPending?.batch ? t('跳过这批') : t('跳过此书') }}</button>
+        <button type="button" class="md-text-button" :disabled="displayPending?.busy" @click="resolve(DUPLICATE_SKIP_ALL)">{{ t('全部跳过') }}</button>
       </div>
     </template>
   </MobileBottomSheet>
 </template>
 
 <script setup lang="ts">
-import { shallowRef, watch } from 'vue';
+import { computed, shallowRef, watch } from 'vue';
 import { useDuplicateImport, DUPLICATE_SKIP_ALL } from '../composables/useDuplicateImport.ts';
 import type { DuplicatePending } from '../composables/useDuplicateImport.ts';
 import DuplicateImportContent from './DuplicateImportContent.vue';
@@ -25,14 +27,32 @@ const { t } = useI18n();
 
 const { pendingDuplicate, resolveImport } = useDuplicateImport();
 const displayPending = shallowRef<DuplicatePending | null>(null);
+const contentRef = shallowRef<InstanceType<typeof DuplicateImportContent> | null>(null);
 const skipButtonRef = shallowRef<HTMLButtonElement | null>(null);
+const primaryAction = computed(() => contentRef.value?.primaryAction);
 watch(pendingDuplicate, pending => {
   if (pending) displayPending.value = pending;
 }, { immediate: true });
-function skipButtonRefFocus() {
-  skipButtonRef.value?.focus({ preventScroll: true });
+watch(displayPending, (pending, previous) => {
+  if (pending && previous) focusSkip();
+}, { flush: 'post' });
+
+function focusSkip() {
+  if (displayPending.value && displayPending.value === pendingDuplicate.value) {
+    contentRef.value?.focusInitial(skipButtonRef.value);
+  }
 }
+
 function clearDisplay() {
   if (!pendingDuplicate.value) displayPending.value = null;
+}
+
+function resolve(result?: boolean | string) {
+  const pending = pendingDuplicate.value;
+  if (pending && pending === displayPending.value && !pending.busy) resolveImport(result);
+}
+
+function runPrimaryAction() {
+  if (primaryAction.value && !primaryAction.value.disabled) contentRef.value?.runPrimaryAction();
 }
 </script>

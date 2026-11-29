@@ -25,8 +25,8 @@ compiled = compiled.replaceAll("'../composables/useI18n.ts'", `'${new URL('../sr
 const { code } = await transform(compiled, { loader: 'ts', format: 'esm', target: 'esnext' });
 const { default: ShelfDialogContent } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 
-function mount(request) {
-  const app = createApp({ render: () => h(ShelfDialogContent, { request, mobileSheet: true }) });
+function mount(request, props = {}) {
+  const app = createApp({ render: () => h(ShelfDialogContent, { request, ...props }) });
   app.mount('#app');
   return app;
 }
@@ -36,11 +36,11 @@ test('不同语言下删除风险由操作意图决定，不依赖标题文案',
     setLocale(language);
     const app = mount({
       kind: 'confirm', intent: 'delete', removesFiles: true,
-      title: 'Review selected items', message: 'Review the selection.'
+      title: 'Review selected items'
     });
     try {
       await nextTick();
-      assert.ok(document.querySelector('.md-mobile-sheet-icon.is-danger'));
+      assert.equal(document.querySelectorAll('.md-mobile-sheet-card.is-danger').length, 1);
       const text = document.querySelector('.md-mobile-sheet-notice').textContent;
       assert.match(text, language === 'en' ? /Local content and reading history/ : /コンテンツと読書履歴/);
     } finally {
@@ -48,6 +48,24 @@ test('不同语言下删除风险由操作意图决定，不依赖标题文案',
     }
   }
   setLocale('zh-CN');
+});
+
+test('书库删除只显示调用者提供的影响范围，默认聚焦取消', async () => {
+  let content;
+  const cancel = document.createElement('button');
+  document.body.append(cancel);
+  const app = mount({
+    kind: 'confirm', intent: 'delete', title: '删除书库', message: '作品会移回主页。'
+  }, { ref: instance => { content = instance; } });
+  try {
+    await content.focusInitial(cancel);
+    assert.equal(document.activeElement, cancel);
+    assert.equal(document.querySelector('.md-mobile-sheet-notice').textContent, '作品会移回主页。');
+    assert.equal(document.querySelectorAll('.md-mobile-sheet-card').length, 1);
+  } finally {
+    app.unmount();
+    cancel.remove();
+  }
 });
 
 test('导入数量与按目录分组在切换语言后仍准确', async () => {

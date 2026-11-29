@@ -1,11 +1,13 @@
 <template>
   <div
+    v-show="visible || !!surface || surfaceLeaving"
     ref="rootRef"
     class="desktop-island md-fab-pos"
   >
     <!-- 卡片切换复用外壳；胶囊展开和收起时才播放裁切动画。 -->
     <Transition
       name="island-surface"
+      @before-leave="onSurfaceBeforeLeave"
       @after-leave="onSurfaceAfterLeave"
       @leave-cancelled="onSurfaceLeaveCancelled"
     >
@@ -23,6 +25,7 @@
         }"
         :role="surface === 'shelf' && shelfDialogDisplay?.kind === 'confirm' ? 'alertdialog' : 'dialog'"
         :aria-modal="surface === 'shelf' || surface === 'duplicate' ? 'true' : undefined"
+        :aria-busy="surface === 'update' && (updateStatus === 'loading' || updateStatus === 'downloading') ? 'true' : undefined"
         aria-labelledby="desktop-island-title"
         aria-owns="homura-island-action"
       >
@@ -30,12 +33,9 @@
           prominent
           :title="surfaceTitle"
           title-id="desktop-island-title"
-          :subtitle="surface === 'update' ? t('当前版本 v{0}', { 0: updates.appVersion }) : ''"
           :back-label="surface === 'shelf' && shelfDialogDisplay?.returnToImportMenu ? '返回添加内容' : ''"
-          :close-label="surface === 'import' && importProgress.status === 'running'
-            ? t('收起，继续导入')
-            : surface === 'update' && updates.updateStatus === 'downloading' ? t('取消下载') : t('关闭')"
-          :close-disabled="surface === 'duplicate' && !!duplicateDisplay?.busy"
+          :close-label="surface === 'import' && importStatus === 'running' ? '收起，继续导入' : '关闭'"
+          :close-disabled="surface === 'duplicate' && !!duplicateDisplay?.busy || surface === 'update' && closingUpdate"
           @close="closeSurface"
           @back="emit('back-to-import-menu')"
         />
@@ -43,6 +43,7 @@
         <div :key="cardPage" class="island-body" :class="{ 'md-drawer-tab-panel': contentTransition }">
           <ImportMenuContent
             v-if="surface === 'menu'"
+            ref="menuContentRef"
             v-model:import-in-place="importInPlace"
             desktop
             @pick-files="emit('pick-files')"
@@ -54,6 +55,8 @@
             v-else-if="surface === 'import'"
             ref="importPanelRef"
             desktop
+            role="group"
+            aria-labelledby="desktop-island-title"
             @retry="$emit('retry-failed')"
             @close="closeImport"
           />
@@ -75,17 +78,11 @@
           />
 
           <UpdateIslandPanel
-            v-else-if="surface === 'update'"
+            v-else-if="surface === 'update' && updateDisplay"
             ref="updatePanelRef"
             desktop
-            :status="updates.updateStatus"
-            :release="updates.latestRelease"
-            :current-version="updates.appVersion"
-            :package-info="updates.updatePackage"
-            :error="updateErrorForDisplay"
-            :download="updates.downloadState"
-            :download-error="downloadErrorForDisplay"
-            @close="updates.closeUpdateDialog"
+            v-bind="updateDisplay"
+            @close="closeUpdate"
             @retry="updates.checkForUpdates"
             @changelog="updates.openChangelog"
             @download="updates.startUpdateDownload"
@@ -96,15 +93,15 @@
 
         <footer class="island-footer">
           <template v-if="surface === 'duplicate'">
-            <button type="button" class="md-surface-text-button island-skip-duplicate" :disabled="pendingDuplicate?.busy" @click="resolveImport()">
-              {{ pendingDuplicate?.batch ? t('跳过这批') : t('跳过此书') }}
+            <button ref="skipButtonRef" type="button" class="md-surface-text-button" :disabled="duplicateDisplay?.busy" @click="resolveImport()">
+              {{ duplicateDisplay?.batch ? t('跳过这批') : t('跳过此书') }}
             </button>
-            <button type="button" class="md-surface-text-button" :disabled="pendingDuplicate?.busy" @click="resolveImport(DUPLICATE_SKIP_ALL)">
+            <button type="button" class="md-surface-text-button" :disabled="duplicateDisplay?.busy" @click="resolveImport(DUPLICATE_SKIP_ALL)">
               {{ t('全部跳过') }}
             </button>
           </template>
           <template v-else-if="surface === 'shelf'">
-            <button v-if="shelfDialogDisplay?.kind === 'confirm' || shelfDialogDisplay?.folders" type="button" class="md-surface-text-button island-cancel-confirm" @click="resolveShelfDialog()">
+            <button v-if="shelfDialogDisplay?.kind === 'confirm' || shelfDialogDisplay?.folders" ref="cancelButtonRef" type="button" class="md-surface-text-button" @click="resolveShelfDialog()">
               {{ t('取消') }}
             </button>
             <button v-if="shelfDialogDisplay?.kind === 'folder' && shelfDialogDisplay.folders?.length !== 0" type="button" class="md-surface-text-button" @click="resolveShelfDialog(false)">
@@ -112,13 +109,13 @@
             </button>
           </template>
           <template v-else-if="surface === 'update'">
-            <button v-if="updates.updateStatus === 'available'" type="button" class="md-surface-text-button" @click="updates.closeUpdateDialog()">
+            <button v-if="updateStatus === 'available'" type="button" class="md-surface-text-button" @click="closeUpdate">
               {{ t('稍后提醒') }}
             </button>
-            <button v-if="updates.updateStatus === 'available'" type="button" class="md-surface-text-button" @click="updatePanelRef?.openDetails()">
+            <button v-if="updateStatus === 'available'" type="button" class="md-surface-text-button" @click="updatePanelRef?.openDetails()">
               {{ t('查看详情') }}
             </button>
-            <button v-if="updates.updateStatus === 'downloaded'" type="button" class="md-surface-text-button" @click="updates.closeUpdateDialog()">
+            <button v-if="updateStatus === 'downloaded'" type="button" class="md-surface-text-button" @click="closeUpdate">
               {{ t('稍后安装') }}
             </button>
           </template>
@@ -258,7 +255,8 @@ import { useI18n } from '../composables/useI18n.ts';
 const { t } = useI18n();
 
 const props = defineProps({
-  activeNav: { type: String, default: 'shelf' }
+  activeNav: { type: String, default: 'shelf' },
+  visible: { type: Boolean, default: true }
 });
 const emit = defineEmits(['create-collection', 'pick-files', 'pick-folder', 'retry-failed', 'back-to-import-menu']);
 
@@ -269,25 +267,29 @@ const { pendingDuplicate, resolveImport } = useDuplicateImport();
 
 const rootRef = shallowRef<HTMLElement | null>(null);
 const surfaceRef = shallowRef<HTMLElement | null>(null);
+const menuContentRef = shallowRef<InstanceType<typeof ImportMenuContent> | null>(null);
 const importPanelRef = shallowRef<InstanceType<typeof ImportProgressPanel> | null>(null);
 const duplicateContentRef = shallowRef<InstanceType<typeof DuplicateImportContent> | null>(null);
 const shelfContentRef = shallowRef<InstanceType<typeof ShelfDialogContent> | null>(null);
 const updatePanelRef = shallowRef<InstanceType<typeof UpdateIslandPanel> | null>(null);
 const importButtonRef = shallowRef<HTMLButtonElement | null>(null);
 const updateButtonRef = shallowRef<InstanceType<typeof MdIconButton> | null>(null);
+const skipButtonRef = shallowRef<HTMLButtonElement | null>(null);
+const cancelButtonRef = shallowRef<HTMLButtonElement | null>(null);
 
 const menuOpen = defineModel('menuOpen', { type: Boolean, required: true });
 const importInPlace = defineModel('importInPlace', { type: Boolean, required: true });
-const lastTrigger = shallowRef<HTMLElement | null>(null);
 const restoreFocusTarget = shallowRef<HTMLElement | null>(null);
-type IslandAction = { label?: string; icon?: string; variant?: 'primary' | 'tonal' | 'danger'; disabled?: boolean; run?: () => void };
+type IslandAction = { label: string; icon: string; variant: string; disabled: boolean };
 const heldAction = shallowRef<IslandAction | null>(null);
 const actionFaceShown = ref(false);
 const surfaceLeaving = ref(false);
 const enterSeedWidth = ref(104);
-const returnFocus = ref('import');
-let autoDismissTimer = 0;
+const closingUpdate = ref(false);
+let lastSurface: typeof activeSurface.value = null;
+let importToDismiss: { startedAt: number; finishedAt: number } | null = null;
 let actionFaceTimer = 0;
+let focusFrame = 0;
 
 const updatePending = computed(() => (
   updates.hasNewRelease
@@ -297,27 +299,32 @@ const updatePending = computed(() => (
 const importSurfaceOpen = computed(() => (
   importProgress.status !== 'idle' && importProgress.expanded
 ));
-const updateErrorForDisplay = computed(() => (updates.updateError ?? null) as Record<string, unknown> | null);
-const downloadErrorForDisplay = computed(() => (updates.downloadError ?? null) as Record<string, unknown> | null);
+const updatePayload = computed(() => ({
+  status: updates.updateStatus,
+  release: updates.latestRelease,
+  currentVersion: updates.appVersion,
+  packageInfo: updates.updatePackage,
+  error: (updates.updateError ?? null) as Record<string, unknown> | null,
+  download: updates.downloadState,
+  downloadError: (updates.downloadError ?? null) as Record<string, unknown> | null
+}));
+const updateDisplay = computed<typeof updatePayload.value | undefined>(previous => (
+  updates.updateDialogOpen && !closingUpdate.value ? updatePayload.value : previous
+));
+const updateStatus = computed(() => updateDisplay.value?.status);
+const importStatus = computed<string>(previous => (
+  importSurfaceOpen.value ? importProgress.status : previous ?? importProgress.status
+));
 const activeSurface = computed(() => {
   if (pendingDuplicate.value) return 'duplicate';
   if (pendingShelfDialog.value) return 'shelf';
-  if (menuOpen.value) return 'menu';
+  if (menuOpen.value && importProgress.status === 'idle') return 'menu';
   if (importSurfaceOpen.value) return 'import';
   if (updates.updateDialogOpen) return 'update';
   return null;
 });
 const surface = shallowRef(activeSurface.value);
 let closeFrame = 0;
-watch(activeSurface, nextSurface => {
-  cancelAnimationFrame(closeFrame);
-  if (nextSurface) {
-    surface.value = nextSurface;
-    return;
-  }
-  // 确认结束后，导入队列可能在同一帧内才交出下一张卡片。
-  closeFrame = requestAnimationFrame(() => { surface.value = null; });
-});
 const shelfDialogDisplay = computed<typeof pendingShelfDialog.value>(previous => (
   pendingShelfDialog.value ?? (surface.value === 'shelf' ? previous : null) ?? null
 ));
@@ -331,8 +338,8 @@ const cardPage = computed<string | undefined>(previous => {
     const request = shelfDialogDisplay.value;
     return `shelf-${request?.kind}-${request?.title}`;
   }
-  if (surface.value === 'import') return `import-${importProgress.status}`;
-  if (surface.value === 'update') return `update-${updates.updateStatus}`;
+  if (surface.value === 'import') return `import-${importStatus.value}`;
+  if (surface.value === 'update') return `update-${updateStatus.value}`;
   return surface.value ?? undefined;
 });
 const { isResizing } = usePanelResizeTransition(surfaceRef, () => cardPage.value);
@@ -345,13 +352,13 @@ const surfaceTitle = computed(() => {
   if (surface.value === 'shelf') return shelfDialogDisplay.value?.title || t('书库管理');
   if (surface.value === 'duplicate') return t('发现同名书本');
   if (surface.value === 'import') {
-    if (importProgress.status === 'running') return t('正在导入');
-    if (importProgress.status === 'cancelled') return t('导入已停止');
+    if (importStatus.value === 'running') return t('正在导入');
+    if (importStatus.value === 'cancelled') return t('导入已停止');
     return t('导入结果');
   }
-  if (updates.updateStatus === 'downloading') return t('正在下载更新');
-  if (updates.updateStatus === 'downloaded') return t('下载完成');
-  if (updates.updateStatus === 'loading') return t('检查更新');
+  if (updateStatus.value === 'downloading') return t('正在下载更新');
+  if (updateStatus.value === 'downloaded') return t('下载完成');
+  if (updateStatus.value === 'loading') return t('检查更新');
   return t('软件更新');
 });
 const showProgressRing = computed(() => (
@@ -384,24 +391,15 @@ const importButtonLabel = computed(() => {
   if (importProgress.status === 'idle') return t('导入作品');
   return `${importButtonTitle.value}，${importProgress.expanded ? t('收起进度详情') : t('展开进度详情')}`;
 });
-const menuPrimaryAction = computed(() => ({
-  label: t('选择文件'),
-  icon: 'upload_file',
-  variant: 'primary',
-  disabled: false
-}));
 const activeContent = computed(() => {
+  if (surface.value === 'menu') return menuContentRef.value;
   if (surface.value === 'import') return importPanelRef.value;
   if (surface.value === 'duplicate') return duplicateContentRef.value;
   if (surface.value === 'shelf') return shelfContentRef.value;
   if (surface.value === 'update') return updatePanelRef.value;
   return null;
 });
-const activeAction = computed(() => {
-  if (!surface.value) return null;
-  if (surface.value === 'menu') return menuPrimaryAction.value;
-  return activeContent.value?.primaryAction || null;
-});
+const activeAction = computed(() => activeContent.value?.primaryAction ?? null);
 const buttonWidth = computed(() => {
   if (!surface.value || !actionFaceShown.value || !heldAction.value) {
     return showProgressRing.value ? 56 : 104;
@@ -431,12 +429,11 @@ const buttonExpanded = computed(() => {
 const buttonDisabled = computed(() => (
   actionFaceShown.value
   && !surfaceLeaving.value
-  && !!heldAction.value?.disabled
+  && (!!activeAction.value?.disabled || (surface.value === 'update' && closingUpdate.value))
 ));
 
 function openUpdate() {
-  returnFocus.value = 'update';
-  lastTrigger.value = updateButtonRef.value?.button ?? null;
+  if (activeSurface.value || surfaceLeaving.value) return;
   updates.openUpdateDialog();
 }
 
@@ -446,8 +443,6 @@ function onImportClick() {
     return;
   }
   if (surfaceLeaving.value) return;
-  returnFocus.value = 'import';
-  lastTrigger.value = importButtonRef.value;
   if (importProgress.status === 'idle') {
     menuOpen.value = !menuOpen.value;
     return;
@@ -456,25 +451,43 @@ function onImportClick() {
 }
 
 function runActiveAction() {
-  if (surface.value === 'menu') {
-    emit('pick-files');
-    return;
-  }
-  if (activeAction.value?.disabled) return;
+  if (!activeAction.value || buttonDisabled.value) return;
   activeContent.value?.runPrimaryAction?.();
 }
 
 function closeSurface() {
-  if (surface.value === 'menu') menuOpen.value = false;
-  else if (surface.value === 'duplicate') resolveImport();
-  else if (surface.value === 'shelf') resolveShelfDialog();
-  else if (surface.value === 'import') importProgress.toggleExpanded(false);
-  else if (surface.value === 'update') void updates.closeUpdateDialog();
+  if (activeSurface.value === 'menu') menuOpen.value = false;
+  else if (activeSurface.value === 'duplicate' && !pendingDuplicate.value?.busy) resolveImport();
+  else if (activeSurface.value === 'shelf') {
+    if (pendingShelfDialog.value?.returnToImportMenu) emit('back-to-import-menu');
+    else resolveShelfDialog();
+  } else if (activeSurface.value === 'import') importProgress.toggleExpanded(false);
+  else if (activeSurface.value === 'update') void closeUpdate();
 }
 
 function closeImport() {
-  importProgress.dismiss();
-  nextTick(() => importButtonRef.value?.focus());
+  if (activeSurface.value !== 'import' || importProgress.isRunning) return;
+  importToDismiss = { startedAt: importProgress.startedAt, finishedAt: importProgress.finishedAt };
+  importProgress.toggleExpanded(false);
+}
+
+function finishImportDismissal() {
+  const result = importToDismiss;
+  importToDismiss = null;
+  if (result && !importProgress.expanded && !importProgress.isRunning
+    && importProgress.startedAt === result.startedAt && importProgress.finishedAt === result.finishedAt) {
+    importProgress.dismiss();
+  }
+}
+
+async function closeUpdate() {
+  if (!updates.updateDialogOpen || closingUpdate.value) return;
+  closingUpdate.value = true;
+  try {
+    await updates.closeUpdateDialog();
+  } finally {
+    closingUpdate.value = false;
+  }
 }
 
 function clearActionFaceTimer() {
@@ -493,7 +506,7 @@ function syncActiveAction() {
   const action = activeAction.value;
   if (!action || !surface.value) return;
   clearActionFaceTimer();
-  heldAction.value = action as IslandAction | null;
+  heldAction.value = action;
   actionFaceShown.value = true;
 }
 
@@ -506,10 +519,15 @@ function scheduleActionFaceRelease() {
   actionFaceTimer = window.setTimeout(releaseActionFace, 140);
 }
 
-function onSurfaceLeaveCancelled() {
+function onSurfaceLeaveCancelled(element: Element) {
+  (element as HTMLElement).inert = false;
   clearActionFaceTimer();
   surfaceLeaving.value = false;
   syncActiveAction();
+}
+
+function onSurfaceBeforeLeave(element: Element) {
+  (element as HTMLElement).inert = true;
 }
 
 function captureEnterSeed() {
@@ -523,60 +541,48 @@ function onSurfaceAfterLeave() {
   clearActionFaceTimer();
   surfaceLeaving.value = false;
   releaseActionFace();
-  focusSurface(null);
+  finishImportDismissal();
+  void restoreSurfaceFocus();
 }
 
 function focusImportWhenReady(remaining = 5) {
   const trigger = importButtonRef.value;
-  if (!trigger?.isConnected) return;
-  if (!trigger.inert) {
-    trigger.focus();
+  if (!trigger?.isConnected || surface.value) return;
+  if (!trigger.closest('[inert]') && !trigger.disabled) {
+    trigger.focus({ preventScroll: true });
     return;
   }
-  if (remaining <= 0 || surface.value) return;
-  requestAnimationFrame(() => focusImportWhenReady(remaining - 1));
+  if (remaining > 0) focusFrame = requestAnimationFrame(() => focusImportWhenReady(remaining - 1));
 }
 
-async function focusSurface(key: string | null) {
-  if (!key) {
-    await nextTick();
-    const active = document.activeElement;
-    if (
-      active
-      && active.isConnected
-      && active !== document.body
-      && !rootRef.value?.contains(active)
-    ) {
-      restoreFocusTarget.value = null;
-      return;
-    }
-    if (restoreFocusTarget.value?.isConnected) {
-      restoreFocusTarget.value.focus();
-    } else if (returnFocus.value === 'update' && updateButtonRef.value?.button?.isConnected) {
-      updateButtonRef.value.button.focus();
-    } else if (importButtonRef.value?.isConnected) {
-      focusImportWhenReady();
-    } else if (lastTrigger.value?.isConnected) {
-      lastTrigger.value.focus();
-    } else if (updatePending.value) {
-      updateButtonRef.value?.button?.focus();
-    } else {
-      focusImportWhenReady();
-    }
-    restoreFocusTarget.value = null;
-    return;
-  }
+function externalFocus() {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active.isConnected && active !== document.body
+    && !rootRef.value?.contains(active) ? active : null;
+}
 
+async function restoreSurfaceFocus() {
   await nextTick();
-  if (cardPage.value !== key || activeSurface.value !== surface.value) return;
+  if (activeSurface.value || surface.value || !rootRef.value?.isConnected) return;
+  const opener = restoreFocusTarget.value;
+  restoreFocusTarget.value = null;
+  if (externalFocus() || updates.changelogOpen) return;
+  const updateButton = updateButtonRef.value?.button;
+  const target = opener?.isConnected && !opener.closest(':disabled, [inert]')
+    ? opener : lastSurface === 'update' ? updateButton : null;
+  if (target?.isConnected) target.focus({ preventScroll: true });
+  else focusImportWhenReady();
+}
+
+async function focusSurface(key: string) {
+  await nextTick();
+  if (cardPage.value !== key || activeSurface.value !== surface.value || rootRef.value?.closest('[inert]')) return;
   if (surface.value === 'duplicate') {
-    surfaceRef.value?.querySelector<HTMLElement>('.island-skip-duplicate:not(:disabled)')?.focus();
+    duplicateContentRef.value?.focusInitial(skipButtonRef.value);
     return;
   }
   if (surface.value === 'shelf') {
-    const cancel = surfaceRef.value?.querySelector<HTMLElement>('.island-cancel-confirm');
-    if (cancel) cancel.focus({ preventScroll: true });
-    else if (!await shelfContentRef.value?.focusInitial()) {
+    if (!await shelfContentRef.value?.focusInitial(cancelButtonRef.value)) {
       if (cardPage.value === key) {
         surfaceRef.value?.querySelector<HTMLElement>('.md-drawer-header button')?.focus({ preventScroll: true });
       }
@@ -584,37 +590,23 @@ async function focusSurface(key: string | null) {
     return;
   }
   if (surface.value === 'update') {
-    const active = document.activeElement;
-    const isTextEntry = active && (
-      ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)
-      || (active as HTMLElement).isContentEditable
-    );
-    if (isTextEntry && !rootRef.value?.contains(active)) return;
-    if (actionFaceShown.value && !heldAction.value?.disabled) {
-      importButtonRef.value?.focus();
-      return;
-    }
-    surfaceRef.value?.focus({ preventScroll: true });
+    const active = externalFocus();
+    if (active?.matches('input, textarea, select') || active?.isContentEditable) return;
+    updatePanelRef.value?.focusInitial(importButtonRef.value);
     return;
   }
   if (surface.value === 'import') {
-    if (actionFaceShown.value && !heldAction.value?.disabled) {
-      importButtonRef.value?.focus();
-      return;
-    }
-    surfaceRef.value?.focus({ preventScroll: true });
-    return;
-  }
-  if (surface.value === 'menu') {
-    surfaceRef.value?.querySelector<HTMLElement>('.island-menu-item')?.focus({ preventScroll: true });
+    importPanelRef.value?.focusInitial(importButtonRef.value);
+  } else if (surface.value === 'menu') {
+    menuContentRef.value?.focusInitial();
   }
 }
 
 function focusableElements(): HTMLElement[] {
   if (!surfaceRef.value) return [];
-  const elements = Array.from(surfaceRef.value.querySelectorAll(
-    'button:not(:disabled):not([hidden]), input:not(:disabled), [tabindex]:not([tabindex="-1"])'
-  )) as HTMLElement[];
+  const elements = [...surfaceRef.value.querySelectorAll<HTMLElement>(
+    'button, input, select, textarea, a[href], [tabindex]'
+  )].filter(element => element.tabIndex >= 0 && !element.closest(':disabled, [hidden], [inert]'));
   if (
     surface.value
     && importButtonRef.value
@@ -626,133 +618,73 @@ function focusableElements(): HTMLElement[] {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || (!activeSurface.value && !surface.value && !surfaceLeaving.value)
+    || rootRef.value?.closest('[inert]') || document.querySelector('dialog[open]')) return;
   if (event.key === 'Escape') {
-    if (pendingDuplicate.value) {
-      event.preventDefault();
-      resolveImport();
-      return;
-    }
-    if (pendingShelfDialog.value) {
-      event.preventDefault();
-      if (pendingShelfDialog.value.returnToImportMenu) emit('back-to-import-menu');
-      else resolveShelfDialog();
-      return;
-    }
-    if (menuOpen.value) {
-      event.preventDefault();
-      menuOpen.value = false;
-      nextTick(() => importButtonRef.value?.focus());
-      return;
-    }
-    if (importSurfaceOpen.value) {
-      event.preventDefault();
-      importProgress.toggleExpanded(false);
-      nextTick(() => importButtonRef.value?.focus());
-      return;
-    }
-    if (updates.updateDialogOpen) {
-      event.preventDefault();
-      updates.closeUpdateDialog();
-      return;
-    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat && activeSurface.value === surface.value) closeSurface();
+    return;
   }
 
-  if (event.key !== 'Tab' || !surface.value) return;
+  if (event.key !== 'Tab' || !activeSurface.value || activeSurface.value !== surface.value) return;
+  const active = document.activeElement;
+  if (!rootRef.value?.contains(active) && surface.value === 'update') return;
   const elements = focusableElements();
   if (!elements.length) return;
   const first = elements[0];
   const last = elements[elements.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
+  if (event.shiftKey && (active === first || !elements.includes(active as HTMLElement))) {
     event.preventDefault();
     last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
+  } else if (!event.shiftKey && (active === last || !elements.includes(active as HTMLElement))) {
     event.preventDefault();
     first.focus();
   }
 }
 
 function onDocumentPointerDown(event: PointerEvent) {
-  if (rootRef.value?.contains(event.target as Node)) return;
-  if (pendingDuplicate.value) {
-    resolveImport();
-    return;
-  }
-  if (pendingShelfDialog.value) return;
-  if (menuOpen.value) {
-    menuOpen.value = false;
-    return;
-  }
-  if (importSurfaceOpen.value) {
-    importProgress.toggleExpanded(false);
-    return;
-  }
-  if (updates.updateDialogOpen && updates.updateStatus !== 'downloading') {
-    updates.closeUpdateDialog();
-  }
+  if (rootRef.value?.contains(event.target as Node) || rootRef.value?.closest('[inert]')
+    || document.querySelector('dialog[open]')) return;
+  if (activeSurface.value === 'shelf' || (activeSurface.value === 'update' && updateStatus.value === 'downloading')) return;
+  closeSurface();
 }
 
-watch(
-  () => pendingDuplicate.value,
-  (pending, previous) => {
-    if (pending && !previous) {
-      const active = document.activeElement;
-      restoreFocusTarget.value = active instanceof HTMLElement && active !== document.body ? active : null;
-    }
-    if (pending && surface.value === 'duplicate') {
-      nextTick(() => {
-        if (pending === pendingDuplicate.value) surfaceRef.value?.querySelector<HTMLElement>('.island-skip-duplicate:not(:disabled)')?.focus();
-      });
-    }
-  },
-  { immediate: true }
-);
-
-watch(
-  () => pendingShelfDialog.value,
-  (pending, previous) => {
-    if (pending && !previous) {
-      const active = document.activeElement;
-      restoreFocusTarget.value = active instanceof HTMLElement && active !== document.body ? active : null;
-    }
-    if (pending && surface.value === 'shelf') {
-      nextTick(() => {
-        if (pending === pendingShelfDialog.value) void focusSurface(cardPage.value ?? null);
-      });
-    }
-  },
-  { immediate: true }
-);
-
-watch(
-  () => updates.updateDialogOpen,
-  open => {
-    if (!open) return;
-    returnFocus.value = 'update';
-    if (pendingShelfDialog.value) return;
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && active !== document.body && !rootRef.value?.contains(active)) {
-      restoreFocusTarget.value = active;
-    }
-  },
-  { immediate: true }
-);
-
-watch(
-  () => importProgress.status,
-  () => {
-    window.clearTimeout(autoDismissTimer);
-    autoDismissTimer = 0;
-    if (!importProgress.isAutoDismissable || importProgress.expanded) return;
-    autoDismissTimer = window.setTimeout(() => {
-      autoDismissTimer = 0;
-      if (document.activeElement?.closest?.('.desktop-island-surface')) return;
-      importProgress.dismiss();
-    }, 8000);
+watch(activeSurface, nextSurface => {
+  cancelAnimationFrame(closeFrame);
+  cancelAnimationFrame(focusFrame);
+  if (nextSurface) {
+    lastSurface = nextSurface;
+    const opener = externalFocus();
+    if (opener) restoreFocusTarget.value = opener;
+    surface.value = nextSurface;
+    if (nextSurface === 'import') importToDismiss = null;
+    else if (importToDismiss) void nextTick(finishImportDismissal);
+  } else if (surface.value) {
+    // 同名确认队列可能在同一帧内交出下一张卡片。
+    closeFrame = requestAnimationFrame(() => { surface.value = null; });
   }
+}, { immediate: true });
+
+watch(
+  () => importProgress.isAutoDismissable && !importProgress.expanded && !surfaceLeaving.value,
+  (autoDismiss, _, onCleanup) => {
+    if (!autoDismiss) return;
+    const timer = window.setTimeout(() => {
+      if (!rootRef.value?.contains(document.activeElement)) importProgress.dismiss();
+    }, 8000);
+    onCleanup(() => window.clearTimeout(timer));
+  },
+  { immediate: true }
 );
 
-watch(cardPage, (page, previous) => {
-  contentTransition.value = !!page && !!previous;
+const confirmation = computed(() => {
+  if (surface.value === 'duplicate') return pendingDuplicate.value;
+  if (surface.value === 'shelf') return pendingShelfDialog.value;
+  return null;
+});
+watch([cardPage, confirmation], ([page], [previous]) => {
+  if (page !== previous) contentTransition.value = !!page && !!previous;
   if (page) void focusSurface(page);
 }, { immediate: true });
 
@@ -782,20 +714,30 @@ watch(() => !!surface.value, open => {
 
 onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown);
-  window.addEventListener('keydown', onKeydown);
+  window.addEventListener('keydown', onKeydown, true);
 });
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(closeFrame);
-  window.clearTimeout(autoDismissTimer);
+  cancelAnimationFrame(focusFrame);
+  finishImportDismissal();
   clearActionFaceTimer();
   document.removeEventListener('pointerdown', onDocumentPointerDown);
-  window.removeEventListener('keydown', onKeydown);
+  window.removeEventListener('keydown', onKeydown, true);
+  const opener = restoreFocusTarget.value;
+  if (opener?.isConnected && !externalFocus()) {
+    void nextTick(() => {
+      if (document.activeElement === document.body && !opener.closest(':disabled, [inert]')) {
+        opener.focus({ preventScroll: true });
+      }
+    });
+  }
 });
 </script>
 
 <style scoped>
 .desktop-island {
+  font-variant-numeric: tabular-nums;
   --island-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --island-morph-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --island-morph-duration: 480ms;
@@ -1079,6 +1021,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   width: var(--island-width);
+  max-width: calc(100vw - 56px);
   max-height: calc(100dvh - 52px);
   overflow: hidden;
   outline: none;

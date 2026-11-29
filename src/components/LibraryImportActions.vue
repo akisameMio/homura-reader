@@ -16,7 +16,8 @@
       }"
       :title="compact ? undefined : buttonTitle"
       :aria-label="buttonLabel"
-      :aria-haspopup="isIdle ? 'menu' : 'dialog'"
+      aria-haspopup="dialog"
+      :aria-controls="compact ? (isIdle ? 'mobile-shelf-dialog' : 'mobile-import-progress') : undefined"
       :aria-expanded="isIdle ? open : store.expanded"
       @click="onFabClick"
     >

@@ -1,7 +1,12 @@
 package com.homura.reader.systembars
 
 import android.app.Activity
+import android.graphics.Rect
+import android.os.Build
+import android.webkit.WebView
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -15,6 +20,37 @@ class SystemBarsOptions {
 
 @TauriPlugin
 class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity) {
+  override fun load(webView: WebView) {
+    var lastVisibleHeight = 0
+    ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+      val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+      val visibleHeight = if (imeBottom > 0) visibleHeightAboveIme(webView, imeBottom) else 0
+      if (visibleHeight != lastVisibleHeight) {
+        lastVisibleHeight = visibleHeight
+        // 旧 WebView 不会把 IME 遮挡反映到 visualViewport，由抽屉按实际可见高度限位。
+        webView.evaluateJavascript("""
+          document.documentElement.style.setProperty('--homura-android-ime-viewport-height',
+            $visibleHeight ? ($visibleHeight / window.devicePixelRatio) + 'px' : '');
+          window.dispatchEvent(new Event('homura-android-ime-viewport'));
+        """.trimIndent(), null)
+      }
+      ViewCompat.onApplyWindowInsets(view, insets)
+    }
+  }
+
+  private fun visibleHeightAboveIme(webView: WebView, imeBottom: Int): Int {
+    val keyboardTop = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      activity.windowManager.currentWindowMetrics.bounds.bottom - imeBottom
+    } else {
+      val frame = Rect()
+      webView.getWindowVisibleDisplayFrame(frame)
+      frame.bottom
+    }
+    val webViewPosition = IntArray(2)
+    webView.getLocationOnScreen(webViewPosition)
+    return (keyboardTop - webViewPosition[1]).coerceIn(0, webView.height)
+  }
+
   @Command
   fun setAppearance(invoke: Invoke) {
     try {

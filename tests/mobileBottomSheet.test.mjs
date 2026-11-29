@@ -42,7 +42,7 @@ compiled = compiled.replace("import ReaderDrawerHeader from './ReaderDrawerHeade
   emits: ['close'], setup(_, { emit }) { return () => h('header', { class: 'md-drawer-header' }, [h('button', { onClick: () => emit('close') }, '关闭')]); }
 };`);
 compiled = "import { h } from '" + pathToFileURL(require.resolve('vue')).href + "';\n" + compiled;
-for (const file of ['composables/useViewport.ts', 'composables/useSheetDrag.ts', 'composables/useSheetSpring.ts', 'composables/usePanelResizeTransition.ts', 'services/settingsSelectScrollLock.ts']) {
+for (const file of ['composables/useViewport.ts', 'composables/useSheetDrag.ts', 'composables/useSheetSpring.ts', 'composables/usePanelResizeTransition.ts', 'services/settingsSelectScrollLock.ts', 'services/sheetDialogs.ts']) {
   compiled = compiled.replaceAll(`'../${file}'`, `'${new URL(`../src/${file}`, import.meta.url).href}'`);
 }
 compiled = compiled.replaceAll("'../composables/useI18n.ts'", `'${new URL('../src/composables/useI18n.ts', import.meta.url).href}'`);
@@ -191,6 +191,30 @@ test('软键盘改变可视视口时调整面板可用高度，关闭后移除�
   } finally { app.unmount(); }
 });
 
+test('旧 Android WebView 使用原生键盘提供的可见高度，并在键盘收起时复原', async () => {
+  const { app } = mount();
+  const rootStyle = document.documentElement.style;
+  const property = '--homura-android-ime-viewport-height';
+  const update = () => window.dispatchEvent(new window.Event('homura-android-ime-viewport'));
+  try {
+    await flush();
+    const dialog = document.querySelector('dialog');
+    rootStyle.setProperty(property, '520px');
+    update();
+    assert.equal(dialog.style.height, '520px');
+    viewport.height = 500;
+    viewport.dispatchEvent(new window.Event('resize'));
+    assert.equal(dialog.style.height, '500px');
+    viewport.height = 844;
+    rootStyle.removeProperty(property);
+    update();
+    assert.equal(dialog.style.height, '844px');
+  } finally {
+    rootStyle.removeProperty(property);
+    app.unmount();
+  }
+});
+
 test('键盘锚定模式保持打开时的面板位置，不随软键盘上移', async () => {
   const { app, state } = mount({ keyboardAnchored: true });
   try {
@@ -207,6 +231,7 @@ test('键盘锚定模式保持打开时的面板位置，不随软键盘上移',
     assert.equal(dialog.style.height, '844px');
     assert.equal(dialog.style.top, '0px');
     assert.equal(dialog.style.getPropertyValue('--md-sheet-anchored-height'), '658px');
+    assert.equal(dialog.style.getPropertyValue('--md-sheet-keyboard-overlap'), '404px');
     state.open = false;
     await flush();
     await advance();

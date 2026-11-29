@@ -1,129 +1,95 @@
 <template>
-  <Teleport to="body">
-    <Transition
-      :css="false"
-      @before-enter="onSheetBeforeEnter"
-      @enter="onSheetEnter"
-      @before-leave="onSheetBeforeLeave"
-      @leave="onSheetLeave"
-      @after-leave="onSheetAfterLeave"
-      @leave-cancelled="onSheetLeaveCancelled"
-    >
-      <div
-        v-if="open"
-        class="changelog-layer"
-        :class="{ 'is-compact': compact }"
-        @mousedown.self="$emit('close')"
-      >
-        <aside
-          ref="sheetRef"
-          class="changelog-panel"
-          :class="{ 'is-compact': compact }"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="changelog-title"
-          :aria-busy="status === 'loading'"
-        >
-          <ReaderDrawerHeader
-            :is-compact="compact"
-            prominent
-            :title="t('更新日志')"
-            title-id="changelog-title"
-            :close-label="t('关闭更新日志')"
-            @close="$emit('close')"
-            @drag-start="onDragStart"
-            @drag-move="onDragMove"
-            @drag-end="onDragEnd"
-            @drag-cancel="onDragCancel"
-          >
-            <template #status>
-              <span class="changelog-status"><MdIcon :name="statusIcon" :size="14" />{{ statusLabel }}</span>
-            </template>
-          </ReaderDrawerHeader>
+  <MobileBottomSheet
+    desktop-side
+    :open="open"
+    title-id="changelog-title"
+    :title="t('更新日志')"
+    :close-label="t('关闭更新日志')"
+    :aria-busy="display.status === 'loading' || undefined"
+    body-class="changelog-scroll"
+    footer-class="changelog-foot"
+    @close="$emit('close')"
+    @cancel="$emit('close')"
+    @closed="clearDisplay"
+  >
+    <template #status>
+      <span class="changelog-status"><MdIcon :name="statusIcon" :size="14" />{{ statusLabel }}</span>
+    </template>
 
-          <div class="changelog-scroll">
-            <p class="changelog-intro">{{ t('查看 HOMURA 每个稳定版本带来的变化。') }}</p>
-
-            <div v-if="status === 'loading'" class="changelog-state" role="status">
-              <div v-for="index in 2" :key="index" class="changelog-card">
-                <span class="changelog-skeleton is-version"></span>
-                <span class="changelog-skeleton is-copy"></span>
-                <span class="changelog-skeleton is-copy-short"></span>
-              </div>
-            </div>
-
-            <div v-else-if="status === 'error'" class="changelog-state is-error" role="alert">
-              <div class="changelog-card changelog-message">
-                <span class="changelog-error-icon" aria-hidden="true">
-                  <MdIcon name="error" />
-                </span>
-                <b>{{ t('暂时无法读取更新日志') }}</b>
-                <p>{{ t(errorMessage) }}</p>
-                <button type="button" class="md-filled-button" @click="$emit('retry')">{{ t('重试') }}</button>
-              </div>
-            </div>
-
-            <template v-else-if="releases.length">
-              <article
-                v-for="(release, index) in releases"
-                :key="release.id || release.version"
-                class="changelog-entry"
-                :class="{ 'is-current': isCurrent(release) }"
-              >
-                <div class="changelog-version-row">
-                  <strong>{{ release.tag }}</strong>
-                  <span v-if="index === 0" class="changelog-badge">{{ t('最新') }}</span>
-                  <span v-if="isCurrent(release)" class="changelog-badge is-current">{{ t('当前版本') }}</span>
-                  <span class="changelog-date">{{ release.dateLabel }}</span>
-                </div>
-                <p v-if="releaseSummary(release)" class="changelog-summary">{{ releaseSummary(release) }}</p>
-                <div v-if="release.notes.groups.length" class="changelog-groups">
-                  <div v-for="group in release.notes.groups" :key="group.title" class="changelog-group">
-                    <h3>{{ t(group.title) }}</h3>
-                    <ul>
-                      <li v-for="item in group.items" :key="item">{{ item }}</li>
-                    </ul>
-                  </div>
-                </div>
-                <p v-else class="changelog-empty">{{ t('该版本没有提供可展示的更新说明。') }}</p>
-              </article>
-            </template>
-
-            <div v-else class="changelog-state">
-              <div class="changelog-card changelog-message">
-                <b>{{ t('还没有版本记录') }}</b>
-                <p>{{ t('GitHub Releases 中暂时没有可展示的稳定版本。') }}</p>
-              </div>
-            </div>
-          </div>
-
-          <footer class="changelog-foot">
-            <p v-if="linkError" class="changelog-link-error" role="alert">{{ linkError }}</p>
-            <div class="changelog-actions">
-              <button
-                type="button"
-                class="md-text-button changelog-releases"
-                :title="t('在 GitHub 查看全部发布')"
-                @click="openReleasesPage"
-              >
-                {{ t('全部发布') }}
-                <MdIcon name="open_in_new" :size="16" />
-              </button>
-            </div>
-          </footer>
-        </aside>
+    <div v-if="display.status === 'loading'" class="changelog-state" role="status">
+      <div v-for="index in 2" :key="index" class="changelog-card">
+        <span class="changelog-skeleton is-version"></span>
+        <span class="changelog-skeleton is-copy"></span>
+        <span class="changelog-skeleton is-copy-short"></span>
       </div>
-    </Transition>
-  </Teleport>
+    </div>
+
+    <div v-else-if="display.status === 'error'" class="changelog-state is-error" role="alert">
+      <div class="changelog-card changelog-message">
+        <span class="changelog-error-icon" aria-hidden="true">
+          <MdIcon name="error" />
+        </span>
+        <b>{{ t('暂时无法读取更新日志') }}</b>
+        <p>{{ t(errorMessage) }}</p>
+        <button type="button" class="md-filled-button" @click="$emit('retry')">{{ t('重试') }}</button>
+      </div>
+    </div>
+
+    <template v-else-if="display.releases.length">
+      <article
+        v-for="(release, index) in display.releases"
+        :key="release.id || release.version"
+        class="changelog-entry"
+        :class="{ 'is-current': isCurrent(release) }"
+      >
+        <div class="changelog-version-row">
+          <strong>{{ release.tag }}</strong>
+          <span v-if="index === 0" class="changelog-badge">{{ t('最新') }}</span>
+          <span v-if="isCurrent(release)" class="changelog-badge is-current">{{ t('当前版本') }}</span>
+          <span class="changelog-date">{{ release.dateLabel }}</span>
+        </div>
+        <p v-if="releaseSummary(release)" class="changelog-summary">{{ releaseSummary(release) }}</p>
+        <div v-if="release.notes.groups.length" class="changelog-groups">
+          <div v-for="group in release.notes.groups" :key="group.title" class="changelog-group">
+            <h3>{{ t(group.title) }}</h3>
+            <ul>
+              <li v-for="item in group.items" :key="item">{{ item }}</li>
+            </ul>
+          </div>
+        </div>
+        <p v-else class="changelog-empty">{{ t('该版本没有提供可展示的更新说明。') }}</p>
+      </article>
+    </template>
+
+    <div v-else class="changelog-state">
+      <div class="changelog-card changelog-message">
+        <b>{{ t('还没有版本记录') }}</b>
+        <p>{{ t('GitHub Releases 中暂时没有可展示的稳定版本。') }}</p>
+      </div>
+    </div>
+
+    <template #footer>
+      <p v-if="linkError" class="changelog-link-error" role="alert">{{ linkError }}</p>
+      <div class="changelog-actions">
+        <button
+          type="button"
+          class="md-text-button changelog-releases"
+          :title="t('在 GitHub 查看全部发布')"
+          @click="openReleasesPage"
+        >
+          {{ t('全部发布') }}
+          <MdIcon name="open_in_new" :size="16" />
+        </button>
+      </div>
+    </template>
+  </MobileBottomSheet>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch, type PropType } from 'vue';
-import { useSheetDrag } from '../composables/useSheetDrag.ts';
-import { useSheetSpring } from '../composables/useSheetSpring.ts';
+import { computed, ref, shallowRef, watch, type PropType } from 'vue';
 import { openGitHubUrl } from '../services/external.ts';
 import MdIcon from './MdIcon.vue';
-import ReaderDrawerHeader from './ReaderDrawerHeader.vue';
+import MobileBottomSheet from './MobileBottomSheet.vue';
 import {
   getUpdateErrorMessage,
   RELEASES_PAGE_URL
@@ -134,56 +100,37 @@ const { t } = useI18n();
 
 const props = defineProps({
   open: { type: Boolean, default: false },
-  compact: { type: Boolean, default: false },
   status: { type: String, default: 'idle' },
   releases: { type: Array as PropType<ChangelogRelease[]>, default: () => [] },
   currentVersion: { type: String, required: true },
   error: { type: Object, default: null }
 });
 
-const emit = defineEmits(['close', 'retry']);
+defineEmits(['close', 'retry']);
 
 const linkError = ref('');
-let sheetTrigger: HTMLElement | null = null;
+const live = computed(() => ({ status: props.status, releases: props.releases, error: props.error }));
+const snapshot = shallowRef<typeof live.value | null>(null);
+const display = computed(() => props.open ? live.value : snapshot.value ?? live.value);
+watch([() => props.open, live], ([open, current]) => {
+  if (open) snapshot.value = current;
+}, { immediate: true });
 
-const openModel = computed(() => props.open);
-const compactModel = computed(() => props.compact);
-const errorMessage = computed(() => getUpdateErrorMessage(props.error));
+function clearDisplay() {
+  if (!props.open) snapshot.value = null;
+}
+
+const errorMessage = computed(() => getUpdateErrorMessage(display.value.error));
 const statusLabel = computed(() => {
-  if (props.status === 'loading') return t('读取中');
-  if (props.status === 'error') return t('读取失败');
-  if (!props.releases.length) return t('暂无版本');
-  return t('{0} 个版本', { 0: props.releases.length });
+  if (display.value.status === 'loading') return t('读取中');
+  if (display.value.status === 'error') return t('读取失败');
+  if (!display.value.releases.length) return t('暂无版本');
+  return t('{0} 个版本', { 0: display.value.releases.length });
 });
 const statusIcon = computed(() => {
-  if (props.status === 'loading') return 'history';
-  if (props.status === 'error') return 'error';
+  if (display.value.status === 'loading') return 'history';
+  if (display.value.status === 'error') return 'error';
   return 'check';
-});
-const sheetSpring = useSheetSpring({
-  isCompact: compactModel,
-  panel: root => root.querySelector<HTMLElement>('.changelog-panel'),
-  fadeRoot: true
-});
-const {
-  onBeforeEnter: onSheetBeforeEnter,
-  onEnter: onSheetEnter,
-  onBeforeLeave: onSheetBeforeLeave,
-  onLeave: onSheetLeave,
-  onAfterLeave: onSheetAfterLeave,
-  onLeaveCancelled: onSheetLeaveCancelled
-} = sheetSpring;
-const {
-  sheetRef,
-  onDragStart,
-  onDragMove,
-  onDragEnd,
-  onDragCancel
-} = useSheetDrag({
-  isCompact: compactModel,
-  isOpen: openModel,
-  onClose: () => emit('close'),
-  onDragBegin: sheetSpring.cancel
 });
 
 interface ChangelogRelease {
@@ -214,88 +161,12 @@ async function openReleasesPage() {
   }
 }
 
-function focusableElements(): HTMLElement[] {
-  const panel = sheetRef.value as HTMLElement | null;
-  if (!panel) return [];
-  return Array.from(
-    panel.querySelectorAll('button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')
-  ) as HTMLElement[];
-}
-
-function onPanelKeydown(event: KeyboardEvent) {
-  if (!props.open) return;
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    emit('close');
-    return;
-  }
-  if (event.key !== 'Tab') return;
-
-  const focusable = focusableElements();
-  if (focusable.length === 0) return;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
-}
-
-watch(
-  () => props.open,
-  async (open, previous) => {
-    if (open) {
-      linkError.value = '';
-      sheetTrigger = document.activeElement as HTMLElement | null;
-      window.addEventListener('keydown', onPanelKeydown);
-      await nextTick();
-      sheetRef.value?.querySelector<HTMLButtonElement>('.md-drawer-header button')?.focus();
-      return;
-    }
-    window.removeEventListener('keydown', onPanelKeydown);
-    if (previous) {
-      await nextTick();
-      if (sheetTrigger && typeof sheetTrigger.focus === 'function') sheetTrigger.focus();
-      sheetTrigger = null;
-    }
-  }
-);
-
-onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onPanelKeydown);
+watch(() => props.open, open => {
+  if (open) linkError.value = '';
 });
 </script>
 
 <style scoped>
-.changelog-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  display: flex;
-  justify-content: flex-end;
-  background: color-mix(in oklab, var(--md-shadow-color) 32%, transparent);
-}
-
-.changelog-panel {
-  width: min(372px, calc(100% - 24px));
-  height: 100%;
-  overflow: hidden;
-  color: var(--md-on-surface);
-  display: flex;
-  flex-direction: column;
-  background: color-mix(in oklab, var(--md-surface-container) 65%, var(--md-surface-low));
-  box-shadow: -24px 0 70px -34px color-mix(in oklab, var(--md-shadow-color-soft) 52%, transparent);
-}
-
-@media (min-width: 900px) {
-  .changelog-panel {
-    border-radius: 28px 0 0 28px;
-  }
-}
-
 .changelog-status {
   display: inline-flex;
   flex: none;
@@ -306,24 +177,9 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.changelog-scroll {
-  flex: 1;
-  min-height: 0;
-  padding: 0 18px 20px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
+:global(.md-mobile-sheet-body.changelog-scroll) {
   scrollbar-color: var(--md-outline-variant) transparent;
 }
-
-.changelog-intro {
-  margin: 0 14px 12px;
-  color: var(--md-on-surface-variant);
-  font-size: 11px;
-  line-height: 1.7;
-}
-
 .changelog-entry {
   margin-bottom: 12px;
   padding: 18px;
@@ -511,8 +367,7 @@ onBeforeUnmount(() => {
   margin-bottom: 4px;
 }
 
-.changelog-foot {
-  flex: none;
+:global(.md-mobile-sheet-footer.changelog-foot) {
   padding: 4px 20px max(20px, env(safe-area-inset-bottom));
 }
 
@@ -528,6 +383,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   background: var(--md-surface);
   color: var(--md-on-surface-variant);
+  min-height: 48px;
 }
 
 .changelog-link-error {
@@ -543,30 +399,8 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 899px) {
-  .changelog-layer.is-compact {
-    align-items: flex-end;
-  }
-
-  .changelog-panel.is-compact {
-    width: 100%;
-    height: 78dvh;
-    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 8px);
-    border-radius: 28px 28px 0 0;
-    box-shadow: 0 -24px 70px -34px color-mix(in oklab, var(--md-shadow-color-soft) 52%, transparent);
-  }
-
-  .changelog-panel.is-compact .changelog-scroll {
-    padding: 0 16px 16px;
-  }
-
-  .changelog-panel.is-compact .changelog-intro {
-    margin-inline: 12px;
-  }
-
-  .changelog-panel.is-compact .changelog-foot {
-    padding: 4px 16px calc(14px + env(safe-area-inset-bottom));
-  }
-
+  :global(.md-mobile-sheet-body.changelog-scroll) { padding: 0 16px 16px; }
+  :global(.md-mobile-sheet-footer.changelog-foot) { padding: 4px 16px calc(14px + env(safe-area-inset-bottom)); }
 }
 
 @media (prefers-reduced-motion: reduce) {

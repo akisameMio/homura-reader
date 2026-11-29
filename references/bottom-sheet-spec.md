@@ -12,19 +12,18 @@
 
 ## 1. 先选模板
 
-新组件只允许从下面两种模板中选一种，不允许自己写一套 fixed 定位 + 固定时长 transition 的 sheet。
+所有手机底部抽屉统一使用 `MobileBottomSheet.vue`。
 
 | 场景 | 必须使用 | 典型组件 |
 | --- | --- | --- |
 | 页面级、全局流程、确认 / 导入 / 更新 / 设置弹层 | `MobileBottomSheet.vue` | `ImportProgressSheet.vue`、`UpdateDialog.vue`、`ShelfDialogSheet.vue`、`DuplicateImportSheet.vue` |
-| 阅读器内部、需要和阅读状态互斥的抽屉 | `.md-drawer` + `ReaderDrawerHeader.vue` | `ReaderSettingsDrawer.vue`、`ReaderFontDrawer.vue`、`ReaderTocDrawer.vue` |
+| 阅读器内部、需要和阅读状态互斥的抽屉 | `MobileBottomSheet.vue` 的 `reader` 模式 | `ReaderSettingsDrawer.vue`、`ReaderFontDrawer.vue`、`ReaderTocDrawer.vue` |
 
 判断规则：
 
 - 打开后是否要盖住整个应用、并由 `dialog` 接管焦点和返回：用 `MobileBottomSheet.vue`。
-- 是否属于阅读器、需要跟随阅读器顶栏 / 底栏 / 返回手势：用 `.md-drawer` 模板。
-- 阅读器桌面 `>=900px` 需要变成右侧 side sheet 时，使用 `.md-drawer` 响应式模板。
-- 通用流程在 compact 分支使用 `MobileBottomSheet`，桌面分支按场景提供对话框、菜单或 side sheet。
+- 阅读器内部传 `reader`，由共享组件在阅读器容器内渲染。桌面仍使用 `.md-drawer` 的右侧栏布局。
+- 通用流程在 compact 分支使用 `MobileBottomSheet`；桌面按 [双端浮层规范](./homura.md) 使用灵动胶囊、锚定菜单或右侧栏。
 - 通用自适应面板统一走共享外壳：手机 bottom sheet、桌面右侧 side sheet；轻量锚定菜单直接用 `.md-menu`。
 
 禁止：
@@ -55,8 +54,7 @@
 - Bottom sheet 默认传 `prominent`：标题 `22px / 600`，左侧圆形关闭按钮 48px；桌面 side sheet 沿用同一头部，保持同源。
 - 只有嵌在更小容器里的历史抽屉才使用默认 `17px` 头部，新 sheet 不作为默认样式。
 - 阅读器需要标题同行页签时，给 `ReaderDrawerHeader` 传 `prominent inline-tabs`，在 `status` 插槽放入页签胶囊。此模式标题为 20px，关闭按钮为 44px。
-- `MobileBottomSheet` 已内置 `prominent` 头部，只开放 `status` 插槽，当前不提供 `inlineTabs` prop。
-  需要通用同行页签时应集中扩展共享外壳，不要给业务组件私加一份头部或用透传属性假定其生效。
+- `MobileBottomSheet` 内置 `prominent` 头部，同行页签使用 `inline-tabs` 与 `status` 插槽。
 - 头部固定，不随内容滚动；副标题最多一行，超出省略并提供 `title`。
 
 ### 2.2 拖拽条
@@ -68,8 +66,7 @@
 
 ### 2.3 内容区
 
-- 通用 sheet：`.md-mobile-sheet-body`。
-- 阅读器抽屉：`.md-drawer-body`。
+- 共享内容区为 `.md-mobile-sheet-body`。阅读设置的页签各用独立的 `.md-drawer-body` 保存滚动位置。
 - 内容区必须 `flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain`。
 - 通用内容区 padding 为 `0 18px 20px`；无 footer 时底部为
   `calc(20px + env(safe-area-inset-bottom, 0px))`；有 footer 时由 footer 承担安全区。
@@ -78,7 +75,7 @@
 
 ### 2.4 底部操作
 
-- 通用 sheet：`.md-mobile-sheet-footer`；阅读器抽屉：`.md-drawer-actions`。
+- 共享底部操作区为 `.md-mobile-sheet-footer`。
 - footer 固定，不随内容滚走；按钮全宽，主行动只有一个。
 - 通用 footer padding 为 `12px 18px max(16px, env(safe-area-inset-bottom, 0px))`，
   按钮间距 8px、最小高度 48px。
@@ -99,18 +96,18 @@
 | 遮罩 | `.md-scrim`，z-index `40` |
 | `.md-drawer` sheet | z-index `50` |
 
-`MobileBottomSheet` 走原生 `dialog` 的 top layer，不再额外写 z-index。
+通用 `MobileBottomSheet` 使用原生 `dialog` 的 top layer。阅读器模式在阅读器内部使用原有的遮罩和抽屉层级。
 
 - 默认支持双档位：默认 `78dvh`，整卡上拖到状态栏下方；向下拖先回默认档，再继续下拉才关闭。
   禁止拖动的流程通过 `draggable=false` 明确关闭该入口，保留其他适用的关闭方式。
-- 软键盘弹起时使用 `window.visualViewport` 同步可用高度；通用模板已写入 `--md-sheet-viewport-height`。
+- 软键盘弹起时通过 `window.visualViewport` 同步可用高度；旧 Android WebView 由系统栏插件补充 IME 可见高度。
 - 新建书库、重命名等需要立即聚焦输入框的流程使用 `keyboard-anchored`：冻结打开时的可视视口高度，输入法弹出后不移动面板，改由内容区滚动保证字段可见。
 - 不允许让 sheet 顶到状态栏图标上；顶部至少保留 `safe-area-top + 8px`。
 
 ### 3.2 桌面 `>=900px`
 
 - 阅读器抽屉在桌面变为右侧 side sheet：宽 372px、最大 92%、高度 100%、左侧 28px 圆角。
-- 通用 `MobileBottomSheet` 支持 `desktop-side`：桌面渲染成右侧 372px side sheet，手机仍是底部 sheet；轻量流程优先用对话框或菜单。
+- 通用 `MobileBottomSheet` 支持 `desktop-side`：桌面渲染成右侧 372px side sheet，手机仍是底部 sheet；轻量锚定操作使用 `.md-menu`。
 - 桌面打开阅读抽屉时，阅读正文要预留 372px，不能让 sheet 盖住仍可点击的正文。
 
 ### 3.3 层级
@@ -125,7 +122,6 @@
 
 只使用 `AGENTS.md` 的层级阶梯。`MobileBottomSheet` 的 `showModal()` 使用浏览器 top layer，
 不受普通 z-index 排序控制；不要给它补 z-40 / z-50，也不要依赖 z-60 遮住原生模态框。
-更新日志当前的 `z-70` 属于历史特例，新组件不得照抄。
 
 ## 4. 表面与内容语言
 
@@ -231,9 +227,8 @@
 
 每个 sheet 至少满足：
 
-- 通用外壳使用原生 `<dialog>.showModal()`，由浏览器提供模态语义与焦点圈定，并设置
-  `aria-labelledby`；自定义阅读器 drawer 显式设置 `role="dialog"`、`aria-modal="true"`，
-  自行接入焦点圈定。异步繁忙状态加 `aria-busy`。
+- 通用模式使用原生 `<dialog>.showModal()`，由浏览器提供模态语义与焦点圈定。阅读器模式由共享组件设置
+  `role="dialog"`、`aria-modal="true"` 并圈定焦点。两种模式均设置 `aria-labelledby`，异步繁忙状态加 `aria-busy`。
 - 有明确的关闭按钮，`title` 与 `aria-label` 一致。
 - 默认允许点击遮罩、关闭按钮、`Esc` 和下拉关闭；需要限制时使用第 7 节的独立开关。
 - `busy` 表示暂时不可退出的提交阶段，禁止外壳的所有关闭入口；可取消的下载不能仅因为在加载就设为 `busy`。
@@ -243,8 +238,7 @@
 - 初始焦点选关闭 / 取消等安全入口，不自动聚焦删除确认按钮；命名表单可在 `opened` 后主动聚焦并选中文本。
 - 打开期间锁背景滚动；关闭动画完成后再释放锁。多个 sheet / 菜单交替打开时使用共享计数锁。
 - Android 阅读器内的 drawer 还要接入 `useReaderBackDismiss`，不能让返回键直接退出阅读器。
-- 自定义阅读器 drawer 还需由调用方负责互斥状态、背景滚动锁、工具栏暂停与关闭后的焦点恢复。
-  `.md-drawer` 只是样式，不会提供这些行为；参考 `ReaderSettingsDrawer.vue` 与 `ReaderModal.vue` 的配合。
+- 阅读器继续用 UI Store 管理抽屉互斥和工具栏暂停，用 `ReaderModal.vue` 管理阅读器背景滚动锁。抽屉焦点由 `MobileBottomSheet` 处理。
 
 ## 7. 实现模板
 
@@ -259,6 +253,11 @@
 | `open` | `false` | 受控打开状态，外壳不会自行修改 |
 | `title` / `titleId` | 必填 | 标题文字与唯一标题 ID |
 | `descriptionId` | `''` | 可选说明元素 ID，映射到 `aria-describedby` |
+| `panelId` | `''` | 面板 ID，可供触发按钮的 `aria-controls` 引用 |
+| `reader` | `false` | 在阅读器容器内挂载，桌面使用右侧栏 |
+| `desktopSide` | `false` | 非阅读器流程在桌面使用右侧栏 |
+| `inlineTabs` | `false` | 头部使用同行页签布局 |
+| `bodyClass` / `footerClass` | `''` | 内容区与底栏的业务样式 |
 | `closeLabel` | `关闭面板` | 关闭按钮的可访问名称 |
 | `backdropDismissible` | `true` | 只控制点击遮罩关闭 |
 | `draggable` | `true` | 控制拖拽条和拖动，不影响关闭按钮 / Esc |
@@ -267,8 +266,8 @@
 | 事件 / 插槽 | 契约 |
 | --- | --- |
 | `close` | 关闭按钮、遮罩、拖动发出的请求；调用方更新 `open` |
-| `cancel` | 原生 dialog 的取消请求（如 Esc）；调用方更新 `open`，不能漏接 |
-| `opened` | 内容插入且初始焦点处理后触发，**不是入场动画完成事件** |
+| `cancel` | Esc 等取消请求，调用方更新 `open` |
+| `opened` | 内容插入后触发，可聚焦表单或定位列表 |
 | `closed` | 退场完成、原生 dialog 关闭、滚动锁释放后触发 |
 | 默认插槽 | 可滚动内容 |
 | `status` | 头部的可选状态 |
@@ -338,91 +337,25 @@ function close() {
 
 ### 7.2 阅读器抽屉
 
-以 `ReaderSettingsDrawer.vue` 为参考，最小骨架如下：
-
 ```vue
-<Transition
-  enter-active-class="md-fade-enter-active"
-  enter-from-class="opacity-0"
-  enter-to-class="opacity-100"
-  leave-active-class="md-fade-leave-active"
-  leave-from-class="opacity-100"
-  leave-to-class="opacity-0"
+<MobileBottomSheet
+  reader
+  :open="ui.tocOpen"
+  panel-id="reader-toc-drawer"
+  title-id="reader-toc-title"
+  :title="t('目录')"
+  @close="ui.closeToc()"
+  @cancel="ui.closeToc()"
 >
-  <div v-if="open" class="absolute inset-0 z-40 md-scrim" @click="close"></div>
-</Transition>
-
-<Transition
-  :css="false"
-  @before-enter="onSheetBeforeEnter"
-  @enter="onSheetEnter"
-  @before-leave="onSheetBeforeLeave"
-  @leave="onSheetLeave"
-  @after-leave="onSheetAfterLeave"
-  @leave-cancelled="onSheetLeaveCancelled"
->
-  <aside
-    v-if="open"
-    ref="sheetRef"
-    class="md-drawer"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="example-sheet-title"
-  >
-    <ReaderDrawerHeader
-      :is-compact="isCompact"
-      prominent
-      title="示例面板"
-      title-id="example-sheet-title"
-      close-label="关闭示例面板"
-      @close="close"
-      @drag-start="onDragStart"
-      @drag-move="onDragMove"
-      @drag-end="onDragEnd"
-      @drag-cancel="onDragCancel"
-    />
-    <div class="md-drawer-body">
-      <section class="md-mobile-sheet-card is-padded"><!-- 内容 --></section>
-    </div>
-    <div class="md-drawer-actions">
-      <button type="button" class="md-filled-button">完成</button>
-    </div>
-  </aside>
-</Transition>
+  <!-- 目录内容 -->
+</MobileBottomSheet>
 ```
 
-脚本部分必须同时实例化：
-
-```ts
-const sheetSpring = useSheetSpring({ isCompact });
-const {
-  onBeforeEnter: onSheetBeforeEnter,
-  onEnter: onSheetEnter,
-  onBeforeLeave: onSheetBeforeLeave,
-  onLeave: onSheetLeave,
-  onAfterLeave: onSheetAfterLeave,
-  onLeaveCancelled: onSheetLeaveCancelled
-} = sheetSpring;
-const {
-  sheetRef,
-  onDragStart,
-  onDragMove,
-  onDragEnd,
-  onDragCancel
-} = useSheetDrag({
-  isCompact,
-  isOpen, // 当前打开状态的 Ref<boolean> / ComputedRef<boolean>
-  onClose: close,
-  onDragBegin: sheetSpring.cancel
-});
-```
-
-`onDragBegin: sheetSpring.cancel` 不能省：拖拽开始时必须先让入场弹簧落位，否则两套位移会互相覆盖。
-以上是结构片段；实际组件还需接入第 6 节的焦点、滚动锁和返回处理，不能只复制 CSS 骨架。
+默认插槽包含业务内容，页签放入 `status`，固定搜索或操作放入 `footer`。需要定位当前条目时，在 `opened` 后用组件暴露的 `body` 引用滚动。
 
 ## 8. 验收清单
 
-- [ ] 只使用了 `MobileBottomSheet.vue` 或 `.md-drawer` 模板，没有新增第三套 sheet。
+- [ ] 手机底部抽屉通过 `MobileBottomSheet.vue` 渲染。
 - [ ] 手机默认 `78dvh`，允许拖动时可上拖到状态栏下方，向下拖先回默认档再关闭。
 - [ ] 进出场使用 `useSheetSpring()`，拖拽使用 `useSheetDrag()`，没有固定时长 sheet transition。
 - [ ] 自定义遮罩 z-40、sheet z-50；通用原生 dialog 使用 top layer，没有私有高 z-index。

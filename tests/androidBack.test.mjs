@@ -121,6 +121,7 @@ test('预见式返回只注册一个原生通道，按手势归属转发并保�
   };
   const { createApp, h, reactive, ref } = await import('vue');
   const { registerReaderBackHandler, useAndroidBackExit } = await import('../src/composables/useAndroidBackExit.ts');
+  const { registerSheetDialog } = await import('../src/services/sheetDialogs.ts');
   const reader = reactive({ currentBook: null });
   const settings = ref(false);
   const detailPhases = [];
@@ -157,6 +158,25 @@ test('预见式返回只注册一个原生通道，按手势归属转发并保�
     nativeHandler({ phase: 'invoked' });
     assert.deepEqual(readerPhases, ['started', 'invoked']);
     assert.deepEqual(commands, ['supported', 'enable']);
+
+    const lower = document.createElement('dialog');
+    const upper = document.createElement('dialog');
+    const cancellations = [];
+    lower.addEventListener('cancel', () => cancellations.push('lower'));
+    upper.addEventListener('cancel', () => cancellations.push('upper'));
+    const releaseLower = registerSheetDialog(lower, null);
+    const releaseUpper = registerSheetDialog(upper, null);
+    try {
+      fallbackHandler();
+      nativeHandler({ phase: 'started' });
+      nativeHandler({ phase: 'progressed', progress: 0.2 });
+      nativeHandler({ phase: 'invoked' });
+      assert.deepEqual(cancellations, ['upper', 'upper']);
+      assert.deepEqual(readerPhases, ['started', 'invoked']);
+    } finally {
+      releaseUpper();
+      releaseLower();
+    }
 
     reader.currentBook = null;
     await tick();

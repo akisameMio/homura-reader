@@ -316,8 +316,15 @@
             </div>
           </div>
           <div class="settings-card-actions">
-            <button type="button" class="settings-tonal-button" @click="updates.handlePrimaryUpdateAction">{{ hasPendingInstall ? t('继续安装') : t('检查更新') }}</button>
-            <button type="button" class="settings-text-button" @click="updates.openChangelog">
+            <button type="button" class="settings-tonal-button" aria-haspopup="dialog"
+              :aria-expanded="updates.updateDialogOpen" @click="openUpdatePanel($event, updates.handlePrimaryUpdateAction)">{{ hasPendingInstall ? t('继续安装') : t('检查更新') }}</button>
+            <button
+              type="button"
+              class="settings-text-button"
+              aria-haspopup="dialog"
+              :aria-expanded="updates.changelogOpen"
+              @click="openUpdatePanel($event, updates.openChangelog)"
+            >
               {{ t('更新日志') }}
               <i v-if="hasNewRelease" class="about-log-new" :aria-label="t('有新版本')"></i>
             </button>
@@ -763,7 +770,7 @@
                 </div>
               </section>
               <section class="settings-detail-group" aria-labelledby="settings-data-heading">
-                <h2 id="settings-data-heading">{{ t('数据管理') }}
+                <h2 id="settings-data-heading" ref="dataHeadingRef" tabindex="-1">{{ t('数据管理') }}
                   <MdInfoHint :label="t('数据管理')">{{ t('清空书架会删除应用内存档和阅读记录。外部原文件仍由你管理。') }}</MdInfoHint>
                 </h2>
                 <div class="settings-list">
@@ -775,8 +782,11 @@
                     <button
                       type="button"
                       class="settings-text-button"
+                      aria-haspopup="dialog"
+                      :aria-expanded="dataActionOpen && dataAction?.kind === 'progress'"
+                      :aria-controls="dataAction?.kind === 'progress' ? 'settings-data-action' : undefined"
                       :disabled="progressCount === 0 || actionBusy"
-                      @click="requestDataAction('progress')"
+                      @click="requestDataAction('progress', $event)"
                     >
                       {{ t('清空进度') }}
                     </button>
@@ -789,14 +799,19 @@
                     <button
                       type="button"
                       class="settings-text-button"
+                      aria-haspopup="dialog"
+                      :aria-expanded="dataActionOpen && dataAction?.kind === 'shelf'"
+                      :aria-controls="dataAction?.kind === 'shelf' ? 'settings-data-action' : undefined"
                       :disabled="shelf.library.length === 0 || actionBusy"
-                      @click="requestDataAction('shelf')"
+                      @click="requestDataAction('shelf', $event)"
                     >
                       {{ t('清空书架') }}
                     </button>
                   </div>
                 </div>
-                <p v-if="actionNote" class="settings-detail-note" role="status">{{ actionNote }}</p>
+                <div role="status">
+                  <p v-if="actionNote" class="settings-detail-note">{{ actionNote }}</p>
+                </div>
               </section>
             </template>
             <SyncSettings v-else-if="activeSection === 'sync'" />
@@ -911,7 +926,8 @@
               <section class="settings-detail-group" aria-labelledby="settings-update-heading">
                 <h2 id="settings-update-heading">{{ t('版本与更新') }}</h2>
                 <div class="settings-list">
-                  <button type="button" class="settings-list-row" @click="updates.handlePrimaryUpdateAction">
+                  <button type="button" class="settings-list-row" aria-haspopup="dialog"
+                    :aria-expanded="updates.updateDialogOpen" @click="openUpdatePanel($event, updates.handlePrimaryUpdateAction)">
                     <span class="settings-row-icon">
                       <MdIcon name="update" />
                     </span>
@@ -921,7 +937,13 @@
                     <span class="settings-row-value">{{ hasPendingInstall ? t('安装包已就绪') : t('手动检查') }}</span>
                     <MdIcon name="chevron_right" />
                   </button>
-                  <button type="button" class="settings-list-row" @click="updates.openChangelog">
+                  <button
+                    type="button"
+                    class="settings-list-row"
+                    aria-haspopup="dialog"
+                    :aria-expanded="updates.changelogOpen"
+                    @click="openUpdatePanel($event, updates.openChangelog)"
+                  >
                     <span class="settings-row-icon">
                       <MdIcon name="article" />
                     </span>
@@ -1056,73 +1078,47 @@
       </div>
     </section>
   </Teleport>
-  <MobileBottomSheet v-if="isCompact" :open="!!pendingAction" :title="t(dataDialogTitle)" title-id="mobile-settings-dialog-title"
-    description-id="mobile-settings-dialog-copy" :busy="actionBusy" @close="closeDataDialog" @cancel="closeDataDialog"
-    @opened="mobileCancelButtonRef?.focus()">
-    <p class="md-mobile-sheet-label">{{ t('请确认影响范围') }}</p>
-    <div class="md-mobile-sheet-card">
-      <div class="md-mobile-sheet-row">
-        <span class="md-mobile-sheet-icon is-danger"><MdIcon name="delete" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ displayedAction === 'shelf' ? t('书架、应用内存档与阅读记录') : t('阅读位置与排版记忆') }}</b>
-          <small id="mobile-settings-dialog-copy">{{ t(dataDialogDescription) }}</small>
-        </span>
+  <MobileBottomSheet
+    desktop-side
+    :open="dataActionOpen"
+    :title="dataAction?.title ?? ''"
+    title-id="settings-data-action-title"
+    panel-id="settings-data-action"
+    description-id="settings-data-action-copy"
+    :busy="actionBusy"
+    @close="closeDataAction"
+    @cancel="closeDataAction"
+    @opened="focusDataActionOnOpen"
+    @closed="finishDataAction"
+  >
+    <div class="md-mobile-sheet-card md-mobile-sheet-notice is-danger">
+      <MdIcon name="warning" />
+      <div id="settings-data-action-copy" class="md-mobile-sheet-copy tabular-nums">
+        <b>{{ dataAction?.description }}</b>
+        <small v-if="dataAction?.irreversibleNote">{{ dataAction.irreversibleNote }}</small>
       </div>
     </div>
-    <div class="md-mobile-sheet-card md-mobile-sheet-notice is-danger">
-      <MdIcon name="warning" /><span class="md-mobile-sheet-copy"><b>{{ t('此操作无法撤销') }}</b><small>{{ t('请确认后再继续。') }}</small></span>
-    </div>
+    <p v-if="actionError" class="settings-data-action-error" role="alert">{{ actionError }}</p>
     <template #footer>
-      <button type="button" class="md-filled-button md-mobile-sheet-danger" :disabled="actionBusy" @click="confirmDataAction">{{ actionBusy ? t('正在清空') : t('确认清空') }}</button>
-      <button ref="mobileCancelButtonRef" type="button" class="md-tonal-button" :disabled="actionBusy" @click="closeDataDialog">{{ t('取消') }}</button>
+      <button
+        type="button"
+        class="md-filled-button md-mobile-sheet-danger"
+        :disabled="actionBusy"
+        @click="confirmDataAction"
+      >
+        {{ actionBusy ? t('正在清空') : t('确认清空') }}
+      </button>
+      <button
+        ref="dataCancelRef"
+        type="button"
+        class="md-tonal-button"
+        :disabled="actionBusy"
+        @click="closeDataAction"
+      >
+        {{ t('取消') }}
+      </button>
     </template>
   </MobileBottomSheet>
-  <Teleport v-if="!isCompact" to="body">
-    <Transition
-      enter-active-class="settings-dialog-enter-active"
-      enter-from-class="settings-dialog-enter"
-      enter-to-class="settings-dialog-enter-to"
-      leave-active-class="settings-dialog-leave-active"
-      leave-from-class="settings-dialog-leave-from"
-      leave-to-class="settings-dialog-leave-to"
-    >
-      <div v-if="pendingAction" class="settings-dialog-layer" @mousedown.self="closeDataDialog">
-        <section
-          class="settings-dialog"
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby="settings-dialog-title"
-          aria-describedby="settings-dialog-copy"
-          :aria-busy="actionBusy"
-        >
-          <div class="settings-dialog-icon" aria-hidden="true">
-            <MdIcon name="delete" />
-          </div>
-          <h3 id="settings-dialog-title">{{ t(dataDialogTitle) }}</h3>
-          <p id="settings-dialog-copy">{{ t(dataDialogDescription) }}</p>
-          <div class="settings-dialog-actions">
-            <button
-              ref="cancelButtonRef"
-              type="button"
-              class="settings-dialog-button is-secondary"
-              :disabled="actionBusy"
-              @click="closeDataDialog"
-            >
-              {{ t('取消') }}
-            </button>
-            <button
-              ref="confirmButtonRef"
-              type="button"
-              class="settings-dialog-button is-primary"
-              :disabled="actionBusy"
-              @click="confirmDataAction"
-            >
-              {{ actionBusy ? t('正在清空') : t('确认清空') }}
-            </button>
-          </div>
-        </section>
-      </div>
-    </Transition>
-  </Teleport>
 </template>
 
 <script setup lang="ts">
@@ -1283,16 +1279,20 @@ const storageRevealing = ref(false);
 const nativeStorageEnabled = canUseNativeStorage();
 const storageLoading = ref(true);
 const actionNote = ref('');
-const pendingAction = ref<string | null>(null);
-const displayedAction = ref<string | null>(null);
-const mobileCancelButtonRef = shallowRef<HTMLButtonElement | null>(null);
-const actionBusy = ref(false);
-const cancelButtonRef = ref<HTMLButtonElement | null>(null);
-const confirmButtonRef = ref<HTMLButtonElement | null>(null);
-let dialogTrigger: HTMLElement | null = null;
-const modalLayerOpen = computed(() => !!pendingAction.value);
-let previousModalBodyOverflow = '';
-let modalLayerLocked = false;
+const actionError = ref('');
+const dataAction = shallowRef<{
+  kind: 'progress' | 'shelf';
+  title: string;
+  description: string;
+  irreversibleNote?: string;
+} | null>(null);
+const dataActionPhase = ref<'closed' | 'ready' | 'submitting' | 'closing' | 'completed'>('closed');
+const dataActionOpen = computed(() => dataActionPhase.value === 'ready' || dataActionPhase.value === 'submitting');
+const actionBusy = computed(() => dataActionPhase.value === 'submitting' || dataActionPhase.value === 'completed');
+const dataHeadingRef = shallowRef<HTMLElement | null>(null);
+const dataCancelRef = shallowRef<HTMLButtonElement | null>(null);
+const dataTriggerRef = shallowRef<HTMLButtonElement | null>(null);
+let dataCancelVisibility: IntersectionObserver | null = null;
 
 const storageUsageText = computed(() => {
   if (storageLoading.value) return t('正在读取');
@@ -1351,15 +1351,6 @@ const storageAriaLabel = computed(() => {
   return t('HOMURA 使用 {0}，其他应用使用 {1}，磁盘剩余 {2}', { 0: formatBytes(segments.appBytes), 1: formatBytes(segments.otherBytes), 2: formatBytes(segments.freeBytes) });
 });
 const progressCount = computed(() => Object.keys(shelf.progressMap || {}).length);
-const dataDialogTitle = computed(() =>
-  displayedAction.value === 'shelf' ? t('清空书架与应用内存档？') : t('清空阅读进度？')
-);
-const dataDialogDescription = computed(() => {
-  if (displayedAction.value === 'shelf') {
-    return t('将删除 {0} 部作品、应用内存档与阅读记录。此操作无法撤销。', { 0: shelf.library.length });
-  }
-  return t('将删除 {0} 本作品的阅读位置与排版记忆。作品本身不会被删除。', { 0: progressCount.value });
-});
 
 function setDirection(value: string) {
   settings.setReaderDefault('direction', value);
@@ -1588,7 +1579,7 @@ function clearBackRequest() {
 }
 
 function showPreviousSection() {
-  if (actionBusy.value || !readSettingsSection(window.history.state) || backRequestTimer !== undefined) return;
+  if (dataAction.value || !readSettingsSection(window.history.state) || backRequestTimer !== undefined) return;
   selectBack.value?.();
   try {
     window.history.back();
@@ -1626,7 +1617,7 @@ function onSectionPopState(event: PopStateEvent) {
   const previous = activeSection.value;
   if (!previous) return;
   selectBack.value?.();
-  closeDataDialog();
+  closeDataAction();
   if (motion) {
     returningDetail.value = true;
     motion.playTo(1, finishSectionMotion, settleDuration);
@@ -1649,15 +1640,15 @@ function onSectionPopState(event: PopStateEvent) {
 
 function leaveDetail(navigate: () => void) {
   if (!activeSection.value) return false;
-  if (actionBusy.value) return true;
+  if (dataAction.value) return true;
   afterReturn = navigate;
   showPreviousSection();
   return true;
 }
 
 function dismissBack() {
-  if (pendingAction.value) {
-    closeDataDialog();
+  if (dataAction.value) {
+    closeDataAction();
     return true;
   }
   if (selectBack.value) {
@@ -1670,7 +1661,7 @@ function dismissBack() {
 }
 
 function canUsePredictiveBack() {
-  return !!activeSection.value && !pendingAction.value && !actionBusy.value && !selectBack.value;
+  return !!activeSection.value && !dataAction.value && !selectBack.value;
 }
 
 function onPredictiveBack(event: NativeBackEvent) {
@@ -1724,94 +1715,113 @@ function addDemoNovel() {
   debugNote.value = t('已添加「{0}」', { 0: book.title });
 }
 
-function requestDataAction(action: string) {
-  if (actionBusy.value) return;
-  dialogTrigger = document.activeElement as HTMLElement | null;
-  displayedAction.value = action;
-  pendingAction.value = action;
+function openUpdatePanel(event: MouseEvent, action: () => void) {
+  const trigger = event.currentTarget as HTMLButtonElement;
+  trigger.focus({ preventScroll: true });
+  action();
 }
 
-function closeDataDialog() {
-  if (actionBusy.value) return;
-  pendingAction.value = null;
+function requestDataAction(kind: 'progress' | 'shelf', event: MouseEvent) {
+  if (dataAction.value) return;
+  const trigger = event.currentTarget as HTMLButtonElement;
+  dataTriggerRef.value = trigger;
+  trigger.focus({ preventScroll: true });
+  actionNote.value = '';
+  dataAction.value = kind === 'shelf' ? {
+    kind,
+    title: t('清空书架与应用内存档？'),
+    description: t('将删除 {0} 部作品、应用内存档与阅读记录。此操作无法撤销。', { 0: shelf.library.length })
+  } : {
+    kind,
+    title: t('清空阅读进度？'),
+    description: t('将删除 {0} 本作品的阅读位置与排版记忆。作品本身不会被删除。', { 0: progressCount.value }),
+    irreversibleNote: t('此操作无法撤销')
+  };
+  dataActionPhase.value = 'ready';
+}
+
+function closeDataAction() {
+  if (dataActionPhase.value === 'ready') dataActionPhase.value = 'closing';
+}
+
+function focusDataActionCancel() {
+  if (dataActionPhase.value === 'ready') dataCancelRef.value?.focus({ preventScroll: true });
+}
+
+function focusDataActionOnOpen() {
+  const cancel = dataCancelRef.value;
+  if (!cancel) return;
+  if (typeof IntersectionObserver === 'undefined') {
+    focusDataActionCancel();
+    return;
+  }
+  // WebKit 会滚向侧滑入场时仍在视口外的按钮。
+  const observer = new IntersectionObserver(([entry]) => {
+    if (!entry || entry.intersectionRatio < 0.99) return;
+    observer.disconnect();
+    if (dataCancelVisibility !== observer) return;
+    dataCancelVisibility = null;
+    if (!cancel.parentElement?.contains(document.activeElement)) focusDataActionCancel();
+  }, { threshold: 0.99 });
+  dataCancelVisibility?.disconnect();
+  dataCancelVisibility = observer;
+  observer.observe(cancel);
+}
+
+async function finishDataAction() {
+  const action = dataAction.value;
+  if (!action) return;
+  dataCancelVisibility?.disconnect();
+  dataCancelVisibility = null;
+  if (dataActionPhase.value === 'completed') {
+    actionNote.value = action.kind === 'shelf' ? t('书架与应用内存档已清空') : t('阅读进度已清空');
+  }
+  const trigger = dataTriggerRef.value;
+  dataAction.value = null;
+  dataActionPhase.value = 'closed';
+  actionError.value = '';
+  dataTriggerRef.value = null;
+  await nextTick();
+  if (activeSection.value !== 'storage' || returningDetail.value || dataAction.value
+    || document.querySelector('dialog[open], [data-reader-sheet-open]')) return;
+  const target = trigger?.isConnected && !trigger.disabled ? trigger : dataHeadingRef.value;
+  target?.focus({ preventScroll: true });
 }
 
 async function confirmDataAction() {
-  if (!pendingAction.value || actionBusy.value) return;
-  const action = pendingAction.value;
-  actionBusy.value = true;
+  const action = dataAction.value;
+  if (!action || dataActionPhase.value !== 'ready') return;
+  dataActionPhase.value = 'submitting';
+  actionError.value = '';
+  let failure = '';
   try {
-    if (action === 'shelf') {
-      await shelf.clearShelf();
-      actionNote.value = t('书架与应用内存档已清空');
-    } else {
-      await shelf.clearProgress();
-      actionNote.value = t('阅读进度已清空');
-    }
-  } catch (err) {
-    actionNote.value = (err as Error).message || t('清空失败，请重试');
-    console.warn('[HOMURA] 清空数据失败', err);
-  } finally {
-    await refreshStorage();
-    actionBusy.value = false;
-    pendingAction.value = null;
+    if (action.kind === 'shelf') await shelf.clearShelf();
+    else await shelf.clearProgress();
+  } catch (error) {
+    failure = error instanceof Error && error.message ? t(error.message) : t('清空失败，请重试');
+    console.warn('[HOMURA] 清空数据失败', error);
+  }
+  await refreshStorage().catch(error => {
+    storageLoading.value = false;
+    console.warn('[HOMURA] 刷新存储用量失败', error);
+  });
+  if (failure) {
+    actionError.value = failure;
+    dataActionPhase.value = 'ready';
+    await nextTick();
+    focusDataActionCancel();
+  } else {
+    dataActionPhase.value = 'completed';
   }
 }
 
-function onDialogKeydown(event: KeyboardEvent) {
-  if (reader.currentBook) return;
-  if (!pendingAction.value) {
-    if (event.key === 'Escape' && activeSection.value && !updates.changelogOpen && !updates.updateDialogOpen) {
-      event.preventDefault();
-      showPreviousSection();
-    }
-    return;
-  }
-  if (event.key === 'Escape') {
+function onSettingsKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && !event.defaultPrevented && activeSection.value && !reader.currentBook
+    && !dataAction.value && !updates.changelogOpen && !updates.updateDialogOpen) {
     event.preventDefault();
-    closeDataDialog();
-    return;
-  }
-  if (event.key !== 'Tab') return;
-  const focusable = ([cancelButtonRef.value, confirmButtonRef.value].filter(Boolean)) as HTMLElement[];
-  if (focusable.length === 0) return;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
+    showPreviousSection();
   }
 }
-
-watch(pendingAction, async (value, previous) => {
-  if (isCompact.value) return;
-  if (value) {
-    await nextTick();
-    cancelButtonRef.value?.focus();
-    return;
-  }
-  if (previous) {
-    await nextTick();
-    if (dialogTrigger && typeof dialogTrigger.focus === 'function') dialogTrigger.focus();
-    dialogTrigger = null;
-  }
-});
-
-watch(modalLayerOpen, open => {
-  if (open && !modalLayerLocked) {
-    previousModalBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    modalLayerLocked = true;
-    return;
-  }
-  if (!open && modalLayerLocked) {
-    document.body.style.overflow = previousModalBodyOverflow;
-    modalLayerLocked = false;
-  }
-});
 
 watch(activeSection, () => {
   disarmLogClear();
@@ -1821,7 +1831,7 @@ watch(activeSection, () => {
 
 onMounted(() => {
   refreshStorage();
-  window.addEventListener('keydown', onDialogKeydown);
+  window.addEventListener('keydown', onSettingsKeydown);
   window.addEventListener('popstate', onSectionPopState);
   window.addEventListener('resize', onSettingsResize);
   window.addEventListener('pagehide', finishSectionMotion);
@@ -1841,9 +1851,11 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   emit('detail-change', false);
+  dataCancelVisibility?.disconnect();
+  dataCancelVisibility = null;
   disarmLogClear();
   clearLogActionNote();
-  window.removeEventListener('keydown', onDialogKeydown);
+  window.removeEventListener('keydown', onSettingsKeydown);
   window.removeEventListener('popstate', onSectionPopState);
   window.removeEventListener('resize', onSettingsResize);
   window.removeEventListener('pagehide', finishSectionMotion);
@@ -1853,7 +1865,6 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(measureFrame);
   motion?.destroy();
   window.history.scrollRestoration = previousScrollRestoration;
-  if (modalLayerLocked) document.body.style.overflow = previousModalBodyOverflow;
 });
 </script>
 
@@ -2613,134 +2624,17 @@ onBeforeUnmount(() => {
   }
 }
 
-.settings-dialog-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  padding: 24px;
-  background: color-mix(in oklab, var(--md-shadow-color) 38%, transparent);
-  display: grid;
-  place-items: center;
-}
-
-.settings-dialog {
-  width: min(420px, 100%);
-  padding: 24px;
-  border-radius: 28px;
-  background: var(--md-surface-container);
-  color: var(--md-on-surface);
-  box-shadow: 0 24px 64px -24px color-mix(in oklab, var(--md-shadow-color-soft) 56%, transparent);
-}
-
-.settings-dialog-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
-  background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
-}
-
-.settings-dialog-icon svg {
-  width: 21px;
-  height: 21px;
-}
-
-.settings-dialog h3 {
-  margin: 18px 0 8px;
-  font-size: 17px;
-  font-weight: 650;
-}
-
-.settings-dialog p {
-  margin: 0;
-  color: var(--md-on-surface-variant);
+.settings-data-action-error {
+  margin: 12px 0 0;
+  color: var(--md-error);
   font-size: 13px;
-  line-height: 1.65;
-}
-
-.settings-dialog-actions {
-  margin-top: 24px;
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-}
-
-.settings-dialog-button {
-  min-height: 44px;
-  padding: 0 20px;
-  border: 0;
-  border-radius: 22px;
-  font-size: 13px;
-  font-weight: 620;
-  cursor: pointer;
-}
-
-.settings-dialog-button.is-secondary {
-  background: transparent;
-  color: var(--md-primary);
-}
-
-.settings-dialog-button.is-secondary:hover:not(:disabled) {
-  background: var(--md-surface-high);
-}
-
-.settings-dialog-button.is-primary {
-  background: var(--md-primary);
-  color: var(--md-on-primary);
-}
-
-.settings-dialog-button:disabled {
-  opacity: 0.56;
-  cursor: default;
-}
-
-.settings-dialog-enter-active,
-.settings-dialog-leave-active {
-  transition: opacity var(--md-duration-short) var(--md-ease-emphasized);
-}
-
-.settings-dialog-enter-active .settings-dialog,
-.settings-dialog-leave-active .settings-dialog {
-  transition: transform var(--md-duration-short) var(--md-ease-emphasized),
-    opacity var(--md-duration-short) var(--md-ease-emphasized);
-}
-
-.settings-dialog-enter,
-.settings-dialog-leave-to {
-  opacity: 0;
-}
-
-.settings-dialog-enter .settings-dialog,
-.settings-dialog-leave-to .settings-dialog {
-  opacity: 0;
-  transform: translateY(10px) scale(0.98);
-}
-
-.settings-dialog-enter-to,
-.settings-dialog-leave-from {
-  opacity: 1;
-}
-
-@media (max-width: 899px) {
-  .settings-dialog-layer {
-    padding: 16px;
-    align-items: end;
-  }
-
-  .settings-dialog {
-    border-radius: 28px 28px 20px 20px;
-  }
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .storage-stack.is-revealing .storage-seg, .storage-bar.is-revealing i {
     animation: none;
-  }
-
-  .settings-dialog-enter-active, .settings-dialog-leave-active, .settings-dialog-enter-active .settings-dialog, .settings-dialog-leave-active .settings-dialog {
-    transition: none;
   }
 }
 

@@ -1,16 +1,15 @@
 <template>
-  <section :class="{ 'is-island': desktop }">
-    <p v-if="!desktop" class="md-mobile-sheet-label">{{ panelTitle }}</p>
-    <div v-if="store.total > 0" class="md-mobile-sheet-card is-padded">
+  <section ref="panelRef" class="import-progress-content" :class="{ 'is-island': desktop }" tabindex="-1">
+    <div v-if="display.total > 0" class="md-mobile-sheet-card is-padded">
       <div class="import-overview mobile-import-overview">
-        <div class="import-count"><b>{{ store.done }}<span> / {{ store.total }}</span></b><small>{{ t('本作品已处理') }}</small></div>
-        <div class="import-percent"><b v-if="!isIndeterminate">{{ store.percent }}%</b><span>{{ statusMeta }}</span></div>
+        <div class="import-count"><b>{{ display.done }}<span> / {{ display.total }}</span></b><small>{{ t('本作品已处理') }}</small></div>
+        <div class="import-percent"><b v-if="!isIndeterminate">{{ display.percent }}%</b><span>{{ statusMeta }}</span></div>
       </div>
       <div class="import-track" :class="{ 'is-indeterminate': isIndeterminate }" role="progressbar"
-        :aria-label="t('导入进度')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="isIndeterminate ? undefined : store.percent">
+        :aria-label="t('导入进度')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="isIndeterminate ? undefined : display.percent">
         <i ref="progressFill"></i>
       </div>
-      <div v-if="store.isRunning" class="import-steps" aria-hidden="true">
+      <div v-if="display.isRunning" class="import-steps" aria-hidden="true">
         <template v-for="(step, index) in steps" :key="step.key">
           <span class="import-step" :class="{ 'is-done': stepState(step.key) === 'complete', 'is-active': stepState(step.key) === 'active' }">
             <MdIcon name="check" :size="12" class="import-step-check" />{{ t(step.label) }}
@@ -19,32 +18,31 @@
         </template>
       </div>
     </div>
-    <div v-if="!store.isRunning" class="md-mobile-sheet-card">
+    <div v-if="!display.isRunning" class="md-mobile-sheet-card">
       <div class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon is-accent"><MdIcon name="check" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ t('已添加 {0} 本', { 0: store.saved }) }}</b><small>{{ savedNote }}</small></span>
+        <span class="md-mobile-sheet-copy"><b>{{ t('已添加 {0} 本', { 0: display.saved }) }}</b></span>
       </div>
-      <div v-if="store.skipped > 0" class="md-mobile-sheet-row">
+      <div v-if="display.skipped > 0" class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon"><MdIcon name="remove" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ t('跳过 {0} 本', { 0: store.skipped }) }}</b><small>{{ t('同名或重复内容没有导入') }}</small></span>
+        <span class="md-mobile-sheet-copy"><b>{{ t('跳过 {0} 本', { 0: display.skipped }) }}</b><small>{{ t('同名或重复内容没有导入') }}</small></span>
       </div>
     </div>
-    <p v-if="store.hasFailures" class="md-mobile-sheet-label">{{ t('未导入 · {0} 本', { 0: store.failed }) }}</p>
-    <div v-if="store.hasFailures" class="md-mobile-sheet-card">
-      <div v-for="(failure, index) in store.failures" :key="`${failure.name}-${index}`" class="md-mobile-sheet-row">
+    <p v-if="display.hasFailures" class="md-mobile-sheet-label">{{ t('未导入 · {0} 本', { 0: display.failed }) }}</p>
+    <div v-if="display.hasFailures" class="md-mobile-sheet-card">
+      <div v-for="(failure, index) in display.failures" :key="`${failure.name}-${index}`" class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon is-danger"><MdIcon name="warning" /></span>
         <span class="md-mobile-sheet-copy"><b>{{ failure.name }}</b><small>{{ t(failure.reason) }}</small></span>
       </div>
     </div>
-    <p v-if="!desktop || store.status !== 'running'" class="md-mobile-sheet-label">{{ store.status === 'running' ? t('正在处理') : t('本次导入') }}</p>
     <div class="md-mobile-sheet-card">
-      <div v-if="store.status === 'running'" class="md-mobile-sheet-row">
+      <div v-if="display.status === 'running'" class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon is-accent"><MdIcon name="upload_file" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ store.currentName || t('准备下一本…') }}</b><small>{{ desktop ? t('当前文件') : t('当前{0}', { 0: phaseLabel }) }}</small></span>
+        <span class="md-mobile-sheet-copy"><b>{{ display.currentName || t('准备下一本…') }}</b><small>{{ desktop ? t('当前文件') : t('当前{0}', { 0: phaseLabel }) }}</small></span>
       </div>
       <div class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon"><MdIcon name="folder_open" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ store.targetLabel }}</b><small>{{ desktop && store.status === 'running' ? t('导入到') + ' · ' + bytesLabel : bytesLabel }}</small></span>
+        <span class="md-mobile-sheet-copy"><b>{{ display.targetLabel }}</b><small>{{ bytesLabel }}</small></span>
       </div>
     </div>
     <span class="sr-only" aria-live="polite">{{ liveMessage }}</span>
@@ -68,8 +66,35 @@ defineProps({ desktop: { type: Boolean, default: false } });
 const emit = defineEmits(['retry', 'close']);
 
 const store = useImportProgressStore();
+const panelRef = shallowRef<HTMLElement | null>(null);
+function readProgress() {
+  return {
+    status: store.status,
+    total: store.total,
+    done: store.done,
+    percent: store.percent,
+    bytesTotal: store.bytesTotal,
+    bytesDone: store.bytesDone,
+    currentName: store.currentName,
+    phase: store.phase,
+    saved: store.saved,
+    skipped: store.skipped,
+    failed: store.failed,
+    failures: store.failures,
+    targetLabel: store.targetLabel,
+    startedAt: store.startedAt,
+    cancelRequested: store.cancelRequested,
+    isRunning: store.isRunning,
+    etaLabel: store.etaLabel,
+    hasFailures: store.hasFailures,
+    canRetry: store.canRetry
+  };
+}
+const display = computed<ReturnType<typeof readProgress>>(previous => (
+  previous && (!store.expanded || store.status === 'idle') ? previous : readProgress()
+));
 // 单本导入只知道当前阶段，无法按作品数估算未完成时的百分比。
-const isIndeterminate = computed(() => store.isRunning && store.total === 1);
+const isIndeterminate = computed(() => display.value.isRunning && display.value.total === 1);
 const progressFill = shallowRef<HTMLElement | null>(null);
 const progressSpring = makeAxis(0, 560);
 const progressAxes = [progressSpring];
@@ -77,7 +102,7 @@ const reduceMotion = typeof window !== 'undefined' ? window.matchMedia?.('(prefe
 let stopProgressSpring: (() => void) | null = null;
 
 watch(
-  [progressFill, () => store.startedAt, () => store.percent, isIndeterminate],
+  [progressFill, () => display.value.startedAt, () => display.value.percent, isIndeterminate],
   ([fill, startedAt, percent, indeterminate], [previousFill, previousStart, previousPercent, wasIndeterminate]) => {
     progressSpring.target = percent / 100;
     const paint = () => fill?.style.setProperty('--import-fill', String(Math.min(progressSpring.pos, progressSpring.target)));
@@ -106,35 +131,27 @@ const steps = [
   { key: 'parse', label: '解析' },
   { key: 'save', label: '保存' }
 ];
-const phaseLabel = computed(() => importPhaseLabel(store.phase));
-const savedNote = computed(() => (
-  store.saved > 0 ? t('作品已保存到本地书架') : t('本次没有新增作品')
-));
+const phaseLabel = computed(() => importPhaseLabel(display.value.phase));
 const bytesLabel = computed(() => (
-  store.bytesTotal > 0
-    ? `${formatImportBytes(store.bytesDone)} / ${formatImportBytes(store.bytesTotal)}`
-    : formatImportBytes(store.bytesDone)
+  display.value.bytesTotal > 0
+    ? `${formatImportBytes(display.value.bytesDone)} / ${formatImportBytes(display.value.bytesTotal)}`
+    : formatImportBytes(display.value.bytesDone)
 ));
-const panelTitle = computed(() => {
-  if (store.status === 'running') return t('正在整理你的书架');
-  if (store.status === 'cancelled') return t('导入已停止');
-  return store.hasFailures ? t('部分内容未导入') : t('书架整理好了');
-});
 const statusMeta = computed(() => {
-  if (store.status === 'running') return store.etaLabel ? t('剩余 {0}', { 0: store.etaLabel }) : phaseLabel.value;
-  if (store.status === 'cancelled') return t('已停止');
-  return store.hasFailures ? t('失败 {0}', { 0: store.failed }) : t('全部完成');
+  if (display.value.status === 'running') return display.value.etaLabel ? t('剩余 {0}', { 0: display.value.etaLabel }) : phaseLabel.value;
+  if (display.value.status === 'cancelled') return t('已停止');
+  return display.value.hasFailures ? t('失败 {0}', { 0: display.value.failed }) : t('全部完成');
 });
 const primaryAction = computed(() => {
-  if (store.status === 'running') {
+  if (display.value.status === 'running') {
     return {
-      label: store.cancelRequested ? t('正在停止') : t('停止导入'),
+      label: display.value.cancelRequested ? t('正在停止') : t('停止导入'),
       icon: 'close',
       variant: 'tonal',
-      disabled: store.cancelRequested
+      disabled: display.value.cancelRequested
     };
   }
-  if (store.canRetry) {
+  if (display.value.canRetry) {
     return {
       label: t('重试失败项'),
       icon: 'update',
@@ -155,14 +172,14 @@ let lastLiveAt = 0;
 let lastLiveDone = 0;
 
 function stepState(key: string) {
-  if (store.status === 'done' || store.status === 'cancelled') {
-    return store.phase === 'save' || store.status === 'done' ? 'complete' : 'pending';
+  if (display.value.status === 'done' || display.value.status === 'cancelled') {
+    return display.value.phase === 'save' || display.value.status === 'done' ? 'complete' : 'pending';
   }
-  if (store.phase === 'save') {
+  if (display.value.phase === 'save') {
     if (key === 'save') return 'active';
     return 'complete';
   }
-  if (store.phase === 'parse' || store.phase === 'cover' || store.phase === 'confirm') {
+  if (display.value.phase === 'parse' || display.value.phase === 'cover' || display.value.phase === 'confirm') {
     if (key === 'read') return 'complete';
     if (key === 'parse') return 'active';
     return 'pending';
@@ -187,28 +204,36 @@ function runPrimaryAction() {
 }
 
 watch(
-  () => [store.status, store.done] as [string, number],
+  () => [display.value.status, display.value.done] as [string, number],
   ([status, done]: [string, number]) => {
     const current = Date.now();
     if (status === 'running') {
       if (done - lastLiveDone < 5 && current - lastLiveAt < 2000) return;
-      liveMessage.value = t('正在导入，已完成 {0} / {1} 本，当前{2}。', { 0: done, 1: store.total, 2: phaseLabel.value });
+      liveMessage.value = t('正在导入，已完成 {0} / {1} 本，当前{2}。', { 0: done, 1: display.value.total, 2: phaseLabel.value });
       lastLiveDone = done;
       lastLiveAt = current;
       return;
     }
     if (status === 'done' || status === 'cancelled') {
       liveMessage.value = status === 'cancelled'
-        ? t('导入已停止，已添加 {0} 本。', { 0: store.saved })
-        : t('导入完成，已添加 {0} 本，跳过 {1} 本，失败 {2} 本。', { 0: store.saved, 1: store.skipped, 2: store.failed });
+        ? t('导入已停止，已添加 {0} 本。', { 0: display.value.saved })
+        : t('导入完成，已添加 {0} 本，跳过 {1} 本，失败 {2} 本。', { 0: display.value.saved, 1: display.value.skipped, 2: display.value.failed });
     }
   }
 );
 
-defineExpose({ primaryAction, runPrimaryAction });
+function focusInitial(primaryButton?: HTMLButtonElement | null) {
+  const target = primaryButton && !primaryButton.disabled ? primaryButton : panelRef.value;
+  target?.focus({ preventScroll: true });
+  return !!target;
+}
+
+defineExpose({ primaryAction, runPrimaryAction, focusInitial });
 </script>
 
 <style scoped>
+.import-progress-content { font-variant-numeric: tabular-nums; }
+
 .import-overview {
   display: flex;
   align-items: flex-end;

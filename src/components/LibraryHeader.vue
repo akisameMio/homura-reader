@@ -59,6 +59,7 @@
                 :aria-label="t('筛选与排序')"
                 :aria-expanded="filterOpen"
                 aria-haspopup="dialog"
+                aria-controls="shelf-filter-sheet"
                 @click="$emit('update:filterOpen', true)"
               >
                 <MdIcon name="tune" class="w-5 h-5" />
@@ -147,6 +148,7 @@
   <MobileBottomSheet
     :open="filterOpen"
     desktop-side
+    panel-id="shelf-filter-sheet"
     :title="t('筛选与排序')"
     title-id="shelf-filter-title"
     @close="$emit('update:filterOpen', false)"
@@ -158,7 +160,7 @@
         class="shelf-category-control"
         :model-value="type"
         :options="categoryOptions"
-        aria-label="作品分类"
+        :aria-label="t('作品分类')"
         @update:model-value="$emit('update:type', $event)"
       />
 

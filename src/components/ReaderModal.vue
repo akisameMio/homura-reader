@@ -27,10 +27,10 @@
       @lostpointercapture="cancelVerticalGesture"
     >
       <template v-if="reader.currentBook">
-        <!-- 纸面铺满整块画布：设置抽屉浮在纸面上，不再挤压正文重排 -->
         <div
           class="reader-stage-shell"
           :class="{ 'is-obscured': ui.readerDrawerOpen }"
+          :inert="ui.readerDrawerOpen"
         >
           <WebtoonView
             v-if="reader.layoutConfig.direction === 'vertical'"

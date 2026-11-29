@@ -18,14 +18,9 @@ const MAX_OVERSHOOT = 2;
 
 interface SheetSpringOptions {
   isCompact: { value: boolean };
-  /** 更新日志这类“外层负责遮罩、内层负责滑动”的结构，传入面板定位函数 */
-  panel?: (root: HTMLElement) => HTMLElement | null;
-  /** 让外层遮罩随面板进度淡入淡出 */
-  fadeRoot?: boolean;
 }
 
-export function useSheetSpring({ isCompact, panel, fadeRoot = false }: SheetSpringOptions) {
-  let rootEl: HTMLElement | null = null;
+export function useSheetSpring({ isCompact }: SheetSpringOptions) {
   let panelEl: HTMLElement | null = null;
   let cancelSpring: (() => void) | null = null;
   let enterDone: (() => void) | null = null;
@@ -42,11 +37,6 @@ export function useSheetSpring({ isCompact, panel, fadeRoot = false }: SheetSpri
       : `translate3d(0, ${value.toFixed(2)}px, 0)`;
   }
 
-  function applyFade(progress: number) {
-    if (!fadeRoot || !rootEl) return;
-    rootEl.style.opacity = String(Math.min(1, Math.max(0, 1 - progress)));
-  }
-
   function clearMotion() {
     cancelSpring?.();
     cancelSpring = null;
@@ -55,7 +45,6 @@ export function useSheetSpring({ isCompact, panel, fadeRoot = false }: SheetSpri
       panelEl.style.transition = '';
       panelEl.style.willChange = '';
     }
-    if (fadeRoot && rootEl) rootEl.style.opacity = '';
     currentPos = 0;
   }
 
@@ -67,16 +56,13 @@ export function useSheetSpring({ isCompact, panel, fadeRoot = false }: SheetSpri
   }
 
   function onBeforeEnter(el: Element) {
-    rootEl = el as HTMLElement;
-    panelEl = panel ? panel(rootEl) : rootEl;
+    panelEl = el as HTMLElement;
     skipLeave = false;
     currentPos = 0;
-    if (!panelEl) return;
     panelEl.style.transition = 'none';
     panelEl.style.willChange = 'transform';
     // beforeEnter 阶段还未插入 DOM，先用 100% 兜底，enter 里再按实际尺寸重算
     panelEl.style.transform = axis() === 'x' ? 'translate3d(100%, 0, 0)' : 'translate3d(0, 100%, 0)';
-    if (fadeRoot && rootEl) rootEl.style.opacity = '0';
   }
 
   function onEnter(_el: Element, done: () => void) {
@@ -100,7 +86,6 @@ export function useSheetSpring({ isCompact, panel, fadeRoot = false }: SheetSpri
     const apply = () => {
       currentPos = Math.max(0, spring.pos);
       applyTransform(panelEl!, direction, Math.max(-overshoot, spring.pos));
-      applyFade(spring.pos / distance);
     };
     apply();
     cancelSpring = runSpring([spring], apply, () => {
@@ -112,12 +97,12 @@ export function useSheetSpring({ isCompact, panel, fadeRoot = false }: SheetSpri
   }
 
   function onBeforeLeave(el: Element) {
-    if (enterDone) settleEnter();
-    if (rootEl !== el) {
-      rootEl = el as HTMLElement;
-      panelEl = panel ? panel(rootEl) : rootEl;
+    if (enterDone) {
+      const position = currentPos;
+      settleEnter();
+      currentPos = position;
     }
-    if (!panelEl) return;
+    panelEl = el as HTMLElement;
     panelEl.style.transition = 'none';
     panelEl.style.willChange = 'transform';
     const rect = panelEl.getBoundingClientRect();
@@ -134,28 +119,22 @@ export function useSheetSpring({ isCompact, panel, fadeRoot = false }: SheetSpri
     const distance = (direction === 'x' ? panelEl.offsetWidth : panelEl.offsetHeight) || 0;
     if (skipLeave || prefersReducedMotion() || !distance) {
       panelEl.style.transform = direction === 'x' ? 'translate3d(100%, 0, 0)' : 'translate3d(0, 100%, 0)';
-      applyFade(1);
       done();
       return;
     }
     const spring = makeAxis(currentPos, LEAVE_SPRING.stiffness);
     spring.target = distance;
-    const apply = () => {
-      applyTransform(panelEl!, direction, Math.max(0, spring.pos));
-      applyFade(spring.pos / distance);
-    };
+    const apply = () => applyTransform(panelEl!, direction, Math.max(0, spring.pos));
     apply();
     cancelSpring = runSpring([spring], apply, () => {
       cancelSpring = null;
       applyTransform(panelEl!, direction, distance);
-      applyFade(1);
       done();
     }, { ...LEAVE_SPRING, stopWhen: () => spring.pos >= distance - 6 });
   }
 
   function onAfterLeave() {
     clearMotion();
-    rootEl = null;
     panelEl = null;
     skipLeave = false;
   }

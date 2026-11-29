@@ -105,7 +105,8 @@
     @read="openBookWithTransition"
   />
   <DesktopIsland
-    v-if="desktopIslandVisible"
+    v-if="!isCompact"
+    :visible="desktopIslandVisible"
     :inert="readerOpening || !!reader.currentBook"
     :style="bookDetailOpen && pendingShelfDialog ? { zIndex: 48 } : null"
     :active-nav="activeNav"
@@ -162,7 +163,6 @@
   />
   <ChangelogSheet
     :open="updates.changelogOpen"
-    :compact="isCompact"
     :status="updates.changelogStatus"
     :releases="updates.releases"
     :current-version="updates.appVersion"
@@ -504,36 +504,18 @@ const headerTitle = computed(() => {
   return activeCollection.value?.title || t('书架');
 });
 const desktopIslandVisible = computed(() => (
-  !isCompact.value
-  && (
-    (activeNav.value !== 'settings' && !bookDetailOpen.value)
-    || importProgress.status !== 'idle'
-    || updates.updateDialogOpen
-    || updates.hasNewRelease
-    || updates.hasPendingInstall
-    || !!pendingDuplicate.value
-    || !!pendingShelfDialog.value
-  )
+  (activeNav.value !== 'settings' && !bookDetailOpen.value)
+  || importProgress.status !== 'idle'
+  || updates.updateDialogOpen
+  || updates.hasNewRelease
+  || updates.hasPendingInstall
+  || !!pendingDuplicate.value
+  || !!pendingShelfDialog.value
 ));
 const bookDetailBlocked = computed(() => readerOpening.value || !!reader.currentBook
   || !!pendingDuplicate.value || updates.changelogOpen || updates.updateDialogOpen);
-const overlayLocksBody = computed(() => (
-  updates.changelogOpen
-  || (
-    isCompact.value
-    && (
-      updates.updateDialogOpen
-      || importMenuOpen.value
-      || (importProgress.status !== 'idle' && importProgress.expanded)
-      || !!pendingDuplicate.value
-      || !!pendingShelfDialog.value
-    )
-  )
-));
 const SPLASH_MIN_DURATION = 720;
 let uninstallProgressFlushHooks;
-let previousUpdateBodyOverflow = '';
-let updateBodyLocked = false;
 
 const nativePredictiveBackSupported = useAndroidBackExit(reader, () => {
   // 加载页期间按返回 → 取消加载、退回书架（此时阅读器还没接管返回）
@@ -591,22 +573,6 @@ function predictiveDetail() {
   if (activeNav.value === 'settings') return settingsViewRef.value;
   return null;
 }
-
-watch(
-  () => overlayLocksBody.value,
-  open => {
-    if (open && !updateBodyLocked) {
-      previousUpdateBodyOverflow = document.body.style.overflow;
-      document.body.style.overflow = 'hidden';
-      updateBodyLocked = true;
-      return;
-    }
-    if (!open && updateBodyLocked) {
-      document.body.style.overflow = previousUpdateBodyOverflow;
-      updateBodyLocked = false;
-    }
-  }
-);
 
 watch(isCompact, () => { importMenuOpen.value = false; });
 watch(pendingShelfDialog, request => {
@@ -891,6 +857,5 @@ onBeforeUnmount(() => {
   clearLoadingGuard();
   window.removeEventListener('keydown', onFullscreenKeydown);
   window.removeEventListener('popstate', restoreSettingsFromHistory);
-  if (updateBodyLocked) document.body.style.overflow = previousUpdateBodyOverflow;
 });
 </script>

@@ -1,198 +1,163 @@
 <template>
-  <Transition
-    enter-active-class="md-fade-enter-active"
-    enter-from-class="opacity-0"
-    enter-to-class="opacity-100"
-    leave-active-class="md-fade-leave-active"
-    leave-from-class="opacity-100"
-    leave-to-class="opacity-0"
+  <MobileBottomSheet
+    ref="sheet"
+    reader
+    inline-tabs
+    :open="settingsOpen"
+    panel-id="reader-settings-drawer"
+    title-id="reader-settings-title"
+    :title="t('阅读设置')"
+    :close-label="t('关闭阅读设置')"
+    body-class="reader-settings-panels"
+    @close="ui.closeSettings()"
+    @cancel="ui.closeSettings()"
   >
-    <div v-if="ui.settingsOpen" class="absolute inset-0 z-40 md-scrim" @click="ui.closeSettings()"></div>
-  </Transition>
+    <template #status>
+      <MdSegmentedControl
+        class="reader-drawer-tabs"
+        data-sheet-no-drag
+        :model-value="activeTab"
+        :options="tabs"
+        tab-id-prefix="reader-settings"
+        aria-label="阅读设置分类"
+        @update:model-value="selectTab"
+      />
+    </template>
 
-  <Transition
-    :css="false"
-    @before-enter="onSheetBeforeEnter"
-    @enter="onSheetEnter"
-    @before-leave="onSheetBeforeLeave"
-    @leave="onSheetLeave"
-    @after-leave="onSheetAfterLeave"
-    @leave-cancelled="onSheetLeaveCancelled"
-  >
-    <aside
-      v-if="ui.settingsOpen"
-      ref="settingsSheetRef"
-      id="reader-settings-drawer"
-      class="md-drawer reader-settings-drawer"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="reader-settings-title"
-      @keydown="onSheetKeydown"
+    <div
+      id="reader-settings-panel-layout"
+      class="md-drawer-body reader-settings-scroll"
+      :class="{ 'is-active': activeTab === 'layout' }"
+      :inert="activeTab !== 'layout'"
+      role="tabpanel"
+      aria-labelledby="reader-settings-tab-layout"
     >
-      <ReaderDrawerHeader
-        :is-compact="isCompact"
-        prominent
-        inline-tabs
-        :title="t('阅读设置')"
-        title-id="reader-settings-title"
-        :close-label="t('关闭阅读设置')"
-        @close="ui.closeSettings()"
-        @drag-start="onSheetDragStart"
-        @drag-move="onSheetDragMove"
-        @drag-end="onSheetDragEnd"
-        @drag-cancel="onSheetDragCancel"
-      >
-        <template #status>
-          <MdSegmentedControl
-            class="reader-drawer-tabs"
-            data-sheet-no-drag
-            :model-value="activeTab"
-            :options="tabs"
-            tab-id-prefix="reader-settings"
-            aria-label="阅读设置分类"
-            @update:model-value="selectTab"
-          />
-        </template>
-      </ReaderDrawerHeader>
+      <!-- 预览随设置一起滚动，给实际控件留足空间。 -->
+      <template v-if="!isManga">
+        <section class="reader-settings-card reader-settings-preview" :style="{ paddingInline: previewPadX }" :aria-label="t('排版预览')">
+          <div class="reader-settings-preview-head">
+            <span><MdIcon name="auto_stories" :size="14" />{{ t('排版预览') }}</span>
+            <span>{{ config.fontSize }} px · {{ t(fontLabel) }}</span>
+          </div>
+          <p :style="previewTextStyle">{{ t('夜色漫上来，海风把纸页吹得沙沙作响。') }}</p>
+        </section>
 
-      <div class="reader-settings-panels">
-        <div
-          id="reader-settings-panel-layout"
-          class="md-drawer-body reader-settings-scroll"
-          :class="{ 'is-active': activeTab === 'layout' }"
-          :inert="activeTab !== 'layout'"
-          role="tabpanel"
-          aria-labelledby="reader-settings-tab-layout"
-        >
-          <!-- 预览随设置一起滚动，给实际控件留足空间。 -->
-          <template v-if="!isManga">
-            <section class="reader-settings-card reader-settings-preview" :style="{ paddingInline: previewPadX }" :aria-label="t('排版预览')">
-              <div class="reader-settings-preview-head">
-                <span><MdIcon name="auto_stories" :size="14" />{{ t('排版预览') }}</span>
-                <span>{{ config.fontSize }} px · {{ t(fontLabel) }}</span>
-              </div>
-              <p :style="previewTextStyle">{{ t('夜色漫上来，海风把纸页吹得沙沙作响。') }}</p>
-            </section>
+        <section class="reader-settings-card reader-settings-font" aria-labelledby="reader-font-size-label">
+          <div class="reader-settings-row-head">
+            <h3 id="reader-font-size-label">{{ t('字号') }}<MdInfoHint :label="t('字号')">{{ t('{0}–{1} px · 自动分页，按书记忆', { 0: NOVEL_FONT_MIN, 1: NOVEL_FONT_MAX }) }}</MdInfoHint></h3>
+            <span>{{ config.fontSize }} px</span>
+          </div>
+          <div class="reader-font-control">
+            <button type="button" class="reader-font-step" :disabled="config.fontSize <= NOVEL_FONT_MIN" :title="t('减小字号')" :aria-label="t('减小字号')" @click="reader.changeFontSize(-NOVEL_FONT_STEP)">A−</button>
+            <MdRange
+              class="reader-font-range"
+              variant="bubble"
+              :model-value="config.fontSize"
+              :min="NOVEL_FONT_MIN"
+              :max="NOVEL_FONT_MAX"
+              :step="NOVEL_FONT_STEP"
+              :value-label="String(config.fontSize)"
+              :aria-label="t('小说字号滑块')"
+              @update:model-value="reader.setFontSize"
+            />
+            <button type="button" class="reader-font-step" :disabled="config.fontSize >= NOVEL_FONT_MAX" :title="t('增大字号')" :aria-label="t('增大字号')" @click="reader.changeFontSize(NOVEL_FONT_STEP)">A+</button>
+          </div>
+        </section>
 
-            <section class="reader-settings-card reader-settings-font" aria-labelledby="reader-font-size-label">
-              <div class="reader-settings-row-head">
-                <h3 id="reader-font-size-label">{{ t('字号') }}<MdInfoHint :label="t('字号')">{{ t('{0}–{1} px · 自动分页，按书记忆', { 0: NOVEL_FONT_MIN, 1: NOVEL_FONT_MAX }) }}</MdInfoHint></h3>
-                <span>{{ config.fontSize }} px</span>
-              </div>
-              <div class="reader-font-control">
-                <button type="button" class="reader-font-step" :disabled="config.fontSize <= NOVEL_FONT_MIN" :title="t('减小字号')" :aria-label="t('减小字号')" @click="reader.changeFontSize(-NOVEL_FONT_STEP)">A−</button>
-                <MdRange
-                  class="reader-font-range"
-                  variant="bubble"
-                  :model-value="config.fontSize"
-                  :min="NOVEL_FONT_MIN"
-                  :max="NOVEL_FONT_MAX"
-                  :step="NOVEL_FONT_STEP"
-                  :value-label="String(config.fontSize)"
-                  :aria-label="t('小说字号滑块')"
-                  @update:model-value="reader.setFontSize"
-                />
-                <button type="button" class="reader-font-step" :disabled="config.fontSize >= NOVEL_FONT_MAX" :title="t('增大字号')" :aria-label="t('增大字号')" @click="reader.changeFontSize(NOVEL_FONT_STEP)">A+</button>
-              </div>
-            </section>
+        <section class="reader-settings-card reader-settings-selects" :aria-label="t('文字排版')">
+          <SettingsSelectRow :label="t('字体')" :model-value="config.fontFamily" :options="fontOptions" @update:model-value="value => reader.setFontFamily(String(value))" />
+          <SettingsSelectRow :label="t('行距')" :model-value="config.lineHeight" :options="lineHeightOptions" @update:model-value="value => reader.setLineHeight(String(value))" />
+          <SettingsSelectRow v-if="!isVertical" :label="t('页边距')" :model-value="config.pageMargin" :options="pageMarginOptions" @update:model-value="value => reader.setPageMargin(String(value))" />
+        </section>
+      </template>
 
-            <section class="reader-settings-card reader-settings-selects" :aria-label="t('文字排版')">
-              <SettingsSelectRow :label="t('字体')" :model-value="config.fontFamily" :options="fontOptions" @update:model-value="value => reader.setFontFamily(String(value))" />
-              <SettingsSelectRow :label="t('行距')" :model-value="config.lineHeight" :options="lineHeightOptions" @update:model-value="value => reader.setLineHeight(String(value))" />
-              <SettingsSelectRow v-if="!isVertical" :label="t('页边距')" :model-value="config.pageMargin" :options="pageMarginOptions" @update:model-value="value => reader.setPageMargin(String(value))" />
-            </section>
-          </template>
-
-          <h3 class="reader-settings-group-label">{{ isVertical && isManga ? t('滚动尺寸') : t('翻页布局') }}</h3>
-          <section class="reader-settings-card">
-            <div v-if="!isVertical" class="reader-settings-row">
-              <h4 class="reader-settings-control-label">{{ t('阅读方向') }}</h4>
-              <MdSegmentedControl class="reader-settings-segment" :model-value="config.direction" :options="directions" :aria-label="t('阅读方向')" @update:model-value="reader.setDirection" />
-            </div>
-            <div v-if="!isVertical" class="reader-settings-row">
-              <h4 class="reader-settings-control-label">{{ t('页面布局') }}<MdInfoHint v-if="!allowSpreadChoice" :label="t('页面布局')">{{ t('当前屏幕按单页显示，窗口变宽后可选择双页。') }}</MdInfoHint></h4>
-              <MdSegmentedControl v-if="allowSpreadChoice" class="reader-settings-segment" :model-value="config.spread" :options="spreadOptions" :aria-label="t('翻页布局')" @update:model-value="value => reader.setSpreadCount(Number(value))" />
-              <p v-else class="reader-settings-hint">{{ t('单页') }}</p>
-            </div>
-            <Transition v-bind="expandMotion">
-              <div v-if="!isManga && !isVertical" class="reader-settings-row reader-settings-switch">
-                <MdSwitch :model-value="config.verticalText" :title="t('文字从上往下，各列从右往左排列')" @update:model-value="reader.setVerticalText">{{ t('竖排文字') }}</MdSwitch>
-              </div>
-            </Transition>
-            <div v-if="isVertical && isManga" class="reader-settings-row">
-              <MdSegmentedControl class="reader-settings-segment" :model-value="config.webtoonFit" :options="webtoonFits" :aria-label="t('滚动尺寸')" @update:model-value="reader.setWebtoonFit" />
-            </div>
-            <div class="reader-settings-row reader-settings-switch reader-settings-availability" :class="{ 'is-unavailable': !canOffsetCover }">
-              <MdSwitch :model-value="config.coverOffset" :disabled="!canOffsetCover" :title="t('双页模式下首页单独显示，确保后续跨页大图对齐')" @update:model-value="reader.toggleCoverOffset()">{{ t('首页单排') }}</MdSwitch>
-            </div>
-          </section>
-
-          <template v-if="isAndroid">
-            <h3 class="reader-settings-group-label">{{ t('翻页控制') }}<MdInfoHint :label="t('翻页控制')">{{ t('音量加键上一页、音量减键下一页；该设置全局生效。') }}</MdInfoHint></h3>
-            <section class="reader-settings-card reader-settings-row">
-              <MdSwitch :model-value="settings.volumeKeysTurnPage" :title="t('音量加键上一页、音量减键下一页')" @update:model-value="settings.setVolumeKeysTurnPage">{{ t('音量键翻页') }}</MdSwitch>
-            </section>
-          </template>
-
-          <section class="reader-settings-card reader-settings-reset-card">
-            <button type="button" class="md-text-button reader-settings-reset" @click="resetDefaults">{{ t('恢复默认') }}</button>
-          </section>
+      <h3 class="reader-settings-group-label">{{ isVertical && isManga ? t('滚动尺寸') : t('翻页布局') }}</h3>
+      <section class="reader-settings-card">
+        <div v-if="!isVertical" class="reader-settings-row">
+          <h4 class="reader-settings-control-label">{{ t('阅读方向') }}</h4>
+          <MdSegmentedControl class="reader-settings-segment" :model-value="config.direction" :options="directions" :aria-label="t('阅读方向')" @update:model-value="reader.setDirection" />
         </div>
-
-        <div
-          id="reader-settings-panel-appearance"
-          class="md-drawer-body reader-settings-scroll"
-          :class="{ 'is-active': activeTab === 'appearance' }"
-          :inert="activeTab !== 'appearance'"
-          role="tabpanel"
-          aria-labelledby="reader-settings-tab-appearance"
-        >
-          <h3 class="reader-settings-group-label">{{ t('阅读纸面') }}<MdInfoHint :label="t('阅读纸面')">{{ t('只调整阅读纸面，应用外观仍沿用全局设置。') }}</MdInfoHint></h3>
-          <SurfaceModePreview surface="reader" cards />
-          <h3 class="reader-settings-group-label">{{ t('翻页方式') }}</h3>
-          <section class="reader-settings-card">
-            <div class="reader-settings-animation" :class="`is-${selectedTransitionStyle}`" aria-hidden="true">
-              <span class="reader-settings-page"><i></i><i></i><i></i><i></i><i></i></span>
-              <span class="reader-settings-page"><i></i><i></i><i></i><i></i><i></i></span>
-            </div>
-            <div class="reader-settings-row">
-              <MdSegmentedControl class="reader-settings-segment" :model-value="selectedTransitionStyle" :options="transitionOptions" :aria-label="t('翻页方式')" @update:model-value="selectTransitionStyle" />
-            </div>
-            <div class="reader-settings-scroll-fit reader-settings-availability" :class="{ 'is-unavailable': !canSetScrollWidth }">
-              <SettingsSelectRow :label="t('滚动宽度')" :model-value="config.webtoonFit" :disabled="!canSetScrollWidth" :options="isManga ? webtoonFits : novelScrollWidths" @update:model-value="value => reader.setWebtoonFit(String(value))" />
-            </div>
-          </section>
+        <div v-if="!isVertical" class="reader-settings-row">
+          <h4 class="reader-settings-control-label">{{ t('页面布局') }}<MdInfoHint v-if="!allowSpreadChoice" :label="t('页面布局')">{{ t('当前屏幕按单页显示，窗口变宽后可选择双页。') }}</MdInfoHint></h4>
+          <MdSegmentedControl v-if="allowSpreadChoice" class="reader-settings-segment" :model-value="config.spread" :options="spreadOptions" :aria-label="t('翻页布局')" @update:model-value="value => reader.setSpreadCount(Number(value))" />
+          <p v-else class="reader-settings-hint">{{ t('单页') }}</p>
         </div>
-
-        <div
-          id="reader-settings-panel-cover"
-          class="md-drawer-body reader-settings-scroll"
-          :class="{ 'is-active': activeTab === 'cover' }"
-          :inert="activeTab !== 'cover'"
-          role="tabpanel"
-          aria-labelledby="reader-settings-tab-cover"
-        >
-          <h3 class="reader-settings-group-label">{{ t('当前书本') }}<MdInfoHint :label="t('当前书本')"><p>{{ t('为这本书换一张喜欢的封面') }}</p><p>{{ t('仅保存在本机') }} · {{ t('更换封面不会修改原书文件。') }}</p><p v-if="reader.currentBook?.id.startsWith('demo_')">{{ t('示例书封面仅在本次打开期间保留。') }}</p></MdInfoHint></h3>
-          <section class="reader-settings-card reader-settings-cover">
-            <div class="reader-cover-preview">
-              <img v-if="currentCover" :src="currentCover" :alt="t('当前书本封面')" />
-              <div v-else class="reader-cover-placeholder" aria-hidden="true"><MdIcon name="auto_stories" :size="32" /><span>{{ reader.currentBook?.title }}</span></div>
-            </div>
-            <h3>{{ reader.currentBook?.title }}</h3>
-            <input ref="coverInput" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.avif,.bmp" class="hidden" :aria-label="t('选择自定义封面图片')" @change="onCoverSelected" />
-            <button type="button" class="md-tonal-button reader-settings-upload" :disabled="coverBusy || (!!reader.currentBook?.remote && !reader.currentBook?.remoteShelf)" @click="coverInput?.click()"><MdIcon name="upload_file" :size="18" />{{ coverBusy ? t('正在保存…') : t('选择封面图片') }}</button>
-            <button v-if="hasCustomCover" type="button" class="md-text-button reader-settings-restore-cover" :disabled="coverBusy || (!!reader.currentBook?.remote && !reader.currentBook?.remoteShelf)" @click="saveCover(null)">{{ t('恢复原封面') }}</button>
-            <p v-if="coverError" role="alert" class="reader-settings-cover-error">{{ coverError }}</p>
-          </section>
+        <Transition v-bind="expandMotion">
+          <div v-if="!isManga && !isVertical" class="reader-settings-row reader-settings-switch">
+            <MdSwitch :model-value="config.verticalText" :title="t('文字从上往下，各列从右往左排列')" @update:model-value="reader.setVerticalText">{{ t('竖排文字') }}</MdSwitch>
+          </div>
+        </Transition>
+        <div v-if="isVertical && isManga" class="reader-settings-row">
+          <MdSegmentedControl class="reader-settings-segment" :model-value="config.webtoonFit" :options="webtoonFits" :aria-label="t('滚动尺寸')" @update:model-value="reader.setWebtoonFit" />
         </div>
-      </div>
+        <div class="reader-settings-row reader-settings-switch reader-settings-availability" :class="{ 'is-unavailable': !canOffsetCover }">
+          <MdSwitch :model-value="config.coverOffset" :disabled="!canOffsetCover" :title="t('双页模式下首页单独显示，确保后续跨页大图对齐')" @update:model-value="reader.toggleCoverOffset()">{{ t('首页单排') }}</MdSwitch>
+        </div>
+      </section>
 
-    </aside>
-  </Transition>
+      <template v-if="isAndroid">
+        <h3 class="reader-settings-group-label">{{ t('翻页控制') }}<MdInfoHint :label="t('翻页控制')">{{ t('音量加键上一页、音量减键下一页；该设置全局生效。') }}</MdInfoHint></h3>
+        <section class="reader-settings-card reader-settings-row">
+          <MdSwitch :model-value="settings.volumeKeysTurnPage" :title="t('音量加键上一页、音量减键下一页')" @update:model-value="settings.setVolumeKeysTurnPage">{{ t('音量键翻页') }}</MdSwitch>
+        </section>
+      </template>
+
+      <section class="reader-settings-card reader-settings-reset-card">
+        <button type="button" class="md-text-button reader-settings-reset" @click="resetDefaults">{{ t('恢复默认') }}</button>
+      </section>
+    </div>
+
+    <div
+      id="reader-settings-panel-appearance"
+      class="md-drawer-body reader-settings-scroll"
+      :class="{ 'is-active': activeTab === 'appearance' }"
+      :inert="activeTab !== 'appearance'"
+      role="tabpanel"
+      aria-labelledby="reader-settings-tab-appearance"
+    >
+      <h3 class="reader-settings-group-label">{{ t('阅读纸面') }}<MdInfoHint :label="t('阅读纸面')">{{ t('只调整阅读纸面，应用外观仍沿用全局设置。') }}</MdInfoHint></h3>
+      <SurfaceModePreview surface="reader" cards />
+      <h3 class="reader-settings-group-label">{{ t('翻页方式') }}</h3>
+      <section class="reader-settings-card">
+        <div class="reader-settings-animation" :class="`is-${selectedTransitionStyle}`" aria-hidden="true">
+          <span class="reader-settings-page"><i></i><i></i><i></i><i></i><i></i></span>
+          <span class="reader-settings-page"><i></i><i></i><i></i><i></i><i></i></span>
+        </div>
+        <div class="reader-settings-row">
+          <MdSegmentedControl class="reader-settings-segment" :model-value="selectedTransitionStyle" :options="transitionOptions" :aria-label="t('翻页方式')" @update:model-value="selectTransitionStyle" />
+        </div>
+        <div class="reader-settings-scroll-fit reader-settings-availability" :class="{ 'is-unavailable': !canSetScrollWidth }">
+          <SettingsSelectRow :label="t('滚动宽度')" :model-value="config.webtoonFit" :disabled="!canSetScrollWidth" :options="isManga ? webtoonFits : novelScrollWidths" @update:model-value="value => reader.setWebtoonFit(String(value))" />
+        </div>
+      </section>
+    </div>
+
+    <div
+      id="reader-settings-panel-cover"
+      class="md-drawer-body reader-settings-scroll"
+      :class="{ 'is-active': activeTab === 'cover' }"
+      :inert="activeTab !== 'cover'"
+      role="tabpanel"
+      aria-labelledby="reader-settings-tab-cover"
+    >
+      <h3 class="reader-settings-group-label">{{ t('当前书本') }}<MdInfoHint :label="t('当前书本')"><p>{{ t('为这本书换一张喜欢的封面') }}</p><p>{{ t('仅保存在本机') }} · {{ t('更换封面不会修改原书文件。') }}</p><p v-if="reader.currentBook?.id.startsWith('demo_')">{{ t('示例书封面仅在本次打开期间保留。') }}</p></MdInfoHint></h3>
+      <section class="reader-settings-card reader-settings-cover">
+        <div class="reader-cover-preview">
+          <img v-if="currentCover" :src="currentCover" :alt="t('当前书本封面')" />
+          <div v-else class="reader-cover-placeholder" aria-hidden="true"><MdIcon name="auto_stories" :size="32" /><span>{{ reader.currentBook?.title }}</span></div>
+        </div>
+        <h3>{{ reader.currentBook?.title }}</h3>
+        <input ref="coverInput" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.avif,.bmp" class="hidden" :aria-label="t('选择自定义封面图片')" @change="onCoverSelected" />
+        <button type="button" class="md-tonal-button reader-settings-upload" :disabled="coverBusy || (!!reader.currentBook?.remote && !reader.currentBook?.remoteShelf)" @click="coverInput?.click()"><MdIcon name="upload_file" :size="18" />{{ coverBusy ? t('正在保存…') : t('选择封面图片') }}</button>
+        <button v-if="hasCustomCover" type="button" class="md-text-button reader-settings-restore-cover" :disabled="coverBusy || (!!reader.currentBook?.remote && !reader.currentBook?.remoteShelf)" @click="saveCover(null)">{{ t('恢复原封面') }}</button>
+        <p v-if="coverError" role="alert" class="reader-settings-cover-error">{{ coverError }}</p>
+      </section>
+    </div>
+  </MobileBottomSheet>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch, nextTick, onBeforeUnmount } from 'vue';
+import { computed, ref, shallowRef, watch, useTemplateRef, onBeforeUnmount } from 'vue';
 import { useReaderStore, WEBTOON_FIT_LABELS, NOVEL_FONT_MIN, NOVEL_FONT_MAX, NOVEL_FONT_STEP } from '../stores/reader.ts';
 import {
   READER_FONT_OPTIONS,
@@ -207,10 +172,8 @@ import { useShelfStore } from '../stores/shelf.ts';
 import { TRANSITION_OPTIONS } from '../stores/theme.ts';
 import { useUiStore } from '../stores/ui.ts';
 import { useViewport } from '../composables/useViewport.ts';
-import { useSheetDrag } from '../composables/useSheetDrag.ts';
-import { useSheetSpring } from '../composables/useSheetSpring.ts';
 import { useSpringExpand } from '../composables/useSpringExpand.ts';
-import ReaderDrawerHeader from './ReaderDrawerHeader.vue';
+import MobileBottomSheet from './MobileBottomSheet.vue';
 import MdRange from './MdRange.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdSwitch from './MdSwitch.vue';
@@ -264,7 +227,7 @@ const previewTextStyle = computed(() => ({
   lineHeight: String(resolveLineHeight(config.lineHeight))
 }));
 const settingsOpen = computed(() => ui.settingsOpen);
-const sheetSpring = useSheetSpring({ isCompact });
+const sheet = useTemplateRef<InstanceType<typeof MobileBottomSheet>>('sheet');
 const expand = useSpringExpand();
 // 条件行共用同一套物理弹簧：进出场直接写 DOM 高度，不引入外层包裹节点。
 const expandMotion = {
@@ -276,26 +239,6 @@ const expandMotion = {
   onEnterCancelled: expand.onCancelled,
   onLeaveCancelled: expand.onCancelled
 };
-const {
-  onBeforeEnter: onSheetBeforeEnter,
-  onEnter: onSheetEnter,
-  onBeforeLeave: onSheetBeforeLeave,
-  onLeave: onSheetLeave,
-  onAfterLeave: onSheetAfterLeave,
-  onLeaveCancelled: onSheetLeaveCancelled
-} = sheetSpring;
-const {
-  sheetRef: settingsSheetRef,
-  onDragStart: onSheetDragStart,
-  onDragMove: onSheetDragMove,
-  onDragEnd: onSheetDragEnd,
-  onDragCancel: onSheetDragCancel
-} = useSheetDrag({
-  isCompact,
-  isOpen: settingsOpen,
-  onClose: () => ui.closeSettings(),
-  onDragBegin: sheetSpring.cancel
-});
 
 const isVertical = computed(() => config.direction === 'vertical');
 const isManga = computed(() => reader.currentBook?.type === 'manga' || reader.currentBook?.format === 'pdf');
@@ -379,62 +322,28 @@ const tabs: { value: SettingsTab; label: string }[] = [
 ];
 const fontOptions = READER_FONT_OPTIONS;
 const previewPadX = computed(() => (config.pageMargin === 'narrow' ? '16px' : config.pageMargin === 'wide' ? '28px' : '20px'));
-let settingsTrigger: HTMLElement | null = null;
-
-watch(settingsOpen, async open => {
-  if (open) {
-    settingsTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    activeTab.value = 'appearance';
-    await nextTick();
-    settingsSheetRef.value?.querySelector<HTMLButtonElement>('.md-drawer-header .md-icon-button')?.focus({ preventScroll: true });
-  } else {
-    await nextTick();
-    if (settingsTrigger?.isConnected && reader.currentBook && !ui.readerDrawerOpen) {
-      settingsTrigger.focus({ preventScroll: true });
-    }
-    settingsTrigger = null;
-  }
+watch(settingsOpen, open => {
+  if (open) activeTab.value = 'appearance';
 });
 
 function selectTab(tab: SettingsTab) {
   if (tab === activeTab.value) return;
-  const panel = settingsSheetRef.value?.querySelector<HTMLElement>(`#reader-settings-panel-${tab}`);
+  const panel = sheet.value?.body?.querySelector<HTMLElement>(`#reader-settings-panel-${tab}`);
   if (panel) panel.scrollTop = 0;
   activeTab.value = tab;
-}
-
-function onSheetKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation();
-    ui.closeSettings();
-    return;
-  }
-  if (event.key !== 'Tab') return;
-  const controls = [...(settingsSheetRef.value?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex="0"]') || [])]
-    .filter(element => element.tabIndex >= 0 && !element.closest('[inert]') && element.getClientRects().length > 0);
-  const first = controls[0];
-  const last = controls[controls.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last?.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first?.focus();
-  }
 }
 </script>
 
 <style scoped>
-.reader-settings-drawer {
-  padding-bottom: 0;
-  background: color-mix(in oklab, var(--md-surface-container) 65%, var(--md-surface-low));
-}
-.reader-settings-drawer :deep(.has-inline-tabs) { flex-wrap: wrap; }
-.reader-settings-drawer :deep(.md-drawer-heading) { flex-basis: auto; }
+:global(#reader-settings-drawer .has-inline-tabs) { flex-wrap: wrap; }
+:global(#reader-settings-drawer .md-drawer-heading) { flex-basis: auto; }
 .reader-drawer-tabs { max-width: 100%; margin-inline-start: auto; }
 .reader-font-step:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 3px; }
-.reader-settings-panels { position: relative; flex: 1; min-height: 0; }
+:global(.md-mobile-sheet-body.reader-settings-panels:last-child) {
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+}
 .reader-settings-scroll {
   position: absolute;
   inset: 0;
@@ -566,9 +475,6 @@ function onSheetKeydown(event: KeyboardEvent) {
 .reader-settings-cover-error { margin-top: 12px; color: var(--md-error); font-size: 12px; line-height: 1.7; }
 .reader-settings-reset-card { padding: 8px; }
 .reader-settings-reset { width: 100%; color: var(--md-on-surface-variant); }
-@media (max-width: 899px) {
-  .reader-settings-drawer { height: 78dvh; }
-}
 @media (hover: hover) and (pointer: fine) {
   .reader-font-step:hover:not(:disabled) { background: var(--md-surface-high); }
 }

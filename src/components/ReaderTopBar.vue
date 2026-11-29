@@ -18,6 +18,7 @@
           class="md-icon-button"
           :title="t('目录')"
           :aria-label="t('目录')"
+          aria-haspopup="dialog"
           aria-controls="reader-toc-drawer"
           :aria-expanded="ui.tocOpen"
         >
@@ -64,6 +65,7 @@
         :class="{ 'is-active': ui.settingsOpen }"
         :title="isReflowable ? t('排版与外观') : t('阅读设置')"
         :aria-label="isReflowable ? t('排版与外观') : t('阅读设置')"
+        aria-haspopup="dialog"
         aria-controls="reader-settings-drawer"
         :aria-expanded="ui.settingsOpen"
         @click="ui.openSettings()"

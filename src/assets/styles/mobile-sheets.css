@@ -1,4 +1,7 @@
 /* 移动端面板沿用阅读设置的表面、卡片与标题层级；独立命名避免影响阅读器抽屉。 */
+:root { --md-side-sheet-width: 372px; }
+.md-mobile-sheet,
+.md-drawer.md-reader-sheet { font-variant-numeric: tabular-nums; }
 .md-mobile-sheet-dialog {
   position: fixed;
   inset: 0;
@@ -31,14 +34,27 @@
   color: var(--md-on-surface);
   box-shadow: 0 -12px 50px -28px var(--md-shadow-color-soft);
 }
+.md-reader-sheet-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.md-reader-sheet-layer > .md-scrim,
+.md-reader-sheet {
+  pointer-events: auto;
+}
+.md-mobile-sheet.md-reader-sheet { z-index: 50; }
+.md-drawer.md-reader-sheet {
+  background: color-mix(in oklab, var(--md-surface-container) 65%, var(--md-surface-low));
+}
 .md-mobile-sheet-dialog.is-keyboard-anchored .md-mobile-sheet {
   height: var(--md-sheet-anchored-height, 78dvh);
   max-height: calc(var(--md-sheet-anchored-layout-height, 100dvh) - env(safe-area-inset-top, 0px) - 8px);
+  padding-bottom: var(--md-sheet-keyboard-overlap, 0px);
 }
 .md-mobile-sheet .md-drawer-header { padding-inline: 18px; }
 .md-mobile-sheet .md-drawer-heading { flex: 1; }
 .md-mobile-sheet .md-drawer-header > .md-icon-button:disabled { opacity: 0.45; }
-.md-mobile-sheet-dialog[aria-busy="true"] .md-drawer-header > .md-icon-button { opacity: 0.45; cursor: default; }
 .md-mobile-sheet-body {
   flex: 1;
   min-height: 0;
@@ -183,7 +199,7 @@
 /* 可选桌面侧栏沿用同一 dialog 的焦点、滚动锁和关闭生命周期。 */
 .md-mobile-sheet-dialog.is-desktop-side .md-mobile-sheet {
   inset: 0 0 0 auto;
-  width: 372px;
+  width: var(--md-side-sheet-width);
   max-width: 92%;
   height: 100%;
   max-height: 100%;

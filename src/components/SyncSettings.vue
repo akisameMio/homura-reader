@@ -9,96 +9,101 @@
           <span v-if="sync.config.url">{{ t('连通性') }}：<span class="connection-dot" :class="{ 'is-connected': connected === true, 'is-failed': connected === false }"></span>{{ t(checkingConnection ? '正在检测…' : connected === true ? '已连接' : connected === false ? '连接失败' : '未检测') }}</span>
           <span v-else>{{ t('请绑定 WebDAV') }}</span>
         </div>
-        <button type="button" class="md-tonal-button" :disabled="busy" @click="openEditor">{{ t(sync.config.url ? '编辑' : '绑定') }}</button>
+        <button type="button" class="md-tonal-button" aria-haspopup="dialog" aria-controls="webdav-config-sheet"
+          :aria-expanded="editorOpen" :disabled="busy" @click="openEditor">{{ t(sync.config.url ? '编辑' : '绑定') }}</button>
       </div>
     </section>
-    <MobileBottomSheet :open="editorOpen" desktop-side :title="t('WebDAV 配置')" title-id="webdav-config-title" :busy="busy" @close="editorOpen = false" @cancel="editorOpen = false" @closed="finishEditor">
-      <template #status><MdIconButton type="submit" form="webdav-connection-form" class="md-icon-button connection-confirm" :disabled="busy || !draft.url.trim()" :aria-label="t('保存设置')"><MdIcon name="check" /></MdIconButton></template>
-    <form id="webdav-connection-form" class="sync-form" @submit.prevent="save">
-      <section class="sync-group" aria-labelledby="sync-connection-title">
-        <h2 id="sync-connection-title">{{ t('WebDAV 连接') }}</h2>
-        <div class="sync-card sync-fields">
-          <div class="sync-field">
-            <label for="sync-url">{{ t('地址') }}</label>
-            <input
-              id="sync-url"
-              v-model="draft.url"
-              type="url"
-              inputmode="url"
-              autocomplete="url"
-              autocapitalize="off"
-              spellcheck="false"
-              :placeholder="t('必填')"
-              maxlength="2048"
-              required
-              :disabled="busy"
-              @input="edit"
-              @focus="revealField"
-            />
-            <span class="sync-field-state">{{ draft.enabled ? t('必填') : t('可选') }}</span>
-          </div>
-          <div class="sync-field">
-            <label for="sync-username">{{ t('账号') }}</label>
-            <input
-              id="sync-username"
-              v-model="draft.username"
-              type="text"
-              autocomplete="username"
-              autocapitalize="off"
-              spellcheck="false"
-              maxlength="512"
-              :disabled="busy"
-              @input="edit"
-              @focus="revealField"
-            />
-            <span class="sync-field-state">{{ t('可选') }}</span>
-          </div>
-          <div class="sync-field">
-            <label for="sync-password">{{ t('密码') }}</label>
-            <input
-              id="sync-password"
-              v-model="draft.password"
-              :type="passwordVisible ? 'text' : 'password'"
-              autocomplete="current-password"
-              maxlength="4096"
-              :disabled="busy"
-              @input="edit"
-              @focus="revealField"
-            />
-            <span class="sync-field-end">
-              <span class="sync-field-state">{{ t('可选') }}</span>
-              <MdIconButton
-                type="button"
-                class="sync-password-toggle"
-                :aria-label="passwordVisible ? t('隐藏密码') : t('显示密码')"
-                :aria-pressed="passwordVisible"
+    <MobileBottomSheet :open="editorOpen" desktop-side keyboard-anchored :title="t('WebDAV 配置')"
+      title-id="webdav-config-title" panel-id="webdav-config-sheet" :busy="busy"
+      @close="editorOpen = false" @cancel="editorOpen = false" @closed="finishEditor">
+      <form id="webdav-connection-form" class="sync-form" @submit.prevent="save">
+        <section class="sync-group" aria-labelledby="sync-connection-title">
+          <h2 id="sync-connection-title">{{ t('WebDAV 连接') }}</h2>
+          <div class="sync-card sync-fields">
+            <div class="sync-field">
+              <label for="sync-url">{{ t('地址') }}</label>
+              <input
+                id="sync-url"
+                v-model="draft.url"
+                type="url"
+                inputmode="url"
+                autocomplete="url"
+                autocapitalize="off"
+                spellcheck="false"
+                maxlength="2048"
+                required
                 :disabled="busy"
-                @click="passwordVisible = !passwordVisible"
-              ><MdIcon :name="passwordVisible ? 'visibility_off' : 'visibility'" /></MdIconButton>
-            </span>
+                @input="edit"
+                @focus="revealField"
+              />
+              <span class="sync-field-state">{{ t('必填') }}</span>
+            </div>
+            <div class="sync-field">
+              <label for="sync-username">{{ t('账号') }}</label>
+              <input
+                id="sync-username"
+                v-model="draft.username"
+                type="text"
+                autocomplete="username"
+                autocapitalize="off"
+                spellcheck="false"
+                maxlength="512"
+                :disabled="busy"
+                @input="edit"
+                @focus="revealField"
+              />
+              <span class="sync-field-state">{{ t('可选') }}</span>
+            </div>
+            <div class="sync-field">
+              <label for="sync-password">{{ t('密码') }}</label>
+              <input
+                id="sync-password"
+                v-model="draft.password"
+                :type="passwordVisible ? 'text' : 'password'"
+                autocomplete="current-password"
+                maxlength="4096"
+                :disabled="busy"
+                @input="edit"
+                @focus="revealField"
+              />
+              <span class="sync-field-end">
+                <span class="sync-field-state">{{ t('可选') }}</span>
+                <MdIconButton
+                  type="button"
+                  class="sync-password-toggle"
+                  :aria-label="passwordVisible ? t('隐藏密码') : t('显示密码')"
+                  :aria-pressed="passwordVisible"
+                  :disabled="busy"
+                  @click="passwordVisible = !passwordVisible"
+                ><MdIcon :name="passwordVisible ? 'visibility_off' : 'visibility'" /></MdIconButton>
+              </span>
+            </div>
           </div>
-        </div>
-      </section>
-
-    </form>
+        </section>
+      </form>
       <p v-if="displayError" class="sync-feedback is-error" role="alert">{{ t(displayError) }}</p>
-      <button v-if="sync.config.url" type="button" class="connection-delete md-mobile-sheet-card md-mobile-sheet-danger" :disabled="busy" @click="disconnect">{{ t('删除连接') }}</button>
+      <button v-if="editingExistingConnection" type="button" class="connection-delete md-text-button" :disabled="busy" @click="disconnect">{{ t('删除连接') }}</button>
+      <template #footer>
+        <button type="submit" form="webdav-connection-form" class="md-filled-button" :disabled="busy || !draft.url.trim()">
+          <MdIcon name="check" />{{ t('保存设置') }}
+        </button>
+      </template>
     </MobileBottomSheet>
-      <section class="sync-group" aria-labelledby="sync-options-title">
-        <h2 id="sync-options-title">{{ t('同步偏好') }}<MdInfoHint :label="t('同步偏好')"><p>{{ t('开启后，允许向此服务器发送进度、收藏与书库信息。') }}</p><p>{{ t('应用运行且网络可用时，自动同步已保存的更改。') }}</p></MdInfoHint></h2>
-        <div class="sync-card sync-options">
-          <MdSwitch v-model="draft.enabled" :disabled="busy || !sync.config.url" @update:model-value="savePreferences">
-            <span class="sync-switch-copy">
-              <b>{{ t('启用 WebDAV 同步') }}</b>
-            </span>
-          </MdSwitch>
-          <MdSwitch v-model="draft.autoSync" :disabled="busy || !draft.enabled" @update:model-value="savePreferences">
-            <span class="sync-switch-copy">
-              <b>{{ t('自动同步') }}</b>
-            </span>
-          </MdSwitch>
-        </div>
-      </section>
+    <section class="sync-group" aria-labelledby="sync-options-title">
+      <h2 id="sync-options-title">{{ t('同步偏好') }}<MdInfoHint :label="t('同步偏好')"><p>{{ t('开启后，允许向此服务器发送进度、收藏与书库信息。') }}</p><p>{{ t('应用运行且网络可用时，自动同步已保存的更改。') }}</p></MdInfoHint></h2>
+      <div class="sync-card sync-options">
+        <MdSwitch v-model="draft.enabled" :disabled="busy || !sync.config.url" @update:model-value="savePreferences">
+          <span class="sync-switch-copy">
+            <b>{{ t('启用 WebDAV 同步') }}</b>
+          </span>
+        </MdSwitch>
+        <MdSwitch v-model="draft.autoSync" :disabled="busy || !draft.enabled" @update:model-value="savePreferences">
+          <span class="sync-switch-copy">
+            <b>{{ t('自动同步') }}</b>
+          </span>
+        </MdSwitch>
+      </div>
+    </section>
     <WebDavBrowser v-if="sync.config.url" :url="sync.config.url" :username="sync.config.username" :password="sync.password" :disabled="dirty || saving || performing || sync.status === 'syncing' || sync.status === 'testing'" @busy="browserBusy = $event" />
 
     <section class="sync-group" aria-labelledby="sync-status-title">
@@ -116,7 +121,7 @@
           <div><dt>{{ t('待识别作品') }}</dt><dd>{{ sync.unmatchedCount }}</dd></div>
           <div><dt>{{ t('仅远端有记录') }}</dt><dd>{{ sync.remoteOnlyCount }}</dd></div>
         </dl>
-        <p v-if="displayError" class="sync-feedback is-error" role="alert">{{ t(displayError) }}</p>
+        <p v-if="displayError && !editorOpen" class="sync-feedback is-error" role="alert">{{ t(displayError) }}</p>
         <p v-else-if="notice" class="sync-feedback" role="status">{{ t(notice) }}</p>
         <div class="sync-actions">
           <button type="button" class="md-filled-button" :disabled="busy || dirty || !sync.enabled || !sync.config.url" @click="synchronize">
@@ -146,6 +151,7 @@ import WebDavBrowser from './WebDavBrowser.vue';
 
 const sync = useSyncStore();
 const editorOpen = ref(false);
+const editingExistingConnection = ref(false);
 const connected = ref<boolean | null>(null);
 const checkingConnection = ref(false);
 let connectionCheckId = 0;
@@ -178,13 +184,23 @@ function hydrate() {
 }
 
 watch(() => [sync.config.url, sync.config.username, sync.password, sync.enabled, sync.autoSync], () => {
-  if (!edited.value) hydrate();
+  if (!edited.value && !editorOpen.value) hydrate();
 }, { immediate: true });
 
 function openEditor() {
-  hydrate(); edited.value = false; localError.value = ''; passwordVisible.value = false; editorOpen.value = true;
+  hydrate();
+  edited.value = false;
+  localError.value = '';
+  passwordVisible.value = false;
+  editingExistingConnection.value = !!sync.config.url;
+  editorOpen.value = true;
 }
-function finishEditor() { hydrate(); edited.value = false; passwordVisible.value = false; }
+function finishEditor() {
+  hydrate();
+  edited.value = false;
+  passwordVisible.value = false;
+  editingExistingConnection.value = false;
+}
 function savePreferences() {
   return perform(() => sync.saveConfig({ ...sync.config, password: sync.password, enabled: draft.enabled, autoSync: draft.autoSync }), '同步设置已保存。');
 }
@@ -228,14 +244,12 @@ async function perform(action: () => Promise<unknown>, success: string) {
 }
 
 async function save() {
+  if (busy.value || !draft.url.trim()) return;
   saving.value = true;
+  edited.value = true;
   await perform(async () => {
     await sync.saveConfig({ ...draft });
-    if (!sync.error) {
-      edited.value = false;
-      hydrate();
-      editorOpen.value = false;
-    }
+    if (!sync.error) editorOpen.value = false;
   }, '同步设置已保存。');
   saving.value = false;
 }
@@ -274,14 +288,12 @@ function synchronize() {
 }
 
 async function disconnect() {
+  if (busy.value) return;
   saving.value = true;
+  edited.value = true;
   await perform(async () => {
     await sync.clearConfig();
-    if (!sync.error) {
-      edited.value = false;
-      hydrate();
-    }
-    editorOpen.value = false;
+    if (!sync.error) editorOpen.value = false;
   }, '已移除此设备的连接。');
   saving.value = false;
 }
@@ -296,8 +308,7 @@ async function disconnect() {
 .connection-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--md-outline); margin-right: 6px; }
 .connection-dot.is-connected { background: var(--md-primary); }
 .connection-dot.is-failed { background: var(--md-error); }
-.connection-delete { background: var(--md-surface); color: var(--md-error); border: 0; display: block; width: 100%; padding: 20px; text-align: left; margin-top: 24px; }
-.connection-confirm { --icon-button-background: var(--md-surface); }
+.connection-delete { color: var(--md-error); margin-top: 12px; }
 .sync-form .sync-group > h2 { display: none; }
 .sync-form .sync-field { grid-template-columns: 62px minmax(0, 1fr) auto; gap: 8px; padding: 14px 18px; }
 .sync-form .sync-field input { text-align: right; font-size: 16px; }
@@ -328,6 +339,7 @@ async function disconnect() {
 .sync-password-toggle:disabled { opacity: .38; cursor: default; }
 .sync-password-toggle :deep(svg) { width: 22px; height: 22px; }
 .sync-note { margin: 0; color: var(--md-on-surface-variant); font-size: 12px; font-weight: 400; line-height: 1.7; overflow-wrap: anywhere; }
+.sync-note, .sync-pending { font-variant-numeric: tabular-nums; }
 .sync-options > :deep(.md-switch-row) { min-height: var(--md-space-700); padding: var(--md-space-150) var(--md-space-250); }
 .sync-options > :deep(.md-switch-row + .md-switch-row) { border-top: 1px solid var(--md-outline-variant); }
 .sync-switch-copy { display: grid; gap: 6px; }

@@ -167,7 +167,7 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 - 展开侧栏在 `900–1079px` 时，书架顶栏搜索框独占一行；`>=1080px` 才嵌入顶栏中段，避免压住标题和右侧按钮。
 - 手机底部导航是悬浮胶囊（`SideNav.vue` 的 `.mobile-nav`）：`left/right 14px`、`height 76px`、`border-radius 38px`、`max-width 560px`、`bottom: calc(14px + env(safe-area-inset-bottom))`；内容区必须挂 `.md-bottom-nav-space`（`6.5rem + safe-area`）。
 - 网格建议只用 `.md-shelf-grid`，跨列用 `.md-featured-cell`；FAB 与桌面灵动胶囊都用 `.md-fab-pos`，尽量避免在组件里另写 `grid-cols-*`。
-- 抽屉：桌面右侧 `w-[372px]`；手机底部默认 `78dvh`，可整卡上拖到状态栏下方（`100dvh - safe-area-top - 8px`）的展开档位，`rounded-t-[28px]` + 拖拽条 + 安全区 padding。向上拖吸附展开、向下拖先回默认档、继续下拉才关闭。阅读器遮罩用 `.md-scrim`；通用手机面板用 `MobileBottomSheet.vue` 的原生 dialog / backdrop。进出场统一 `useSheetSpring()`，拖动统一 `useSheetDrag()`，不再新增 `md-sheet-enter-active`。**新增 bottom sheet 必须遵守 [references/bottom-sheet-spec.md](references/bottom-sheet-spec.md)**：页面级复用 `MobileBottomSheet.vue`，阅读器复用 `.md-drawer` + `ReaderDrawerHeader`，不能私造外壳或动画。阅读目录、字体选择、更新日志按用户要求保留当前设计，不因新增规范重新设计。
+- 抽屉：桌面右侧 `w-[372px]`；手机底部默认 `78dvh`，可整卡上拖到状态栏下方（`100dvh - safe-area-top - 8px`）的展开档位，`rounded-t-[28px]` + 拖拽条 + 安全区 padding。向上拖吸附展开、向下拖先回默认档、继续下拉才关闭。阅读器遮罩用 `.md-scrim`；通用手机面板用 `MobileBottomSheet.vue` 的原生 dialog / backdrop。进出场统一 `useSheetSpring()`，拖动统一 `useSheetDrag()`，不再新增 `md-sheet-enter-active`。**新增 bottom sheet 必须遵守 [references/bottom-sheet-spec.md](references/bottom-sheet-spec.md)**：手机底部抽屉统一复用 `MobileBottomSheet.vue`；阅读器传 `reader`，沿用阅读器内的遮罩层级和桌面侧栏。阅读目录、字体选择、更新日志按用户要求保留当前设计，不因新增规范重新设计。
 - **z-index 阶梯**（新增层先沿用现有层级，别随手写大数）：
 
   | 层 | z-index | 位置 |
@@ -192,6 +192,7 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 
 ### 5.5 参考
 
+- 新增或修改弹窗、抽屉、灵动胶囊和菜单时，先读 [references/homura.md](references/homura.md)。业务内容跨端共享，手机复用 `MobileBottomSheet.vue`，桌面按用途复用 `DesktopIsland.vue`、右侧栏或锚定菜单。
 - 新增或重做组件前，先读 [references/md3-component-guide.md](references/md3-component-guide.md)；里面包含设计基线、系统级布局、按钮/开关/分段控件/抽屉写法与验收清单。新增 bottom sheet 还必须遵守 [references/bottom-sheet-spec.md](references/bottom-sheet-spec.md)。
 - Token 全表与共享类字典见 [references/tokens.md](references/tokens.md)。
 - 桌面灵动胶囊的状态机、尺寸、分裂 / 合并动效与焦点规则见 [references/desktop-island.md](references/desktop-island.md)；实现是 `DesktopIsland.vue` + `ShelfDialogContent.vue` + `ImportProgressPanel.vue` + `UpdateIslandPanel.vue`。

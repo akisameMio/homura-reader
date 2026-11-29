@@ -293,12 +293,19 @@ export const useUpdateStore = defineStore('updates', () => {
     }
   }
 
+  function dismissPendingUpdateCheck() {
+    if (updateStatus.value !== 'loading') return;
+    updateRequestId += 1;
+    updateStatus.value = 'idle';
+  }
+
   async function closeUpdateDialog() {
     downloadError.value = null;
     if (updateStatus.value === 'downloading') {
       await cancelCurrentDownload();
     }
     updateDialogOpen.value = false;
+    dismissPendingUpdateCheck();
   }
 
   async function installDownloadedUpdate() {
@@ -333,6 +340,7 @@ export const useUpdateStore = defineStore('updates', () => {
 
   function openChangelog() {
     updateDialogOpen.value = false;
+    dismissPendingUpdateCheck();
     changelogOpen.value = true;
     if (releases.value.length > 0) {
       changelogStatus.value = 'ready';

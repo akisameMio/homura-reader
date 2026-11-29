@@ -8,6 +8,7 @@
 import { onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { isAndroid } from '../services/platform.ts';
 import { showAndroidToast } from '../services/androidToast.ts';
+import { dismissActiveSheetDialog, hasActiveSheetDialog } from '../services/sheetDialogs.ts';
 import { t } from './useI18n.ts';
 import type { useReaderStore } from '../stores/reader.ts';
 
@@ -97,6 +98,10 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
   }
 
   function onBackButtonPress() {
+    if (dismissActiveSheetDialog()) {
+      lastBackAt = 0;
+      return;
+    }
     if (reader.currentBook) {
       lastBackAt = 0;
       readerBackHandler.value?.();
@@ -169,11 +174,13 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
     if (disposed) return;
     if (event.phase === 'started') {
       gestureStarted = true;
-      gestureInterrupted = false;
-      gestureHandler = currentPredictiveHandler();
+      gestureInterrupted = hasActiveSheetDialog();
+      gestureHandler = gestureInterrupted ? null : currentPredictiveHandler();
     }
     const handler = gestureStarted ? gestureHandler : currentPredictiveHandler();
-    if (handler && !gestureInterrupted && handler === currentPredictiveHandler()) handler(event);
+    if (event.phase === 'invoked' && dismissActiveSheetDialog()) {
+      if (gestureStarted && !gestureInterrupted) handler?.({ phase: 'cancelled' });
+    } else if (handler && !gestureInterrupted && handler === currentPredictiveHandler()) handler(event);
     else if (!gestureInterrupted && event.phase === 'invoked') {
       // 阅读器开启期间绝不允许未匹配的手势直接漏到主页退出逻辑
       if (reader.currentBook) {

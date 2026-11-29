@@ -10,10 +10,12 @@ import { transform } from 'esbuild';
 const { window } = new JSDOM('<div id="app"></div>');
 Object.assign(globalThis, {
   window, document: window.document, Element: window.Element,
-  HTMLElement: window.HTMLElement, SVGElement: window.SVGElement, Node: window.Node
+  HTMLElement: window.HTMLElement, SVGElement: window.SVGElement, Node: window.Node,
+  getComputedStyle: window.getComputedStyle.bind(window),
+  requestAnimationFrame: callback => setTimeout(callback, 0), cancelAnimationFrame: clearTimeout
 });
 window.matchMedia = () => ({ matches: true });
-const { createApp, h, nextTick, reactive, ref } = await import('vue');
+const { createApp, h, nextTick, reactive } = await import('vue');
 const { createPinia, setActivePinia } = await import('pinia');
 const { useUiStore } = await import('../src/stores/ui.ts');
 const require = createRequire(import.meta.url);
@@ -23,10 +25,6 @@ async function compile(name, replacements = []) {
   const { descriptor } = parse(source);
   let compiled = compileScript(descriptor, { id: name, inlineTemplate: true }).content;
   compiled = compiled.replace(/from ["']vue["']/g, `from '${pathToFileURL(require.resolve('vue')).href}'`);
-  if (compiled.includes('Transition as _Transition')) {
-    compiled = compiled.replace(/Transition as _Transition,?/, '');
-    compiled = `const _Transition = { inheritAttrs: false, emits: ['after-enter'], setup: (_, { slots }) => () => slots.default?.() };\n${compiled}`;
-  }
   for (const [from, to] of replacements) compiled = compiled.replaceAll(from, to);
   compiled = compiled.replaceAll("'../composables/useI18n.ts'", `'${new URL('../src/composables/useI18n.ts', import.meta.url).href}'`);
   const { code } = await transform(compiled, { loader: 'ts', format: 'esm', target: 'esnext' });
@@ -39,19 +37,24 @@ const iconButton = await compile('MdIconButton', [
 ]);
 const header = await compile('ReaderDrawerHeader', [iconStub, ["'./MdIconButton.vue'", `'${iconButton}'`]]);
 const tabs = await compile('ReaderDrawerTabs');
+const sheet = await compile('MobileBottomSheet', [
+  ["'./ReaderDrawerHeader.vue'", `'${header}'`],
+  ...['composables/useViewport.ts', 'composables/useSheetDrag.ts', 'composables/useSheetSpring.ts',
+    'composables/usePanelResizeTransition.ts', 'services/settingsSelectScrollLock.ts', 'services/sheetDialogs.ts'].map(file => (
+    [`'../${file}'`, `'${new URL(`../src/${file}`, import.meta.url).href}'`]
+  ))
+]);
 const drawer = await compile('ReaderTocDrawer', [
   iconStub,
-  ["'./ReaderDrawerHeader.vue'", `'${header}'`],
+  ["'./MobileBottomSheet.vue'", `'${sheet}'`],
   ["'./ReaderDrawerTabs.vue'", `'${tabs}'`],
   ["import { useReaderStore } from '../stores/reader.ts';", 'const useReaderStore = () => globalThis.tocTestReader;'],
-  ["import { useViewport } from '../composables/useViewport.ts';", 'const useViewport = () => ({ isCompact: globalThis.tocTestCompact });'],
-  ["'../stores/ui.ts'", `'${new URL('../src/stores/ui.ts', import.meta.url).href}'`],
-  ["'../composables/useSheetDrag.ts'", `'${new URL('../src/composables/useSheetDrag.ts', import.meta.url).href}'`],
-  ["'../composables/useSheetSpring.ts'", `'${new URL('../src/composables/useSheetSpring.ts', import.meta.url).href}'`]
+  ["'../stores/ui.ts'", `'${new URL('../src/stores/ui.ts', import.meta.url).href}'`]
 ]);
 const { default: ReaderTocDrawer } = await import(drawer);
 
-async function mount({ collection = true, manga = false, pdf = false, outline = null, openResult = true } = {}) {
+async function mount({ collection = true, manga = false, pdf = false, outline = null, openResult = true, compact = false } = {}) {
+  window.innerWidth = compact ? 390 : 1440;
   const pinia = createPinia();
   setActivePinia(pinia);
   const ui = useUiStore();
@@ -74,7 +77,6 @@ async function mount({ collection = true, manga = false, pdf = false, outline = 
     async openCollectionBook(id) { calls.push(['open', id]); return openResult; }
   });
   globalThis.tocTestReader = reader;
-  globalThis.tocTestCompact = ref(false);
   const app = createApp({ render: () => h(ReaderTocDrawer) });
   app.use(pinia);
   app.mount('#app');
@@ -171,7 +173,7 @@ test('漫画页码跳转保留原始索引，重新打开默认回到目录分�
     context.ui.closeToc();
     await nextTick();
     context.ui.openToc();
-    await nextTick();
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(tab('book').getAttribute('aria-selected'), 'true');
     context.ui.openSettings();
     assert.equal(context.ui.tocOpen, false);
@@ -232,4 +234,19 @@ test('切换到本目录只滚动抽屉自身，将当前书居中而不移动�
     context.cleanup();
     document.documentElement.scrollTop = 0;
   }
+});
+
+test('手机目录使用共享底部面板，遮罩关闭后恢复阅读器焦点', async () => {
+  const context = await mount({ compact: true });
+  try {
+    const panel = document.querySelector('#reader-toc-drawer');
+    assert.ok(panel.classList.contains('md-mobile-sheet'));
+    assert.ok(document.querySelector('#app').contains(panel));
+    assert.ok(panel.querySelector('.md-mobile-sheet-body'));
+    assert.equal(document.querySelector('dialog[open]'), null);
+    document.querySelector('.md-scrim').click();
+    await nextTick();
+    assert.equal(context.ui.tocOpen, false);
+    assert.equal(document.activeElement, context.trigger);
+  } finally { context.cleanup(); }
 });
