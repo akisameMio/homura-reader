@@ -222,6 +222,8 @@ export default {
   '书架': 'Shelf',
   '全部': 'All',
   '其他': 'Other',
+  '不限': 'Any',
+  '重置': 'Reset',
   '不限格式': 'All formats',
   '书名 · 数字 / 字母 / 拼音': 'Title · numbers / letters / pinyin',
   '最近添加': 'Recently added',

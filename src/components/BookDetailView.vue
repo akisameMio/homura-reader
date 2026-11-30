@@ -13,7 +13,7 @@
         <div ref="surfaceEl" class="book-detail-surface" aria-hidden="true"></div>
         <div ref="pageEl" class="book-detail-page" data-app-scroll>
           <div class="book-detail-masthead">
-            <img v-if="book.cover" :src="book.cover" class="book-detail-wash" alt="" aria-hidden="true" />
+            <img v-if="coverUrl" :src="coverUrl" class="book-detail-wash" alt="" aria-hidden="true" />
             <header class="book-detail-header">
               <button ref="backEl" class="book-detail-back" type="button" :aria-label="t('返回书架')" @click="dismissBack">
                 <MdIcon name="chevron_left" :size="28" />
@@ -22,7 +22,7 @@
             </header>
             <div class="book-detail-hero">
               <div ref="heroCoverEl" class="book-detail-cover">
-                <img v-if="book.cover" :src="book.cover" alt="" draggable="false" />
+                <img v-if="coverUrl" :src="coverUrl" alt="" draggable="false" />
                 <span v-else aria-hidden="true">{{ book.title }}</span>
               </div>
               <div class="book-detail-identity">
@@ -107,6 +107,7 @@ import { useShelfDialogs } from '../composables/useShelfDialogs.ts';
 import { createSettingsTransition, measureSettingsTransition } from '../composables/useSettingsTransition.ts';
 import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
 import { compareBookTitles } from '../services/bookTitles.ts';
+import { requestBookCover, retainBookCover } from '../services/bookCover.ts';
 import { collectionPath } from '../services/collections.ts';
 import { canUseNativeImport } from '../services/nativeImport.ts';
 import { formatBytes } from '../services/platform.ts';
@@ -131,6 +132,8 @@ const { pendingShelfDialog, askShelfDialog } = useShelfDialogs();
 
 const entry = shallowRef<Book | null>(null);
 const book = computed(() => entry.value && (shelf.library.find(item => item.id === entry.value?.id) ?? entry.value));
+const heldCover = shallowRef<string | null>(null);
+const coverUrl = computed(() => heldCover.value || shelf.coverFor(book.value));
 const record = computed(() => book.value ? shelf.progressMap[book.value.id] : undefined);
 const format = computed(() => resolveBookFormat(book.value));
 const totalPages = computed(() => {
@@ -206,6 +209,19 @@ let afterReturn: (() => void) | undefined;
 let backRequested = false;
 let backTimer: number | undefined;
 let gestureStart: number | null = null;
+let releaseHeldCover: (() => void) | undefined;
+
+function holdCover() {
+  if (!coverUrl.value || releaseHeldCover) return;
+  heldCover.value = coverUrl.value;
+  releaseHeldCover = retainBookCover(heldCover.value);
+}
+
+function clearHeldCover() {
+  heldCover.value = null;
+  releaseHeldCover?.();
+  releaseHeldCover = undefined;
+}
 
 function readHistoryId(state: unknown = window.history.state) {
   return state && typeof state === 'object' && 'homuraBookDetail' in state && typeof state.homuraBookDetail === 'string'
@@ -231,6 +247,7 @@ function finishMotion() {
   window.clearTimeout(backTimer);
   backRequested = false;
   entry.value = null;
+  clearHeldCover();
   source.value = null;
   origin = null;
   const focusTarget = trigger;
@@ -255,6 +272,7 @@ function enter(item: Book, animate: boolean) {
   settled.value = !preparing.value;
   actionError.value = '';
   entry.value = item;
+  requestBookCover(item);
   emit('detail-change', true);
   void nextTick(() => {
     if (entry.value !== item || returning.value) return;
@@ -281,6 +299,7 @@ function open(id: string, cover: HTMLElement | null, focusTarget: HTMLElement | 
 
 function closeToCover() {
   if (!entry.value || returning.value) return;
+  holdCover();
   returning.value = true;
   const closing = startMotion(0);
   if (closing) closing.playTo(1, finishMotion, gestureStart === null ? undefined : 180);
@@ -325,6 +344,7 @@ function restoreFromHistory() {
     if (returning.value) {
       returning.value = false;
       afterReturn = undefined;
+      clearHeldCover();
       motion?.playTo(0, finishMotion);
     }
     return;
@@ -400,8 +420,13 @@ async function deleteBook() {
       confirmLabel: t('确认删除')
     });
     if (confirmed !== true) return;
-    await shelf.removeBook(item.id);
-    deleted = true;
+    holdCover();
+    try {
+      await shelf.removeBook(item.id);
+      deleted = true;
+    } finally {
+      if (!deleted) clearHeldCover();
+    }
   });
   if (deleted) dismissBack();
 }
@@ -440,6 +465,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('popstate', restoreFromHistory);
   window.removeEventListener('keydown', onKeydown);
   motion?.destroy();
+  clearHeldCover();
 });
 defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiveBack });
 </script>

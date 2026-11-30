@@ -8,5 +8,6 @@ src-tauri/gen/
 .trae-html-share-packages/
 .idea/
 .DS_Store
+.playwright-mcp/
 /HOMURA-test.exe
 

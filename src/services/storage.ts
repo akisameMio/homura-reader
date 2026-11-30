@@ -16,12 +16,13 @@
 
 import { removeBookDir, clearAll } from './opfs.ts';
 import { clearNativeSources, removeNativeBookDir } from './nativeStorage.ts';
-import { disableNativeFeature } from './nativeRuntime.ts';
+import { canUseNativeBridge, disableNativeFeature } from './nativeRuntime.ts';
 import {
   canUseNativeMetadata,
   clearNativeMetadata,
   clearNativeProgress,
   deleteNativeBook,
+  loadNativeBookCovers,
   loadNativeMetadata,
   replaceNativeMetadata,
   saveNativeCollections,
@@ -47,6 +48,27 @@ function notifyMetadataChanges() {
 const nowMs = typeof performance !== 'undefined' && typeof performance.now === 'function'
   ? () => performance.now()
   : () => Date.now();
+
+export interface BookCovers {
+  coverBlob: Blob | null;
+  customCoverBlob: Blob | null;
+}
+
+function bookCovers(book: Book): BookCovers {
+  return {
+    coverBlob: book.coverBlob instanceof Blob && book.coverBlob.size > 0 ? book.coverBlob : null,
+    customCoverBlob: book.customCoverBlob instanceof Blob && book.customCoverBlob.size > 0 ? book.customCoverBlob : null
+  };
+}
+
+function withoutCoverBlobs(book: Book): Book {
+  const { coverBlob, customCoverBlob, ...summary } = book;
+  return {
+    ...summary,
+    hasCover: book.hasCover === true || (coverBlob instanceof Blob && coverBlob.size > 0),
+    hasCustomCover: book.hasCustomCover === true || (customCoverBlob instanceof Blob && customCoverBlob.size > 0)
+  };
+}
 
 export const HomuraStore = (() => {
   const DB_NAME = 'homura_shelf';
@@ -82,6 +104,7 @@ export const HomuraStore = (() => {
   let pendingNativeWrites = 0;
   let nativeDirtyMemory = false;
   let nativeMirrorFailed = false;
+  let nativeWriteVersion = 0;
 
   function openDb(): Promise<IDBDatabase> {
     if (dbPromise) return dbPromise;
@@ -169,19 +192,19 @@ export const HomuraStore = (() => {
     return run(STORE_BOOKS, 'readonly', (store) => store.get(id)).then((meta) => (meta as Book | undefined) || null);
   }
 
-  function idbUpdateBookCover(id: string, customCoverBlob: Blob | null | undefined) {
+  function idbUpdateBookCover(id: string, covers: BookCovers) {
     if (disabled) return Promise.reject(new Error('本地存储不可用，封面未保存'));
-    return openDb().then(db => new Promise<void>((resolve, reject) => {
+    return openDb().then(db => new Promise<Book>((resolve, reject) => {
       const tx = db.transaction(STORE_BOOKS, 'readwrite');
       const store = tx.objectStore(STORE_BOOKS);
-      let found = false;
+      let updated: Book | undefined;
       const req = store.get(id);
       req.onsuccess = () => {
         if (!req.result) return;
-        found = true;
-        store.put({ ...req.result, customCoverBlob });
+        updated = { ...req.result, ...covers };
+        store.put(updated);
       };
-      tx.oncomplete = () => found ? resolve() : reject(new Error('书本尚未保存，请稍后重试'));
+      tx.oncomplete = () => updated ? resolve(updated) : reject(new Error('书本尚未保存，请稍后重试'));
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
     }));
@@ -299,6 +322,7 @@ export const HomuraStore = (() => {
   }
 
   function setNativeDirtyMarker() {
+    nativeWriteVersion++;
     nativeDirtyMemory = true;
     try {
       localStorage.setItem(NATIVE_DIRTY_KEY, '1');
@@ -357,7 +381,7 @@ export const HomuraStore = (() => {
   function upsertCachedBook(meta: Book) {
     if (!nativeSnapshot) return;
     const books = nativeSnapshot.books.filter((book) => book.id !== meta.id);
-    books.push(meta);
+    books.push(withoutCoverBlobs(meta));
     books.sort((a, b) => (Number(b.addedAt) || 0) - (Number(a.addedAt) || 0));
     nativeSnapshot = { ...nativeSnapshot, books };
   }
@@ -409,7 +433,7 @@ export const HomuraStore = (() => {
 
     // 首次启用 SQLite，或上次镜像中途失败：IndexedDB 是唯一完整快照。
     const fallback = await readIndexedDbSnapshot();
-    nativeSnapshot = fallback;
+    nativeSnapshot = { ...fallback, books: fallback.books.map(withoutCoverBlobs) };
     await queueNativeMirror(() => replaceNativeMetadata(fallback));
     return nativeSnapshot;
   }
@@ -421,7 +445,7 @@ export const HomuraStore = (() => {
       nativeSnapshotPromise = (hasNativeDirtyMarker()
         ? (async () => {
           const fallback = await readIndexedDbSnapshot();
-          nativeSnapshot = fallback;
+          nativeSnapshot = { ...fallback, books: fallback.books.map(withoutCoverBlobs) };
           await queueNativeMirror(() => replaceNativeMetadata(fallback));
           return nativeSnapshot;
         })()
@@ -478,17 +502,38 @@ export const HomuraStore = (() => {
   }
 
   function listBooks() {
-    return readMetadataList('books', idbListBooks);
+    return readMetadataList('books', async () => {
+      const books = await idbListBooks();
+      return canUseNativeBridge() ? books.map(withoutCoverBlobs) : books;
+    });
+  }
+
+  async function readBookCovers(id: string): Promise<BookCovers | null> {
+    try {
+      if (disabled) throw new Error('IndexedDB 不可用');
+      const meta = await idbGetBook(id);
+      return meta ? bookCovers(meta) : null;
+    } catch (error) {
+      if (!canUseNativeMetadata() || nativeMirrorFailed || hasNativeDirtyMarker()) throw error;
+      const version = nativeWriteVersion;
+      const covers = await loadNativeBookCovers(id);
+      if (version !== nativeWriteVersion || !canUseNativeMetadata() || hasNativeDirtyMarker()) throw error;
+      return covers;
+    }
   }
 
   async function updateBookCover(id: string, customCoverBlob: Blob | null | undefined) {
+    const current = await idbGetBook(id);
+    if (!current) throw new Error('书本尚未保存，请稍后重试');
+    // WKWebView 覆写记录时可能释放旧封面的底层文件，提前复制要保留的原封面。
+    const original = bookCovers(current).coverBlob;
+    const coverBlob = original ? new Blob([await original.arrayBuffer()], { type: original.type }) : null;
+    const covers = { coverBlob, customCoverBlob: customCoverBlob ?? null };
     markNativeDirty();
-    await idbUpdateBookCover(id, customCoverBlob);
-    const meta = await idbGetBook(id);
-    if (meta) {
-      upsertCachedBook(meta);
-      await mirrorBook(meta);
-    }
+    const meta = await idbUpdateBookCover(id, covers);
+    upsertCachedBook(meta);
+    await mirrorBook(meta);
+    return covers;
   }
 
   async function updateBookMeta(id: string, patch: Partial<Book>) {
@@ -740,6 +785,7 @@ export const HomuraStore = (() => {
     saveBook,
     saveBooks,
     listBooks,
+    readBookCovers,
     updateBookCover,
     updateBookMeta,
     updateBookFavorite,

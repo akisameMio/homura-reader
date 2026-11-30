@@ -2,8 +2,8 @@
   <article class="md-shelf-card md-collection-card relative min-w-0 self-start" :class="{ 'is-drop-target': highlighted, 'is-selecting': selecting }" :data-collection-id="collection.id" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
     <button type="button" class="md-shelf-open absolute inset-0 z-10" :aria-label="selecting ? t('选择书库：{0}', { 0: collection.title }) : t('打开书库：{0}，{1} 本', { 0: collection.title, 1: books.length })" :aria-pressed="selecting ? selected : undefined" @click="$emit(selecting ? 'toggle' : 'open', collection.id)"></button>
     <div class="md-collection-stack">
-      <div class="md-shelf-cover" :class="{ 'is-selected': selected }">
-        <img v-if="leadBook?.cover" :src="leadBook.cover" class="md-shelf-cover-image" alt="" loading="lazy" decoding="async" draggable="false" />
+      <div ref="coverEl" class="md-shelf-cover" :class="{ 'is-selected': selected }">
+        <img v-if="coverUrl" :src="coverUrl" class="md-shelf-cover-image" alt="" loading="lazy" decoding="async" draggable="false" />
         <div v-else class="md-shelf-cover-fallback" aria-hidden="true">
           <span v-if="leadBook" class="md-shelf-cover-title line-clamp-3">{{ leadBook.title }}</span>
           <MdIcon v-else name="collections_bookmark" :size="36" />
@@ -28,9 +28,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import type { PropType } from 'vue';
 import { sortShelfBooks } from '../services/bookTitles.ts';
+import { hasStoredBookCover } from '../services/bookCover.ts';
+import { useVisibleBookCover } from '../composables/useVisibleBookCover.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import MdIcon from './MdIcon.vue';
 import type { Book, Collection } from '../types.ts';
@@ -45,8 +47,10 @@ const shelf = useShelfStore();
 const highlighted = computed(() => hovering.value || props.touchOver);
 const leadBook = computed(() => {
   const orderedBooks = sortShelfBooks(props.books, props.sortKey, shelf.progressMap);
-  return orderedBooks.find(book => book.cover) ?? orderedBooks[0];
+  return orderedBooks.find(book => book.cover || hasStoredBookCover(book)) ?? orderedBooks[0];
 });
+const coverEl = shallowRef<HTMLElement | null>(null);
+const coverUrl = useVisibleBookCover(coverEl, () => leadBook.value);
 
 function onDragOver(event: DragEvent) {
   if (!Array.from(event.dataTransfer?.types || []).includes('application/x-homura-books')) return;

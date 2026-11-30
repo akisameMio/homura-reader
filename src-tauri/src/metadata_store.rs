@@ -74,9 +74,33 @@ pub struct CollectionRecord {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BookSummary {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub book_type: String,
+    pub format: Option<String>,
+    pub title: String,
+    pub favorite: bool,
+    pub page_count: i64,
+    pub added_at: i64,
+    pub has_cover: bool,
+    pub has_custom_cover: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookCovers {
+    pub cover_base64: Option<String>,
+    pub cover_mime: Option<String>,
+    pub custom_cover_base64: Option<String>,
+    pub custom_cover_mime: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MetadataSnapshot {
     pub initialized: bool,
-    pub books: Vec<BookRecord>,
+    pub books: Vec<BookSummary>,
     pub collections: Vec<CollectionRecord>,
     pub progress: Vec<Value>,
 }
@@ -532,7 +556,8 @@ fn load_all(connection: &Connection) -> Result<MetadataSnapshot, String> {
         .prepare(
             "
             SELECT id, book_type, format, title, favorite, page_count, added_at,
-                   cover, cover_mime, custom_cover, custom_cover_mime
+                   COALESCE(length(cover), 0) > 0,
+                   COALESCE(length(custom_cover), 0) > 0
             FROM books
             ORDER BY added_at DESC, id ASC
             ",
@@ -540,9 +565,7 @@ fn load_all(connection: &Connection) -> Result<MetadataSnapshot, String> {
         .map_err(|error| db_error("准备书目读取失败", error))?;
     let book_rows = books_statement
         .query_map([], |row| {
-            let cover: Option<Vec<u8>> = row.get(7)?;
-            let custom_cover: Option<Vec<u8>> = row.get(9)?;
-            Ok(BookRecord {
+            Ok(BookSummary {
                 id: row.get(0)?,
                 book_type: row.get(1)?,
                 format: row.get(2)?,
@@ -550,10 +573,8 @@ fn load_all(connection: &Connection) -> Result<MetadataSnapshot, String> {
                 favorite: row.get::<_, i64>(4)? != 0,
                 page_count: row.get(5)?,
                 added_at: row.get(6)?,
-                cover_base64: cover.map(|bytes| STANDARD.encode(bytes)),
-                cover_mime: row.get(8)?,
-                custom_cover_base64: custom_cover.map(|bytes| STANDARD.encode(bytes)),
-                custom_cover_mime: row.get(10)?,
+                has_cover: row.get(7)?,
+                has_custom_cover: row.get(8)?,
             })
         })
         .map_err(|error| db_error("读取书目失败", error))?;
@@ -658,6 +679,56 @@ fn clear_all(connection: &mut Connection) -> Result<(), String> {
     transaction
         .commit()
         .map_err(|error| db_error("提交清空元数据事务失败", error))
+}
+
+fn load_book_covers(connection: &Connection, book_id: &str) -> Result<Option<BookCovers>, String> {
+    validate_id(book_id, "书本 ID")?;
+    let row = connection
+        .query_row(
+            "SELECT CASE WHEN length(cover) <= ?2 THEN cover END, cover_mime,
+                    CASE WHEN length(custom_cover) <= ?2 THEN custom_cover END, custom_cover_mime,
+                    COALESCE(length(cover), 0), COALESCE(length(custom_cover), 0)
+             FROM books WHERE id = ?1",
+            params![book_id, MAX_COVER_BYTES as i64],
+            |row| {
+                Ok((
+                    row.get::<_, Option<Vec<u8>>>(0)?,
+                    row.get(1)?,
+                    row.get::<_, Option<Vec<u8>>>(2)?,
+                    row.get(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|error| db_error("读取书本封面失败", error))?;
+    let Some((cover, cover_mime, custom_cover, custom_cover_mime, cover_size, custom_size)) = row
+    else {
+        return Ok(None);
+    };
+    if cover_size > MAX_COVER_BYTES as i64 || custom_size > MAX_COVER_BYTES as i64 {
+        return Err(limit_exceeded("SQLite 封面数据超过大小限制"));
+    }
+    Ok(Some(BookCovers {
+        cover_base64: cover.map(|bytes| STANDARD.encode(bytes)),
+        cover_mime,
+        custom_cover_base64: custom_cover.map(|bytes| STANDARD.encode(bytes)),
+        custom_cover_mime,
+    }))
+}
+
+#[tauri::command]
+pub async fn metadata_load_book_covers(
+    app: AppHandle,
+    book_id: String,
+) -> Result<Option<BookCovers>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<MetadataState>()
+            .with_connection(&app, |connection| load_book_covers(connection, &book_id))
+    })
+    .await
+    .map_err(|error| command_failed(format!("读取书本封面任务失败：{error}")))?
 }
 
 #[tauri::command]
@@ -800,7 +871,11 @@ mod tests {
             replace_all(
                 &mut connection,
                 &MetadataSnapshotInput {
-                    books: vec![book("book-1", 10)],
+                    books: vec![BookRecord {
+                        custom_cover_base64: Some(STANDARD.encode([8, 9])),
+                        custom_cover_mime: Some("image/png".to_string()),
+                        ..book("book-1", 10)
+                    }],
                     collections: vec![collection("collection-1")],
                     progress: vec![progress("book-1")],
                 },
@@ -813,10 +888,17 @@ mod tests {
         assert!(loaded.initialized);
         assert_eq!(loaded.books.len(), 1);
         assert_eq!(loaded.books[0].id, "book-1");
-        assert_eq!(
-            loaded.books[0].cover_base64.as_deref(),
-            Some(STANDARD.encode([1, 2, 3, 4]).as_str())
-        );
+        assert!(loaded.books[0].has_cover);
+        assert!(loaded.books[0].has_custom_cover);
+        let summary = serde_json::to_value(&loaded.books[0]).unwrap();
+        assert!(summary.get("coverBase64").is_none());
+        assert!(summary.get("customCoverBase64").is_none());
+        let covers = load_book_covers(&connection, "book-1").unwrap().unwrap();
+        assert_eq!(covers.cover_base64, Some(STANDARD.encode([1, 2, 3, 4])));
+        assert_eq!(covers.cover_mime.as_deref(), Some("image/webp"));
+        assert_eq!(covers.custom_cover_base64, Some(STANDARD.encode([8, 9])));
+        assert_eq!(covers.custom_cover_mime.as_deref(), Some("image/png"));
+        assert!(load_book_covers(&connection, "missing").unwrap().is_none());
         assert_eq!(loaded.collections.len(), 1);
         assert_eq!(loaded.progress[0]["index"], 3);
         drop(connection);

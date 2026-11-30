@@ -27,6 +27,7 @@ import {
   parseEpubNativeArchive
 } from './epubParser.ts';
 import { createCoverThumbnail } from './coverThumb.ts';
+import { hasStoredBookCover, requestBookCover } from './bookCover.ts';
 import {
   canUseNativeArchive,
   ensureNativeArchiveSession,
@@ -456,6 +457,7 @@ export async function restoreLibrary() {
       title: meta.title,
       favorite: !!meta.favorite,
       pageCount: meta.pageCount,
+      ...(typeof meta.hasCover === 'boolean' ? { hasCover: meta.hasCover, hasCustomCover: meta.hasCustomCover === true } : {}),
       cover: (meta.customCoverBlob || meta.coverBlob) ? URL.createObjectURL((meta.customCoverBlob || meta.coverBlob) as Blob) : null,
       coverBlob: meta.coverBlob || null,
       customCoverBlob: meta.customCoverBlob || null,
@@ -708,6 +710,7 @@ function restoreNativeMangaManifest(
 
 // 书架里只有元数据；第一次点开时才回到存档里取原始文件重新解析
 export async function hydrateBook(book: BookLike) {
+  requestBookCover(book);
   let source: StoredSource | null = null;
   let sourceError: unknown = null;
   try {
@@ -795,7 +798,9 @@ export async function hydrateBook(book: BookLike) {
       const input = await openNativeReferenceSource(source.nativeReference, source);
       const sourceName = source.name || '';
       if (/\.pdf$/i.test(sourceName) || ((isAndroid || !canUseNativeArchive()) && /\.(epub|cbz|zip)$/i.test(sourceName))) {
-        parsed = await parseRangeBook(input, sourceName, book.id);
+        parsed = await parseRangeBook(input, sourceName, book.id, {
+          metadataOnly: /\.pdf$/i.test(sourceName) && (hasStoredBookCover(book) || !!book.cover)
+        });
         if (!parsed) return false;
       }
     }
@@ -878,7 +883,7 @@ export async function hydrateBook(book: BookLike) {
     if (!parsed && source.nativePath && !source.nativeReference && /\.pdf$/i.test(source.name || '') && canUseNativeStorage()) {
       try {
         const range = await openNativeStorageRangeSource(source.nativePath, source.size);
-        const hasCover = !!(book.customCoverBlob || book.coverBlob || book.cover);
+        const hasCover = hasStoredBookCover(book) || !!book.cover;
         parsed = await parseRangeBook(range, source.name || 'book.pdf', book.id, { metadataOnly: hasCover });
       } catch (err) {
         if ((source.size || 0) > 128 * 1024 * 1024) {
@@ -964,12 +969,12 @@ export async function hydrateBook(book: BookLike) {
   book.nativeArchiveStaged = false;
   // 书架元数据里保存的是小封面，重新解析出的大图不应覆盖它；
   // 只有旧存档没有封面时才回退到解析结果。
-  if (book.customCoverBlob || book.coverBlob || book.cover) releaseParsedCover(parsed as unknown as { cover?: string; pageItems?: Array<{ url?: string }> });
+  if (hasStoredBookCover(book) || book.cover) releaseParsedCover(parsed as unknown as { cover?: string; pageItems?: Array<{ url?: string }> });
   else {
     book.cover = parsed.cover || book.cover;
     book.coverBlob = parsed.coverBlob;
   }
-  if (!book.coverBlob) book.coverBlob = parsed.coverBlob;
+  if (!book.coverBlob && book.hasCover !== true && book.hasCustomCover !== true) book.coverBlob = parsed.coverBlob;
   book.restored = false;
   // 旧版本可能把带彩插的轻小说存成漫画；重新解析后把更正写回书架元数据。
   const metaNeedsRefresh = previousMeta.type !== book.type

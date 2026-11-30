@@ -47,6 +47,7 @@ export interface NovelPaginatorBase {
   cacheKey: string;
   totalChapters: number;
   pages?: NovelPageEntry[];
+  hasPaginatedChapter(chapterIndex: number): boolean;
   paginateChapter(chapterIndex: number): NovelChapterPage[] | void;
   paginateChapterSteps(chapterIndex: number): Generator<void, NovelChapterPage[] | void>;
   buildPages(options?: { provisional?: boolean }): NovelPageEntry[];
@@ -55,18 +56,15 @@ export interface NovelPaginatorBase {
 }
 
 /** 单章切出的一页（未编号） */
-interface NovelChapterPage {
+interface NovelChapterPage extends ReaderPage {
   title: string;
   html: string;
   chapterIndex: number;
 }
 
 /** 完整分页后的一页 */
-interface NovelPageEntry {
+interface NovelPageEntry extends NovelChapterPage {
   pageNumber: number;
-  title: string;
-  html: string;
-  chapterIndex: number;
   provisional?: boolean;
 }
 
@@ -849,6 +847,7 @@ export function createNovelPaginator(book: Book, layoutConfig: ReaderLayoutConfi
       cacheKey: metrics.cacheKey,
       pages: cached.pages,
       totalChapters: chapters.length,
+      hasPaginatedChapter: chapterIndex => chapterIndex >= 0 && chapterIndex < chapters.length,
       paginateChapter() {},
       *paginateChapterSteps() {},
       buildPages() { return cached.pages; },
@@ -877,10 +876,14 @@ export function createNovelPaginator(book: Book, layoutConfig: ReaderLayoutConfi
 
   function* paginateChapterSteps(chapterIndex: number) {
     if (chapterPages[chapterIndex]) return chapterPages[chapterIndex];
-    const pages = yield* paginateNovelChapter(chapters[chapterIndex] || {}, chapterIndex, measurer, metrics.availableBlockExtent);
-    chapterPages[chapterIndex] = pages;
-    completedChapters++;
-    return pages;
+    try {
+      const pages = yield* paginateNovelChapter(chapters[chapterIndex] || {}, chapterIndex, measurer, metrics.availableBlockExtent);
+      chapterPages[chapterIndex] = pages;
+      completedChapters++;
+      return pages;
+    } finally {
+      measurer.innerHTML = '';
+    }
   }
 
   function buildPages({ provisional = false }: { provisional?: boolean } = {}) {
@@ -926,6 +929,7 @@ export function createNovelPaginator(book: Book, layoutConfig: ReaderLayoutConfi
     complete: false,
     cacheKey: metrics.cacheKey,
     totalChapters: chapters.length,
+    hasPaginatedChapter: chapterIndex => Boolean(chapterPages[chapterIndex]),
     paginateChapter: chapterIndex => finishPagination(paginateChapterSteps(chapterIndex)),
     paginateChapterSteps,
     buildPages,

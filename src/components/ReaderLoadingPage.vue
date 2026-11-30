@@ -47,6 +47,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import type { PropType } from 'vue';
 import { prefersReducedMotion } from '../services/spring.ts';
+import { retainBookCover } from '../services/bookCover.ts';
 import {
   advanceReaderProgress, playReaderOpening, playShelfToReaderSplash, sprintReaderProgress,
   READER_OPEN_CLEAR_MS, READER_OPEN_FAST_MS, READER_OPEN_SPRINT_MS, type ReaderOpeningFrame
@@ -108,9 +109,15 @@ async function flyCoverFrom(source?: HTMLElement | null) {
   const shadow = shadowEl.value;
   const running = playShelfToReaderSplash(source, coverEl.value, rootEl.value);
   if (!running) return;
+  const flyingImage = coverEl.value.querySelector('img');
+  const release = retainBookCover(flyingImage?.currentSrc || flyingImage?.src);
   shadow.style.visibility = 'hidden';
   flight = running;
-  await running.finished;
+  try {
+    await running.finished;
+  } finally {
+    release();
+  }
   // 旧飞行动画的清理不能改写重试时的新封面。
   if (!flight || flight === running) shadow.style.visibility = '';
   if (flight === running) flight = null;
@@ -135,8 +142,9 @@ function hide() {
 
 function finishReveal() {
   if (!shown.value || !props.reveal || props.visible) return;
-  hide();
   emit('revealed');
+  props.frame?.mask?.classList.remove('is-opening');
+  hide();
 }
 
 function clearLoadingContent() {

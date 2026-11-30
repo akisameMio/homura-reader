@@ -144,6 +144,7 @@ pub fn run() {
             native_reference::read_native_reference_range,
             native_reference::hash_native_reference,
             metadata_store::metadata_load,
+            metadata_store::metadata_load_book_covers,
             metadata_store::metadata_replace_all,
             metadata_store::metadata_upsert_book,
             metadata_store::metadata_upsert_books,

@@ -50,8 +50,9 @@ private const val MAX_CACHE_BYTES = 192L * 1024 * 1024
 // 交给 WebView 的页面按屏幕长边降采样，别把整张 4K 位图塞进渲染进程
 private const val MIN_PAGE_EDGE = 1280
 private const val MAX_PAGE_EDGE = 2048
+private const val PAGE_JPEG_QUALITY = 88
 private const val PAGE_WEBP_QUALITY = 82
-private const val PREFETCH_AHEAD = 2
+private const val PREFETCH_AHEAD = 3
 // 每解出这么多页才做一次目录清理，避免每翻一页都 list + stat 整个缓存目录
 private const val TRIM_EVERY_EXTRACTS = 5
 private const val MAX_TEXT_PATHS = 5_000
@@ -156,6 +157,7 @@ private class ArchiveSession(
   val sequentialPages: Boolean
 ) {
   val lock = Any()
+  val pageLocks = ConcurrentHashMap<Int, Any>()
 }
 
 private class TextEntryTooLargeException : Exception()
@@ -197,7 +199,7 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
   private val sessions = HashMap<String, ArchiveSession>()
   private val extractCounters = ConcurrentHashMap<String, Int>()
   private val prefetchGenerations = ConcurrentHashMap<String, Int>()
-  private val executor: ExecutorService = Executors.newFixedThreadPool(2) { runnable ->
+  private val executor: ExecutorService = Executors.newFixedThreadPool(3) { runnable ->
     Thread(runnable, "homura-archive").apply { isDaemon = true }
   }
   private val prefetchExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
@@ -290,18 +292,16 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
       val session = synchronized(sessions) { sessions[options.archiveId] }
         ?: throw IllegalStateException("压缩包会话已关闭")
 
-      synchronized(session.lock) {
-        val page = ensurePageFile(session, options.index)
-        val counter = (extractCounters[session.bookId] ?: 0) + 1
-        if (counter >= TRIM_EVERY_EXTRACTS) {
-          extractCounters[session.bookId] = 0
-          trimCache(session.bookId)
-        } else {
-          extractCounters[session.bookId] = counter
-        }
-        schedulePrefetch(session, options.index)
-        page
+      val page = ensurePageFile(session, options.index)
+      val counter = (extractCounters[session.bookId] ?: 0) + 1
+      if (counter >= TRIM_EVERY_EXTRACTS) {
+        extractCounters[session.bookId] = 0
+        trimCache(session.bookId)
+      } else {
+        extractCounters[session.bookId] = counter
       }
+      schedulePrefetch(session, options.index)
+      page
     }
   }
 
@@ -1580,6 +1580,8 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private fun cachedPageFile(dir: File, base: String, entryName: String): File? {
+    val jpg = File(dir, "$base.jpg")
+    if (jpg.isFile && jpg.length() > 0L) return jpg
     val webp = File(dir, "$base.webp")
     if (webp.isFile && webp.length() > 0L) return webp
     // -raw 前缀用来区分旧版直接缓存的 00001.jpg，避免升级后继续吃全尺寸旧缓存
@@ -1591,57 +1593,74 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
   private fun ensurePageFile(session: ArchiveSession, index: Int): JSObject {
     val entry = session.entries.getOrNull(index)
       ?: throw IllegalStateException("页面索引越界")
-    val dir = cacheDirFor(session.bookId)
-    val base = "%05d".format(index)
-    val cached = cachedPageFile(dir, base, entry.name)
-    if (cached != null) {
-      cached.setLastModified(System.currentTimeMillis())
-      return pageJson(cached)
-    }
+    val pageLock = session.pageLocks.computeIfAbsent(index) { Any() }
+    synchronized(pageLock) {
+      val dir = cacheDirFor(session.bookId)
+      val base = "%05d".format(index)
+      val cached = cachedPageFile(dir, base, entry.name)
+      if (cached != null) {
+        cached.setLastModified(System.currentTimeMillis())
+        return pageJson(cached)
+      }
 
-    dir.mkdirs()
-    val source = File(dir, "$base.src")
-    val target = File(dir, "$base.webp")
-    val temporary = File(dir, "$base.webp.part")
-    try {
-      extractEntry(session, entry, source)
-      if (transcodePage(source, temporary, entry.name)) {
-        if (target.exists() && !target.delete()) throw IllegalStateException("无法替换页面缓存")
-        if (!temporary.renameTo(target)) {
-          temporary.copyTo(target, overwrite = true)
-          temporary.delete()
+      val source = synchronized(session.lock) {
+        requireActiveSession(session)
+        dir.mkdirs()
+        File.createTempFile("$base-", ".src", dir)
+      }
+      var temporary: File? = null
+      try {
+        // 只在读取 ZipFile 流时持有会话锁，避免后台预取的解码/缩放阻塞前台翻页。
+        synchronized(session.lock) {
+          requireActiveSession(session)
+          extractEntry(session, entry, source)
         }
-        target.setLastModified(System.currentTimeMillis())
-        return pageJson(target)
+        val encoded = File.createTempFile("$base-", ".part", dir)
+        temporary = encoded
+        val transcoded = transcodePageIfNeeded(source, encoded, entry.name)
+        synchronized(session.lock) {
+          requireActiveSession(session)
+          val target = if (transcoded != null) File(dir, "$base.${transcoded.extension}")
+          else File(dir, "$base-raw.${safeExtension(entry.name)}")
+          val completed = if (transcoded != null) encoded else source
+          if (!completed.renameTo(target)) {
+            throw IllegalStateException("无法替换页面缓存")
+          }
+          target.setLastModified(System.currentTimeMillis())
+          return pageJson(target, transcoded?.width ?: 0, transcoded?.height ?: 0)
+        }
+      } finally {
+        source.delete()
+        temporary?.delete()
       }
-
-      // 动图或当前系统不支持解码的格式：保留原图，行为与旧版一致
-      val fallback = File(dir, "$base-raw.${safeExtension(entry.name)}")
-      if (fallback.exists() && !fallback.delete()) throw IllegalStateException("无法替换页面缓存")
-      if (!source.renameTo(fallback)) {
-        source.copyTo(fallback, overwrite = true)
-      }
-      fallback.setLastModified(System.currentTimeMillis())
-      return pageJson(fallback)
-    } finally {
-      source.delete()
-      temporary.delete()
     }
   }
 
-  private fun pageJson(file: File): JSObject {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    try {
-      BitmapFactory.decodeFile(file.path, bounds)
-    } catch (_: Throwable) {
-      // 尺寸只用于调试，读不出来不影响显示
+  private fun requireActiveSession(session: ArchiveSession) {
+    check(synchronized(sessions) { sessions[session.id] === session }) { "压缩包会话已关闭" }
+  }
+
+  private data class TranscodedPage(val extension: String, val width: Int, val height: Int)
+
+  private fun pageJson(file: File, knownWidth: Int = 0, knownHeight: Int = 0): JSObject {
+    var width = knownWidth
+    var height = knownHeight
+    if (width <= 0 || height <= 0) {
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      try {
+        BitmapFactory.decodeFile(file.path, bounds)
+        width = bounds.outWidth
+        height = bounds.outHeight
+      } catch (_: Throwable) {
+        // 尺寸只用于调试，读不出来不影响显示
+      }
     }
     return JSObject().apply {
       put("path", file.absolutePath)
       put("mime", mimeFor(file.name))
       put("size", file.length())
-      if (bounds.outWidth > 0) put("width", bounds.outWidth)
-      if (bounds.outHeight > 0) put("height", bounds.outHeight)
+      if (width > 0) put("width", width)
+      if (height > 0) put("height", height)
     }
   }
 
@@ -1650,17 +1669,26 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     return max(metrics.widthPixels, metrics.heightPixels).coerceIn(MIN_PAGE_EDGE, MAX_PAGE_EDGE)
   }
 
-  // 返回 false 表示这张图不能安全转码（GIF / 未知格式），调用方保留原图
-  private fun transcodePage(source: File, target: File, entryName: String): Boolean {
-    if (entryName.endsWith(".gif", ignoreCase = true)) return false
+  private fun isWebViewFastImage(extension: String): Boolean {
+    return extension == "jpg" || extension == "jpeg" || extension == "jfif" || extension == "webp" || extension == "png"
+  }
+
+  // 只有超出屏幕长边上限的超大图或非通用格式才做降采样重编码；不透明图优先 JPEG 编码（比软编 WebP 快数倍）。
+  private fun transcodePageIfNeeded(source: File, target: File, entryName: String): TranscodedPage? {
+    val ext = safeExtension(entryName)
+    if (ext == "gif") return null
 
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(source.path, bounds)
     val sourceWidth = bounds.outWidth
     val sourceHeight = bounds.outHeight
-    if (sourceWidth <= 0 || sourceHeight <= 0) return false
+    if (sourceWidth <= 0 || sourceHeight <= 0) return null
 
     val edge = pageTargetEdge()
+    if (max(sourceWidth, sourceHeight) <= edge && isWebViewFastImage(ext)) {
+      return null
+    }
+
     var sampleSize = 1
     while (max(sourceWidth, sourceHeight) / (sampleSize * 2) >= edge) sampleSize *= 2
 
@@ -1672,7 +1700,7 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
       BitmapFactory.decodeFile(source.path, options)
     } catch (_: Throwable) {
       null
-    } ?: return false
+    } ?: return null
 
     var output: Bitmap = decoded
     try {
@@ -1685,42 +1713,52 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
           true
         )
       }
-      val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val useWebp = output.hasAlpha()
+      val format = if (!useWebp) {
+        Bitmap.CompressFormat.JPEG
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         Bitmap.CompressFormat.WEBP_LOSSY
       } else {
         @Suppress("DEPRECATION")
         Bitmap.CompressFormat.WEBP
       }
+      val quality = if (useWebp) PAGE_WEBP_QUALITY else PAGE_JPEG_QUALITY
       val written = FileOutputStream(target).use { stream ->
-        output.compress(format, PAGE_WEBP_QUALITY, stream)
+        output.compress(format, quality, stream)
       }
-      return written && target.length() > 0L
+      return if (written && target.length() > 0L) {
+        TranscodedPage(if (useWebp) "webp" else "jpg", output.width, output.height)
+      } else {
+        null
+      }
     } catch (_: Throwable) {
-      return false
+      return null
     } finally {
       if (output !== decoded) output.recycle()
       decoded.recycle()
     }
   }
 
-  // 当前页解完后，在独立线程提前转码后两页；翻过去时直接命中缓存
+  // 当前页解完后，在独立线程提前准备相邻页；翻过去时直接命中缓存且不阻塞前台会话锁
   private fun schedulePrefetch(session: ArchiveSession, currentIndex: Int) {
     // 文档模式的 index 是 ZIP 条目索引，不是阅读页序，预取会转码无关页并占用会话锁
     if (!session.sequentialPages) return
     val generation = (prefetchGenerations[session.bookId] ?: 0) + 1
     prefetchGenerations[session.bookId] = generation
     val archiveId = session.id
+    val offsets = buildList {
+      add(1)
+      add(-1)
+      for (offset in 2..PREFETCH_AHEAD) add(offset)
+    }
     prefetchExecutor.execute {
-      for (offset in 1..PREFETCH_AHEAD) {
+      for (offset in offsets) {
         val index = currentIndex + offset
-        if (index >= session.entries.size) return@execute
+        if (index !in session.entries.indices) continue
         if (prefetchGenerations[session.bookId] != generation) return@execute
         if (synchronized(sessions) { sessions[archiveId] } !== session) return@execute
         try {
-          synchronized(session.lock) {
-            if (prefetchGenerations[session.bookId] != generation) return@synchronized
-            ensurePageFile(session, index)
-          }
+          ensurePageFile(session, index)
         } catch (_: Throwable) {
           // 预取失败不影响当前阅读，真正翻到该页时会再试
         }

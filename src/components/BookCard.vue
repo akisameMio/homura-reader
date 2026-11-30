@@ -3,8 +3,8 @@
     <button type="button" class="md-shelf-open absolute inset-0 z-10" :aria-label="selecting ? t('选择书本：{0}', { 0: book.title }) : t('阅读：{0}', { 0: book.title })" :aria-pressed="selecting ? selected : undefined" :aria-keyshortcuts="selecting ? undefined : 'Shift+F10'" @click="onOpen"></button>
     <div class="md-shelf-cover" :class="{ 'is-selected': selected }" ref="coverEl" data-book-cover>
       <img
-        v-if="book.cover"
-        :src="book.cover"
+        v-if="coverUrl"
+        :src="coverUrl"
         class="md-shelf-cover-image"
         alt=""
         loading="lazy"
@@ -46,6 +46,7 @@ import type { Book } from '../types.ts';
 import { resolveBookFormat } from '../services/utils.ts';
 import MdIcon from './MdIcon.vue';
 import { useI18n } from '../composables/useI18n.ts';
+import { useVisibleBookCover } from '../composables/useVisibleBookCover.ts';
 
 const { t } = useI18n();
 
@@ -60,6 +61,7 @@ const props = defineProps({
 const emit = defineEmits(['open', 'drag']);
 
 const coverEl = shallowRef<HTMLElement | null>(null);
+const coverUrl = useVisibleBookCover(coverEl, () => props.book);
 
 function onOpen() {
   emit('open', props.book.id, coverEl.value);

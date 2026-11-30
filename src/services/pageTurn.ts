@@ -129,7 +129,9 @@ function createCoverSlide(options: PageTurnOptions): PageTurnController {
       if (destroyed) return Promise.resolve(false);
       cancelAnimation();
       const start = progress;
-      const target = commit ? 1 : 0;
+      // 反向跟手取消只需退回视口边缘，避免额外 40px 屏外缓冲吞掉小幅度滑动的可见回弹时间。
+      const rest = forward ? 0 : Math.min(start, COVER_SLIDE_OVERSCAN / travel);
+      const target = commit ? 1 : rest;
       const distance = Math.abs(target - start) * travel;
       if (!distance || prefersReducedMotion()) {
         progress = target;
@@ -141,10 +143,15 @@ function createCoverSlide(options: PageTurnOptions): PageTurnController {
       const speed = motion * velocity * (commit ? 1 : -1);
       const duration = Math.max(95, baseDuration / (1 + Math.max(0, speed) * 0.15));
       const slope = Math.max(1.8, Math.min(2.55, speed > 0 ? speed * duration / distance : 2.1));
-      const startedAt = performance.now();
+      let startedAt = performance.now();
+      let firstTick = true;
       return new Promise<boolean>(resolve => {
         resolveAnimation = resolve;
         const tick = (now: number) => {
+          if (firstTick) {
+            firstTick = false;
+            if (now <= startedAt) startedAt = now - 8;
+          }
           const t = clampTurnProgress((now - startedAt) / duration);
           const eased = t * (slope + t * (3 - 2 * slope + t * (slope - 2)));
           progress = start + (target - start) * eased;

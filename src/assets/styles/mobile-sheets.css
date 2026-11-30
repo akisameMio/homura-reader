@@ -34,6 +34,9 @@
   color: var(--md-on-surface);
   box-shadow: 0 -12px 50px -28px var(--md-shadow-color-soft);
 }
+.md-mobile-sheet.is-auto-height {
+  height: auto;
+}
 .md-reader-sheet-layer {
   position: absolute;
   inset: 0;

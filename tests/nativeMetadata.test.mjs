@@ -1,6 +1,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  loadNativeBookCovers,
   loadNativeMetadata,
   replaceNativeMetadata,
   upsertNativeBook,
@@ -22,19 +23,21 @@ function installNative(invoke) {
   };
 }
 
-function installIndexedDb(records, onTransactionComplete = () => {}) {
+function installIndexedDb(records, onTransactionComplete = () => {}, beforeTransaction = () => {}) {
   const data = {
     books: records.books || [],
     sources: records.sources || [],
     collections: records.collections || [],
     progress: records.progress || []
   };
-  const makeStore = name => ({
+  const makeStore = (name, reads) => ({
     getAll() {
       return { result: data[name].slice() };
     },
     get(id) {
-      return { result: data[name].find(item => item.id === id) };
+      const request = { result: data[name].find(item => item.id === id) };
+      reads.push(request);
+      return request;
     },
     delete(id) {
       data[name] = data[name].filter(item => item.id !== id);
@@ -42,14 +45,21 @@ function installIndexedDb(records, onTransactionComplete = () => {}) {
     clear() {
       data[name] = [];
     },
-    put() {}
+    put(record) {
+      const existing = data[name].findIndex(item => item.id === record.id);
+      if (existing < 0) data[name].push(record);
+      else data[name][existing] = record;
+    }
   });
   const database = {
     close() {},
     transaction(storeNames, mode) {
+      beforeTransaction(storeNames, mode);
       const tx = {};
-      tx.objectStore = name => makeStore(name);
+      const reads = [];
+      tx.objectStore = name => makeStore(name, reads);
       queueMicrotask(() => {
+        for (const request of reads) request.onsuccess?.();
         onTransactionComplete(storeNames, mode);
         tx.oncomplete?.();
       });
@@ -83,8 +93,7 @@ afterEach(() => {
   resetNativeRuntimeState();
 });
 
-test('SQLite 书目会把封面 Base64 还原为 Blob', async () => {
-  const cover = new Uint8Array([1, 2, 3, 4]);
+test('SQLite 启动快照只返回封面存在标记', async () => {
   installNative(async command => {
     assert.equal(command, 'metadata_load');
     return {
@@ -97,10 +106,8 @@ test('SQLite 书目会把封面 Base64 还原为 Blob', async () => {
         favorite: true,
         pageCount: 3,
         addedAt: 10,
-        coverBase64: bytesToBase64(cover),
-        coverMime: 'image/webp',
-        customCoverBase64: null,
-        customCoverMime: null
+        hasCover: true,
+        hasCustomCover: false
       }],
       collections: [{
         id: 'collection-1',
@@ -114,10 +121,33 @@ test('SQLite 书目会把封面 Base64 还原为 Blob', async () => {
 
   const snapshot = await loadNativeMetadata();
   assert.equal(snapshot.initialized, true);
-  assert.equal(snapshot.books[0].coverBlob.type, 'image/webp');
-  assert.deepEqual(new Uint8Array(await snapshot.books[0].coverBlob.arrayBuffer()), cover);
+  assert.equal(snapshot.books[0].hasCover, true);
+  assert.equal(snapshot.books[0].hasCustomCover, false);
+  assert.equal('coverBlob' in snapshot.books[0], false);
+  assert.equal('customCoverBlob' in snapshot.books[0], false);
   assert.deepEqual(snapshot.collections[0].bookIds, ['book-1']);
   assert.equal(snapshot.progress[0].ratio, 0.5);
+});
+
+test('SQLite 单本封面命令解码两种封面并保留未找到状态', async () => {
+  installNative(async (command, { bookId }) => {
+    assert.equal(command, 'metadata_load_book_covers');
+    if (bookId === 'missing') return null;
+    assert.equal(bookId, 'book-1');
+    return {
+      coverBase64: 'AQID',
+      coverMime: 'image/webp',
+      customCoverBase64: 'BAU=',
+      customCoverMime: 'image/png'
+    };
+  });
+
+  const result = await loadNativeBookCovers('book-1');
+  assert.equal(result.coverBlob.type, 'image/webp');
+  assert.equal(result.customCoverBlob.type, 'image/png');
+  assert.deepEqual([...new Uint8Array(await result.coverBlob.arrayBuffer())], [1, 2, 3]);
+  assert.deepEqual([...new Uint8Array(await result.customCoverBlob.arrayBuffer())], [4, 5]);
+  assert.equal(await loadNativeBookCovers('missing'), null);
 });
 
 test('完整迁移会把 Blob 封面序列化进 SQLite 快照', async () => {
@@ -149,6 +179,33 @@ test('完整迁移会把 Blob 封面序列化进 SQLite 快照', async () => {
   assert.equal(calls[0].args.snapshot.books[0].coverBase64, bytesToBase64(cover));
   assert.equal(calls[0].args.snapshot.books[0].coverMime, 'image/webp');
   assert.equal(calls[0].args.snapshot.progress[0].index, 2);
+});
+
+test('重建 SQLite 镜像时限制并行读取封面，保留书目顺序', async () => {
+  let reading = 0;
+  let peak = 0;
+  const books = Array.from({ length: 40 }, (_, index) => {
+    const coverBlob = new Blob([String(index)], { type: 'image/webp' });
+    const read = coverBlob.arrayBuffer.bind(coverBlob);
+    coverBlob.arrayBuffer = async () => {
+      peak = Math.max(peak, ++reading);
+      try {
+        await new Promise(setImmediate);
+        return await read();
+      } finally {
+        reading--;
+      }
+    };
+    return { id: String(index), coverBlob };
+  });
+  installNative(async (command, { snapshot }) => {
+    assert.equal(command, 'metadata_replace_all');
+    assert.deepEqual(snapshot.books.map(book => book.id), books.map(book => book.id));
+    assert.ok(snapshot.books.every(book => book.coverBase64));
+  });
+
+  await replaceNativeMetadata({ books });
+  assert.equal(peak, 16);
 });
 
 test('批量书目只调用一次原生命令并保留封面数据', async () => {
@@ -224,11 +281,12 @@ test('单本书目继续使用原有的单本命令', async () => {
 });
 
 test('原生初始化读取不会触发 IndexedDB 全量扫描', async () => {
+  let transactions = 0;
   installIndexedDb({
     books: [{ id: 'idb-book', title: '不该读取' }],
     collections: [],
     progress: []
-  });
+  }, () => { transactions++; });
   let calls = 0;
   installNative(async command => {
     calls++;
@@ -243,10 +301,8 @@ test('原生初始化读取不会触发 IndexedDB 全量扫描', async () => {
         favorite: false,
         pageCount: 1,
         addedAt: 1,
-        coverBase64: null,
-        coverMime: null,
-        customCoverBase64: null,
-        customCoverMime: null
+        hasCover: true,
+        hasCustomCover: true
       }],
       collections: [],
       progress: []
@@ -258,6 +314,98 @@ test('原生初始化读取不会触发 IndexedDB 全量扫描', async () => {
   assert.deepEqual(await HomuraStore.listCollections(), []);
   assert.deepEqual(await HomuraStore.listProgress(), []);
   assert.equal(calls, 1);
+  assert.equal(transactions, 0);
+});
+
+test('点查优先使用 IndexedDB，成功查空不会读 SQLite', async () => {
+  const original = new Blob(['original'], { type: 'image/webp' });
+  const custom = new Blob(['custom'], { type: 'image/png' });
+  installIndexedDb({ books: [
+    { id: 'covered', coverBlob: original, customCoverBlob: custom },
+    { id: 'uncovered' }
+  ] });
+  let nativeCalls = 0;
+  installNative(async () => { nativeCalls++; });
+  const { HomuraStore } = await import('../src/services/storage.ts?cover-idb');
+
+  assert.deepEqual(await HomuraStore.readBookCovers('covered'), { coverBlob: original, customCoverBlob: custom });
+  assert.deepEqual(await HomuraStore.readBookCovers('uncovered'), { coverBlob: null, customCoverBlob: null });
+  assert.equal(await HomuraStore.readBookCovers('missing'), null);
+  assert.equal(nativeCalls, 0);
+});
+
+test('移除自定义封面前复制原封面，避免覆写后读取失效的 Blob', async () => {
+  const original = new Blob(['original'], { type: 'image/webp' });
+  const read = original.arrayBuffer.bind(original);
+  let replaced = false;
+  original.arrayBuffer = async () => {
+    if (replaced) throw new Error('原封面的底层文件已释放');
+    return read();
+  };
+  const books = [{ id: 'covered', coverBlob: original, customCoverBlob: new Blob(['custom']) }];
+  installIndexedDb({ books }, (store, mode) => {
+    if (store === 'books' && mode === 'readwrite') {
+      replaced = true;
+      assert.equal(books[0].customCoverBlob, null);
+    }
+  });
+  const writes = [];
+  installNative(async (command, { book }) => {
+    assert.equal(command, 'metadata_upsert_book');
+    writes.push(book);
+  });
+
+  const { HomuraStore } = await import('../src/services/storage.ts?cover-committed');
+  const covers = await HomuraStore.updateBookCover('covered', null);
+  assert.equal(covers.customCoverBlob, null);
+  assert.notEqual(covers.coverBlob, original);
+  assert.equal(covers.coverBlob, books[0].coverBlob);
+  assert.equal(await covers.coverBlob.text(), 'original');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].coverBase64, 'b3JpZ2luYWw=');
+  assert.equal(writes[0].customCoverBase64, null);
+});
+
+test('点查失败时只采用期间未发生写入的干净 SQLite 镜像', async () => {
+  const marker = new Map();
+  globalThis.localStorage = {
+    getItem: key => marker.get(key) ?? null,
+    setItem: (key, value) => marker.set(key, value),
+    removeItem: key => marker.delete(key)
+  };
+  const failure = new Error('点查失败');
+  installIndexedDb({}, undefined, (stores, mode) => {
+    if (stores === 'books' && mode === 'readonly') throw failure;
+  });
+  const { promise: pending, resolve } = Promise.withResolvers();
+  const commands = [];
+  const nativeCover = { coverBase64: 'AQID', coverMime: 'image/webp' };
+  installNative(async (command, { bookId, book }) => {
+    commands.push(command);
+    if (command === 'metadata_load_book_covers') {
+      return bookId === 'stale' ? pending : nativeCover;
+    }
+    assert.equal(command, 'metadata_upsert_book');
+    assert.equal(book.id, 'new-book');
+    return null;
+  });
+  const { HomuraStore } = await import('../src/services/storage.ts?cover-fallback');
+  assert.equal((await HomuraStore.readBookCovers('existing')).coverBlob.size, 3);
+
+  marker.set('homura-native-metadata-dirty', '1');
+  await assert.rejects(HomuraStore.readBookCovers('dirty'), failure);
+  assert.deepEqual(commands, ['metadata_load_book_covers']);
+  marker.clear();
+
+  const stale = HomuraStore.readBookCovers('stale');
+  await new Promise(setImmediate);
+  await HomuraStore.saveBook({ id: 'new-book' }, { id: 'new-book', kind: 'file' });
+  assert.equal(marker.size, 0);
+  resolve(nativeCover);
+  await assert.rejects(stale, failure);
+  assert.deepEqual(commands, [
+    'metadata_load_book_covers', 'metadata_load_book_covers', 'metadata_upsert_book'
+  ]);
 });
 
 test('首次启用 SQLite 时从 IndexedDB 原子迁移书目与进度', async () => {
@@ -314,7 +462,9 @@ test('dirty 标记会跳过原生读取并从 IndexedDB 重建镜像', async () 
       title: '恢复书',
       favorite: false,
       pageCount: 1,
-      addedAt: 1
+      addedAt: 1,
+      coverBlob: new Blob(['a'], { type: 'image/webp' }),
+      customCoverBlob: new Blob(['b'], { type: 'image/png' })
     }],
     collections: [],
     progress: [{ id: 'recovered-book', ratio: 0.1 }]
@@ -336,6 +486,8 @@ test('dirty 标记会跳过原生读取并从 IndexedDB 重建镜像', async () 
     commands.push(command);
     if (command === 'metadata_replace_all') {
       assert.equal(args.snapshot.books[0].id, 'recovered-book');
+      assert.equal(args.snapshot.books[0].coverBase64, 'YQ==');
+      assert.equal(args.snapshot.books[0].customCoverBase64, 'Yg==');
       return null;
     }
     throw new Error(`dirty 恢复不应调用：${command}`);
@@ -344,6 +496,9 @@ test('dirty 标记会跳过原生读取并从 IndexedDB 重建镜像', async () 
   const { HomuraStore } = await import('../src/services/storage.ts?native-dirty');
   const books = await HomuraStore.listBooks();
   assert.deepEqual(books.map(book => book.id), ['recovered-book']);
+  assert.equal(books[0].hasCover, true);
+  assert.equal(books[0].hasCustomCover, true);
+  assert.equal('coverBlob' in books[0], false);
   assert.deepEqual(commands, ['metadata_replace_all']);
   assert.equal(globalThis.localStorage.getItem('homura-native-metadata-dirty'), null);
 });

@@ -16,10 +16,11 @@ registerHooks({
 });
 const { useReaderStore } = await import('../src/stores/reader.ts');
 const { useShelfStore } = await import('../src/stores/shelf.ts');
+const { buildActivePages } = await import('../src/services/pagination.ts');
 
 async function fixture(run, saved = {}) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
-  const globals = ['window', 'document', 'localStorage', 'Node', 'NodeFilter', 'getComputedStyle'];
+  const globals = ['window', 'document', 'localStorage', 'Node', 'NodeFilter', 'getComputedStyle', 'requestIdleCallback', 'cancelIdleCallback'];
   const original = new Map(globals.map(key => [key, globalThis[key]]));
   Object.assign(globalThis, {
     window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage,
@@ -231,4 +232,230 @@ test('EPUB 跨章脚注跳转可返回，滚动模式接收精确锚点，坏链
   reader.webtoonScrollTo = (...args) => calls.push(args);
   reader.followEpubLink('../Notes/two.xhtml#note', 0);
   assert.deepEqual(calls.at(-1), [1, 'note']);
+}));
+
+function paginationClock(t, { timerFallback = false } = {}) {
+  let time = 0;
+  let cost = 0;
+  let nextId = 0;
+  const tasks = new Map();
+  const enqueue = (callback, timer = false) => {
+    const id = ++nextId * (timer ? -1 : 1);
+    tasks.set(id, callback);
+    return id;
+  };
+  t.mock.method(performance, 'now', () => (time += cost));
+  const { setTimeout, clearTimeout } = window;
+  t.mock.method(window, 'setTimeout', (callback, delay, ...args) => delay === 16
+    ? enqueue(callback, true) : setTimeout.call(window, callback, delay, ...args));
+  t.mock.method(window, 'clearTimeout', id => { if (!tasks.delete(id)) clearTimeout.call(window, id); });
+  if (timerFallback) {
+    delete globalThis.requestIdleCallback;
+    delete globalThis.cancelIdleCallback;
+  } else {
+    globalThis.requestIdleCallback = (callback, options) => {
+      assert.equal(options.timeout, 220);
+      return enqueue(callback);
+    };
+    globalThis.cancelIdleCallback = id => tasks.delete(id);
+  }
+  function slice({ stepCost = 0, advance = 0, remaining = 0, didTimeout = false } = {}) {
+    assert.equal(tasks.size, 1);
+    const [id, callback] = tasks.entries().next().value;
+    tasks.delete(id);
+    time += advance;
+    cost = stepCost;
+    try { callback({ didTimeout, timeRemaining: () => remaining }); } finally { cost = 0; }
+  }
+  function until(condition) {
+    for (let i = 0; i < 500 && !condition(); i++) slice({ stepCost: 2 });
+    assert.ok(condition(), '分页应在有限切片内推进');
+  }
+  return { tasks, slice, until };
+}
+
+function paginationBook(id, html = {}) {
+  return { id, type: 'novel', format: 'epub', chapters: Array.from({ length: 9 }, (_, index) => ({
+    title: `第 ${index + 1} 章`,
+    sourcePath: `chapter-${index}.xhtml`,
+    htmlContent: `${html[index] ?? ''}<p id="note-${index}">章节 ${index} 内容。</p>`
+  })) };
+}
+
+function assertFinalPagination(reader) {
+  const pages = pageTable => pageTable.map(({ pageNumber, chapterIndex, html }) => ({ pageNumber, chapterIndex, html }));
+  const { currentBook, layoutConfig, measurerEl } = reader;
+  assert.equal(reader.activePages, buildActivePages(currentBook, layoutConfig, measurerEl));
+  assert.deepEqual(pages(reader.activePages), pages(buildActivePages({ ...currentBook }, layoutConfig, measurerEl)));
+  assert.equal(measurerEl.innerHTML, '');
+}
+
+test('后台分页跨切片推进长段落，每四章发布，翻页队列和滑条可延后最终发布', t => fixture(async ({ reader, shelf }) => {
+  window.innerWidth = 390;
+  const clock = paginationClock(t);
+  shelf.library = [paginationBook('sliced', { 1: `<p>${'长段落'.repeat(600)}</p>` })];
+  assert.equal(await reader.openBook('sliced', { deferPagination: true }), true);
+  const initial = reader.activePages;
+  assert.equal(clock.tasks.size, 0);
+  reader.resumeOpeningPagination();
+  reader.resumeOpeningPagination();
+  clock.slice({ stepCost: 2, remaining: 50 });
+  assert.equal(reader.activePages, initial);
+  assert.ok(reader.measurerEl.hasChildNodes());
+  clock.slice({ stepCost: 2, remaining: 50 });
+  assert.equal(reader.activePages, initial);
+  const renders = [];
+  const remaps = [];
+  reader.renderFn = direction => renders.push(direction);
+  reader.remapRenderedSpread = (...args) => remaps.push(args);
+  clock.until(() => reader.activePages !== initial);
+  assert.deepEqual(reader.activePages.filter(page => page.provisional).map(page => page.chapterIndex), [5, 6, 7, 8]);
+  assert.deepEqual(renders, []);
+  assert.equal(remaps.length, 1);
+  assert.equal(remaps[0][2], reader.activePages.length);
+
+  reader.jumpToPage(reader.activePages.length - 1);
+  const partial = reader.activePages;
+  let turning = true;
+  reader.isPageTurnBusy = () => turning;
+  reader.progressPointerActive = true;
+  for (let i = 0; i < 20; i++) clock.slice();
+  assert.equal(reader.activePages, partial);
+  assert.equal(reader.atLastPage, false);
+  reader.progressPointerActive = false;
+  clock.slice();
+  assert.equal(reader.activePages, partial);
+  turning = false;
+  clock.slice();
+  assert.equal(reader.paginationPending, false);
+  assert.equal(reader.atLastPage, true);
+  assert.equal(clock.tasks.size, 0);
+  assert.deepEqual(renders, ['fade', 'none']);
+  assertFinalPagination(reader);
+}));
+
+test('后台分页的定时器回退支持等待上限和可见占位章优先发布', t => fixture(async ({ reader, shelf }) => {
+  window.innerWidth = 390;
+  const clock = paginationClock(t, { timerFallback: true });
+  shelf.library = [paginationBook('timed')];
+  assert.equal(await reader.openBook('timed'), true);
+  const initial = reader.activePages;
+  for (let i = 0; i < 3; i++) clock.slice({ stepCost: 6 });
+  assert.equal(reader.activePages, initial);
+  clock.slice({ stepCost: 6, advance: 80 });
+  assert.equal(reader.activePages, initial);
+  clock.slice({ stepCost: 6, advance: 40 });
+  assert.notEqual(reader.activePages, initial);
+  const placeholder = reader.activePages.findIndex(page => page.chapterIndex === 2);
+  assert.equal(reader.activePages[placeholder].provisional, true);
+  reader.jumpToPage(placeholder);
+  clock.slice({ stepCost: 6 });
+  assert.equal(reader.activePages[reader.currentIndex].chapterIndex, 2);
+  assert.equal(reader.activePages[reader.currentIndex].provisional, undefined);
+  clock.until(() => !reader.paginationPending);
+  assertFinalPagination(reader);
+}));
+
+test('空闲分页超时后继续按切片预算运行，后续回调切到定时器', t => fixture(async ({ reader, shelf }) => {
+  window.innerWidth = 390;
+  const clock = paginationClock(t);
+  shelf.library = [paginationBook('idle-timeout')];
+  assert.equal(await reader.openBook('idle-timeout'), true);
+  const initial = reader.activePages;
+  assert.ok(clock.tasks.keys().next().value > 0);
+
+  clock.slice({ didTimeout: true, stepCost: 2 });
+  assert.ok(clock.tasks.keys().next().value < 0);
+  assert.equal(reader.activePages, initial);
+  clock.slice({ advance: 120, stepCost: 6 });
+  assert.equal(reader.activePages.find(page => page.chapterIndex === 1)?.provisional, undefined);
+
+  clock.until(() => !reader.paginationPending);
+  assertFinalPagination(reader);
+}));
+
+for (const spread of [1, 2]) {
+  test(`前序章节扩页后按章内锚点恢复，${spread === 2 ? '双页配对改变时重绘' : '单页只同步槽位页码'}`, t => fixture(async ({ reader, shelf }) => {
+    window.innerWidth = 1440;
+    const clock = paginationClock(t);
+    const twoPages = `<p>${'甲'.repeat(130)}</p><p>${'乙'.repeat(130)}</p>`;
+    shelf.library = [paginationBook('renumbered', { 1: twoPages, 2: twoPages })];
+    shelf.progressMap = { renumbered: { chapterIndex: 2, chapterRatio: 0, layout: { spread, coverOffset: false } } };
+    assert.equal(await reader.openBook('renumbered'), true);
+    const initial = reader.activePages;
+    const originalIndex = reader.currentIndex;
+    const renders = [];
+    const remaps = [];
+    reader.renderFn = direction => renders.push(direction);
+    reader.remapRenderedSpread = (...args) => remaps.push(args);
+    for (let i = 0; i < 8; i++) clock.slice();
+    assert.equal(reader.activePages, initial);
+    clock.slice({ advance: 120 });
+    assert.equal(reader.currentIndex, originalIndex + 1);
+    assert.equal(reader.activePages[reader.currentIndex].html, initial[originalIndex].html);
+    assert.equal(reader.sliderValue, reader.currentIndex);
+    if (spread === 2) {
+      assert.deepEqual(reader.getSpreadPair(reader.currentIndex).map(page => page.chapterIndex), [1, 2]);
+      assert.deepEqual(renders, ['none']);
+      assert.equal(remaps.length, 0);
+    } else {
+      assert.deepEqual(renders, []);
+      assert.deepEqual(remaps, [[reader.currentIndex, [reader.activePages[reader.currentIndex]], reader.activePages.length]]);
+    }
+  }));
+}
+
+for (const targetChapter of [1, 3]) {
+  test(`EPUB 脚注可跳入${targetChapter === 1 ? '当前待测章' : '另一未测章'}并返回，后台最终页表一致`, t => fixture(async ({ reader, shelf }) => {
+    window.innerWidth = 390;
+    const clock = paginationClock(t);
+    shelf.library = [paginationBook('footnotes', { 1: `<p>${'先测正文。'.repeat(360)}</p>` })];
+    assert.equal(await reader.openBook('footnotes'), true);
+    clock.slice();
+    clock.slice();
+    assert.ok(reader.measurerEl.hasChildNodes());
+    reader.followEpubLink(`chapter-${targetChapter}.xhtml#note-${targetChapter}`, 0);
+    const page = reader.activePages[reader.currentIndex];
+    assert.match(page.html, new RegExp(`id="note-${targetChapter}"`));
+    assert.equal(page.provisional, undefined);
+    assert.equal(reader.measurerEl.innerHTML, '');
+    assert.ok(reader.canReturnToPreviousLocation);
+    reader.returnToPreviousLocation();
+    assert.equal(reader.activePages[reader.currentIndex].chapterIndex, 0);
+    clock.until(() => !reader.paginationPending);
+    assertFinalPagination(reader);
+  }));
+}
+
+test('关闭重开或字号重排时清理暂停的测量，并忽略旧切片回调', t => fixture(async ({ reader, shelf }) => {
+  window.innerWidth = 390;
+  const clock = paginationClock(t);
+  shelf.library = [paginationBook('cancelled', { 1: `<p>${'待测文字'.repeat(300)}</p>` })];
+  assert.equal(await reader.openBook('cancelled'), true);
+  clock.slice();
+  clock.slice();
+  const [beforeClose] = clock.tasks.values();
+  assert.ok(reader.measurerEl.hasChildNodes());
+  reader.closeReader();
+  assert.equal(reader.measurerEl.innerHTML, '');
+  assert.equal(clock.tasks.size, 0);
+  assert.equal(await reader.openBook('cancelled'), true);
+  const reopened = reader.activePages;
+  beforeClose({ timeRemaining: () => 50 });
+  assert.equal(reader.activePages, reopened);
+  clock.slice();
+  clock.slice();
+  const [beforeReflow] = clock.tasks.values();
+  reader.setFontSize(20);
+  reader.setFontSize(20);
+  for (let i = 0; i < 100; i++) clock.slice();
+  assert.equal(reader.activePages, reopened);
+  await new Promise(resolve => setTimeout(resolve, 160));
+  assert.notEqual(reader.activePages, reopened);
+  assert.equal(reader.measurerEl.innerHTML, '');
+  const repaginated = reader.activePages;
+  beforeReflow({ timeRemaining: () => 50 });
+  assert.equal(reader.activePages, repaginated);
+  clock.until(() => !reader.paginationPending);
+  assertFinalPagination(reader);
 }));

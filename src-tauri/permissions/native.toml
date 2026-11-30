@@ -25,6 +25,7 @@ commands.allow = [
   "create_cover_thumbnail",
   "create_cover_thumbnail_from_archive",
   "metadata_load",
+  "metadata_load_book_covers",
   "metadata_replace_all",
   "metadata_upsert_book",
   "metadata_upsert_books",

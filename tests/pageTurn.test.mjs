@@ -418,3 +418,19 @@ test('Android 卷页的裁剪窗和纸面尺寸不随拖动改变，收尾保留
     });
   }
 });
+
+test('覆盖滑动反向小幅取消停在视口边缘，首帧时间戳早于起跑时刻也不停顿', () => fixture(async ({ stage, a, b, flush }) => {
+  const controller = createPageTurn({ stage, outgoing: a, incoming: b, style: 'slide', forward: false, side: 1, originY: 400, lowPower: true });
+  controller.move(24, 0);
+  const startX = Number(b.style.transform.match(/translate3d\(([^p]+)px/)[1]);
+  close(startX, -366);
+  const before = performance.now() - 4;
+  const cancelled = controller.finish(false);
+  flush(before);
+  const firstFrameX = Number(b.style.transform.match(/translate3d\(([^p]+)px/)[1]);
+  assert.ok(firstFrameX < startX && firstFrameX > -390, `expected smooth first step between -390 and ${startX}, got ${firstFrameX}`);
+  flush(before + 1000);
+  assert.equal(await cancelled, true);
+  close(Number(b.style.transform.match(/translate3d\(([^p]+)px/)[1]), -390);
+  controller.destroy();
+}));

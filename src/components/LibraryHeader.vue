@@ -148,31 +148,47 @@
   <MobileBottomSheet
     :open="filterOpen"
     desktop-side
+    auto-height
     panel-id="shelf-filter-sheet"
     :title="t('筛选与排序')"
     title-id="shelf-filter-title"
     @close="$emit('update:filterOpen', false)"
     @cancel="$emit('update:filterOpen', false)"
   >
-    <div class="md-mobile-sheet-card shelf-filter-card">
-      <h3 class="shelf-filter-label">{{ t('作品分类') }}</h3>
+    <template #status>
+      <MdIconButton
+        v-if="hasCustomFilterOrSort"
+        type="button"
+        class="md-icon-button shelf-filter-reset"
+        :title="t('重置')"
+        :aria-label="t('重置')"
+        @click="resetFilterAndSort"
+      >
+        <MdIcon name="undo" />
+      </MdIconButton>
+    </template>
+
+    <h3 id="shelf-category-label" class="md-mobile-sheet-label">{{ t('作品分类') }}</h3>
+    <div class="md-mobile-sheet-card shelf-category-card">
       <MdSegmentedControl
         class="shelf-category-control"
         :model-value="type"
-        :options="categoryOptions"
+        :options="categories"
         :aria-label="t('作品分类')"
         @update:model-value="$emit('update:type', $event)"
       />
+    </div>
 
-      <h3 id="shelf-format-label" class="shelf-filter-label shelf-format-label">{{ t('文件格式') }}</h3>
+    <h3 id="shelf-format-label" class="md-mobile-sheet-label">{{ t('文件格式') }}</h3>
+    <div class="md-mobile-sheet-card shelf-format-card">
       <div class="shelf-format-options" role="group" aria-labelledby="shelf-format-label">
         <button
           v-for="option in formatOptions"
           :key="option.value"
           type="button"
           class="md-filter-chip"
-          :class="{ 'is-selected': type === option.value }"
-          :aria-pressed="type === option.value"
+          :class="{ 'is-selected': isFormatSelected(option.value) }"
+          :aria-pressed="isFormatSelected(option.value)"
           @click="$emit('update:type', option.value)"
         >
           <span>{{ t(option.label) }}</span>
@@ -523,12 +539,20 @@ const categories = [
   { value: 'novel', label: '轻小说' },
   { value: 'other', label: '其他' }
 ];
-const categoryOptions = computed(() => categories.map(option => ({
-  ...option,
-  icon: option.value === props.type ? 'check' : undefined
-})));
 
-const formatOptions = [{ value: 'all', label: '不限格式' }, ...shelfFormatFilters];
+const formatOptions = [{ value: 'all', label: '不限' }, ...shelfFormatFilters];
+const formatValueSet = new Set<string>(shelfFormatFilters.map(option => option.value));
+const hasCustomFilterOrSort = computed(() => props.type !== 'all' || props.sort !== 'title');
+
+function isFormatSelected(value: string) {
+  if (value === 'all') return !formatValueSet.has(props.type);
+  return props.type === value;
+}
+
+function resetFilterAndSort() {
+  emit('update:type', 'all');
+  emit('update:sort', 'title');
+}
 
 const sortOptions = [
   { value: 'title', label: '书名 · 数字 / 字母 / 拼音' },
@@ -744,17 +768,17 @@ button.library-title-text {
   }
 }
 
-.shelf-filter-card {
-  padding: 14px;
+.shelf-filter-reset {
+  --icon-button-background: var(--md-surface);
+  width: 48px;
+  height: 48px;
+  flex: none;
 }
-.shelf-filter-label {
-  margin-bottom: 8px;
-  font-size: 13px;
-  font-weight: 600;
+.shelf-category-card {
+  padding: 8px;
 }
-.shelf-format-label {
-  margin-top: 14px;
-  margin-bottom: 2px;
+.shelf-format-card {
+  padding: 8px 12px;
 }
 .shelf-category-control {
   --md-segmented-color: var(--md-on-surface);
@@ -766,32 +790,25 @@ button.library-title-text {
   padding: 4px;
   white-space: normal;
 }
-.shelf-category-control :deep(.md-segmented-option.is-selected > .md-segmented-icon) {
-  order: 1;
-  flex: none;
-}
 @media (max-width: 899px) {
   .shelf-category-control :deep(.md-segmented-option) {
     min-height: 44px;
   }
 }
-@media (min-width: 360px) {
-  .shelf-category-control :deep(.md-segmented-option.is-selected > .md-segmented-icon) {
-    display: grid;
-  }
-}
 .shelf-format-options {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 6px;
+  column-gap: 8px;
 }
 .shelf-format-options .md-filter-chip {
   height: 44px;
   min-height: 44px;
-  padding-inline: 10px;
+  padding-inline: 14px;
+  border-radius: 9999px;
 }
 .shelf-format-options .md-filter-chip::before {
-  inset-block: 6px;
+  inset-block: 4px;
+  border-radius: 9999px;
 }
 .shelf-sort-options {
   padding: 4px 8px;

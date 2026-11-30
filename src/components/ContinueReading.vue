@@ -12,7 +12,7 @@
   >
     <span class="content">
       <span class="cover-shell" ref="coverEl" data-book-cover>
-        <img v-if="featured.book.cover" :src="featured.book.cover" class="cover-image" alt="" loading="lazy" decoding="async" draggable="false" />
+        <img v-if="coverUrl" :src="coverUrl" class="cover-image" alt="" loading="lazy" decoding="async" draggable="false" />
         <span v-else class="cover-fallback" aria-hidden="true"><MdIcon name="auto_stories" /></span>
       </span>
 
@@ -68,6 +68,7 @@ import MdIcon from './MdIcon.vue';
 const emit = defineEmits(['open']);
 import type { Book } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
+import { useVisibleBookCover } from '../composables/useVisibleBookCover.ts';
 
 const { t, locale } = useI18n();
 const props = defineProps({ books: { type: Array as PropType<Book[] | null>, default: null } });
@@ -95,6 +96,7 @@ const featured = computed(() => {
 });
 
 const coverEl = shallowRef<HTMLElement | null>(null);
+const coverUrl = useVisibleBookCover(coverEl, () => featured.value?.book);
 
 function onOpen() {
   if (featured.value) emit('open', featured.value.book.id, coverEl.value);

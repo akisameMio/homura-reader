@@ -8,14 +8,14 @@
 
 import { t } from '../composables/useI18n.ts';
 import { defineStore } from 'pinia';
-import { computed, shallowRef, ref } from 'vue';
+import { computed, onScopeDispose, shallowReactive, shallowRef, ref } from 'vue';
 import { assignImportedFolders, collectionNameError, moveCollectionBooks, restoreCollections, type ImportFolder } from '../services/collections.ts';
 import { sortShelfBooks } from '../services/bookTitles.ts';
-import { HomuraStore } from '../services/storage.ts';
+import { HomuraStore, type BookCovers } from '../services/storage.ts';
 import { restoreLibrary, persistBook, persistBooks } from '../services/restore.ts';
 import { loadProgressMap } from '../services/progress.ts';
 import { createDemoManga, createDemoNovel } from '../services/demo.ts';
-import { prepareBookCover } from '../services/bookCover.ts';
+import { forgetBookCover, forgetBookCovers, hasPendingBookCovers, hasStoredBookCover, prepareBookCover, replaceBookCover, retireBookCover, subscribeBookCovers } from '../services/bookCover.ts';
 import { createCoverThumbnail } from '../services/coverThumb.ts';
 import { normalizeRemoteBookSource, remoteBookId } from '../services/remoteBookSource.ts';
 import { runShelfMutation } from '../services/mutationQueue.ts';
@@ -34,6 +34,19 @@ export const useShelfStore = defineStore('shelf', () => {
   let collectionQueue: Promise<unknown> = Promise.resolve();
   let favoriteQueue: Promise<unknown> = Promise.resolve();
   let coverOptimizationQueued = false;
+  const coverUrls = shallowReactive(new Map<string, string | null>());
+  onScopeDispose(subscribeBookCovers((id, url) => {
+    if (url === undefined) coverUrls.delete(id);
+    else coverUrls.set(id, url);
+  }));
+
+  function coverFor(book: Book | null | undefined) {
+    return book ? coverUrls.get(book.id) || book.cover || null : null;
+  }
+
+  function coverResolved(id: string) {
+    return coverUrls.has(id);
+  }
 
   const collectionsById = computed(() => new Map(collections.value.map(item => [item.id, item])));
   const branchBooks = computed(() => {
@@ -188,18 +201,19 @@ export const useShelfStore = defineStore('shelf', () => {
       await runShelfMutation(async () => {
         const previous = await HomuraStore.getSource(id).catch(() => null) as BookSource | null;
         await HomuraStore.deleteBook(id);
+        library.value = library.value.filter(b => b.id !== id);
+        forgetBookCover(id);
+        if (progressMap.value[id]) {
+          const next = { ...progressMap.value };
+          delete next[id];
+          progressMap.value = next;
+        }
         await Promise.allSettled([forgetSmartReading(id), releaseUnusedReferences(nativeReferencesOf(previous))]);
       });
     } catch (err) {
       error.value = (err as Error).message || t('移除书本失败，请重试');
       console.error('[HOMURA] 移除书本失败', err);
       throw err;
-    }
-    library.value = library.value.filter(b => b.id !== id);
-    if (progressMap.value[id]) {
-      const next = { ...progressMap.value };
-      delete next[id];
-      progressMap.value = next;
     }
     if (collections.value.some(item => item.bookIds.includes(id))) {
       try {
@@ -216,12 +230,13 @@ export const useShelfStore = defineStore('shelf', () => {
       await collectionQueue.catch(() => {});
       const tokens = await HomuraStore.listNativeReferences().catch(() => new Set<string>());
       await HomuraStore.clear();
-      await Promise.allSettled([forgetSmartReading(), releaseUnusedReferences(tokens)]);
       library.value = [];
+      forgetBookCovers();
       progressMap.value = {};
       collections.value = [];
       activeCollectionId.value = null;
       error.value = '';
+      await Promise.allSettled([forgetSmartReading(), releaseUnusedReferences(tokens)]);
     }).catch(err => {
       error.value = err.message || t('清空书架失败，请重试');
       console.warn('[HOMURA] 清空书架失败', err);
@@ -253,20 +268,21 @@ export const useShelfStore = defineStore('shelf', () => {
   }
 
   async function setBookCover(id: string, file: File | null) {
-    let book = library.value.find(item => item.id === id);
-    if (!book) throw new Error(t('书本已从书架移除'));
-    const blob = file ? await prepareBookCover(file) : null;
-    // 示例内容没有原始文件存档，封面随本次示例一起保留在内存中。
-    if (!id.startsWith('demo_')) await HomuraStore.updateBookCover(id, blob as Blob | null);
-    book = library.value.find(item => item.id === id);
-    if (!book) return null;
-    if (!book.customCoverBlob) book.originalCover = book.cover;
-    const previous = book.cover;
-    book.customCoverBlob = blob;
-    book.cover = blob ? URL.createObjectURL(blob as Blob) : ((book.originalCover as string | undefined) || (book.coverBlob ? URL.createObjectURL(book.coverBlob as Blob) : null));
-    if (previous?.startsWith('blob:') && previous !== book.originalCover && previous !== book.cover) URL.revokeObjectURL(previous);
-    touchBook(book);
-    return book;
+    return runShelfMutation(async () => {
+      const book = library.value.find(item => item.id === id);
+      if (!book) throw new Error(t('书本已从书架移除'));
+      const blob = file ? await prepareBookCover(file) : null;
+      // 示例的原封面仍在 book.cover，移除自定义封面时直接显示它。
+      if (id.startsWith('demo_')) {
+        book.hasCustomCover = !!blob;
+        replaceBookCover(id, blob, true);
+        touchBook(book);
+        return { ...book, cover: coverFor(book), customCoverBlob: blob };
+      }
+      const covers = await HomuraStore.updateBookCover(id, blob);
+      const updated = updateStoredCover(id, covers, true);
+      return updated && { ...updated, cover: coverFor(updated), customCoverBlob: covers.customCoverBlob };
+    }) as Promise<Book | undefined>;
   }
 
   function updateFavorite(id: string, change: (favorite: boolean) => boolean) {
@@ -301,28 +317,41 @@ export const useShelfStore = defineStore('shelf', () => {
     };
   }
 
-  // 启动初始化：恢复书架 + 进度表；第一次使用时放示例书
-  async function optimizeStoredCover(book: Book) {
-    const patch: Record<string, unknown> = {};
-    if (book.coverBlob) {
-      const thumb = await createCoverThumbnail(book.coverBlob);
-      if (thumb && thumb !== book.coverBlob) patch.coverBlob = thumb;
+  function updateStoredCover(id: string, covers: BookCovers, visible: boolean) {
+    const book = library.value.find(item => item.id === id);
+    if (!book) return;
+    const previous = book.cover;
+    const previousWasCustom = !!book.customCoverBlob;
+    const eagerRestored = !!book.restored && typeof book.hasCover !== 'boolean';
+    if (previous && (previousWasCustom || (eagerRestored && !!covers.coverBlob))) {
+      book.cover = null;
+      retireBookCover(previous);
     }
-    if (book.customCoverBlob) {
-      const thumb = await createCoverThumbnail(book.customCoverBlob as Blob);
-      if (thumb && thumb !== book.customCoverBlob) patch.customCoverBlob = thumb;
-    }
-    if (!Object.keys(patch).length) return;
+    book.coverBlob = null;
+    book.customCoverBlob = null;
+    book.hasCover = !!covers.coverBlob;
+    book.hasCustomCover = !!covers.customCoverBlob;
+    replaceBookCover(id, covers.customCoverBlob || covers.coverBlob, visible || !!previous);
+    if (visible || eagerRestored) touchBook(book);
+    return book;
+  }
 
-    await HomuraStore.updateBookMeta(book.id, patch);
-    const current = library.value.find(item => item.id === book.id);
-    if (!current) return;
-    Object.assign(current, patch);
-    const source = current.customCoverBlob || current.coverBlob;
-    const previous = current.cover;
-    if (source) current.cover = URL.createObjectURL(source as Blob);
-    if (previous?.startsWith('blob:')) URL.revokeObjectURL(previous);
-    touchBook(current);
+  async function optimizeStoredCover(id: string) {
+    const covers = await HomuraStore.readBookCovers(id);
+    if (!covers) return true;
+    const patch: Partial<BookCovers> = {};
+    for (const key of ['coverBlob', 'customCoverBlob'] as const) {
+      const original = covers[key];
+      if (!original) continue;
+      const thumbnail = await createCoverThumbnail(original);
+      if (!thumbnail) return false;
+      if (thumbnail !== original) patch[key] = thumbnail;
+    }
+    if (Object.keys(patch).length) {
+      await HomuraStore.updateBookMeta(id, patch);
+      updateStoredCover(id, { ...covers, ...patch }, false);
+    }
+    return true;
   }
 
   const COVER_THUMB_VERSION_KEY = 'homura-cover-thumb-version';
@@ -330,7 +359,7 @@ export const useShelfStore = defineStore('shelf', () => {
 
   // 旧版本把原图直接存进书架。启动后利用空闲时间逐本换成长边 480px 的封面，
   // 避免一次性解码整库封面把启动和滚动拖慢；迁移完成后记版本号，后续只处理大图。
-  function scheduleCoverOptimization(books: Book[]) {
+  function scheduleCoverOptimization() {
     if (coverOptimizationQueued) return;
     let needsMigration = false;
     try {
@@ -339,9 +368,8 @@ export const useShelfStore = defineStore('shelf', () => {
       needsMigration = false;
     }
     if (!needsMigration) return;
-    const candidates = books.filter((book: Book) => book.restored
-      && !book.id.startsWith('demo_')
-      && (book.coverBlob || book.customCoverBlob));
+    const candidates = library.value.filter(book => book.restored
+      && !book.id.startsWith('demo_') && hasStoredBookCover(book)).map(book => book.id);
     if (!candidates.length) {
       if (needsMigration) {
         try { localStorage.setItem(COVER_THUMB_VERSION_KEY, COVER_THUMB_VERSION); } catch (err) {}
@@ -350,22 +378,30 @@ export const useShelfStore = defineStore('shelf', () => {
     }
     coverOptimizationQueued = true;
     let index = 0;
+    let failed = false;
+
+    const shouldWait = () => hasPendingBookCovers() || document.visibilityState === 'hidden'
+      || document.documentElement.classList.contains('reader-active');
 
     const run = async () => {
       if (index >= candidates.length) {
-        if (needsMigration) {
+        if (!failed) {
           try { localStorage.setItem(COVER_THUMB_VERSION_KEY, COVER_THUMB_VERSION); } catch (err) {}
         }
         return;
       }
-      if (document.visibilityState === 'hidden' || document.documentElement.classList.contains('reader-active')) {
+      if (shouldWait()) {
         setTimeout(scheduleNext, 1800);
         return;
       }
-      const book = candidates[index++];
       try {
-        await optimizeStoredCover(book);
+        await runShelfMutation(async () => {
+          if (shouldWait()) return;
+          const id = candidates[index++];
+          if (!await optimizeStoredCover(id)) failed = true;
+        });
       } catch (err) {
+        failed = true;
         console.warn('[HOMURA] 封面缩略图生成失败', err);
       }
       scheduleNext();
@@ -386,7 +422,6 @@ export const useShelfStore = defineStore('shelf', () => {
     progressMap.value = await loadProgressMap();
     if (restored === null) return false;
     library.value = restored as Book[];
-    scheduleCoverOptimization(restored as Book[]);
     collections.value = restoreCollections(await HomuraStore.listCollections(), restored as Book[]);
     if (restored.length === 0 && collections.value.length === 0) {
       unshiftBook(createDemoNovel() as Book);
@@ -429,11 +464,14 @@ export const useShelfStore = defineStore('shelf', () => {
     clearProgress,
     touchBook,
     setBookCover,
+    coverFor,
+    coverResolved,
     toggleFavorite,
     setFavorite,
     setProgressRecord,
     progressInfoFor,
     loadLibrary,
+    scheduleCoverOptimization,
     refreshSyncedMetadata
   };
 });

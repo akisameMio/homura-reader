@@ -19,6 +19,7 @@ import { resetRemoteBookRuntime } from '../services/remoteBookSource.ts';
 import { hydrateBook } from '../services/restore.ts';
 import { destroyPdfDocument } from '../services/pdf.ts';
 import { buildActivePages, buildActivePageSteps, finishPagination, createNovelPaginator, getNovelPaginationKey, ensureBookImagesResolved, releaseBookPageUrls } from '../services/pagination.ts';
+import type { NovelPaginatorBase } from '../services/pagination.ts';
 import {
   READER_FONT_OPTIONS,
   READER_LINE_HEIGHT_OPTIONS,
@@ -45,9 +46,13 @@ import type { Book, ReaderPage } from '../types.ts';
 /** 长篇小说增量分页任务对象（内部仅 reader store 使用） */
 interface NovelPaginationJob {
   bookId: string;
-  paginator: import('../services/pagination.ts').NovelPaginatorBase;
+  paginator: NovelPaginatorBase;
   order: number[];
   cursor: number;
+  chapterSteps: ReturnType<NovelPaginatorBase['paginateChapterSteps']> | null;
+  pendingChapters: Set<number>;
+  pendingSince: number | null;
+  idleTimedOut: boolean;
   idle: number | null;
   timer: number | null;
 }
@@ -85,6 +90,8 @@ function clampNovelFontSize(value: number) {
 const NOVEL_INCREMENTAL_MIN_CHAPTERS = 6;
 const NOVEL_INCREMENTAL_MIN_CHARS = 60000;
 const NOVEL_PAGINATION_SLICE_MS = 6;
+const NOVEL_PAGINATION_BATCH_SIZE = 4;
+const NOVEL_PAGINATION_BATCH_WAIT_MS = 120;
 
 export const useReaderStore = defineStore('reader', () => {
   const settings = useSettingsStore();
@@ -200,6 +207,9 @@ export const useReaderStore = defineStore('reader', () => {
 
   // 组件挂载时注册的渲染 / 滚动入口（PaginatedView / WebtoonView）
   const renderFn = shallowRef<((transitionDir: string) => void) | null>(null);
+  const remapRenderedSpread = shallowRef<((index: number, pages: ReaderPage[], total: number) => void) | null>(null);
+  const isPageTurnBusy = shallowRef<(() => boolean) | null>(null);
+  const progressPointerActive = ref(false);
   const webtoonScrollBy = shallowRef<((direction: number) => void) | null>(null);
   const webtoonScrollTo = shallowRef<((index: number, fragment?: string) => void) | null>(null);
 
@@ -392,7 +402,8 @@ export const useReaderStore = defineStore('reader', () => {
     paginationPending.value = false;
     if (job) {
       if (job.idle != null && typeof cancelIdleCallback === 'function') cancelIdleCallback(job.idle);
-      if (job.timer) window.clearTimeout(job.timer);
+      if (job.timer != null) window.clearTimeout(job.timer);
+      job.chapterSteps?.return(undefined);
     }
     if (measurerEl.value) measurerEl.value.innerHTML = '';
   }
@@ -435,16 +446,12 @@ export const useReaderStore = defineStore('reader', () => {
 
   function findAnchorIndex(pages: ReaderPage[], anchor: { chapterIndex: number; ratio: number } | null) {
     if (!anchor) return -1;
-    const indexes: number[] = [];
-    for (let i = 0; i < pages.length; i++) {
-      if (pages[i].chapterIndex !== anchor.chapterIndex) continue;
-      if (!pages[i].provisional) indexes.push(i);
-    }
-    if (!indexes.length) {
-      return pages.findIndex((page: ReaderPage) => page.chapterIndex === anchor.chapterIndex);
-    }
+    const start = pages.findIndex(page => page.chapterIndex === anchor.chapterIndex);
+    if (start < 0) return -1;
+    let end = start;
+    while (pages[end + 1]?.chapterIndex === anchor.chapterIndex) end++;
     const ratio = Math.min(1, Math.max(0, anchor.ratio || 0));
-    return indexes[Math.round(ratio * (indexes.length - 1))];
+    return start + Math.round(ratio * (end - start));
   }
 
   function* planNovelPages(book: Book, layout: ReaderLayout, anchorOverride?: { chapterIndex: number; ratio: number }): Generator<void, { pages: ReaderPage[]; incremental: boolean; job: NovelPaginationJob | null; restoredIndex: number; key: string }> {
@@ -458,13 +465,13 @@ export const useReaderStore = defineStore('reader', () => {
     const anchor = anchorOverride === undefined ? novelAnchorFromProgress(book) : anchorOverride;
     const paginator = createNovelPaginator(book, layout, measurerEl.value as HTMLElement);
     if (paginator.complete) {
-      return { pages: (paginator.pages || []) as unknown as ReaderPage[], incremental: false, job: null, restoredIndex: -1, key };
+      return { pages: paginator.pages || [], incremental: false, job: null, restoredIndex: -1, key };
     }
 
     const targetChapter = Math.min(chapters.length - 1, Math.max(0, anchor?.chapterIndex ?? 0));
     const paginatedChapters = new Set<number>([targetChapter]);
     yield* paginator.paginateChapterSteps(targetChapter);
-    let pages = paginator.buildPages({ provisional: true }) as unknown as ReaderPage[];
+    let pages = paginator.buildPages({ provisional: true });
     let restoredIndex = Math.max(0, findAnchorIndex(pages, { chapterIndex: targetChapter, ratio: anchor?.ratio ?? 0 }));
     // 双页模式下首屏配对页可能落在相邻章（如封面 + 插图章）；揭幕前将同屏可见章一并正式分页，避免先闪占位页再弹跳。
     if (isDoubleSpreadFor(book, layout) && pages.length > 1) {
@@ -477,12 +484,12 @@ export const useReaderStore = defineStore('reader', () => {
         }
       }
       if (paginatedChapters.size > 1) {
-        pages = paginator.buildPages({ provisional: true }) as unknown as ReaderPage[];
+        pages = paginator.buildPages({ provisional: true });
         restoredIndex = Math.max(0, findAnchorIndex(pages, { chapterIndex: targetChapter, ratio: anchor?.ratio ?? 0 }));
       }
     }
     if (paginator.isComplete()) {
-      const finalPages = paginator.commitCache() as unknown as ReaderPage[];
+      const finalPages = paginator.commitCache();
       const finalIndex = Math.max(0, findAnchorIndex(finalPages, { chapterIndex: targetChapter, ratio: anchor?.ratio ?? 0 }));
       return { pages: finalPages, incremental: true, restoredIndex: finalIndex, key, job: null };
     }
@@ -497,50 +504,66 @@ export const useReaderStore = defineStore('reader', () => {
       incremental: true,
       restoredIndex,
       key,
-      job: { bookId: book.id, paginator, order, cursor: 0, idle: null, timer: null }
+      job: {
+        bookId: book.id, paginator, order, cursor: 0, chapterSteps: null,
+        pendingChapters: new Set(), pendingSince: null, idleTimedOut: false, idle: null, timer: null
+      }
     };
   }
 
-  function hasProvisionalInVisibleSpread(pages: ReaderPage[], index: number) {
-    if (!pages.length) return false;
+  function visibleNovelSpread(pages: ReaderPage[], index: number) {
     const bounds = spreadBounds(index, pages.length, effectiveDouble.value, layoutConfig.coverOffset);
-    for (let i = bounds.start; i <= bounds.end; i++) {
-      if (pages[i]?.provisional) return true;
-    }
-    return false;
+    return pages.slice(bounds.start, bounds.end + 1);
   }
 
-  function updatePendingPageIndicator(pages: ReaderPage[]) {
-    if (!pages.length || layoutConfig.direction === 'vertical') return;
-    const bounds = spreadBounds(currentIndex.value, pages.length, effectiveDouble.value, layoutConfig.coverOffset);
-    const visible: number[] = [];
-    for (let i = bounds.start; i <= bounds.end; i++) {
-      if (pages[i]) visible.push(pages[i].pageNumber as number);
-    }
-    pageIndicator.value = `${visible.join('-')} / ${pages.length}`;
-  }
-
-  function applyNovelPaginationBatch(pages: ReaderPage[], done: boolean) {
+  function publishNovelPagination(job: NovelPaginationJob, render = true) {
+    const done = job.paginator.isComplete();
+    const pages: ReaderPage[] = done ? job.paginator.commitCache() : job.paginator.buildPages({ provisional: true });
     const oldPages = activePages.value;
+    const oldIndex = currentIndex.value;
     const anchor = novelAnchorFromPages(oldPages, currentIndex.value);
-    const wasProvisional = hasProvisionalInVisibleSpread(oldPages, currentIndex.value);
+    const oldSpread = visibleNovelSpread(oldPages, oldIndex);
     const nextIndex = findAnchorIndex(pages, anchor);
     activePages.value = pages;
-    if (nextIndex >= 0) currentIndex.value = Math.min(pages.length - 1, nextIndex);
-    else currentIndex.value = Math.min(currentIndex.value, Math.max(0, pages.length - 1));
+    currentIndex.value = nextIndex >= 0 ? nextIndex : Math.min(oldIndex, Math.max(0, pages.length - 1));
     sliderValue.value = currentIndex.value;
-    updatePendingPageIndicator(pages);
-    // 当前可见屏（含双页配对页）从整章占位换成正式分页时重绘一次；其它切片只改页码，不动 DOM。
-    if (!done && wasProvisional && !hasProvisionalInVisibleSpread(pages, currentIndex.value)) requestRender('none');
+    if (smartReading?.startIndex === oldIndex) smartReading.startIndex = currentIndex.value;
+    const location = previousLocation.value;
+    const previousIndex = findAnchorIndex(pages, location?.anchor ?? null);
+    if (location && previousIndex >= 0) {
+      previousLocation.value = { ...location, index: previousIndex, pageNumber: previousIndex + 1 };
+    }
+    const spread = visibleNovelSpread(pages, currentIndex.value);
+    pageIndicator.value = `${spread.map(page => page.pageNumber).join('-')} / ${pages.length}`;
+    job.pendingChapters.clear();
+    job.pendingSince = null;
+    if (done) {
+      cancelNovelPagination();
+      touchProgress();
+    }
+    if (!render) return;
+    const sameContent = oldSpread.length === spread.length && spread.every((page, index) => {
+      const oldPage = oldSpread[index];
+      return oldPage.chapterIndex === page.chapterIndex && oldPage.html === page.html && oldPage.provisional === page.provisional;
+    });
+    if (sameContent) remapRenderedSpread.value?.(currentIndex.value, spread, pages.length);
+    else requestRender('none');
+  }
+
+  function markNovelChapterPending(job: NovelPaginationJob, chapterIndex: number) {
+    job.pendingChapters.add(chapterIndex);
+    job.pendingSince ??= performance.now();
   }
 
   function scheduleNovelPagination() {
     const job = novelPaginationJob;
-    if (!job) return;
-    if (typeof requestIdleCallback === 'function') {
+    if (!job || deferOpeningPagination || job.idle !== null || job.timer !== null) return;
+    if (!job.idleTimedOut && typeof requestIdleCallback === 'function') {
       job.idle = requestIdleCallback(deadline => {
         job.idle = null;
-        runNovelPaginationSlice(job, deadline);
+        // 空闲回调耗尽超时时限后，继续按帧间隔推进，避免每一步都再等一次超时。
+        job.idleTimedOut = deadline.didTimeout;
+        runNovelPaginationSlice(job, deadline.didTimeout ? null : deadline);
       }, { timeout: 220 });
     } else {
       job.timer = window.setTimeout(() => {
@@ -558,29 +581,37 @@ export const useReaderStore = defineStore('reader', () => {
     }
     const started = performance.now();
     while (job.cursor < job.order.length) {
-      job.paginator.paginateChapter(job.order[job.cursor++]);
+      const chapterIndex = job.order[job.cursor];
+      if (job.paginator.hasPaginatedChapter(chapterIndex)) {
+        job.cursor++;
+        continue;
+      }
+      job.chapterSteps ??= job.paginator.paginateChapterSteps(chapterIndex);
+      if (job.chapterSteps.next().done) {
+        job.chapterSteps = null;
+        job.cursor++;
+        markNovelChapterPending(job, chapterIndex);
+      }
       if (performance.now() - started >= NOVEL_PAGINATION_SLICE_MS) break;
-      if (deadline && typeof deadline.timeRemaining === 'function' && deadline.timeRemaining() <= 1) break;
+      if (deadline && deadline.timeRemaining() <= 1) break;
     }
-    const done = job.paginator.isComplete();
-    applyNovelPaginationBatch(job.paginator.buildPages({ provisional: !done }) as unknown as ReaderPage[], done);
-    if (!done) {
-      scheduleNovelPagination();
-      return;
+    if (job.pendingSince !== null && !fontPaginationTimer && !progressPointerActive.value && !isPageTurnBusy.value?.()) {
+      const visibleChapterReady = visibleNovelSpread(activePages.value, currentIndex.value).some(page =>
+        page.provisional && page.chapterIndex !== undefined && job.pendingChapters.has(page.chapterIndex)
+      );
+      if (job.paginator.isComplete() || visibleChapterReady || job.pendingChapters.size >= NOVEL_PAGINATION_BATCH_SIZE
+        || performance.now() - job.pendingSince >= NOVEL_PAGINATION_BATCH_WAIT_MS) {
+        publishNovelPagination(job);
+      }
     }
-    job.paginator.commitCache();
-    novelPaginationJob = null;
-    paginationPending.value = false;
-    if (measurerEl.value) measurerEl.value.innerHTML = '';
-    requestRender('none');
-    touchProgress();
+    scheduleNovelPagination();
   }
 
   function beginNovelPagination(job: NovelPaginationJob | null) {
     if (!job) return;
     novelPaginationJob = job;
     paginationPending.value = true;
-    if (!deferOpeningPagination) scheduleNovelPagination();
+    scheduleNovelPagination();
   }
 
   function resumeOpeningPagination() {
@@ -907,12 +938,7 @@ export const useReaderStore = defineStore('reader', () => {
   function setFontSize(value: number) {
     if (!currentBook.value || currentBook.value.type === 'manga' || !Number.isFinite(Number(value))) return;
     const size = clampNovelFontSize(Number(value));
-    if (size === layoutConfig.fontSize) {
-      // 拖动回到原字号时，取消尚未执行的整本重排即可，当前页仍然有效。
-      window.clearTimeout(fontPaginationTimer);
-      fontPaginationTimer = 0;
-      return;
-    }
+    if (size === layoutConfig.fontSize) return;
     layoutConfig.fontSize = size;
     // 先让当前页立即反馈新字号，再在停止拖动后统一重排整本。
     // 拖一次滑块会触发几十个 input 事件，逐次同步分页会直接卡死主线程。
@@ -1053,13 +1079,32 @@ export const useReaderStore = defineStore('reader', () => {
     if (!source) return;
     const target = resolveEpubLink(href, source, chapters);
     if (!target) return;
-    // 长篇尚在后台分页时先同步完成目标章，不能跳到整章占位的错误页码。
     const job = novelPaginationJob;
-    if (job && job.bookId === book.id) {
-      job.paginator.paginateChapter(target.chapterIndex);
-      applyNovelPaginationBatch(job.paginator.buildPages({ provisional: true }) as ReaderPage[], false);
+    const targetChapter = target.chapterIndex;
+    let index = -1;
+    if (job && (!job.paginator.hasPaginatedChapter(targetChapter) || job.pendingChapters.has(targetChapter))) {
+      let pages;
+      if (job.chapterSteps && job.order[job.cursor] === targetChapter) {
+        pages = finishPagination(job.chapterSteps);
+        job.chapterSteps = null;
+        job.cursor++;
+      } else {
+        // 另一章的 generator 暂存了测量 DOM，目标章测量前先结束它，游标留在原章。
+        if (job.chapterSteps && !job.paginator.hasPaginatedChapter(targetChapter)) {
+          job.chapterSteps.return(undefined);
+          job.chapterSteps = null;
+        }
+        pages = job.paginator.paginateChapter(targetChapter);
+      }
+      markNovelChapterPending(job, targetChapter);
+      const offset = pages ? findEpubLinkPage(pages, targetChapter, target.fragment) : -1;
+      if (offset >= 0) {
+        publishNovelPagination(job, false);
+        index = activePages.value.findIndex(page => page.chapterIndex === targetChapter) + offset;
+      }
+    } else {
+      index = findEpubLinkPage(activePages.value, targetChapter, target.fragment);
     }
-    const index = findEpubLinkPage(activePages.value, target.chapterIndex, target.fragment);
     if (index < 0) {
       console.warn('[HOMURA] EPUB 链接目标不存在', href);
       return;
@@ -1135,6 +1180,9 @@ export const useReaderStore = defineStore('reader', () => {
     paginationPending,
     measurerEl,
     renderFn,
+    remapRenderedSpread,
+    isPageTurnBusy,
+    progressPointerActive,
     webtoonScrollBy,
     webtoonScrollTo,
     pageIndicator,

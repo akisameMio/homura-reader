@@ -40,7 +40,7 @@
           v-if="visible"
           :id="panelId || undefined"
           ref="sheetRef"
-          :class="reader && !compact ? ['md-drawer', 'md-reader-sheet'] : ['md-mobile-sheet', { 'md-reader-sheet': reader }]"
+          :class="reader && !compact ? ['md-drawer', 'md-reader-sheet'] : ['md-mobile-sheet', { 'md-reader-sheet': reader, 'is-auto-height': autoHeight }]"
           :role="reader ? 'dialog' : undefined"
           :aria-modal="reader ? 'true' : undefined"
           :aria-labelledby="reader ? titleId : undefined"
@@ -110,6 +110,7 @@ const props = defineProps({
   reader: { type: Boolean, default: false },
   inlineTabs: { type: Boolean, default: false },
   keyboardAnchored: { type: Boolean, default: false },
+  autoHeight: { type: Boolean, default: false },
   resizePage: { type: String, default: undefined }
 });
 const emit = defineEmits(['close', 'back', 'cancel', 'opened', 'closed', 'panel-keydown']);

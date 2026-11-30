@@ -129,6 +129,7 @@ const trackVisible = ref(true);
 const pageCountVisible = ref(false);
 const keyboardFocus = ref(false);
 const pointerActive = ref(false);
+watch(pointerActive, active => { reader.progressPointerActive = active; }, { flush: 'sync' });
 let activePointerId: number | null = null;
 let pointerStartX = 0;
 let pointerStartY = 0;
@@ -459,6 +460,7 @@ onMounted(() => {
   window.addEventListener('pointercancel', onWindowPointerCancel);
 });
 onBeforeUnmount(() => {
+  abortPointer();
   if (pageCountTimer) clearTimeout(pageCountTimer);
   if (touchHoldTimer) clearTimeout(touchHoldTimer);
   if (revealChangeTimer) clearTimeout(revealChangeTimer);

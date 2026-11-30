@@ -18,6 +18,7 @@ import type { Book, Collection } from '../types.ts';
 
 const FEATURE = 'metadata';
 const MAX_COVER_BYTES = 24 * 1024 * 1024;
+const COVER_READ_BATCH_SIZE = 16;
 
 function invalidResponse(message: string) {
   return new NativeBridgeError(NativeErrorCode.INVALID_DATA, message, { feature: FEATURE });
@@ -49,12 +50,14 @@ async function blobToBase64(blob: Blob | null | undefined) {
 
 function base64ToBlob(value: unknown, mime: unknown) {
   if (typeof value !== 'string' || !value) return null;
+  if (value.length > Math.ceil(MAX_COVER_BYTES / 3) * 4) throw invalidResponse('SQLite 中的封面数据过大');
   let binary;
   try {
     binary = atob(value);
   } catch (err) {
     throw invalidResponse('SQLite 中的封面数据不是有效 Base64');
   }
+  if (binary.length > MAX_COVER_BYTES) throw invalidResponse('SQLite 中的封面数据过大');
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index++) {
     bytes[index] = binary.charCodeAt(index);
@@ -73,8 +76,8 @@ function normalizeBook(record: unknown) {
     favorite: !!rec.favorite,
     pageCount: Number(rec.pageCount) || 0,
     addedAt: Number(rec.addedAt) || 0,
-    coverBlob: base64ToBlob(rec.coverBase64, rec.coverMime),
-    customCoverBlob: base64ToBlob(rec.customCoverBase64, rec.customCoverMime)
+    hasCover: rec.hasCover === true,
+    hasCustomCover: rec.hasCustomCover === true
   };
 }
 
@@ -118,13 +121,18 @@ function serializeCollection(item: Collection) {
   };
 }
 
-async function serializeSnapshot(snapshot: { books?: Book[]; collections?: Collection[]; progress?: unknown[] }) {
-  const books: Promise<Record<string, unknown>>[] = [];
-  for (const book of snapshot.books || []) {
-    books.push(serializeBook(book));
+async function serializeBooks(books: Book[]) {
+  const records: Record<string, unknown>[] = [];
+  for (let start = 0; start < books.length; start += COVER_READ_BATCH_SIZE) {
+    const batch = books.slice(start, start + COVER_READ_BATCH_SIZE);
+    records.push(...await Promise.all(batch.map(serializeBook)));
   }
+  return records;
+}
+
+async function serializeSnapshot(snapshot: { books?: Book[]; collections?: Collection[]; progress?: unknown[] }) {
   return {
-    books: await Promise.all(books),
+    books: await serializeBooks(snapshot.books || []),
     collections: (snapshot.collections || []).map(serializeCollection),
     progress: snapshot.progress || []
   };
@@ -138,6 +146,16 @@ export async function loadNativeMetadata() {
     books: requireArray(result.books, '书目').map(normalizeBook),
     collections: requireArray(result.collections, '书库').map(normalizeCollection),
     progress: requireArray(result.progress, '阅读进度')
+  };
+}
+
+export async function loadNativeBookCovers(bookId: string) {
+  const result = await invokeNativeCommand(null, 'metadata_load_book_covers', { bookId }, { feature: FEATURE });
+  if (result === null) return null;
+  if (!result || typeof result !== 'object') throw invalidResponse('原生书本封面响应无效');
+  return {
+    coverBlob: base64ToBlob(result.coverBase64, result.coverMime),
+    customCoverBlob: base64ToBlob(result.customCoverBase64, result.customCoverMime)
   };
 }
 
@@ -157,14 +175,10 @@ export async function upsertNativeBook(book: Book) {
 
 export async function upsertNativeBooks(books: Book[] | null | undefined) {
   if (!Array.isArray(books) || books.length === 0) return;
-  const payload: Promise<Record<string, unknown>>[] = [];
-  for (const book of books) {
-    payload.push(serializeBook(book));
-  }
   await invokeNativeCommand(
     null,
     'metadata_upsert_books',
-    { books: await Promise.all(payload) },
+    { books: await serializeBooks(books) },
     { feature: FEATURE }
   );
 }

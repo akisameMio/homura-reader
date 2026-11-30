@@ -131,7 +131,7 @@
     :frame="readerOpeningFrame"
     :phase="readerLoadingPhase"
     :title="readerLoadingBook?.title || ''"
-    :cover="readerLoadingBook?.cover || ''"
+    :cover="shelf.coverFor(readerLoadingBook) || ''"
     :message="relinkError || readerLoadingError || t('无法加载这本书，请重试。')"
     :can-relink="canUseNativeImport() && !readerLoadingBook?.remote && !relinking"
     @retry="retryReaderOpen"
@@ -233,6 +233,7 @@ import { useI18n } from './composables/useI18n.ts';
 import { keepSmartArchive, relinkBookSource } from './services/bookStorage.ts';
 import { scheduleSmartStorage } from './services/smartStorageRuntime.ts';
 import { waitForOpeningPaint } from './services/readerTransition.ts';
+import { forgetBookCovers, hasCustomBookCover, requestBookCover } from './services/bookCover.ts';
 
 const { t } = useI18n();
 
@@ -411,7 +412,7 @@ async function onReaderFirstFrame(book, ready, cover) {
   if (signal.aborted || readerPhase.value !== 'loading' || book !== reader.currentBook) return;
   const mask = readerRevealMask.value;
   if (!mask) return;
-  const knownCover = book.type === 'manga' && !book.customCoverBlob
+  const knownCover = book.type === 'manga' && !hasCustomBookCover(bookById(book.id) || book)
     && (!book.format || book.format === 'images' || book.format === 'cbz' || book.format === 'pdf');
   readerOpeningFrame.value = { mask, cover, knownCover };
   maybeRevealReader();
@@ -446,6 +447,7 @@ async function loadReaderBook(coverSource) {
   readerPreparing.value = false;
   readerDataReady = false;
   readerPhase.value = 'loading';
+  requestBookCover(book);
   loadingGuardTimer = window.setTimeout(() => failReaderOpen(), READER_OPEN_TIMEOUT);
   try {
     await nextTick();
@@ -786,9 +788,12 @@ function onShelfEscape(event) {
   bookShelfRef.value.closeSelection();
 }
 
-async function dismissStartupSplash() {
+async function dismissStartupSplash(onRemoved) {
   const splash = document.getElementById('homura-splash');
-  if (!splash) return;
+  if (!splash) {
+    onRemoved();
+    return;
+  }
 
   const startedAt = window.__HOMURA_SPLASH_STARTED_AT__ || performance.now();
   const remaining = Math.max(0, SPLASH_MIN_DURATION - (performance.now() - startedAt));
@@ -807,6 +812,7 @@ async function dismissStartupSplash() {
     if (removed) return;
     removed = true;
     splash.remove();
+    onRemoved();
   };
   splash.addEventListener('transitionend', event => {
     if (event.target === splash && event.propertyName === 'opacity') removeSplash();
@@ -843,13 +849,14 @@ onMounted(async () => {
     // 书架上一次导入的作品会从 IndexedDB 里恢复；第一次使用才放示例书
     await shelf.loadLibrary();
   } finally {
-    await dismissStartupSplash();
+    await dismissStartupSplash(shelf.scheduleCoverOptimization);
   }
   void useSyncStore().initialize().catch(() => {});
 });
 
 onBeforeUnmount(() => {
   readerOpenController?.abort();
+  forgetBookCovers();
   uninstallProgressFlushHooks?.();
   clearLoadingGuard();
   window.removeEventListener('keydown', onFullscreenKeydown);

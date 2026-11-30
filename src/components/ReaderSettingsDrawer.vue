@@ -182,6 +182,7 @@ import SettingsSelectRow from './SettingsSelectRow.vue';
 import MdIcon from './MdIcon.vue';
 import MdInfoHint from './MdInfoHint.vue';
 import { useI18n } from '../composables/useI18n.ts';
+import { hasCustomBookCover, requestBookCover } from '../services/bookCover.ts';
 
 const { t } = useI18n();
 
@@ -191,8 +192,8 @@ const coverInput = shallowRef<HTMLInputElement | null>(null);
 const coverBusy = ref(false);
 const coverError = ref('');
 const coverBook = computed(() => shelf.library.find(book => book.id === reader.currentBook?.id));
-const currentCover = computed(() => coverBook.value?.cover || null);
-const hasCustomCover = computed(() => !!(coverBook.value)?.customCoverBlob);
+const currentCover = computed(() => shelf.coverFor(coverBook.value));
+const hasCustomCover = computed(() => !!coverBook.value && hasCustomBookCover(coverBook.value));
 watch(() => reader.currentBook?.id, () => { coverError.value = ''; });
 
 async function saveCover(file: File | null) {
@@ -315,6 +316,9 @@ function resetDefaults() {
 
 type SettingsTab = 'layout' | 'appearance' | 'cover';
 const activeTab = ref<SettingsTab>('appearance');
+watch([activeTab, () => coverBook.value?.id], ([tab]) => {
+  if (tab === 'cover' && coverBook.value) requestBookCover(coverBook.value);
+});
 const tabs: { value: SettingsTab; label: string }[] = [
   { value: 'appearance', label: '外观' },
   { value: 'layout', label: '排版' },

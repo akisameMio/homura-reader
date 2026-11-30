@@ -173,6 +173,7 @@ interface GesturePreview {
   ready: Promise<boolean>;
   velocity: number;
   controller: PageTurnController | null;
+  commitToken: number | null;
 }
 let gesturePreview: GesturePreview | null = null;
 
@@ -217,8 +218,37 @@ function buildSlotVM(pair: ReaderPage[], total: number): SlotVM {
   };
 }
 
+function remapRenderedSpread(index: number, pair: ReaderPage[], total: number) {
+  displayedIndex = index;
+  const next = slotVMs.value.slice();
+  next[reader.activeBufferSlot] = buildSlotVM(pair, total);
+  slotVMs.value = next;
+}
+
+function isMangaImgReady(image: HTMLImageElement | null, page: ReaderPage | undefined) {
+  const url = (page?.itemRef as MangaPageItem | undefined)?.url;
+  if (!image || !url) return false;
+  return image.getAttribute('data-current-src') === url && image.complete && image.naturalWidth > 0;
+}
+
+function isSlotReadyForPair(slotIndex: number, pair: ReaderPage[]) {
+  const vm = slotVMs.value[slotIndex];
+  if (!vm || !pair.length) return false;
+  if (pair.length === 1) {
+    if (vm.mode !== 'single' || vm.single !== pair[0]) return false;
+    return !isManga.value || isMangaImgReady(imgEls[slotIndex].single, pair[0]);
+  }
+  const rtl = reader.layoutConfig.direction === 'rtl';
+  const left = rtl ? pair[1] : pair[0];
+  const right = rtl ? pair[0] : pair[1];
+  if (vm.mode !== 'double' || vm.left !== left || vm.right !== right) return false;
+  if (!isManga.value) return true;
+  return isMangaImgReady(imgEls[slotIndex].left, left) && isMangaImgReady(imgEls[slotIndex].right, right);
+}
+
 // Populate a target buffer slot (0 or 1) and decode its images BEFORE starting the transition
 async function populateBufferSlot(slotIndex: number, pair: ReaderPage[], total: number, valid: () => boolean) {
+  if (!props.opening && isSlotReadyForPair(slotIndex, pair)) return true;
   if (isManga.value) {
     for (const p of pair) {
       await ensurePageUrlLoaded(p.itemRef as MangaPageItem);
@@ -372,31 +402,47 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
     }
     const prevSlot = reader.activeBufferSlot;
     const nextSlot = preview?.nextSlot ?? 1 - prevSlot;
+    const style = theme.transitionStyle;
     let controller: PageTurnController | null = null;
+    let pendingPreviewReady: Promise<boolean> | null = null;
     if (preview) {
-      if (await preview.ready) controller = preview.controller;
-      if (!valid()) return;
-      gesturePreview = null;
+      if (style === 'slide' && preview.controller) {
+        // 覆盖滑动已建立跟手控制器：松手立即接管收尾动画，不因图片仍在解码而原地卡顿。
+        controller = preview.controller;
+        preview.commitToken = myToken;
+        if (!isSlotReadyForPair(nextSlot, pair)) pendingPreviewReady = preview.ready;
+        gesturePreview = null;
+      } else {
+        if (await preview.ready) controller = preview.controller;
+        if (!valid()) return;
+        gesturePreview = null;
+      }
     }
     if (!controller && !await prepareSlot(nextSlot, pair, total, valid)) return;
     if (!valid()) return;
-    reader.activeBufferSlot = nextSlot;
-    displayedIndex = targetIndex;
-    pendingRender = 0;
-    if (isManga.value) releaseDistantPageUrls(book, targetIndex, isAndroid ? 3 : 5);
+    const commitSlot = () => {
+      reader.activeBufferSlot = nextSlot;
+      displayedIndex = targetIndex;
+      pendingRender = 0;
+    };
+    if (!pendingPreviewReady) commitSlot();
     const outEl = stageEls[prevSlot]!;
     const inEl = stageEls[nextSlot]!;
-    const style = theme.transitionStyle;
     if (!controller && isDirectionalTurn(transitionDir) && (style === 'slide' || style === 'curl') && !prefersReducedMotion()) {
       controller = createPageTurn({ stage: pageStage.value!, outgoing: outEl, incoming: inEl, style, forward, side: reader.layoutConfig.direction === 'rtl' ? -1 : 1, originY, compact: isCompact.value, lowPower: isAndroid, pageNumbers: paperTurnPageNumbers(prevSlot, nextSlot) });
       activePaperTurn = controller;
     }
     if (controller) {
-      settlingCover = style === 'slide';
+      settlingCover = style === 'slide' && !pendingPreviewReady;
       const finished = controller.finish(true, preview?.velocity);
       if (settlingCover && queuedTurns.length) flushQueuedTurn();
-      const completed = await finished;
+      const [completed, previewReady] = pendingPreviewReady
+        ? await Promise.all([finished, pendingPreviewReady])
+        : [await finished, true];
       if (!completed || !valid()) return;
+      if (!previewReady && !await prepareSlot(nextSlot, pair, total, valid)) return;
+      if (!valid()) return;
+      if (pendingPreviewReady) commitSlot();
       finishPaperTurn(controller, nextSlot);
     } else {
       showSlot(nextSlot);
@@ -405,6 +451,7 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
         if (!valid()) return;
       }
     }
+    if (isManga.value) releaseDistantPageUrls(book, targetIndex, isAndroid ? 3 : 5);
     if (!drag.active) scheduleIdlePreload();
   } catch (error) {
     if (!valid()) return;
@@ -458,16 +505,22 @@ function requestReaderRender(direction: string) {
   flushQueuedTurn();
 }
 
+function slideDragOffset(dx: number) {
+  if (!drag.slop || !dx) return dx;
+  return dx - Math.sign(dx) * Math.min(Math.abs(dx), drag.slop);
+}
+
 function prepareGestureTurn() {
   const style = drag.style;
   if (style !== 'slide' && style !== 'curl') return false;
   const forward = drag.dx === 0 && gesturePreview
     ? gesturePreview.forward
     : (drag.dx < 0) !== reader.isNavigationInverted();
+  const visualDx = style === 'slide' ? slideDragOffset(drag.dx) : drag.dx;
   if (gesturePreview?.forward === forward) {
-    gesturePreview.dx = drag.dx;
+    gesturePreview.dx = visualDx;
     gesturePreview.dy = drag.dy;
-    gesturePreview.controller?.move(drag.dx, drag.dy);
+    gesturePreview.controller?.move(visualDx, drag.dy);
     return true;
   }
   const direction = forward ? 'forward' : 'backward';
@@ -486,9 +539,12 @@ function prepareGestureTurn() {
   const bounds = drag.bounds!;
   const y = drag.startY - bounds.top;
   const originY = y < bounds.height * 0.28 ? 0 : y > bounds.height * 0.72 ? bounds.height : y;
-  const preview: GesturePreview = { targetIndex, nextSlot, forward, dx: drag.dx, dy: drag.dy, ready: Promise.resolve(false), velocity: 0, controller: null };
+  const preview: GesturePreview = { targetIndex, nextSlot, forward, dx: visualDx, dy: drag.dy, ready: Promise.resolve(false), velocity: 0, controller: null, commitToken: null };
   gesturePreview = preview;
-  const valid = () => gesturePreview === preview && generation === previewGeneration && reader.currentBook?.id === bookId;
+  const valid = () => (preview.commitToken !== null
+    ? preview.commitToken === reader.renderToken
+    : gesturePreview === preview && generation === previewGeneration)
+    && reader.currentBook?.id === bookId;
   const pair = reader.getSpreadPair(targetIndex);
   const createController = (pendingContent: boolean) => {
     resetStageTransform();
@@ -499,8 +555,14 @@ function prepareGestureTurn() {
     preview.controller = controller;
     controller.move(preview.dx, preview.dy);
   };
+  const alreadyReady = isSlotReadyForPair(nextSlot, pair);
   if (style === 'slide') {
-    createController(true);
+    createController(!alreadyReady);
+  }
+  if (alreadyReady) {
+    if (style !== 'slide') createController(false);
+    preview.ready = Promise.resolve(true);
+    return true;
   }
   preview.ready = prepareSlot(nextSlot, pair, reader.activePages.length, valid).then(ready => {
     if (!ready) return false;
@@ -508,7 +570,10 @@ function prepareGestureTurn() {
     else createController(false);
     return true;
   }).catch(error => {
-    if (valid()) { console.warn('跟手翻页准备失败', error); stopPaperTurn(); }
+    if (valid()) {
+      console.warn('跟手翻页准备失败', error);
+      if (preview.commitToken === null) stopPaperTurn();
+    }
     return false;
   });
   return true;
@@ -528,6 +593,31 @@ function cancelGestureTurn(velocity = 0) {
   }
 }
 
+// 保持少量已解码 Image 引用，避免 Blink 在翻页前回收离屏解码位图。
+const predecodedImages = new Map<string, HTMLImageElement>();
+const MAX_PREDECODED_IMAGES = isAndroid ? 4 : 6;
+
+async function predecodeImageUrl(url: string) {
+  if (!url) return;
+  const existing = predecodedImages.get(url);
+  if (existing) {
+    predecodedImages.delete(url);
+    predecodedImages.set(url, existing);
+    return;
+  }
+  const img = new Image();
+  img.decoding = 'async';
+  img.src = url;
+  if (img.decode) {
+    try { await img.decode(); } catch (e) {}
+  }
+  predecodedImages.set(url, img);
+  while (predecodedImages.size > MAX_PREDECODED_IMAGES) {
+    const oldest = predecodedImages.keys().next().value;
+    if (oldest !== undefined) predecodedImages.delete(oldest);
+  }
+}
+
 // Background Preloader: Only runs AFTER page turn animation completes so animation never drops a frame!
 function cancelIdlePreload() {
   preloadGeneration++;
@@ -541,29 +631,43 @@ function scheduleIdlePreload() {
 
   const generation = preloadGeneration;
   const startIndex = reader.currentIndex;
-  // 安卓机减少预载数量和并发解码压力；一次翻页只提前准备两页。
-  const pagesAhead = isAndroid ? 2 : 4;
-  const delay = isAndroid ? 420 : 280;
+  const pagesAhead = isAndroid ? 3 : 4;
+  const delay = isAndroid ? 100 : 120;
+  const stillIdle = () => generation === preloadGeneration
+    && document.visibilityState !== 'hidden'
+    && reader.currentIndex === startIndex
+    && !drag.active && !renderBusy && !activePaperTurn && !gesturePreview;
 
   reader.preloadTimer = window.setTimeout(async () => {
-    if (generation !== preloadGeneration || reader.currentIndex !== startIndex) return;
-    for (let i = 1; i <= pagesAhead; i++) {
-      if (generation !== preloadGeneration) return;
-      if (document.visibilityState === 'hidden') return;
-      if (reader.currentIndex !== startIndex) return;
-      const nextPage = reader.activePages[startIndex + i];
-      if (nextPage && nextPage.itemRef && !(nextPage.itemRef as { url?: string }).url) {
-        const url = await ensurePageUrlLoaded(nextPage.itemRef as MangaPageItem);
-        if (generation !== preloadGeneration || reader.currentIndex !== startIndex) return;
-        if (url) {
-          const img = new Image();
-          img.decoding = 'async';
-          img.src = url;
-          if (img.decode) {
-            try { await img.decode(); } catch (e) {}
-          }
-        }
+    if (!stillIdle()) return;
+    const total = reader.activePages.length;
+    const nextStep = reader.getStepSizeForNext();
+    const prevStep = reader.getStepSizeForPrev();
+    const nextTarget = pageTurnTarget(startIndex, total, nextStep, true);
+    const prevTarget = pageTurnTarget(startIndex, total, prevStep, false);
+    const warmTarget = nextTarget ?? prevTarget;
+    // 优先把下一页预填进隐藏备用槽位，起手跟手滑第一帧就能直接露出成图，不闪白屏。
+    if (warmTarget !== null && stillIdle()) {
+      const spareSlot = 1 - reader.activeBufferSlot;
+      const warmPair = reader.getSpreadPair(warmTarget);
+      if (!isSlotReadyForPair(spareSlot, warmPair)) {
+        await prepareSlot(spareSlot, warmPair, total, stillIdle);
       }
+    }
+    const targets: number[] = [];
+    if (prevTarget !== null && prevTarget !== warmTarget) targets.push(prevTarget);
+    for (let i = 1; i <= pagesAhead; i++) {
+      const idx = startIndex + i;
+      if (idx < total && idx !== warmTarget) targets.push(idx);
+    }
+    for (const idx of targets) {
+      if (!stillIdle()) return;
+      const page = reader.activePages[idx];
+      const itemRef = page?.itemRef as MangaPageItem | undefined;
+      if (!itemRef) continue;
+      const url = itemRef.url || await ensurePageUrlLoaded(itemRef);
+      if (!stillIdle()) return;
+      if (url) await predecodeImageUrl(url);
     }
   }, delay);
 }
@@ -581,6 +685,7 @@ const drag: {
   startTime: number;
   dx: number;
   dy: number;
+  slop: number;
   axis: 'x' | 'y' | null;
   maxDistance: number;
   bounds: DOMRect | null;
@@ -594,6 +699,7 @@ const drag: {
   startTime: 0,
   dx: 0,
   dy: 0,
+  slop: 0,
   axis: null,
   maxDistance: 0,
   bounds: null,
@@ -634,7 +740,10 @@ function turnFromCanvas(zone: 'left' | 'right', originY: number) {
   turnOriginY = originY;
   if (zone === 'left') reader.onLeftButtonClick();
   else reader.onRightButtonClick();
-  if (reader.currentIndex === index) turnOriginY = null;
+  if (reader.currentIndex === index) {
+    turnOriginY = null;
+    if (gesturePreview) cancelGestureTurn();
+  }
 }
 
 let lastMangaImgTap: { t: number; x: number; y: number; target: ReaderImagePreviewTarget } | null = null;
@@ -705,6 +814,7 @@ function onPointerDown(e: PointerEvent) {
   samplePointer(e);
   drag.dx = 0;
   drag.dy = 0;
+  drag.slop = 0;
   drag.axis = null;
   drag.maxDistance = 0;
   if (gestureEl.value) {
@@ -750,7 +860,10 @@ function onPointerMove(e: PointerEvent) {
   const absY = Math.abs(drag.dy);
   drag.maxDistance = Math.max(drag.maxDistance, absX, absY);
   if (drag.style === 'slide') {
-    if (!drag.axis && absX >= 7 && absX > absY) drag.axis = 'x';
+    if (!drag.axis && absX >= 7 && absX > absY) {
+      drag.axis = 'x';
+      drag.slop = 7;
+    }
   } else if (!drag.axis && (absX > 8 || absY > 8)) {
     drag.axis = absX >= absY ? 'x' : 'y';
   }
@@ -913,6 +1026,9 @@ onMounted(() => {
   if (pageStage.value) stageResizeObserver!.observe(pageStage.value);
   window.addEventListener('blur', onPointerCancel as EventListener);
   reader.renderFn = requestReaderRender;
+  reader.remapRenderedSpread = remapRenderedSpread;
+  reader.isPageTurnBusy = () => drag.active || renderBusy || queuedTurns.length > 0
+    || gesturePreview !== null || activePaperTurn !== null || reader.activeTransitionAnims.length > 0;
   watch(
     () => [
       reader.layoutConfig.spread,
@@ -945,9 +1061,12 @@ onBeforeUnmount(() => {
   endPointer();
   stopPaperTurn();
   cancelIdlePreload();
+  predecodedImages.clear();
   stageResizeObserver?.disconnect();
   window.removeEventListener('blur', onPointerCancel as EventListener);
   reader.renderFn = null;
+  reader.remapRenderedSpread = null;
+  reader.isPageTurnBusy = null;
   cancelBufferAnimations();
   const el = activeStageEl();
   if (el) el.style.transform = 'translate3d(0, 0, 0)';
