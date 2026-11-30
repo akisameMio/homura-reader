@@ -17,15 +17,15 @@
       </div>
 
       <Transition name="md-select-badge">
-        <span v-if="selecting" class="md-select-badge" :class="{ 'is-selected': selected }" aria-hidden="true">
-          <MdIcon :name="selected ? 'check' : 'radio_button_unchecked'" :size="16" />
+        <span v-if="selecting" class="md-cover-icon-badge md-select-badge" :class="{ 'is-selected': selected }" aria-hidden="true">
+          <MdIcon :name="selected ? 'check' : 'radio_button_unchecked'" />
         </span>
       </Transition>
       <span v-if="!selecting" class="book-badges">
-        <span v-if="book.remote" class="book-badge" role="img" :aria-label="t('云端')">
+        <span v-if="book.remote" class="md-cover-icon-badge" role="img" :aria-label="t('云端')">
           <MdIcon name="cloud" />
         </span>
-        <span class="book-badge" role="img" :aria-label="badgeText">
+        <span class="md-cover-icon-badge" role="img" :aria-label="badgeText">
           <MdIcon name="auto_stories" />
         </span>
       </span>
@@ -88,23 +88,8 @@ const badgeText = computed(() => {
   pointer-events: none;
 }
 
-.book-badge {
-  display: grid;
-  flex: 0 0 clamp(17px, 13%, 36px);
-  aspect-ratio: 1;
-  place-items: center;
-  border-radius: 36%;
-  background: var(--md-on-surface);
-  color: var(--md-surface);
-}
-
-.book-badge:last-child {
+.book-badges > :last-child {
   margin-inline-end: 3.2%;
-}
-
-.book-badge svg {
-  width: 65%;
-  height: 65%;
 }
 
 .book-progress-track {

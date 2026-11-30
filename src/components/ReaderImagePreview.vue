@@ -88,16 +88,16 @@ const imgRef = shallowRef<HTMLImageElement | null>(null);
 let hiddenSourceEl: HTMLElement | null = null;
 let stopSpring: (() => void) | null = null;
 let closing = false;
-let dragVisualActive = false;
 let systemBarsOverridden = false;
 let fitted: PreviewRect = { left: 0, top: 0, width: 1, height: 1 };
 
-// 物理弹簧状态轴：位置、缩放、背景不透明度
+// 物理弹簧状态轴：位置、缩放、背景不透明度、拖拽圆角进度
 const axTx = makeAxis(0, 340, 0.9);
 const axTy = makeAxis(0, 340, 0.9);
 const axScale = makeAxis(1, 340, 0.9);
 const axBackdrop = makeAxis(0, 340, 0.95);
-const allAxes = [axTx, axTy, axScale, axBackdrop];
+const axDragChrome = makeAxis(0, 460, 1);
+const allAxes = [axTx, axTy, axScale, axBackdrop, axDragChrome];
 
 // 多点触控追踪
 const pointers = new Map<number, { x: number; y: number }>();
@@ -179,6 +179,16 @@ function readSourceRect(el: HTMLElement | null): PreviewRect | null {
   if (rect.width < 4 || rect.height < 4) return null;
   const { w, h } = viewportSize();
   if (rect.right <= 0 || rect.left >= w || rect.bottom <= 0 || rect.top >= h) return null;
+  // object-fit: contain 的图片盒可能包含留白，按原图比例还原真实画面矩形以实现像素级无缝落位。
+  if (el instanceof HTMLImageElement && el.naturalWidth > 0 && el.naturalHeight > 0) {
+    const inner = computeFittedRect(rect.width, rect.height, el.naturalWidth, el.naturalHeight);
+    return {
+      left: rect.left + inner.left,
+      top: rect.top + inner.top,
+      width: inner.width,
+      height: inner.height
+    };
+  }
   return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
 }
 
@@ -194,35 +204,42 @@ function paint() {
     backdrop.style.opacity = String(backdropOpacity);
   }
   if (img) {
-    if (dragVisualActive) {
-      const progress = Math.max(0, Math.min(1, 1 - backdropOpacity));
-      const radius = progress * 16;
-      img.style.borderRadius = radius > 0.2 ? `${radius.toFixed(1)}px` : '';
-      img.style.boxShadow = progress > 0.02
-        ? `0 18px 40px color-mix(in oklab, var(--md-shadow-color-soft) ${Math.round(progress * 100)}%, transparent)`
-        : '';
-    } else if (img.style.borderRadius || img.style.boxShadow) {
+    const dragChrome = Math.max(0, Math.min(1, axDragChrome.pos));
+    const radius = dragChrome * 14;
+    if (radius > 0.2) {
+      img.style.borderRadius = `${radius.toFixed(1)}px`;
+    } else if (img.style.borderRadius) {
       img.style.borderRadius = '';
-      img.style.boxShadow = '';
     }
   }
 }
 
+function previewAxesSettled() {
+  return Math.abs(axTx.pos - axTx.target) < 0.5 && Math.abs(axTx.vel) < 10
+    && Math.abs(axTy.pos - axTy.target) < 0.5 && Math.abs(axTy.vel) < 10
+    && Math.abs(axScale.pos - axScale.target) < 0.002 && Math.abs(axScale.vel) < 0.05
+    && Math.abs(axBackdrop.pos - axBackdrop.target) < 0.008 && Math.abs(axBackdrop.vel) < 0.08
+    && Math.abs(axDragChrome.pos - axDragChrome.target) < 0.01 && Math.abs(axDragChrome.vel) < 0.1;
+}
+
 function animateTo(
-  targets: { tx: number; ty: number; scale: number; backdrop: number },
-  options: { stiffness?: number; damping?: number; done?: () => void } = {}
+  targets: { tx: number; ty: number; scale: number; backdrop: number; dragChrome?: number },
+  options: { stiffness?: number; damping?: number; fadeStiffness?: number; done?: () => void } = {}
 ) {
   cancelSpring();
   axTx.target = targets.tx;
   axTy.target = targets.ty;
   axScale.target = targets.scale;
   axBackdrop.target = targets.backdrop;
+  axDragChrome.target = targets.dragChrome ?? 0;
   const stiffness = options.stiffness ?? 360;
+  const fadeStiffness = options.fadeStiffness ?? stiffness;
   const damping = options.damping ?? 0.9;
-  for (const axis of allAxes) {
-    axis.stiffness = stiffness;
-    axis.dampingRatio = damping;
-  }
+  axTx.stiffness = stiffness; axTx.dampingRatio = damping;
+  axTy.stiffness = stiffness; axTy.dampingRatio = damping;
+  axScale.stiffness = stiffness; axScale.dampingRatio = damping;
+  axBackdrop.stiffness = fadeStiffness; axBackdrop.dampingRatio = 1;
+  axDragChrome.stiffness = fadeStiffness; axDragChrome.dampingRatio = 1;
   if (prefersReducedMotion()) {
     snapAxes(allAxes);
     paint();
@@ -232,7 +249,7 @@ function animateTo(
   stopSpring = runSpring(allAxes, paint, () => {
     stopSpring = null;
     options.done?.();
-  }, { posEpsilon: 0.002, velEpsilon: 0.05 });
+  }, { stopWhen: previewAxesSettled });
 }
 
 function openPreview(item: ReaderImagePreviewTarget) {
@@ -242,7 +259,6 @@ function openPreview(item: ReaderImagePreviewTarget) {
   lastTapTime = 0;
   mode = 'idle';
   closing = false;
-  dragVisualActive = false;
   active.value = item;
   chromeVisible.value = true;
   setPreviewSystemBars(true);
@@ -258,10 +274,11 @@ function openPreview(item: ReaderImagePreviewTarget) {
       axTy.pos = from.ty; axTy.vel = 0;
       axScale.pos = from.scale; axScale.vel = 0;
       axBackdrop.pos = 0; axBackdrop.vel = 0;
+      axDragChrome.pos = 0; axDragChrome.vel = 0;
       paint();
-      animateTo({ tx: 0, ty: 0, scale: 1, backdrop: 1 }, { stiffness: 360, damping: 0.9 });
+      animateTo({ tx: 0, ty: 0, scale: 1, backdrop: 1, dragChrome: 0 }, { stiffness: 380, damping: 0.92 });
     } else {
-      axTx.target = 0; axTy.target = 0; axScale.target = 1; axBackdrop.target = 1;
+      axTx.target = 0; axTy.target = 0; axScale.target = 1; axBackdrop.target = 1; axDragChrome.target = 0;
       snapAxes(allAxes);
       paint();
     }
@@ -288,13 +305,16 @@ function resetPreview() {
   pointers.clear();
   mode = 'idle';
   closing = false;
-  dragVisualActive = false;
   active.value = null;
 }
 
 function finishClose() {
   resetPreview();
   ui.clearImagePreview();
+}
+
+function clampVelocity(v: number) {
+  return Math.max(-1800, Math.min(1800, v));
 }
 
 function closeWithSpring(initialVx = 0, initialVy = 0) {
@@ -310,21 +330,21 @@ function closeWithSpring(initialVx = 0, initialVy = 0) {
       finishClose();
       return;
     }
-    axTx.vel = initialVx;
-    axTy.vel = initialVy;
+    axTx.vel = clampVelocity(initialVx);
+    axTy.vel = clampVelocity(initialVy);
     animateTo(
-      { tx: axTx.pos, ty: axTy.pos + 80, scale: Math.min(axScale.pos, 0.82), backdrop: 0 },
-      { stiffness: 420, damping: 1, done: finishClose }
+      { tx: axTx.pos, ty: axTy.pos + 80, scale: Math.min(axScale.pos, 0.82), backdrop: 0, dragChrome: 0 },
+      { stiffness: 460, damping: 1, fadeStiffness: 580, done: finishClose }
     );
     return;
   }
 
   const dest = computeSourceTransform(sourceRect, fitted);
-  axTx.vel = initialVx;
-  axTy.vel = initialVy;
+  axTx.vel = clampVelocity(initialVx);
+  axTy.vel = clampVelocity(initialVy);
   animateTo(
-    { tx: dest.tx, ty: dest.ty, scale: dest.scale, backdrop: 0 },
-    { stiffness: 420, damping: 0.94, done: finishClose }
+    { tx: dest.tx, ty: dest.ty, scale: dest.scale, backdrop: 0, dragChrome: 0 },
+    { stiffness: 460, damping: 1, fadeStiffness: 580, done: finishClose }
   );
 }
 
@@ -418,7 +438,6 @@ function onPointerMove(event: PointerEvent) {
       chromeVisible.value = false;
     } else if (dy > 0 && dy >= Math.abs(dx) * 0.7) {
       mode = 'dismiss';
-      dragVisualActive = true;
       chromeVisible.value = false;
     }
   }
@@ -431,6 +450,7 @@ function onPointerMove(event: PointerEvent) {
     axTy.pos = dy;
     axScale.pos = 1 - progress * 0.36;
     axBackdrop.pos = Math.max(0, 1 - progress * 1.15);
+    axDragChrome.pos = Math.min(1, progress * 1.35);
     paint();
     return;
   }
@@ -484,10 +504,9 @@ function settleAfterPointerUp(event: PointerEvent) {
       return;
     }
     chromeVisible.value = true;
-    animateTo({ tx: 0, ty: 0, scale: 1, backdrop: 1 }, {
-      stiffness: 360,
-      damping: 0.88,
-      done: () => { dragVisualActive = false; paint(); }
+    animateTo({ tx: 0, ty: 0, scale: 1, backdrop: 1, dragChrome: 0 }, {
+      stiffness: 380,
+      damping: 0.9
     });
     return;
   }
@@ -495,7 +514,6 @@ function settleAfterPointerUp(event: PointerEvent) {
   if (mode === 'pinch') {
     mode = 'idle';
     if (axScale.pos < PINCH_DISMISS_SCALE) {
-      dragVisualActive = true;
       closeWithSpring();
       return;
     }

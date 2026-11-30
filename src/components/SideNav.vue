@@ -80,11 +80,12 @@
       class="mobile-nav"
       :aria-label="t('主导航')"
       @pointerdown="onMobilePointerDown"
+      @lostpointercapture="onMobilePointerUp"
     >
       <span
+        ref="mobileIndicatorRef"
         class="mobile-nav-indicator"
         :class="{ 'is-ready': mobileReady, 'is-pressed': indicatorPressed, 'is-dragging': indicatorDragging }"
-        :style="{ transform: mobileIndicatorTransform }"
         aria-hidden="true"
       ></span>
       <button
@@ -92,12 +93,12 @@
         :key="item.key"
         type="button"
         class="mobile-nav-item"
-        :class="{ 'is-active': active === item.key }"
+        :class="{ 'is-active': mobileHighlightKey === item.key }"
         :title="t(item.label)"
         :aria-current="active === item.key ? 'page' : undefined"
-        @click="select(item.key)"
+        @click="onMobileItemClick($event, item.key)"
       >
-        <MdIcon :name="item.icon" :filled="active === item.key" />
+        <MdIcon :name="item.icon" :filled="mobileHighlightKey === item.key" />
         <span>{{ t(item.label) }}</span>
       </button>
     </nav>
@@ -107,7 +108,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { useViewport } from '../composables/useViewport.ts';
-import { makeAxis, runSpring, snapAxes } from '../services/spring.ts';
+import { makeAxis, prefersReducedMotion, runSpring, snapAxes } from '../services/spring.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import { useI18n } from '../composables/useI18n.ts';
@@ -139,11 +140,12 @@ const collapsed = ref(readCollapsed());
 const desktopRailRef = shallowRef<HTMLElement | null>(null);
 const desktopNavRef = shallowRef<HTMLElement | null>(null);
 const desktopIndicatorRef = shallowRef<HTMLElement | null>(null);
-const mobileNavRef = ref<HTMLElement | null>(null);
+const mobileNavRef = shallowRef<HTMLElement | null>(null);
+const mobileIndicatorRef = shallowRef<HTMLElement | null>(null);
 const mobileReady = ref(false);
 const indicatorDragging = ref(false);
 const indicatorPressed = ref(false);
-const mobileIndicatorTransform = ref('translate3d(0, 4px, 0)');
+const mobilePreviewIndex = ref<number | null>(null);
 
 let measureFrame = 0;
 
@@ -153,6 +155,11 @@ const navItems = [
   { key: 'favorite', label: '收藏', icon: 'star' },
   { key: 'settings', label: '设置', icon: 'settings' }
 ];
+
+const mobileHighlightKey = computed(() => {
+  const preview = mobilePreviewIndex.value;
+  return preview !== null ? navItems[preview]?.key ?? props.active : props.active;
+});
 
 const desktopActiveIndex = computed(() => navItems.findIndex(item => item.key === props.active));
 const desktopTravel = makeAxis(0, 460, 34 / (2 * Math.sqrt(460)));
@@ -228,35 +235,39 @@ function onDesktopTooltipKeydown(event: KeyboardEvent) {
 
 watch([desktopNavRef, desktopActiveIndex, collapsed], hideDesktopTooltip, { flush: 'sync' });
 
-// ---------------- 手机底栏：Q 弹欠阻尼弹簧引擎 ----------------
+// ---------------- 手机底栏：Q 弹临界阻尼弹簧引擎 ----------------
 // 半隐式欧拉积分：a = -k·x - c·v，c = 2ζ√k。ζ=1（临界阻尼，无过冲，最快回正）。
-const MOBILE_DAMPING = 1.0; // ζ
-const MOBILE_STIFF = 46; // 基础刚度 k
-const NAV_SCALE = 1.04; // 交互态导航栏放大倍数（与 .is-interacting 的 transform 一致）
-const MOBILE_PILL_W = 82; // 指示器胶囊宽度
+const MOBILE_DAMPING = 1.0;
+const MOBILE_STIFF = 54;
+const HOLD_GLASS_DELAY_MS = 110;
 
 const springs = {
-  x: { pos: 0, vel: 0, target: 0, stiffness: 90 },
-  sx: { pos: 1, vel: 0, target: 1, stiffness: 42 },
-  sy: { pos: 1, vel: 0, target: 1, stiffness: 42 }
+  x: { pos: 0, vel: 0, target: 0, stiffness: 120 },
+  sx: { pos: 1, vel: 0, target: 1, stiffness: 54 },
+  sy: { pos: 1, vel: 0, target: 1, stiffness: 54 }
 };
 
-let metrics = { tabCenters: [] as number[], minX: 0, maxX: 0, step: 1 };
+let metrics = { tabCenters: [] as number[], minX: 0, maxX: 0, step: 1, pillWidth: 82 };
 let mobileActiveIndex = 0;
 let springRaf = 0;
 let springLastT = 0;
+let suppressNextMobileClick = false;
 
 function measureMobileMetrics() {
   const nav = mobileNavRef.value;
   if (!nav) return;
   const items = Array.from(nav.querySelectorAll<HTMLElement>('.mobile-nav-item'));
   if (!items.length) return;
-  const centers = items.map((it) => it.offsetLeft + (it.offsetWidth - MOBILE_PILL_W) / 2);
+  const pillWidth = Math.max(64, Math.round(items[0].offsetWidth));
+  const indicator = mobileIndicatorRef.value;
+  if (indicator) indicator.style.width = `${pillWidth}px`;
+  const centers = items.map((it) => it.offsetLeft + (it.offsetWidth - pillWidth) / 2);
   metrics = {
     tabCenters: centers,
     minX: centers[0],
     maxX: centers[centers.length - 1],
-    step: centers.length > 1 ? centers[1] - centers[0] : 1
+    step: centers.length > 1 ? centers[1] - centers[0] : 1,
+    pillWidth
   };
 }
 
@@ -273,19 +284,28 @@ function springStep(s: { pos: number; vel: number; target: number; stiffness: nu
 }
 
 function renderMobileIndicator() {
+  const indicator = mobileIndicatorRef.value;
+  if (!indicator) return;
   const x = springs.x.pos;
   const scaleX = springs.sx.pos;
   const scaleY = springs.sy.pos;
-  const speed = Math.min(Math.abs(springs.x.vel) / 300, 1);
-  const stretchX = scaleX + speed * 0.3;
-  const squashY = scaleY - speed * 0.16;
+  const speed = Math.min(Math.abs(springs.x.vel) / 340, 1);
+  const stretchX = scaleX + speed * 0.24;
+  const squashY = scaleY - speed * 0.12;
   // 拖拽态：气泡随挤压量上浮，探出导航栏上沿
-  const rise = indicatorDragging.value ? -Math.max(0, squashY - 1) * 52 : 0;
-  mobileIndicatorTransform.value =
+  const rise = indicatorDragging.value ? -Math.max(0, squashY - 1) * 44 : 0;
+  indicator.style.transform =
     `translate3d(${x.toFixed(2)}px, ${(4 + rise).toFixed(2)}px, 0) scale(${stretchX.toFixed(4)}, ${squashY.toFixed(4)})`;
 }
 
 function startSpringLoop() {
+  if (prefersReducedMotion()) {
+    cancelAnimationFrame(springRaf);
+    springRaf = 0;
+    snapAxes([springs.x, springs.sx, springs.sy]);
+    renderMobileIndicator();
+    return;
+  }
   if (springRaf) return;
   springLastT = performance.now();
   const tick = (now: number) => {
@@ -328,16 +348,26 @@ function mobileNearestIndexAt(x: number) {
   return best;
 }
 
+function fingerToIndicatorX(clientX: number) {
+  const nav = mobileNavRef.value;
+  if (!nav) return metrics.minX;
+  const rect = nav.getBoundingClientRect();
+  if (!rect.width) return metrics.minX;
+  // 换算到未缩放的导航栏局部坐标，按在任意 Tab 上起拖都紧跟手指中心。
+  const localX = ((clientX - rect.left) / rect.width) * nav.offsetWidth - metrics.pillWidth / 2;
+  return Math.max(metrics.minX, Math.min(metrics.maxX, localX));
+}
+
 function mobileSnapTo(i: number, mode: 'snap' | 'click') {
   mobileActiveIndex = i;
-  springs.x.stiffness = Math.max(70, MOBILE_STIFF * 2.1);
+  springs.x.stiffness = Math.max(110, MOBILE_STIFF * 2.4);
   springs.sx.stiffness = MOBILE_STIFF;
   springs.sy.stiffness = MOBILE_STIFF;
   if (mode === 'snap') {
-    springs.x.vel += mobileDrag.vx * 380; // 惯性吸附
-    springs.sx.vel -= 1.0; springs.sy.vel -= 1.0;
+    springs.x.vel += mobileDrag.vx * 360;
+    springs.sx.vel -= 0.8; springs.sy.vel -= 0.8;
   } else {
-    springs.sx.vel += 1.6; springs.sy.vel += 1.6;
+    springs.sx.vel += 1.2; springs.sy.vel += 1.2;
   }
   springs.x.target = metrics.tabCenters[i];
   springs.sx.target = 1.0; springs.sy.target = 1.0;
@@ -346,19 +376,29 @@ function mobileSnapTo(i: number, mode: 'snap' | 'click') {
 
 const mobileDrag = {
   down: false, dragging: false, pid: -1,
-  startX: 0, startIndicatorX: 0, lastX: 0, lastT: 0, vx: 0
+  startX: 0, lastX: 0, lastT: 0, vx: 0
 };
-// 轻点（按下到抬起常不足 100ms）也要让玻璃气泡亮一下，否则实机只看到一闪而过或干脆没有。
-const PRESS_MIN_VISIBLE_MS = 180;
-let pressStartedAt = 0;
-let pressReleaseTimer: ReturnType<typeof setTimeout> | null = null;
+let holdGlassTimer: ReturnType<typeof setTimeout> | null = null;
+let interactingReleaseTimer: ReturnType<typeof setTimeout> | null = null;
+
+function activateHoldGlass() {
+  if (!mobileDrag.down || indicatorPressed.value) return;
+  indicatorPressed.value = true;
+  mobileNavRef.value?.classList.add('is-interacting');
+  springs.sx.stiffness = 120; springs.sy.stiffness = 120;
+  springs.sx.target = 1.1; springs.sy.target = 1.24;
+  springs.sx.vel += 2.6; springs.sy.vel += 3.0;
+  startSpringLoop();
+}
 
 function onMobilePointerDown(e: PointerEvent) {
+  if (mobileDrag.down || e.isPrimary === false) return;
   if (e.button !== undefined && e.button !== 0) return;
+  suppressNextMobileClick = false;
   measureMobileMetrics();
   if (!metrics.tabCenters.length) return;
-  if (pressReleaseTimer) { clearTimeout(pressReleaseTimer); pressReleaseTimer = null; }
-  pressStartedAt = performance.now();
+  if (holdGlassTimer) { clearTimeout(holdGlassTimer); holdGlassTimer = null; }
+  if (interactingReleaseTimer) { clearTimeout(interactingReleaseTimer); interactingReleaseTimer = null; }
   mobileDrag.down = true;
   mobileDrag.dragging = false;
   indicatorDragging.value = false;
@@ -367,21 +407,16 @@ function onMobilePointerDown(e: PointerEvent) {
   mobileDrag.lastX = e.clientX;
   mobileDrag.lastT = performance.now();
   mobileDrag.vx = 0;
-  mobileDrag.startIndicatorX = springs.x.pos;
-  indicatorPressed.value = true; // 一按下就切中性玻璃，无需拖动
-  // 立即同步一次 transform：清掉上一次拖拽留下的上浮位移，气泡从贴合槽位的位置开始膨胀
-  renderMobileIndicator();
-  mobileNavRef.value?.classList.add('is-interacting');
-  // 按下即膨胀：点击与拖动都从第一帧开始鼓起来，不再等长按
-  springs.sx.stiffness = 120; springs.sy.stiffness = 120;
-  springs.sx.target = 1.12; springs.sy.target = 1.28;
-  springs.sx.vel += 3.2; springs.sy.vel += 3.6;
-  vibrateMobile(12); // 落到槽位上的触感
+  // 轻点直接切主题色胶囊不闪白；按住或拖动时才展开液态玻璃气泡。
+  holdGlassTimer = setTimeout(() => {
+    holdGlassTimer = null;
+    activateHoldGlass();
+  }, HOLD_GLASS_DELAY_MS);
+  vibrateMobile(10);
   try { mobileNavRef.value?.setPointerCapture(e.pointerId); } catch (err) {}
   window.addEventListener('pointermove', onMobilePointerMove);
   window.addEventListener('pointerup', onMobilePointerUp);
   window.addEventListener('pointercancel', onMobilePointerUp);
-  startSpringLoop();
 }
 
 function onMobilePointerMove(e: PointerEvent) {
@@ -390,11 +425,13 @@ function onMobilePointerMove(e: PointerEvent) {
   const now = performance.now();
   const dt = now - mobileDrag.lastT;
   if (!mobileDrag.dragging && Math.abs(dx) > 4) {
+    if (holdGlassTimer) { clearTimeout(holdGlassTimer); holdGlassTimer = null; }
     mobileDrag.dragging = true;
-    indicatorDragging.value = true; // 进入拖拽：气泡上浮溢出导航栏
-    springs.x.stiffness = 160;
-    springs.sx.stiffness = 46;
-    springs.sy.stiffness = 46;
+    indicatorDragging.value = true;
+    activateHoldGlass();
+    springs.x.stiffness = 180;
+    springs.sx.stiffness = 54;
+    springs.sy.stiffness = 54;
   }
   if (!mobileDrag.dragging) return;
   if (dt > 0) {
@@ -403,17 +440,17 @@ function onMobilePointerMove(e: PointerEvent) {
     mobileDrag.lastX = e.clientX;
     mobileDrag.lastT = now;
   }
-  const rawX = mobileDrag.startIndicatorX + dx / NAV_SCALE;
-  const clampedX = Math.max(metrics.minX, Math.min(metrics.maxX, rawX));
+  const clampedX = fingerToIndicatorX(e.clientX);
   springs.x.target = clampedX;
   // 槽位之间：横向鼓起
   const progress = (clampedX - metrics.minX) / metrics.step;
   const dist = Math.abs(progress - Math.round(progress));
   const bulge = Math.sin(dist * Math.PI);
-  springs.sx.target = 1.12 + bulge * 0.12;
-  springs.sy.target = 1.3 - bulge * 0.08;
-  // 每拖过一个槽位震一下
+  springs.sx.target = 1.1 + bulge * 0.12;
+  springs.sy.target = 1.24 - bulge * 0.06;
+  // 实时同步当前悬停槽位的图标高亮与触感反馈
   const nearest = mobileNearestIndexAt(clampedX);
+  mobilePreviewIndex.value = nearest;
   if (nearest !== mobileActiveIndex) {
     vibrateMobile(9);
     mobileActiveIndex = nearest;
@@ -425,43 +462,38 @@ function onMobilePointerUp(e: PointerEvent) {
   if (!mobileDrag.down || e.pointerId !== mobileDrag.pid) return;
   mobileDrag.down = false;
   indicatorDragging.value = false;
-  // 松手恢复主题色；轻点时延后到最短可见时长，避免玻璃来不及出现就被收回
-  const remain = PRESS_MIN_VISIBLE_MS - (performance.now() - pressStartedAt);
-  if (pressReleaseTimer) { clearTimeout(pressReleaseTimer); pressReleaseTimer = null; }
-  if (remain > 0) {
-    pressReleaseTimer = setTimeout(() => {
-      indicatorPressed.value = false;
-      pressReleaseTimer = null;
-    }, remain);
-  } else {
-    indicatorPressed.value = false;
-  }
+  indicatorPressed.value = false;
+  if (holdGlassTimer) { clearTimeout(holdGlassTimer); holdGlassTimer = null; }
   const nav = mobileNavRef.value;
   try { if (nav?.hasPointerCapture(e.pointerId)) nav.releasePointerCapture(e.pointerId); } catch (err) {}
   window.removeEventListener('pointermove', onMobilePointerMove);
   window.removeEventListener('pointerup', onMobilePointerUp);
   window.removeEventListener('pointercancel', onMobilePointerUp);
-  if (!mobileDrag.dragging) {
-    // 轻点：按点击位置落槽
-    const navRect = nav?.getBoundingClientRect();
-    if (navRect) {
-      const ratio = (e.clientX - navRect.left) / navRect.width;
-      const idx = Math.max(0, Math.min(metrics.tabCenters.length - 1, Math.floor(ratio * metrics.tabCenters.length)));
-      mobileSnapTo(idx, 'click');
-      // nav 捕获指针后 click 可能不再落到按钮，由抬手事件完成导航。
-      if (e.type === 'pointerup') select(navItems[idx].key);
-    }
+  if (e.type !== 'pointerup') {
+    mobileDrag.vx = 0;
+    mobileSnapTo(Math.max(0, navItems.findIndex(item => item.key === props.active)), 'snap');
   } else {
-    const projected = springs.x.pos + mobileDrag.vx * 105;
-    const targetIndex = e.type === 'pointerup'
-      ? mobileNearestIndexAt(Math.max(metrics.minX, Math.min(metrics.maxX, projected)))
-      : Math.max(0, navItems.findIndex((item) => item.key === props.active));
-    mobileSnapTo(targetIndex, 'snap');
-    // 拖拽果冻到新槽位时同步切换导航项；否则胶囊会停在新位置，图标仍保留旧选中态。
-    if (e.type === 'pointerup') select(navItems[targetIndex].key);
+    if (performance.now() - mobileDrag.lastT > 100) mobileDrag.vx = 0;
+    const projected = fingerToIndicatorX(e.clientX) + (mobileDrag.dragging ? mobileDrag.vx * 95 : 0);
+    const targetIndex = mobileNearestIndexAt(projected);
+    mobileSnapTo(targetIndex, mobileDrag.dragging ? 'snap' : 'click');
+    suppressNextMobileClick = true;
+    select(navItems[targetIndex].key);
   }
+  mobilePreviewIndex.value = null;
   mobileDrag.dragging = false;
-  setTimeout(() => nav?.classList.remove('is-interacting'), 120);
+  interactingReleaseTimer = setTimeout(() => {
+    interactingReleaseTimer = null;
+    nav?.classList.remove('is-interacting');
+  }, 120);
+}
+
+function onMobileItemClick(event: MouseEvent, key: string) {
+  if (event.detail > 0 && suppressNextMobileClick) {
+    suppressNextMobileClick = false;
+    return;
+  }
+  select(key);
 }
 
 function measureMobileIndicator() {
@@ -527,7 +559,8 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(measureFrame);
   cancelAnimationFrame(springRaf);
   springRaf = 0;
-  if (pressReleaseTimer) clearTimeout(pressReleaseTimer);
+  if (holdGlassTimer) clearTimeout(holdGlassTimer);
+  if (interactingReleaseTimer) clearTimeout(interactingReleaseTimer);
   window.removeEventListener('pointermove', onMobilePointerMove);
   window.removeEventListener('pointerup', onMobilePointerUp);
   window.removeEventListener('pointercancel', onMobilePointerUp);
@@ -763,17 +796,16 @@ onBeforeUnmount(() => {
   /* ---------------- 手机：悬浮胶囊底栏 ---------------- */
   .mobile-nav {
     position: absolute;
-    left: 24px;
-    right: 24px;
-    bottom: var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px));
+    left: 20px;
+    right: 20px;
+    bottom: calc(var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)) + 8px);
     z-index: 40;
     height: 64px;
     max-width: 560px;
     margin-inline: auto;
-    padding: 0 8px;
+    padding: 4px;
     display: flex;
     align-items: center;
-    justify-content: space-around;
     border-radius: 32px;
     /* 与书架顶栏胶囊共用表面色。 */
     background: var(--md-surface-low);
@@ -783,24 +815,23 @@ onBeforeUnmount(() => {
       0 18px 36px -16px color-mix(in oklab, var(--md-shadow-color-soft) 55%, transparent);
     transform-origin: center center;
     transition:
-      transform 400ms cubic-bezier(0.25, 1, 0.5, 1),
-      box-shadow 400ms cubic-bezier(0.25, 1, 0.5, 1);
+      transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 320ms cubic-bezier(0.22, 1, 0.36, 1);
     will-change: transform;
-    /* 底栏自己吃掉触摸手势：否则轻微滑动会被浏览器判成滚动并派发 pointercancel，
-       按下态立刻被取消，实机就只剩「用力按住」才看得到玻璃 */
+    /* 底栏自己吃掉触摸手势：否则轻微滑动会被浏览器判成滚动并派发 pointercancel */
     touch-action: none;
     /* 允许拖拽时气泡溢出上沿 */
     overflow: visible;
   }
 
   .mobile-nav.is-interacting {
-    transform: scale(1.04);
+    transform: scale(1.03);
     box-shadow:
       0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 56%, transparent),
-      0 26px 48px -18px color-mix(in oklab, var(--md-shadow-color-soft) 78%, transparent);
+      0 24px 44px -18px color-mix(in oklab, var(--md-shadow-color-soft) 78%, transparent);
   }
 
-  /* 果冻指示器：静止态纯色无边框胶囊；拖拽态切中性玻璃并上浮溢出 */
+  /* 果冻指示器：静止态纯色同心胶囊；按住/拖拽态切中性玻璃并上浮溢出 */
   .mobile-nav-indicator {
     position: absolute;
     top: 0;
@@ -815,8 +846,8 @@ onBeforeUnmount(() => {
     pointer-events: none;
     opacity: 0;
     transform-origin: center center;
-    will-change: transform, width, border-radius;
-    transition: background 220ms ease, box-shadow 200ms ease;
+    will-change: transform;
+    transition: background 200ms ease, box-shadow 180ms ease;
   }
 
   .mobile-nav-indicator::after {
@@ -837,11 +868,9 @@ onBeforeUnmount(() => {
     transition: opacity 120ms ease;
   }
 
-  /* 按下 / 拖拽：去主题色，切换为中性玻璃质感（按住即生效，不需拖动） */
+  /* 按住 / 拖拽：去主题色，切换为中性液态玻璃质感 */
   .mobile-nav-indicator.is-pressed,
   .mobile-nav-indicator.is-dragging {
-    /* 轻点只有几十毫秒，220ms 的底色过渡还没走到位就抬起了，玻璃看起来只有半透明；
-       按下瞬间直接切到完整玻璃，松手再走回过渡 */
     transition: background 0s, box-shadow 90ms ease;
     background:
       radial-gradient(
@@ -872,9 +901,10 @@ onBeforeUnmount(() => {
   .mobile-nav-item {
     position: relative;
     z-index: 1;
-    width: 58px;
-    height: 64px;
-    border-radius: 32px;
+    flex: 1;
+    min-width: 0;
+    height: 56px;
+    border-radius: 28px;
     border: none;
     display: flex;
     flex-direction: column;

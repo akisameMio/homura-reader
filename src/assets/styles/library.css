@@ -550,24 +550,26 @@
       border: 3px solid var(--md-primary);
     }
     .md-library-text-button.is-drop-target { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+    .md-cover-icon-badge {
+      display: grid;
+      flex: none;
+      width: clamp(17px, 13%, 36px);
+      aspect-ratio: 1;
+      place-items: center;
+      border-radius: 36%;
+      background: var(--md-on-surface);
+      color: var(--md-surface);
+    }
+    .md-cover-icon-badge svg {
+      width: 65%;
+      height: 65%;
+    }
+
     .md-select-badge {
       position: absolute;
       z-index: 2;
-      top: 8px;
-      right: 8px;
-      display: grid;
-      width: 28px;
-      height: 28px;
-      place-items: center;
-      border-radius: 999px;
-      background: var(--md-secondary-container);
-      color: var(--md-on-secondary-container);
+      inset: 2.2% 3.2% auto auto;
       pointer-events: none;
-    }
-
-    .md-select-badge.is-selected {
-      background: var(--md-primary);
-      color: var(--md-on-primary);
     }
 
     .md-shelf-cover.is-selected::after {

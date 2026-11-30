@@ -2,8 +2,10 @@
   <!-- 信息与行动分区：整卡可点击，小封面保留书架到阅读器的共享元素锚点。 -->
   <button
     v-if="featured"
+    ref="cardEl"
     type="button"
     class="md-card continue-card"
+    :class="{ 'is-compact': isCompactLayout }"
     :data-book-id="featured.book.id"
     :title="started ? t('继续阅读：{0}', { 0: featured.book.title }) : t('开始阅读：{0}', { 0: featured.book.title })"
     :aria-label="started ? t('继续阅读：{0}', { 0: featured.book.title }) : t('开始阅读：{0}', { 0: featured.book.title })"
@@ -16,7 +18,7 @@
         <span v-else class="cover-fallback" aria-hidden="true"><MdIcon name="auto_stories" /></span>
       </span>
 
-      <span class="book-heading">
+      <span ref="headingEl" class="book-heading">
         <span class="book-title">{{ featured.book.title }}</span>
         <span class="book-meta">
           <span>{{ typeLabel }}</span>
@@ -26,7 +28,7 @@
         </span>
       </span>
 
-      <span class="reading-details">
+      <span ref="detailsEl" class="reading-details">
         <span class="detail-value">{{ progressPercent }}<small>%</small></span>
         <span class="detail-position">
           <template v-if="started">{{ t('第 {0} / {1} 页', { 0: (featured.progress?.index ?? 0) + 1, 1: totalPages }) }}</template>
@@ -34,7 +36,7 @@
         </span>
       </span>
 
-      <span class="progress-track" :class="{ 'is-complete': progressPercent === 100 }" :style="{ '--reading-progress': progressPercent + '%', '--reading-progress-gap': progressPercent > 0 ? '6px' : '0px' }" role="progressbar" :aria-label="t('阅读进度')" :aria-valuemin="0" :aria-valuemax="100" :aria-valuenow="progressPercent">
+      <span ref="progressTrackEl" class="progress-track" :class="{ 'is-complete': progressPercent === 100 }" :style="{ '--reading-progress': progressPercent + '%', '--reading-progress-gap': progressPercent > 0 ? '6px' : '0px' }" role="progressbar" :aria-label="t('阅读进度')" :aria-valuemin="0" :aria-valuemax="100" :aria-valuenow="progressPercent">
         <span ref="progressRail" class="progress-rail" aria-hidden="true">
           <span class="progress-rest"></span>
           <svg v-if="progressPercent > 0" class="progress-active" focusable="false">
@@ -60,9 +62,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch, type PropType } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type PropType } from 'vue';
 import { useShelfStore } from '../stores/shelf.ts';
 import { resolveBookFormat } from '../services/utils.ts';
+import { prefersReducedMotion } from '../services/spring.ts';
 import MdIcon from './MdIcon.vue';
 
 const emit = defineEmits(['open']);
@@ -95,8 +98,87 @@ const featured = computed(() => {
   return { book, progress: { index: 0, total, percent: 0, updatedAt: 0 } };
 });
 
+const COMPACT_BREAKPOINT = 520;
+const FLIP_DURATION_MS = 280;
+const FLIP_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+const cardEl = shallowRef<HTMLElement | null>(null);
 const coverEl = shallowRef<HTMLElement | null>(null);
+const headingEl = shallowRef<HTMLElement | null>(null);
+const detailsEl = shallowRef<HTMLElement | null>(null);
+const progressTrackEl = shallowRef<HTMLElement | null>(null);
+const isCompactLayout = ref(false);
+const flipAnimations = new Set<Animation>();
+let flipToken = 0;
+
 const coverUrl = useVisibleBookCover(coverEl, () => featured.value?.book);
+
+function stopFlipAnimations() {
+  for (const animation of flipAnimations) animation.cancel();
+  flipAnimations.clear();
+}
+
+async function switchCompactLayout(nextCompact: boolean) {
+  if (nextCompact === isCompactLayout.value) return;
+  const token = ++flipToken;
+  if (prefersReducedMotion()) {
+    stopFlipAnimations();
+    isCompactLayout.value = nextCompact;
+    return;
+  }
+  const targets = [
+    { el: coverEl.value, scale: true },
+    { el: headingEl.value, scale: false },
+    { el: detailsEl.value, scale: false },
+    { el: progressTrackEl.value, scale: false }
+  ].filter((item): item is { el: HTMLElement; scale: boolean } => !!item.el);
+  // 先采样当前视觉位置（含进行中的补间），再取消旧动画，保证连续切换不跳帧。
+  const snapshots = targets.map(item => ({ ...item, before: item.el.getBoundingClientRect() }));
+  stopFlipAnimations();
+  isCompactLayout.value = nextCompact;
+  await nextTick();
+  if (token !== flipToken) return;
+  for (const { el, scale, before } of snapshots) {
+    if (!el.isConnected || typeof el.animate !== 'function' || !before.width || !before.height) continue;
+    const after = el.getBoundingClientRect();
+    if (!after.width || !after.height) continue;
+    const dx = before.left - after.left;
+    const dy = before.top - after.top;
+    const sx = scale ? before.width / after.width : 1;
+    const sy = scale ? before.height / after.height : 1;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) continue;
+    const from = scale
+      ? `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`
+      : `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)`;
+    const animation = el.animate(
+      [
+        { transform: from, transformOrigin: 'top left' },
+        { transform: 'translate3d(0, 0, 0) scale(1, 1)', transformOrigin: 'top left' }
+      ],
+      { duration: FLIP_DURATION_MS, easing: FLIP_EASING }
+    );
+    flipAnimations.add(animation);
+    animation.onfinish = () => flipAnimations.delete(animation);
+    animation.oncancel = () => flipAnimations.delete(animation);
+  }
+}
+
+watch(cardEl, (card, _, onCleanup) => {
+  if (!card) return;
+  if (card.clientWidth > 0) isCompactLayout.value = card.clientWidth <= COMPACT_BREAKPOINT;
+  if (typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(([entry]) => {
+    const width = entry.contentRect.width;
+    if (width > 0) void switchCompactLayout(width <= COMPACT_BREAKPOINT);
+  });
+  observer.observe(card);
+  onCleanup(() => observer.disconnect());
+});
+
+onBeforeUnmount(() => {
+  flipToken++;
+  stopFlipAnimations();
+});
 
 function onOpen() {
   if (featured.value) emit('open', featured.value.book.id, coverEl.value);
@@ -222,6 +304,7 @@ const progressWavePath = computed(() => {
   border-radius: 12px;
   background: var(--md-secondary-container);
   color: var(--md-on-secondary-container);
+  transition: border-radius 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .cover-image { display: block; width: 100%; height: 100%; object-fit: cover; }
 .cover-fallback { display: grid; width: 100%; place-items: center; }
@@ -283,10 +366,27 @@ const progressWavePath = computed(() => {
 .progress-track::after { position: absolute; top: 7px; right: 0; width: 6px; height: 6px; border-radius: 50%; background: currentColor; content: ''; }
 .action-panel { position: absolute; inset: 0 0 0 auto; width: 28%; }
 .action-surface { position: absolute; inset: 0; width: 100%; height: 100%; fill: color-mix(in oklab, var(--md-primary-container) 54%, var(--md-surface-low)); }
-.action-content { position: absolute; inset: 0 8px 0 14px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; }
+.action-content {
+  position: absolute;
+  inset: 0 8px 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 8px;
+  transition: left 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
 .play { position: relative; display: grid; place-items: center; width: clamp(48px, 65%, 72px); aspect-ratio: 1; color: var(--md-on-primary); }
 .play-shape { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--md-primary); filter: drop-shadow(0 5px 8px color-mix(in oklab, var(--md-shadow-color-soft) 18%, transparent)); transition: transform 420ms var(--md-ease-spring); }
-.play-icon { position: relative; width: 32px; height: 32px; transition: transform 420ms var(--md-ease-spring); }
+.play-icon {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  transition:
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 420ms var(--md-ease-spring);
+}
 .action-label { color: var(--md-on-primary-container); font-size: 12px; font-weight: 650; text-align: center; }
 @media (hover: hover) and (pointer: fine) {
   .continue-card:hover { box-shadow: var(--md-elevation-card-soft), var(--md-elevation-hover); }
@@ -303,25 +403,23 @@ const progressWavePath = computed(() => {
   .continue-card { min-height: 0; align-self: stretch; }
   .content { position: absolute; inset: 0 auto 0 0; }
 }
-@container continue-reading (max-width: 520px) {
-  .content {
-    grid-template-columns: clamp(52px, 15cqi, 72px) minmax(0, 1fr);
-    grid-template-areas:
-      "cover heading"
-      "details details"
-      "progress progress";
-    column-gap: 12px;
-    row-gap: 8px;
-    padding: 20px 16px;
-  }
-  .book-heading { align-self: center; }
-  .cover-shell { border-radius: 10px; }
-  .reading-details { margin-top: 4px; }
-  .action-content { left: 8px; }
-  .play-icon { width: 24px; height: 24px; }
+.continue-card.is-compact .content {
+  grid-template-columns: clamp(52px, 15cqi, 72px) minmax(0, 1fr);
+  grid-template-areas:
+    "cover heading"
+    "details details"
+    "progress progress";
+  column-gap: 12px;
+  row-gap: 8px;
+  padding: 20px 16px;
 }
+.continue-card.is-compact .book-heading { align-self: center; }
+.continue-card.is-compact .cover-shell { border-radius: 10px; }
+.continue-card.is-compact .reading-details { margin-top: 4px; }
+.continue-card.is-compact .action-content { left: 8px; }
+.continue-card.is-compact .play-icon { width: 24px; height: 24px; }
 @media (prefers-reduced-motion: reduce) {
-  .continue-card, .play-shape, .play-icon { transition: none; }
+  .continue-card, .cover-shell, .action-content, .play-shape, .play-icon { transition: none; }
   .continue-card:is(:hover, :active), .continue-card:is(:hover, :active) .play-shape, .continue-card:is(:hover, :active) .play-icon { transform: none; }
 }
 </style>

@@ -239,6 +239,20 @@ test('EPUB 跨章脚注跳转可返回，滚动模式接收精确锚点，坏链
   assert.deepEqual(calls.at(-1), [1, 'note']);
 }));
 
+test('跳读五秒后不再执行返回原位置', t => fixture(async ({ reader, shelf }) => {
+  window.innerWidth = 390;
+  setSampleBooks(shelf, [manga('return-timeout')]);
+  assert.equal(await reader.openBook('return-timeout'), true);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  reader.jumpToPage(3);
+  assert.equal(reader.previousLocation.expiresAt, now + 5000);
+  now += 5000;
+  reader.returnToPreviousLocation();
+  assert.equal(reader.currentIndex, 3);
+  assert.equal(reader.previousLocation, null);
+}));
+
 function paginationClock(t, { timerFallback = false } = {}) {
   let time = 0;
   let cost = 0;
@@ -380,7 +394,7 @@ test('空闲分页超时后继续按切片预算运行，后续回调切到定�
 }));
 
 for (const spread of [1, 2]) {
-  test(`前序章节扩页后按章内锚点恢复，${spread === 2 ? '双页配对改变时重绘' : '单页只同步槽位页码'}`, t => fixture(async ({ reader, shelf }) => {
+  test(`前序章节扩页后按章内锚点恢复，${spread === 2 ? '双页保持当前画面只静默更新页码' : '单页只同步槽位页码'}`, t => fixture(async ({ reader, shelf }) => {
     window.innerWidth = 1440;
     const clock = paginationClock(t);
     const twoPages = `<p>${'甲'.repeat(130)}</p><p>${'乙'.repeat(130)}</p>`;
@@ -399,12 +413,21 @@ for (const spread of [1, 2]) {
     assert.equal(reader.currentIndex, originalIndex + 1);
     assert.equal(reader.activePages[reader.currentIndex].html, initial[originalIndex].html);
     assert.equal(reader.sliderValue, reader.currentIndex);
+    assert.deepEqual(renders, []);
     if (spread === 2) {
-      assert.deepEqual(reader.getSpreadPair(reader.currentIndex).map(page => page.chapterIndex), [1, 2]);
-      assert.deepEqual(renders, ['none']);
-      assert.equal(remaps.length, 0);
+      assert.equal(remaps.length, 1);
+      assert.deepEqual(remaps[0][1].map(page => page.chapterIndex), [2, 2]);
+      assert.equal(remaps[0][2], reader.activePages.length);
+      const preserved = remaps[0][1].map(page => page.html);
+      assert.deepEqual(reader.getSpreadPair(reader.currentIndex).map(page => page.html), preserved);
+      clock.until(() => !reader.paginationPending);
+      const visiblePair = reader.getSpreadPair(reader.currentIndex);
+      assert.deepEqual(visiblePair.map(page => page.html), preserved);
+      const followingPage = visiblePair.at(-1).pageNumber;
+      reader.goNextPage();
+      assert.equal(reader.currentIndex, followingPage);
+      assert.ok(reader.getSpreadPair(reader.currentIndex).includes(reader.activePages[followingPage]));
     } else {
-      assert.deepEqual(renders, []);
       assert.deepEqual(remaps, [[reader.currentIndex, [reader.activePages[reader.currentIndex]], reader.activePages.length]]);
     }
   }));

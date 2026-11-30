@@ -91,6 +91,7 @@ const NOVEL_PAGINATION_SLICE_MS = 6;
 const OPENING_PAGINATION_SLICE_MS = isAndroid ? 4 : NOVEL_PAGINATION_SLICE_MS;
 const NOVEL_PAGINATION_BATCH_SIZE = 4;
 const NOVEL_PAGINATION_BATCH_WAIT_MS = 120;
+const RETURN_LOCATION_BUTTON_DURATION_MS = 5_000;
 
 export const useReaderStore = defineStore('reader', () => {
   const settings = useSettingsStore();
@@ -190,8 +191,14 @@ export const useReaderStore = defineStore('reader', () => {
   }
   // 「回到上次位置」：目录跳读前记下起点（锚点 + 页码），左下角出现 ↺ 页码 圆钮，
   // 点击回到跳读前的那一屏。锚点让字号 / 窗口重排后也能落回原章节位置。
-  const previousLocation = shallowRef<{ index: number; anchor: { chapterIndex: number; ratio: number } | null; pageNumber: number } | null>(null);
+  const previousLocation = shallowRef<{
+    index: number;
+    anchor: { chapterIndex: number; ratio: number } | null;
+    pageNumber: number;
+    expiresAt: number;
+  } | null>(null);
   const activePages = shallowRef<ReaderPage[]>([]);
+  const preservedSpread = shallowRef<{ index: number; start: number } | null>(null);
   const renderToken = ref(0);
   const webtoonObserver = shallowRef<ResizeObserver | null>(null);
   const lastWheelTurnTime = ref(0);
@@ -243,7 +250,14 @@ export const useReaderStore = defineStore('reader', () => {
   });
   const previousCollectionBook = computed(() => adjacentCollectionBook(collectionBooks.value, currentBook.value?.id ?? '', -1));
   const nextCollectionBook = computed(() => adjacentCollectionBook(collectionBooks.value, currentBook.value?.id ?? '', 1));
-  const pagedBounds = computed(() => spreadBounds(currentIndex.value, activePages.value.length, effectiveDouble.value, layoutConfig.coverOffset));
+  function preservedBounds(index: number) {
+    const spread = preservedSpread.value;
+    if (!effectiveDouble.value || spread?.index !== index) return null;
+    return { start: spread.start, end: spread.start + 1 };
+  }
+
+  const pagedBounds = computed(() => preservedBounds(currentIndex.value)
+    ?? spreadBounds(currentIndex.value, activePages.value.length, effectiveDouble.value, layoutConfig.coverOffset));
 
   function isAtPagedBoundary(forward: boolean) {
     return forward
@@ -266,7 +280,7 @@ export const useReaderStore = defineStore('reader', () => {
     const total = activePages.value.length;
     if (!total) return false;
     const from = spreadBounds(target.index, total, effectiveDouble.value, layoutConfig.coverOffset).start;
-    const now = spreadBounds(currentIndex.value, total, effectiveDouble.value, layoutConfig.coverOffset).start;
+    const now = pagedBounds.value.start;
     return from !== now;
   });
 
@@ -296,18 +310,23 @@ export const useReaderStore = defineStore('reader', () => {
   }
 
   function getSpreadPair(index: number) {
-    const bounds = spreadBounds(index, activePages.value.length, syncEffectiveSpread(), layoutConfig.coverOffset);
+    const double = syncEffectiveSpread();
+    const bounds = preservedBounds(index) ?? spreadBounds(index, activePages.value.length, double, layoutConfig.coverOffset);
     return activePages.value.slice(bounds.start, bounds.end + 1);
   }
 
   function getStepSizeForNext() {
     if (!syncEffectiveSpread()) return 1;
+    const bounds = preservedBounds(currentIndex.value);
+    if (bounds) return bounds.end - currentIndex.value + 1;
     if (layoutConfig.coverOffset && currentIndex.value === 0) return 1;
     return 2;
   }
 
   function getStepSizeForPrev() {
     if (!syncEffectiveSpread()) return 1;
+    const bounds = preservedBounds(currentIndex.value);
+    if (bounds) return currentIndex.value - bounds.start + 1;
     if (layoutConfig.coverOffset && currentIndex.value === 1) return 1;
     return 2;
   }
@@ -522,13 +541,24 @@ export const useReaderStore = defineStore('reader', () => {
     return pages.slice(bounds.start, bounds.end + 1);
   }
 
+  function sameSpread(before: ReaderPage[], after: ReaderPage[]) {
+    return before.length === after.length && before.every((page, index) => {
+      const next = after[index];
+      return page.chapterIndex === next.chapterIndex && page.html === next.html && page.provisional === next.provisional;
+    });
+  }
+
   function publishNovelPagination(job: NovelPaginationJob, render = true) {
     const done = job.paginator.isComplete();
     const pages: ReaderPage[] = done ? job.paginator.commitCache() : job.paginator.buildPages({ provisional: true });
     const oldPages = activePages.value;
     const oldIndex = currentIndex.value;
     const anchor = novelAnchorFromPages(oldPages, currentIndex.value);
-    const oldSpread = visibleNovelSpread(oldPages, oldIndex);
+    const oldBounds = pagedBounds.value;
+    const oldSpread = oldPages.slice(oldBounds.start, oldBounds.end + 1);
+    const firstPageAnchor = oldSpread.length === 2 && oldSpread.every(page => !page.provisional)
+      ? novelAnchorFromPages(oldPages, oldBounds.start)
+      : null;
     const nextIndex = findAnchorIndex(pages, anchor);
     activePages.value = pages;
     currentIndex.value = nextIndex >= 0 ? nextIndex : Math.min(oldIndex, Math.max(0, pages.length - 1));
@@ -539,7 +569,16 @@ export const useReaderStore = defineStore('reader', () => {
     if (location && previousIndex >= 0) {
       previousLocation.value = { ...location, index: previousIndex, pageNumber: previousIndex + 1 };
     }
-    const spread = visibleNovelSpread(pages, currentIndex.value);
+    let spread = visibleNovelSpread(pages, currentIndex.value);
+    const sameContent = sameSpread(oldSpread, spread);
+    // 前序章节后台分页扩页可能改变当前页的奇偶序号；若当前双页均已是正式排版页，
+    // 保持屏幕上正在阅读的这一组页面不动，只静默更新页码，避免开书后突然自动翻页。
+    const preservedStart = sameContent ? -1 : findAnchorIndex(pages, firstPageAnchor);
+    const candidate = preservedStart < 0 ? [] : pages.slice(preservedStart, preservedStart + 2);
+    const preserve = preservedStart >= 0 && currentIndex.value >= preservedStart
+      && currentIndex.value <= preservedStart + 1 && sameSpread(oldSpread, candidate);
+    preservedSpread.value = preserve ? { index: currentIndex.value, start: preservedStart } : null;
+    if (preserve) spread = candidate;
     pageIndicator.value = `${spread.map(page => page.pageNumber).join('-')} / ${pages.length}`;
     job.pendingChapters.clear();
     job.pendingSince = null;
@@ -548,11 +587,7 @@ export const useReaderStore = defineStore('reader', () => {
       touchProgress();
     }
     if (!render) return;
-    const sameContent = oldSpread.length === spread.length && spread.every((page, index) => {
-      const oldPage = oldSpread[index];
-      return oldPage.chapterIndex === page.chapterIndex && oldPage.html === page.html && oldPage.provisional === page.provisional;
-    });
-    if (sameContent) remapRenderedSpread.value?.(currentIndex.value, spread, pages.length);
+    if (sameContent || preserve) remapRenderedSpread.value?.(currentIndex.value, spread, pages.length);
     else requestRender('none');
   }
 
@@ -677,6 +712,7 @@ export const useReaderStore = defineStore('reader', () => {
   }
 
   function resetRenderWork() {
+    preservedSpread.value = null;
     cancelNovelPagination();
     renderToken.value++;
     webtoonObserver.value?.disconnect();
@@ -870,6 +906,7 @@ export const useReaderStore = defineStore('reader', () => {
 
     // 切到纵向长卷不需要测量：一章就是一页，按章节把当前位置带过去。
     if (layoutConfig.direction === 'vertical') {
+      preservedSpread.value = null;
       cancelNovelPagination();
       activeNovelPaginationKey = '';
       const chapters = buildActivePages(book, layoutConfig, measurerEl.value);
@@ -884,6 +921,7 @@ export const useReaderStore = defineStore('reader', () => {
 
     // 阅读器首次挂载时 stage 尺寸探测会触发一次 resize；尺寸没变就别把刚测好的分页推翻重来。
     if (getNovelPaginationKey(layoutConfig) === activeNovelPaginationKey) return;
+    preservedSpread.value = null;
     cancelNovelPagination();
     const pagePlan = finishPagination(planNovelPages(book, layoutConfig, anchor ?? undefined));
     activeNovelPaginationKey = pagePlan.key || '';
@@ -1048,9 +1086,11 @@ export const useReaderStore = defineStore('reader', () => {
       webtoonScrollBy.value?.(forward ? 1 : -1);
       return;
     }
+    if (preservedBounds(currentIndex.value) && isAtPagedBoundary(forward)) return;
     const step = forward ? getStepSizeForNext() : getStepSizeForPrev();
     const target = pageTurnTarget(currentIndex.value, total, step, forward);
     if (target === null) return;
+    preservedSpread.value = null;
     currentIndex.value = target;
     requestRender(forward === (layoutConfig.direction !== 'rtl') ? 'enter-from-right' : 'enter-from-left');
   }
@@ -1088,11 +1128,13 @@ export const useReaderStore = defineStore('reader', () => {
     const target = Math.max(0, Math.min(total - 1, parseInt(String(index), 10) || 0));
     logRuntimeOperation('跳转阅读位置', `${currentBook.value.title} · 第 ${currentIndex.value + 1} 页 → 第 ${target + 1} 页`);
     const origin = captureLocation();
+    const from = pagedBounds.value.start;
     onSliderInput(target, fragment);
     if (!origin) return;
-    const from = spreadBounds(origin.index, total, effectiveDouble.value, layoutConfig.coverOffset).start;
-    const now = spreadBounds(currentIndex.value, total, effectiveDouble.value, layoutConfig.coverOffset).start;
-    previousLocation.value = from !== now ? origin : null;
+    const now = pagedBounds.value.start;
+    previousLocation.value = from !== now
+      ? { ...origin, expiresAt: Date.now() + RETURN_LOCATION_BUTTON_DURATION_MS }
+      : null;
   }
 
   function followEpubLink(href: string, sourceChapterIndex: number) {
@@ -1144,9 +1186,14 @@ export const useReaderStore = defineStore('reader', () => {
   function returnToPreviousLocation() {
     const target = previousLocation.value;
     if (!target || !currentBook.value) return;
+    if (Date.now() >= target.expiresAt) {
+      previousLocation.value = null;
+      return;
+    }
     const total = activePages.value.length;
     if (!total) return;
     previousLocation.value = null;
+    preservedSpread.value = null;
     let index = target.index;
     if (target.anchor) {
       const resolved = findAnchorIndex(activePages.value, target.anchor);
@@ -1170,6 +1217,7 @@ export const useReaderStore = defineStore('reader', () => {
   }
 
   function onSliderInput(val: string | number, fragment?: string) {
+    preservedSpread.value = null;
     currentIndex.value = parseInt(String(val), 10) || 0;
     if (layoutConfig.direction === 'vertical') {
       if (webtoonScrollTo.value) webtoonScrollTo.value(currentIndex.value, fragment);

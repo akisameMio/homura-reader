@@ -346,7 +346,7 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 护眼 / 夜间三
 ### 4.3 阅读器组件
 
 - **顶栏**（`ReaderTopBar.vue`）：通栏书眉（`min-height: 64px`、`z-30`、透明底、`--md-reader-ink` 文字），左侧胶囊组（返回、目录，`36px` 按钮），中间书名，右侧字体 `Aa`（仅可重排格式显示）、设置、收藏与桌面全屏按钮（`40px`）。
-- **页脚**（`ReaderFooter.vue`）：常驻纸面底部（`z-35`），不随顶栏自动隐藏；左侧显示「回到上次位置」（目录跳读后出现），中间显示单页/双页页码，右侧显示「本章还剩 N 页」，底部为通栏可拖拽进度条（拖动只预览气泡，松手或键盘 change 提交翻页；触屏拖动期间钉住顶栏）。`NovelCard.vue` 的 `.reader-page-folio` 保留占位高度但隐藏文字，避免与页脚重复和正文重排。
+- **页脚**（`ReaderFooter.vue`）：常驻纸面底部（`z-35`），不随顶栏自动隐藏；左侧「回到上次位置」在跳读后显示 5 秒，中间显示单页/双页页码，右侧显示「本章还剩 N 页」，底部为通栏可拖拽进度条（拖动只预览气泡，松手或键盘 change 提交翻页；触屏拖动期间钉住顶栏）。`NovelCard.vue` 的 `.reader-page-folio` 保留占位高度但隐藏文字，避免与页脚重复和正文重排。
 - **工具栏自动隐藏**：`AUTO_HIDE_DELAY = 2200ms`（在 `stores/ui.ts` 维护，组件内不另设时长）；抽屉打开期间不自动隐藏，关闭后重新显示并开始计时。
 - **目录抽屉**（`ReaderTocDrawer.vue`）：漫画使用 5 列页码格（`44px` 高）；小说使用章节列表（最小 `44px` 高，可显示两行标题）；当前项用 `secondary-container` 对；空目录显示「暂无章节信息」；跳转后关闭目录并恢复工具栏。
 - **阅读设置与字体抽屉**（`ReaderSettingsDrawer.vue` / `ReaderFontDrawer.vue`）：阅读设置页签固定为「外观 / 排版 / 封面」（`ReaderDrawerHeader prominent inline-tabs` + `MdSegmentedControl tab-id-prefix`），包含排版预览、字号 `MdRange variant="bubble"` + `48px` `A−`/`A+` 按钮、`SettingsSelectRow`（字体/行距/页边距）、`MdSegmentedControl`、`MdSwitch`、阅读纸面 `SurfaceModePreview cards` 与恢复默认卡片；窄屏强制单页时必须给出解释文案。`ReaderFontDrawer` 复用 `ReaderDrawerHeader prominent`、遮罩与 `useSheetDrag()`，固定搜索区，按字体本身展示 `READER_FONT_OPTIONS`，打开时与其他阅读抽屉互斥。

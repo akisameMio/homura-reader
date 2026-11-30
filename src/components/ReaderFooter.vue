@@ -181,8 +181,17 @@ const chapterRemaining = computed(() => {
 
 const showChapterRemaining = computed(() => reader.currentBook?.type !== 'manga' && chapterRemaining.value > 0);
 
+const returnLocationVisible = ref(false);
+watch(() => reader.previousLocation?.expiresAt, (expiresAt, _, onCleanup) => {
+  const remaining = expiresAt === undefined ? 0 : expiresAt - Date.now();
+  returnLocationVisible.value = remaining > 0;
+  if (remaining <= 0) return;
+  const timer = setTimeout(() => { returnLocationVisible.value = false; }, remaining);
+  onCleanup(() => clearTimeout(timer));
+}, { immediate: true });
+
 const previousPageNumber = computed<number | null>(() => {
-  if (!reader.canReturnToPreviousLocation) return null;
+  if (!returnLocationVisible.value || !reader.canReturnToPreviousLocation) return null;
   const pageNumber = Number(reader.previousLocation?.pageNumber);
   return Number.isFinite(pageNumber) && pageNumber > 0 ? pageNumber : null;
 });

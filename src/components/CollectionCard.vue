@@ -16,8 +16,8 @@
           </span>
         </span>
         <Transition name="md-select-badge">
-          <span v-if="selecting" class="md-select-badge" :class="{ 'is-selected': selected }" aria-hidden="true">
-            <MdIcon :name="selected ? 'check' : 'radio_button_unchecked'" :size="16" />
+          <span v-if="selecting" class="md-cover-icon-badge md-select-badge" :class="{ 'is-selected': selected }" aria-hidden="true">
+            <MdIcon :name="selected ? 'check' : 'radio_button_unchecked'" />
           </span>
         </Transition>
         <span v-if="highlighted" class="md-collection-drop">{{ t('松开移入书库') }}</span>
