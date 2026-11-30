@@ -1,6 +1,6 @@
 # HOMURA 双端浮层与弹窗开发规范（AI 强制遵循）
 
-> **适用版本**：HOMURA `2.3.5`（Vue 3 + TypeScript + Pinia + Tauri 2，覆盖 Android 移动端与 macOS / Windows / Linux 桌面端）
+> **适用版本**：HOMURA `2.3.6`（Vue 3 + TypeScript + Pinia + Tauri 2，覆盖 Android 移动端与 macOS / Windows / Linux 桌面端）
 > **文档定位**：本文是 HOMURA 双端弹窗 / 抽屉 / 灵动胶囊的**总览与硬性规范**。如与当前代码冲突，以 `src/` 实现及各专项规范为准：
 > - 手机端 Bottom Sheet 与桌面 Side Sheet 细则：[bottom-sheet-spec.md](./bottom-sheet-spec.md)
 > - 桌面端右下角灵动胶囊状态机与动效：[desktop-island.md](./desktop-island.md)
