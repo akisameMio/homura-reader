@@ -157,3 +157,25 @@ test('连接密码随配置恢复，移除连接清除已保存密码', () => fi
   assert.equal(store.password, '');
   assert.equal(localStorage.getItem(CONFIG_KEY), null);
 }));
+
+test('Tauri 原生环境下密码仅写入原生凭据接口，不落盘到 localStorage', () => fixture(async ({ store }) => {
+  const nativeCalls = [];
+  window.__TAURI__ = {
+    core: {
+      invoke: async (command, args) => {
+        nativeCalls.push({ command, args });
+        if (command === 'sync_webdav_load_credentials') {
+          return { url: 'https://native.example/dav/', username: 'alice', password: 'native-secret' };
+        }
+        return null;
+      }
+    }
+  };
+  await store.saveConfig({ ...config('https://native.example/dav/', 'alice'), password: 'native-secret' });
+  const raw = JSON.parse(localStorage.getItem(CONFIG_KEY));
+  assert.equal(raw.password, undefined, '原生模式下 localStorage 不应包含密码字段');
+  assert.equal(raw.url, 'https://native.example/dav/');
+  assert.ok(nativeCalls.some(call => call.command === 'sync_webdav_save_credentials' && call.args?.password === 'native-secret'));
+  await store.clearConfig();
+  assert.ok(nativeCalls.some(call => call.command === 'sync_webdav_clear_credentials'));
+}));

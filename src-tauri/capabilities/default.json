@@ -25,6 +25,8 @@
         "$APPDATA",
         "$APPDATA/homura-native-references.json",
         "$APPDATA/.homura-native-references.json.tmp",
+        "$APPDATA/homura-webdav-credentials.json",
+        "$APPDATA/.homura-webdav-credentials.json.tmp",
         "$APPDATA/homura-metadata",
         "$APPDATA/homura-metadata/**"
       ]

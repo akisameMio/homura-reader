@@ -18,6 +18,16 @@ use webpki_root_certs::TLS_SERVER_ROOT_CERTS;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SOURCE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+const CREDENTIALS_FILE: &str = "homura-webdav-credentials.json";
+const CREDENTIALS_TEMP_FILE: &str = ".homura-webdav-credentials.json.tmp";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredWebDavCredentials {
+    pub url: String,
+    pub username: String,
+    pub password: String,
+}
 
 #[derive(Serialize)]
 pub struct DavResponse {
@@ -297,6 +307,130 @@ pub async fn sync_fingerprint_source(
     tauri::async_runtime::spawn_blocking(move || fingerprint(&root, source))
         .await
         .map_err(|_| "NATIVE_COMMAND_FAILED: 指纹任务未完成".to_string())?
+}
+
+fn validate_credentials_input(creds: &StoredWebDavCredentials) -> Result<(), String> {
+    if creds.url.len() > 4096
+        || creds.username.len() > 2048
+        || creds.password.len() > 32768
+        || creds.username.contains([':', '\r', '\n', '\0'])
+        || creds.password.contains(['\r', '\n', '\0'])
+    {
+        return Err("WebDAV 凭据参数无效或超限".into());
+    }
+    if !creds.url.is_empty() {
+        let parsed = Url::parse(&creds.url).map_err(|_| "WebDAV 地址无效".to_string())?;
+        let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+        if !(parsed.scheme() == "https" || (parsed.scheme() == "http" && loopback))
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+        {
+            return Err("WebDAV 地址无效".into());
+        }
+    }
+    Ok(())
+}
+
+fn write_credentials_atomic(root: &Path, creds: &StoredWebDavCredentials) -> Result<(), String> {
+    validate_credentials_input(creds)?;
+    std::fs::create_dir_all(root).map_err(|_| "无法创建应用数据目录".to_string())?;
+    let target = root.join(CREDENTIALS_FILE);
+    let temp = root.join(CREDENTIALS_TEMP_FILE);
+    let payload = serde_json::to_vec(creds).map_err(|_| "凭据序列化失败".to_string())?;
+    {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts
+            .open(&temp)
+            .map_err(|_| "无法写入原生凭据临时文件".to_string())?;
+        std::io::Write::write_all(&mut file, &payload)
+            .map_err(|_| "写入原生凭据失败".to_string())?;
+        let _ = file.sync_all();
+    }
+    if target.exists() {
+        let _ = std::fs::remove_file(&target);
+    }
+    std::fs::rename(&temp, &target).map_err(|_| {
+        let _ = std::fs::remove_file(&temp);
+        "保存原生凭据失败".to_string()
+    })
+}
+
+fn read_credentials(root: &Path) -> Result<Option<StoredWebDavCredentials>, String> {
+    let target = root.join(CREDENTIALS_FILE);
+    if !target.exists() {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(&target).map_err(|_| "读取原生凭据失败".to_string())?;
+    if bytes.len() > 64 * 1024 {
+        return Err("原生凭据文件超出上限".into());
+    }
+    let creds: StoredWebDavCredentials =
+        serde_json::from_slice(&bytes).map_err(|_| "原生凭据格式损坏".to_string())?;
+    validate_credentials_input(&creds)?;
+    Ok(Some(creds))
+}
+
+fn clear_credentials(root: &Path) -> Result<(), String> {
+    for name in [CREDENTIALS_FILE, CREDENTIALS_TEMP_FILE] {
+        let path = root.join(name);
+        if path.exists() {
+            std::fs::remove_file(path).map_err(|_| "清理原生凭据失败".to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sync_webdav_save_credentials(
+    app: AppHandle,
+    url: String,
+    username: String,
+    password: String,
+) -> Result<(), String> {
+    let root = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "NATIVE_UNAVAILABLE: AppData 不可用".to_string())?;
+    let creds = StoredWebDavCredentials {
+        url,
+        username,
+        password,
+    };
+    tauri::async_runtime::spawn_blocking(move || write_credentials_atomic(&root, &creds))
+        .await
+        .map_err(|_| "NATIVE_COMMAND_FAILED: 凭据保存任务未完成".to_string())?
+}
+
+#[tauri::command]
+pub async fn sync_webdav_load_credentials(
+    app: AppHandle,
+) -> Result<Option<StoredWebDavCredentials>, String> {
+    let root = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "NATIVE_UNAVAILABLE: AppData 不可用".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || read_credentials(&root))
+        .await
+        .map_err(|_| "NATIVE_COMMAND_FAILED: 凭据读取任务未完成".to_string())?
+}
+
+#[tauri::command]
+pub async fn sync_webdav_clear_credentials(app: AppHandle) -> Result<(), String> {
+    let root = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "NATIVE_UNAVAILABLE: AppData 不可用".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || clear_credentials(&root))
+        .await
+        .map_err(|_| "NATIVE_COMMAND_FAILED: 凭据清理任务未完成".to_string())?
 }
 
 #[cfg(test)]

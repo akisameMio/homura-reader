@@ -105,3 +105,30 @@ test('parseReleaseNotes 会彻底清除嵌套构造的 HTML 标签，不残留�
   assert.ok(!item.includes('<') && !item.includes('>'), `不应残留尖括号：${item}`);
   assert.ok(!/<script/i.test(item));
 });
+
+test('SVG 反斜杠 CSS 转义、HTML 集成点 <title>、高危标签、反斜杠链接与 homuraThemeColor 均被拦截', () => {
+  const cssEscape = sanitizeEpubHtml('<svg><rect fill="\\75rl(https://evil.example/a.svg#x)"/></svg>');
+  assert.ok(!/evil\.example/i.test(cssEscape), `CSS 转义不应绕过过滤：${cssEscape}`);
+
+  const nestedTitle = sanitizeEpubHtml('<svg><desc><title><img src=x onerror=alert(1)></title></desc></svg>');
+  assert.ok(!/<title/i.test(nestedTitle), `HTML 命名空间下的 title 不应保留：${nestedTitle}`);
+  assert.ok(!/onerror/i.test(nestedTitle));
+
+  const rawtext = sanitizeEpubHtml('<noembed><img src=x onerror=1></noembed><xmp>secret</xmp><p>ok</p>');
+  assert.ok(!/onerror|secret/i.test(rawtext), `高危标签内容应整棵丢弃：${rawtext}`);
+  assert.ok(rawtext.includes('<p>ok</p>'));
+
+  const domClobber = sanitizeEpubHtml('<div id="homuraThemeColor">x</div><a href="\\\\evil.example/x">link</a>');
+  assert.ok(!domClobber.includes('homuraThemeColor'), '保留的 homuraThemeColor ID 应被清除');
+  assert.ok(!domClobber.includes('href='), '反斜杠伪协议相对链接应被移除');
+
+  const selfUse = sanitizeEpubHtml('<svg><use id="loop" href="#loop"/></svg>');
+  assert.ok(!selfUse.includes('href="#loop"'), '自引用 <use> 应被移除');
+});
+
+test('Tauri fs:scope 明确拒绝前端直接读写原生 WebDAV 凭据文件', () => {
+  const cap = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/default.json', import.meta.url), 'utf8'));
+  const scopeDeny = cap.permissions.find(item => typeof item === 'object' && item?.identifier === 'fs:scope');
+  assert.ok(scopeDeny?.deny?.includes('$APPDATA/homura-webdav-credentials.json'));
+  assert.ok(scopeDeny?.deny?.includes('$APPDATA/.homura-webdav-credentials.json.tmp'));
+});

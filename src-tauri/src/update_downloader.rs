@@ -24,6 +24,14 @@ const EMIT_INTERVAL: Duration = Duration::from_millis(100);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const METADATA_TIMEOUT: Duration = Duration::from_secs(15);
 const METADATA_MAX_BYTES: usize = 2 * 1024 * 1024;
+const MAX_UPDATE_BYTES: u64 = 512 * 1024 * 1024;
+const ALLOWED_REDIRECT_HOSTS: &[&str] = &[
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+    "codeload.github.com",
+];
 const RELEASE_FEED_URL: &str = "https://github.com/Leon-Ning-san/HomuraReader/releases.atom";
 const RELEASE_ASSETS_BASE_URL: &str =
     "https://github.com/Leon-Ning-san/HomuraReader/releases/expanded_assets/";
@@ -111,9 +119,18 @@ fn validate_asset_url(value: &str) -> Result<Url, DownloadCommandError> {
     let url =
         Url::parse(value).map_err(|_| command_error("INVALID_URL", "Release 安装包地址无效。"))?;
     let repository_prefix = "/Leon-Ning-san/HomuraReader/releases/download/";
+    let lower_path = url.path().to_ascii_lowercase();
     let valid = url.scheme() == "https"
         && url.host_str() == Some("github.com")
-        && url.path().starts_with(repository_prefix);
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.path().starts_with(repository_prefix)
+        && !lower_path.contains("..")
+        && !lower_path.contains("%2e")
+        && !lower_path.contains('\\');
     if valid {
         Ok(url)
     } else {
@@ -122,6 +139,14 @@ fn validate_asset_url(value: &str) -> Result<Url, DownloadCommandError> {
             "拒绝下载非 HOMURA Release 文件。",
         ))
     }
+}
+
+fn is_allowed_redirect_url(url: &Url) -> bool {
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    url.host_str()
+        .is_some_and(|host| ALLOWED_REDIRECT_HOSTS.iter().any(|allowed| host.eq_ignore_ascii_case(allowed)))
 }
 
 fn validate_release_tag(tag: &str) -> Result<String, DownloadCommandError> {
@@ -143,11 +168,20 @@ fn build_http_client(
     total_timeout: Duration,
     proxy_url: Option<&str>,
 ) -> Result<Client, DownloadCommandError> {
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("重定向次数过多");
+        }
+        if !is_allowed_redirect_url(attempt.url()) {
+            return attempt.error("拒绝跳转到非受信 GitHub 域或明文地址");
+        }
+        attempt.follow()
+    });
     let client_builder = Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(IDLE_TIMEOUT)
         .timeout(total_timeout)
-        .redirect(reqwest::redirect::Policy::limited(10))
+        .redirect(redirect_policy)
         .user_agent(format!("HOMURA/{}", env!("CARGO_PKG_VERSION")));
     #[cfg(target_os = "android")]
     let client_builder = match proxy_url {
@@ -296,6 +330,12 @@ where
     }
 
     let content_length = response.content_length().filter(|size| *size > 0);
+    if content_length.is_some_and(|size| size > MAX_UPDATE_BYTES)
+        || expected_size.is_some_and(|size| size > MAX_UPDATE_BYTES)
+    {
+        let _ = tokio::fs::remove_file(&partial).await;
+        return Err(command_error("FILE_TOO_LARGE", "安装包体积超出安全上限。"));
+    }
     let total_bytes = content_length.or(expected_size.filter(|size| *size > 0));
     let mut file = tokio::fs::File::create(&partial)
         .await
@@ -322,12 +362,17 @@ where
             }
         };
 
+        downloaded_bytes = downloaded_bytes.saturating_add(chunk.len() as u64);
+        if downloaded_bytes > MAX_UPDATE_BYTES {
+            drop(file);
+            let _ = tokio::fs::remove_file(&partial).await;
+            return Err(command_error("FILE_TOO_LARGE", "安装包体积超出安全上限。"));
+        }
         if let Err(error) = file.write_all(&chunk).await {
             drop(file);
             let _ = tokio::fs::remove_file(&partial).await;
             return Err(command_error("CACHE_WRITE_FAILED", error.to_string()));
         }
-        downloaded_bytes += chunk.len() as u64;
 
         if last_emit.elapsed() >= EMIT_INTERVAL {
             on_progress(&download_id, downloaded_bytes, total_bytes);
@@ -457,16 +502,32 @@ pub fn open_update_file(
     path: Option<String>,
 ) -> Result<(), DownloadCommandError> {
     validate_download_id(&download_id)?;
-    let path = if let Some(path) = path.filter(|value| !value.trim().is_empty()) {
+    let recorded = state
+        .completed
+        .lock()
+        .map_err(|_| command_error("INSTALL_FAILED", "安装包状态不可用。"))?
+        .get(&download_id)
+        .cloned();
+    let path = if let Some(recorded_path) = recorded {
+        if let Some(provided) = path.filter(|value| !value.trim().is_empty()) {
+            let provided_canonical = PathBuf::from(provided)
+                .canonicalize()
+                .map_err(|error| command_error("INSTALL_FAILED", error.to_string()))?;
+            let recorded_canonical = recorded_path
+                .canonicalize()
+                .map_err(|error| command_error("INSTALL_FAILED", error.to_string()))?;
+            if provided_canonical != recorded_canonical {
+                return Err(command_error(
+                    "INSTALL_FAILED",
+                    "安装包路径与已下载记录不一致。",
+                ));
+            }
+        }
+        recorded_path
+    } else if let Some(path) = path.filter(|value| !value.trim().is_empty()) {
         PathBuf::from(path)
     } else {
-        state
-            .completed
-            .lock()
-            .map_err(|_| command_error("INSTALL_FAILED", "安装包状态不可用。"))?
-            .get(&download_id)
-            .cloned()
-            .ok_or_else(|| command_error("INSTALL_FAILED", "找不到已下载的安装包。"))?
+        return Err(command_error("INSTALL_FAILED", "找不到已下载的安装包。"));
     };
     if !path.is_file() {
         return Err(command_error("INSTALL_FAILED", "安装包已被移动或删除。"));
@@ -478,12 +539,17 @@ pub fn open_update_file(
     let canonical = path
         .canonicalize()
         .map_err(|error| command_error("INSTALL_FAILED", error.to_string()))?;
-    if !canonical.starts_with(&root) {
+    if !canonical.starts_with(&root) || canonical.parent() != Some(root.as_path()) {
         return Err(command_error(
             "INSTALL_FAILED",
             "安装包路径不在应用缓存中。",
         ));
     }
+    let file_name = canonical
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| command_error("INSTALL_FAILED", "安装包文件名无效。"))?;
+    validate_file_name(file_name)?;
 
     app.opener()
         .open_path(canonical.to_string_lossy().into_owned(), None::<&str>)

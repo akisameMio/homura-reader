@@ -37,3 +37,20 @@ test('标题中的链接与正文链接都安全', () => {
   const html = renderMarkdown(md);
   assert.ok(!html.includes('<img'), '整篇渲染后不允许出现活 img 标签');
 });
+
+test('Markdown 围栏代码块拒绝注入任意 Tailwind 类，仅保留安全语言类名', () => {
+  const md = '```js fixed inset-0 z-50 bg-white\nconsole.log(1)\n```\n\n```bad!class\nhi\n```';
+  const html = renderMarkdown(md);
+  assert.ok(!html.includes('fixed'), '不应保留伪造的 Tailwind 定位类');
+  assert.ok(!html.includes('inset-0'), '不应保留伪造的 Tailwind 遮罩类');
+  assert.ok(html.includes('class="language-js"'), '安全语言标识应保留');
+  assert.ok(!html.includes('bad!class'), '非法语言标识应被过滤');
+});
+
+test('Markdown 外链图片请求会被阻止，相对路径与内嵌位图保留', () => {
+  const ext = renderMarkdown('![tracker](https://evil.example/pixel.png)');
+  assert.ok(!ext.includes('<img'), '外部 HTTPS 图片不应渲染为 img');
+  assert.ok(!ext.includes('evil.example'), '不应残留外链图片地址');
+  const rel = renderMarkdown('![local](images/01.png)');
+  assert.ok(rel.includes('<img src="images/01.png"'), '相对路径图片应保留');
+});

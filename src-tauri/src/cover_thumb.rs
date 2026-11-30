@@ -98,9 +98,14 @@ fn reader_for(bytes: &[u8]) -> Result<(ImageReader<Cursor<&[u8]>>, ImageFormat, 
         return Err(limit_exceeded("封面解码像素过多"));
     }
 
-    let reader = ImageReader::new(Cursor::new(bytes))
+    let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| invalid_data(format!("无法识别封面格式：{error}")))?;
+    let mut decode_limits = Limits::default();
+    decode_limits.max_image_width = Some(MAX_DIMENSION);
+    decode_limits.max_image_height = Some(MAX_DIMENSION);
+    decode_limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    reader.limits(decode_limits);
     Ok((reader, format, width, height))
 }
 

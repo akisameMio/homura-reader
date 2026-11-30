@@ -78,6 +78,26 @@ fn range_size(value: &str) -> Option<usize> {
     (size <= MAX_BYTES as u64).then_some(size as usize)
 }
 
+fn valid_etag_header(value: &str) -> bool {
+    let trimmed = value.trim();
+    let core = trimmed.strip_prefix("W/").unwrap_or(trimmed);
+    trimmed.len() <= 1024
+        && core.len() >= 2
+        && core.starts_with('"')
+        && core.ends_with('"')
+        && core.as_bytes()[1..core.len() - 1]
+            .iter()
+            .all(|byte| *byte == 0x21 || (0x23..=0x7e).contains(byte) || *byte >= 0x80)
+}
+
+fn valid_http_date_header(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| (0x20..=0x7e).contains(&byte))
+}
+
 #[tauri::command]
 pub async fn webdav_read(
     root: String,
@@ -94,8 +114,12 @@ pub async fn webdav_read(
         || password.len() > 32768
         || username.contains([':', '\r', '\n', '\0'])
         || password.contains(['\r', '\n', '\0'])
+        || validator.as_deref().is_some_and(|v| !valid_etag_header(v))
+        || modified
+            .as_deref()
+            .is_some_and(|m| !valid_http_date_header(m))
     {
-        return Err("WebDAV 账号或密码格式无效".into());
+        return Err("WebDAV 请求参数格式无效".into());
     }
     let limit = match method.as_str() {
         "PROPFIND" if range.is_none() && url.path().ends_with('/') => MAX_BYTES,

@@ -3,6 +3,8 @@ use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
 use serde::Serialize;
 
 const MAX_MOBI_BYTES: usize = 32 * 1024 * 1024;
+const MAX_MOBI_TEXT_BYTES: usize = 128 * 1024 * 1024;
+const MAX_FULL_NAME_BYTES: usize = 65_536;
 const MAX_BASE64_CHARS: usize = ((MAX_MOBI_BYTES + 2) / 3) * 4 + 4;
 const MAX_PDB_RECORDS: usize = 100_000;
 
@@ -244,6 +246,9 @@ fn parse_mobi_container_bytes(bytes: &[u8], fallback_title: &str) -> Result<Mobi
         read_u16(bytes, rec0).ok_or_else(|| "MOBI_BAD_FILE: 缺少压缩信息".to_string())?;
     let text_length = read_u32(bytes, rec0 + 4)
         .ok_or_else(|| "MOBI_BAD_FILE: 缺少正文长度".to_string())? as usize;
+    if text_length > MAX_MOBI_TEXT_BYTES {
+        return Err("MOBI_TOO_LARGE: MOBI 解压正文超出安全上限".to_string());
+    }
     let text_record_count = read_u16(bytes, rec0 + 8)
         .ok_or_else(|| "MOBI_BAD_FILE: 缺少正文记录数".to_string())?
         as usize;
@@ -281,7 +286,7 @@ fn parse_mobi_container_bytes(bytes: &[u8], fallback_title: &str) -> Result<Mobi
     };
     let first_image = read_u32(bytes, rec0 + 0x6c).unwrap_or(0) as usize;
     let full_name_offset = read_u32(bytes, rec0 + 0x54).unwrap_or(0) as usize;
-    let full_name_length = read_u32(bytes, rec0 + 0x58).unwrap_or(0) as usize;
+    let full_name_length = (read_u32(bytes, rec0 + 0x58).unwrap_or(0) as usize).min(MAX_FULL_NAME_BYTES);
     let exth = read_exth(bytes, rec0, mobi_length);
     let header_title = if full_name_length > 0 && full_name_offset > 0 {
         rec0.checked_add(full_name_offset)
@@ -330,7 +335,10 @@ fn parse_mobi_container_bytes(bytes: &[u8], fallback_title: &str) -> Result<Mobi
                 want,
             )
         };
-        produced += chunk.len();
+        produced = produced.saturating_add(chunk.len());
+        if produced > MAX_MOBI_TEXT_BYTES {
+            return Err("MOBI_TOO_LARGE: MOBI 解压正文超出安全上限".to_string());
+        }
         chunks.extend_from_slice(&chunk);
     }
     if produced == 0 {

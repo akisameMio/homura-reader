@@ -1141,6 +1141,9 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     val metadata = inspectImportUri(options.uri)
+    if (metadata.name.contains('.') && !isSupportedImportName(safeImportFileName(metadata.name))) {
+      throw NativeImportException("NATIVE_INVALID_DATA", "不支持的导入文件格式")
+    }
     val safeName = safeImportFileName(options.name?.takeIf { it.isNotBlank() } ?: metadata.name)
     if (!isSupportedImportName(safeName)) {
       throw NativeImportException("NATIVE_INVALID_DATA", "不支持的导入文件格式")
@@ -1443,6 +1446,34 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  // 有界流包装：避免伪造 entry.size 为 0/-1 的恶意压缩包在读取图片头时无限解压。
+  private class BoundedInputStream(
+    private val delegate: java.io.InputStream,
+    private val limitBytes: Long
+  ) : java.io.InputStream() {
+    private var readBytes = 0L
+
+    override fun read(): Int {
+      if (readBytes >= limitBytes) return -1
+      val value = delegate.read()
+      if (value >= 0) readBytes++
+      return value
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+      if (readBytes >= limitBytes) return -1
+      val allowed = minOf(len.toLong(), limitBytes - readBytes).toInt()
+      if (allowed <= 0) return -1
+      val n = delegate.read(b, off, allowed)
+      if (n > 0) readBytes += n
+      return n
+    }
+
+    override fun close() {
+      delegate.close()
+    }
+  }
+
   // 只读图片头拿固有尺寸。条漫在图片懒加载前就能按真实比例占位，
   // 整卷高度不会随每一页解码完成而向上或向下生长。
   private fun readPageDimensions(zipFile: ZipFile, entries: List<ZipEntry>): List<Pair<Int, Int>> {
@@ -1452,7 +1483,7 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
       } else {
         try {
           val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-          zipFile.getInputStream(entry).use { input ->
+          BoundedInputStream(zipFile.getInputStream(entry), MAX_PAGE_BYTES).use { input ->
             BitmapFactory.decodeStream(input, null, options)
           }
           if (options.outWidth > 0 && options.outHeight > 0) {
@@ -1529,8 +1560,15 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private fun cacheDirFor(bookId: String): File {
-    val safeBookId = bookId.replace(Regex("[^A-Za-z0-9._-]"), "_").take(160)
-    return File(File(activity.cacheDir, CACHE_ROOT), safeBookId.ifEmpty { "book" })
+    val root = File(activity.cacheDir, CACHE_ROOT)
+    val safeBookId = safeBookSegment(bookId)
+    val target = File(root, safeBookId)
+    val canonicalRoot = root.canonicalFile
+    val canonicalTarget = target.canonicalFile
+    if (!canonicalTarget.path.startsWith(canonicalRoot.path + File.separator)) {
+      return File(canonicalRoot, "book")
+    }
+    return canonicalTarget
   }
 
   private fun safeExtension(entryName: String): String {

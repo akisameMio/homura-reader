@@ -7,7 +7,9 @@
 
 import { Marked } from 'marked';
 import type { Token, Tokens } from 'marked';
-import { escapeHtml, isSafeLinkUrl } from './utils.ts';
+import { escapeHtml, isSafeImageUrl, isSafeLinkUrl } from './utils.ts';
+
+const SAFE_CODE_LANG_RE = /^[a-z0-9_-]{1,32}$/i;
 
 const marked = new Marked({
   gfm: true,
@@ -22,6 +24,15 @@ marked.use({
     html({ text }) {
       return escapeHtml(text);
     },
+    // 仅允许单一安全语言标识，禁止借围栏语言字符串注入任意 Tailwind 类覆盖界面
+    code({ text, lang }) {
+      const rawLang = (lang || '').trim().split(/\s+/)[0] || '';
+      const escaped = escapeHtml(text);
+      if (rawLang && SAFE_CODE_LANG_RE.test(rawLang)) {
+        return `<pre><code class="language-${rawLang.toLowerCase()}">${escaped}\n</code></pre>\n`;
+      }
+      return `<pre><code>${escaped}\n</code></pre>\n`;
+    },
     link(token) {
       if (isSafeLinkUrl(token.href)) return false;
       // 链接文本必须走内联解析：原始 HTML 会交给 html() 渲染器转义，
@@ -32,7 +43,8 @@ marked.use({
       return text;
     },
     image(token) {
-      if (!isSafeLinkUrl(token.href)) return escapeHtml(token.text || '');
+      // 与 EPUB / MOBI 统一策略：仅允许内嵌位图或相对路径，禁止发起外部图片请求
+      if (!isSafeImageUrl(token.href)) return escapeHtml(token.text || '');
       // 安全检查通过后沿用标准渲染器，保留图片标题、纯文本 alt 与 URL 编码。
       return false;
     }

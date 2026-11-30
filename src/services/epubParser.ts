@@ -336,7 +336,7 @@ function elementsByLocalName(root: Document | Element | null | undefined, localN
 
 // HTML5 的 text/html 解析器不会闭合非空元素的 XHTML 自闭合写法（如 <a id="p-001"/>、
 // <div class="spacer"/>、<span/>），日轻 EPUB3 / KEPUB 中大量存在此类标签，直接解析会导致后续正文被吞进该标签内。
-const NON_VOID_SELF_CLOSING_RE = /<(a|abbr|address|article|aside|b|blockquote|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|i|ins|kbd|li|main|mark|nav|ol|p|pre|q|rb|rp|rt|rtc|ruby|s|samp|section|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|u|ul|var)\b((?:[^>"']|"[^"]*"|'[^']*')*?)\/\s*>/gi;
+const NON_VOID_SELF_CLOSING_RE = /<(a|abbr|address|article|aside|b|blockquote|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|i|ins|kbd|li|main|mark|nav|ol|p|pre|q|rb|rp|rt|rtc|ruby|s|samp|section|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|u|ul|var)\b((?:[^<>"']|"[^"]*"|'[^']*')*?)\/\s*>/gi;
 
 function expandNonVoidSelfClosingTags(rawHtml: string) {
   return rawHtml.replace(NON_VOID_SELF_CLOSING_RE, '<$1$2></$1>');

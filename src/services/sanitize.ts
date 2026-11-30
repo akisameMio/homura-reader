@@ -29,7 +29,8 @@ const ALLOWED_TAGS = new Set([
 const DROP_WITH_CONTENT = new Set([
   'script', 'style', 'iframe', 'object', 'embed', 'applet', 'frame', 'frameset',
   'form', 'input', 'button', 'select', 'option', 'optgroup', 'textarea', 'link',
-  'meta', 'base', 'template', 'noscript', 'video', 'audio', 'source', 'track',
+  'meta', 'base', 'template', 'noscript', 'noembed', 'noframes', 'xmp', 'plaintext',
+  'annotation-xml', 'video', 'audio', 'source', 'track',
   'canvas', 'map', 'area', 'portal', 'foreignobject', 'animate', 'animatemotion',
   'animatetransform', 'set', 'handler'
 ]);
@@ -52,7 +53,9 @@ const SVG_ATTRS = new Set([
   'patterncontentunits', 'patterntransform'
 ]);
 
-const RESERVED_APP_IDS = new Set(['app', 'novelpaginationmeasurer']);
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const MAX_SVG_USE_ELEMENTS = 64;
+const RESERVED_APP_IDS = new Set(['app', 'novelpaginationmeasurer', 'homurathemecolor']);
 
 function isReservedAppId(value: string) {
   const lower = value.trim().toLowerCase();
@@ -68,6 +71,8 @@ function isSafeZipPath(value: unknown) {
 
 function svgUrlIsSafe(value: unknown) {
   const text = String(value || '').replace(/[\u0000-\u001f\u007f]/g, '');
+  // 拒绝 CSS 反斜杠转义（如 \75rl(...)），避免绕过 url() 检测
+  if (text.includes('\\')) return false;
   if (!/url\s*\(/i.test(text)) return true;
   // 含 url( 时只允许 #fragment 内部引用，使用 [\s\S] 防止换行绕过，且不允许未闭合的 url(
   const matches = text.match(/url\s*\(\s*(['"]?)([\s\S]*?)\1\s*\)/gi);
@@ -81,7 +86,8 @@ function cleanUrlValue(value: unknown) {
   return String(value || '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
 }
 
-function sanitizeAttributes(el: Element, tagName: string) {
+function sanitizeAttributes(el: Element, tagName: string, isSvg: boolean) {
+  const elId = (el.getAttribute('id') || '').trim();
   for (const attr of Array.from(el.attributes) as Attr[]) {
     const name = attr.name.toLowerCase();
     const value = attr.value;
@@ -109,7 +115,7 @@ function sanitizeAttributes(el: Element, tagName: string) {
       const safe = tagName === 'a'
         ? isSafeLinkUrl(cleaned)
         : tagName === 'use'
-          ? /^#[a-zA-Z0-9_.:-]+$/.test(cleaned)
+          ? /^#[a-zA-Z0-9_.:-]+$/.test(cleaned) && (!elId || cleaned !== `#${elId}`)
           : (tagName === 'image' || tagName === 'img') && isSafeImageUrl(cleaned);
       if (!safe) el.removeAttribute(attr.name);
       else attr.value = cleaned;
@@ -130,16 +136,21 @@ function sanitizeAttributes(el: Element, tagName: string) {
       continue;
     }
 
-    if (!GLOBAL_ATTRS.has(name) && !SVG_ATTRS.has(name)) {
+    if (!GLOBAL_ATTRS.has(name) && !(isSvg && SVG_ATTRS.has(name))) {
       el.removeAttribute(attr.name);
     }
   }
 }
 
+function isSvgNamespace(el: Element) {
+  return el.namespaceURI === SVG_NS;
+}
+
 function isInsideSvg(el: Element) {
+  if (!isSvgNamespace(el)) return false;
   let parent = el.parentElement;
   while (parent) {
-    if ((parent.localName || parent.tagName).toLowerCase() === 'svg') return true;
+    if (isSvgNamespace(parent) && (parent.localName || parent.tagName).toLowerCase() === 'svg') return true;
     parent = parent.parentElement;
   }
   return false;
@@ -165,6 +176,7 @@ export function sanitizeElement(root: Element) {
     node = walker.nextNode();
   }
 
+  let svgUseCount = 0;
   for (const el of elements) {
     if (!el.isConnected) continue;
     const tagName = (el.localName || el.tagName).toLowerCase();
@@ -173,17 +185,24 @@ export function sanitizeElement(root: Element) {
       el.remove();
       continue;
     }
-    // HTML 命名空间下的 <title> 属于 RCDATA，容易在二次序列化时产生 mXSS，只允许在 <svg> 内保留。
+    // HTML 命名空间下的 <title> 属于 RCDATA，容易在二次序列化时产生 mXSS，只允许在 SVG 命名空间的 <svg> 内保留。
     if ((tagName === 'title' || tagName === 'desc') && !isInsideSvg(el)) {
       el.remove();
       continue;
+    }
+    if (tagName === 'use') {
+      svgUseCount++;
+      if (!isInsideSvg(el) || svgUseCount > MAX_SVG_USE_ELEMENTS) {
+        el.remove();
+        continue;
+      }
     }
     if (!ALLOWED_TAGS.has(tagName)) {
       unwrap(el);
       continue;
     }
 
-    sanitizeAttributes(el, tagName);
+    sanitizeAttributes(el, tagName, isSvgNamespace(el));
   }
 }
 

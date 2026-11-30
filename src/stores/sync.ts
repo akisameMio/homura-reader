@@ -13,6 +13,7 @@ import { fingerprintSource, prepareSourceIdentity } from '../services/syncIdenti
 import { HomuraStore, subscribeMetadataChanges } from '../services/storage.ts';
 import { setRemoteBookCredentialsProvider } from '../services/remoteBookSource.ts';
 import { WebDavClient, normalizeWebDavUrl } from '../services/webdav.ts';
+import { canUseNativeBridge, invokeNativeCommand } from '../services/nativeRuntime.ts';
 import { runShelfMutation } from '../services/mutationQueue.ts';
 import { useShelfStore } from './shelf.ts';
 import { useReaderStore } from './reader.ts';
@@ -141,7 +142,42 @@ export const useSyncStore = defineStore('sync', () => {
     }, 750);
   }
 
-  function restoreSavedConfig() {
+  async function hydrateNativePassword(savedLegacyPassword: string | null) {
+    if (!canUseNativeBridge() || !config.value.url) return;
+    const current = generation;
+    try {
+      if (savedLegacyPassword) {
+        await invokeNativeCommand(null, 'sync_webdav_save_credentials', {
+          url: config.value.url,
+          username: config.value.username,
+          password: savedLegacyPassword
+        });
+        if (generation !== current) return;
+        const stripped = {
+          url: config.value.url,
+          username: config.value.username,
+          enabled: enabled.value,
+          autoSync: autoSync.value
+        };
+        localStorage.setItem(CONFIG_KEY, JSON.stringify(stripped));
+        return;
+      }
+      const stored = await invokeNativeCommand(null, 'sync_webdav_load_credentials') as {
+        url: string;
+        username: string;
+        password: string;
+      } | null;
+      if (generation !== current || !stored) return;
+      if (normalizeWebDavUrl(stored.url) === config.value.url && stored.username === config.value.username) {
+        password.value = stored.password;
+        sessionReady = true;
+      }
+    } catch {
+      // 原生凭据不可用时保留当前内存状态，不阻塞离线使用
+    }
+  }
+
+  function restoreSavedConfig(): string | null {
     resetTimers();
     config.value = { url: '', username: '' };
     password.value = '';
@@ -150,6 +186,7 @@ export const useSyncStore = defineStore('sync', () => {
     sessionReady = false;
     status.value = 'idle';
     error.value = '';
+    let legacyPassword: string | null = null;
     try {
       const raw = localStorage.getItem(CONFIG_KEY);
       if (raw) {
@@ -159,6 +196,7 @@ export const useSyncStore = defineStore('sync', () => {
           enabled.value = saved.enabled === true;
           autoSync.value = saved.autoSync !== false;
           password.value = typeof saved.password === 'string' ? saved.password : '';
+          if (typeof saved.password === 'string' && saved.password) legacyPassword = saved.password;
           sessionReady = typeof saved.password === 'string' || !config.value.username;
         }
       }
@@ -166,17 +204,19 @@ export const useSyncStore = defineStore('sync', () => {
       error.value = '同步配置读取失败，请重新保存设置';
     }
     buildEngine();
+    return legacyPassword;
   }
 
   function initialize() {
     if (initialized) return initialized;
     initialized = (async () => {
-      restoreSavedConfig();
+      const legacyPassword = restoreSavedConfig();
+      await hydrateNativePassword(legacyPassword);
       subscribeMetadataChanges(changed);
       window.addEventListener('storage', event => {
         if (event.key !== null && event.key !== CONFIG_KEY) return;
-        restoreSavedConfig();
-        void captureChanges().then(scheduleNetwork);
+        const migrated = restoreSavedConfig();
+        void hydrateNativePassword(migrated).then(() => captureChanges()).then(scheduleNetwork);
       });
       window.addEventListener('online', scheduleNetwork);
       window.addEventListener('focus', scheduleNetwork);
@@ -197,8 +237,19 @@ export const useSyncStore = defineStore('sync', () => {
       const url = next.url.trim() ? normalizeWebDavUrl(next.url) : '';
       if (next.enabled && !url) throw new Error('请输入完整的 WebDAV 文件夹地址');
       if (url) new WebDavClient({ url, username: next.username, password: next.password });
-      const saved = { url, username: next.username, password: next.password, enabled: next.enabled, autoSync: next.autoSync };
-      localStorage.setItem(CONFIG_KEY, JSON.stringify(saved));
+      if (canUseNativeBridge()) {
+        // 原生端不在 localStorage 明文持久化密码，改由 Rust 侧私有凭据文件保存
+        await invokeNativeCommand(null, 'sync_webdav_save_credentials', {
+          url,
+          username: next.username,
+          password: next.password
+        });
+        const saved = { url, username: next.username, enabled: next.enabled, autoSync: next.autoSync };
+        localStorage.setItem(CONFIG_KEY, JSON.stringify(saved));
+      } else {
+        const saved = { url, username: next.username, password: next.password, enabled: next.enabled, autoSync: next.autoSync };
+        localStorage.setItem(CONFIG_KEY, JSON.stringify(saved));
+      }
       resetTimers();
       config.value = { url, username: next.username };
       password.value = next.password;
@@ -272,6 +323,9 @@ export const useSyncStore = defineStore('sync', () => {
     if (status.value === 'syncing' || status.value === 'testing') throw new Error('请等待当前同步完成');
     try {
       localStorage.removeItem(CONFIG_KEY);
+      if (canUseNativeBridge()) {
+        await invokeNativeCommand(null, 'sync_webdav_clear_credentials').catch(() => {});
+      }
       resetTimers();
       generation++;
       engine.value = null;

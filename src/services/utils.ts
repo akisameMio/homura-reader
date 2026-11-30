@@ -36,7 +36,7 @@ function urlProtocol(url: unknown) {
 
 export function isSafeLinkUrl(url: unknown) {
   const normalized = normalizedUrl(url);
-  if (!normalized || normalized.startsWith('//')) return false;
+  if (!normalized || normalized.startsWith('//') || normalized.includes('\\')) return false;
   const protocol = urlProtocol(url);
   return !protocol || ['http', 'https', 'mailto', 'tel'].includes(protocol);
 }
