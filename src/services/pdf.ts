@@ -64,9 +64,9 @@ function loadPdfjs() {
 
 // ---- 渲染位图缓存：超出上限时释放最久未用过的页 ----
 
-const renderedUrls: { pageItem: PdfPageItem; url: string }[] = [];
+const renderedUrls: { document: PdfDocLike; pageItem: PdfPageItem; url: string }[] = [];
 
-function rememberRenderedUrl(pageItem: PdfPageItem, url: string) {
+function rememberRenderedUrl(document: PdfDocLike, pageItem: PdfPageItem, url: string) {
   // 先清理已被外部回收（releaseDistantPageUrls / releaseBookPageUrls）的陈旧记录，避免误淘汰仍在显示的页
   for (let i = renderedUrls.length - 1; i >= 0; i--) {
     const entry = renderedUrls[i];
@@ -74,7 +74,7 @@ function rememberRenderedUrl(pageItem: PdfPageItem, url: string) {
       renderedUrls.splice(i, 1);
     }
   }
-  renderedUrls.push({ pageItem, url });
+  renderedUrls.push({ document, pageItem, url });
   while (renderedUrls.length > MAX_CACHED_PAGES) {
     const evicted = renderedUrls.shift()!;
     if (evicted.pageItem.url === evicted.url) {
@@ -123,29 +123,59 @@ async function renderPageBlob(pdfDoc: PdfDocLike, pageIndex: number, targetWidth
 
 // ---- 对外接口 ----
 
+const pdfDisposers = new WeakMap<PdfDocLike, () => Promise<void>>();
+
 export async function destroyPdfDocument(pdfDoc: unknown): Promise<void> {
   const doc = pdfDoc as PdfDocLike | null | undefined;
   if (!doc) return;
-  if (typeof doc.loadingTask?.destroy === 'function') {
-    await doc.loadingTask.destroy();
-  } else if (typeof doc.destroy === 'function') {
-    await doc.destroy();
+  for (let i = renderedUrls.length - 1; i >= 0; i--) {
+    if (renderedUrls[i].document === doc) renderedUrls.splice(i, 1);
+  }
+  const dispose = pdfDisposers.get(doc);
+  if (dispose) await dispose();
+  else if (typeof doc.loadingTask?.destroy === 'function') await doc.loadingTask.destroy();
+  else if (typeof doc.destroy === 'function') await doc.destroy();
+}
+
+async function waitForPdfDocument<T>(task: { promise: Promise<T> }, signal?: AbortSignal) {
+  if (!signal) return await task.promise;
+  let cancel: () => void = () => {};
+  const cancelled = new Promise<never>((_, reject) => {
+    cancel = () => reject(new DOMException('阅读已取消', 'AbortError'));
+  });
+  signal?.addEventListener('abort', cancel, { once: true });
+  if (signal?.aborted) cancel();
+  try {
+    return await Promise.race([task.promise, cancelled]);
+  } finally {
+    signal?.removeEventListener('abort', cancel);
   }
 }
 
-function attachLoadingTask(doc: PdfDocLike, task: { destroy(): Promise<void> }): PdfDocLike {
-  if (doc && typeof doc === 'object' && !doc.loadingTask) {
-    try {
-      doc.loadingTask = task;
-    } catch {
-      // 某些代理对象不可扩展时，调用方仍可走 doc.destroy()
-    }
+async function openPdfTask(
+  task: { promise: Promise<unknown>; destroy(): Promise<void> },
+  signal?: AbortSignal
+) {
+  let destruction: Promise<void> | undefined;
+  const abort = () => { void destroy().catch(() => {}); };
+  const destroy = () => {
+    signal?.removeEventListener('abort', abort);
+    return destruction ??= task.destroy();
+  };
+  try {
+    const document = await waitForPdfDocument(task, signal) as PdfDocLike & { numPages: number };
+    if (signal?.aborted) throw new DOMException('阅读已取消', 'AbortError');
+    pdfDisposers.set(document, destroy);
+    signal?.addEventListener('abort', abort, { once: true });
+    return { document, destroy };
+  } catch (error) {
+    await destroy().catch(() => {});
+    throw error;
   }
-  return doc;
 }
 
-// 打开 PDF：大文件走 File.slice 按需 Range 读取，避免整本读入 ArrayBuffer 触发内存溢出
-export async function openPdfDocument(file: PdfFileLike): Promise<PdfDocLike> {
+// 大文件用 File.slice 按区间读取，避免整本读入 ArrayBuffer。
+export async function openPdfDocument(file: PdfFileLike, signal?: AbortSignal): Promise<PdfDocLike> {
   const pdfjs = (await loadPdfjs())!;
   const size = Number(file.size);
   if (Number.isSafeInteger(size) && size > LOCAL_RANGE_THRESHOLD_BYTES && typeof file.slice === 'function') {
@@ -158,11 +188,12 @@ export async function openPdfDocument(file: PdfFileLike): Promise<PdfDocLike> {
         if (safeStart >= safeEnd) return new Uint8Array(0);
         return new Uint8Array(await sliceFn(safeStart, safeEnd).arrayBuffer());
       }
-    }, LOCAL_RANGE_CHUNK_SIZE);
-    return attachLoadingTask(opened.document, { destroy: opened.destroy });
+    }, LOCAL_RANGE_CHUNK_SIZE, signal);
+    return opened.document;
   }
 
   const data = await file.arrayBuffer();
+  if (signal?.aborted) throw new DOMException('阅读已取消', 'AbortError');
   // CMap / 标准字体 / wasm 解码器由 vite-static-copy 放在 dist/pdfjs 下：
   // 缺了它们，CJK 非嵌入字体和 JPX/JBIG2 扫描页都会渲染成空白
   const assetBase = new URL('pdfjs/', document.baseURI).href;
@@ -176,20 +207,16 @@ export async function openPdfDocument(file: PdfFileLike): Promise<PdfDocLike> {
     wasmUrl: assetBase + 'wasm/',
     iccUrl: assetBase + 'iccs/'
   } as Parameters<typeof pdfjs.getDocument>[0]);
-  try {
-    const doc = (await task.promise) as unknown as PdfDocLike;
-    return attachLoadingTask(doc, task);
-  } catch (error) {
-    await task.destroy().catch(() => {});
-    throw error;
-  }
+  return (await openPdfTask(task, signal)).document;
 }
 
 // Range 传输由 WebDAV 客户端或本地分块读取器提供；禁用自动取全书和后台连续下载。
-export async function openRemotePdfDocument(source: import('./webdavBooks.ts').RangeSource, chunkSize = 128 * 1024) {
+export async function openRemotePdfDocument(source: import('./webdavBooks.ts').RangeSource, chunkSize = 128 * 1024, signal?: AbortSignal) {
   const pdfjs = await loadPdfjs();
   const assetBase = new URL('pdfjs/', document.baseURI).href;
   let task: ReturnType<typeof pdfjs.getDocument>;
+  let destruction: Promise<void> | undefined;
+  const destroy = () => destruction ??= task.destroy();
   class RemoteTransport extends pdfjs.PDFDataRangeTransport {
     requestDataRange(begin: number, end: number) {
       const safeStart = Math.max(0, Math.floor(begin));
@@ -199,7 +226,7 @@ export async function openRemotePdfDocument(source: import('./webdavBooks.ts').R
         return;
       }
       void source.read(safeStart, safeEnd).then(bytes => this.onDataRange(safeStart, bytes)).catch(() => {
-        void task.destroy().catch(() => {});
+        void destroy().catch(() => {});
       });
     }
   }
@@ -210,10 +237,7 @@ export async function openRemotePdfDocument(source: import('./webdavBooks.ts').R
     cMapUrl: assetBase + 'cmaps/', cMapPacked: true,
     standardFontDataUrl: assetBase + 'standard_fonts/', wasmUrl: assetBase + 'wasm/', iccUrl: assetBase + 'iccs/'
   } as Parameters<typeof pdfjs.getDocument>[0]);
-  try {
-    const doc = attachLoadingTask(await task.promise as unknown as PdfDocLike, task);
-    return { document: doc as unknown as PdfDocLike & { numPages: number }, destroy: () => task.destroy() };
-  } catch (error) { await task.destroy().catch(() => {}); throw error; }
+  return await openPdfTask({ promise: task.promise, destroy }, signal);
 }
 
 // 生成漫画管道可用的 pageItems：每项自带 render()，首次显示时才真正渲染
@@ -222,13 +246,15 @@ export function createPdfPageItems(pdfDoc: PdfDocLike, pageCount: number): PdfPa
   for (let pageIndex = 0; pageIndex < pageCount; pageIndex++) {
     const item: PdfPageItem = { render: async () => '', pdfPageIndex: pageIndex };
     item.render = async () => {
+      if (item.signal?.aborted) return '';
       try {
         const blob = await renderPageBlob(pdfDoc, pageIndex, RENDER_TARGET_WIDTH);
+        if (item.signal?.aborted) return '';
         const url = URL.createObjectURL(blob as Blob);
-        rememberRenderedUrl(item, url);
+        rememberRenderedUrl(pdfDoc, item, url);
         return url;
       } catch (err) {
-        console.error('[HOMURA] PDF 页面渲染失败', pageIndex, err);
+        if (!item.signal?.aborted) console.error('[HOMURA] PDF 页面渲染失败', pageIndex, err);
         return '';
       }
     };

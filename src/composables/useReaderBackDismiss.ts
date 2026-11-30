@@ -60,10 +60,12 @@ export function useReaderBackDismiss(
   let pendingDirection = 1;
   let activeDirection = 1;
   let nativeMode: string | null = null;
+  let visualsDirty = false;
 
   function applyProgress(progress: number, direction = activeDirection) {
-    const width = window.innerWidth || 375;
     const p = clamp(progress, 0, 1);
+    if (p === 0 && !visualsDirty) return;
+    const width = window.innerWidth || 375;
     const side = direction < 0 ? -1 : 1;
     const rootStyle = document.documentElement.style;
 
@@ -75,6 +77,7 @@ export function useReaderBackDismiss(
       `${side * Math.min(LIBRARY_MAX_OFFSET, width * 0.06) * (1 - p)}px`
     );
     rootStyle.setProperty('--homura-back-scrim-opacity', `${SCRIM_OPACITY * (1 - p)}`);
+    visualsDirty = p > 0;
   }
 
   function queueProgress(progress: number, direction = activeDirection) {
@@ -93,8 +96,8 @@ export function useReaderBackDismiss(
     pendingProgress = 0;
     pendingDirection = 1;
     activeDirection = 1;
-    document.documentElement.classList.remove('reader-back-settling');
-    applyProgress(0, activeDirection);
+    document.documentElement.classList.remove('reader-back-active', 'reader-back-settling');
+    if (visualsDirty) applyProgress(0, activeDirection);
   }
 
   function releasePointer(e: PointerEvent) {
@@ -128,6 +131,7 @@ export function useReaderBackDismiss(
 
     cancelAnimationFrame(frameId);
     frameId = 0;
+    document.documentElement.classList.remove('reader-back-active');
     document.documentElement.classList.add('reader-back-settling');
     applyProgress(commit ? 1 : 0, activeDirection);
 
@@ -177,6 +181,7 @@ export function useReaderBackDismiss(
       if (dx > 0 && absX > absY * 1.15) {
         gesture.axis = 'x';
         gesture.active = true;
+        document.documentElement.classList.add('reader-back-active');
       } else if (absY > absX) {
         // 纵向滑动交还给条漫原生滚动
         clearGesture(e);
@@ -269,7 +274,8 @@ export function useReaderBackDismiss(
       cancelAnimationFrame(frameId);
       frameId = 0;
       document.documentElement.classList.remove('reader-back-settling');
-      applyProgress(0, activeDirection);
+      document.documentElement.classList.add('reader-back-active');
+      if (visualsDirty) applyProgress(0, activeDirection);
       return;
     }
 
@@ -332,7 +338,7 @@ export function useReaderBackDismiss(
     settleToken++;
     unregisterReaderBackHandler();
     cancelAnimationFrame(frameId);
-    document.documentElement.classList.remove('reader-back-settling');
+    document.documentElement.classList.remove('reader-back-active', 'reader-back-settling');
   });
 
   return {

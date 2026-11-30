@@ -14,7 +14,12 @@ import {
   invokeNativeCommand,
   isNativeFeatureAvailable
 } from './nativeRuntime.ts';
-import type { Book, Collection } from '../types.ts';
+import type { BookMetadata, Collection, ReadingProgress } from '../types.ts';
+
+export interface MetadataRevision {
+  previous: string | null;
+  next: string;
+}
 
 const FEATURE = 'metadata';
 const MAX_COVER_BYTES = 24 * 1024 * 1024;
@@ -65,14 +70,14 @@ function base64ToBlob(value: unknown, mime: unknown) {
   return new Blob([bytes], { type: typeof mime === 'string' ? mime : '' });
 }
 
-function normalizeBook(record: unknown) {
-  if (!record || typeof record !== 'object' || typeof (record as { id?: unknown }).id !== 'string') throw invalidResponse('SQLite 中存在无效书目');
-  const rec = record as Record<string, unknown>;
+function normalizeBook(record: unknown): BookMetadata {
+  const rec = record as Record<string, unknown> | null;
+  if (typeof rec?.id !== 'string') throw invalidResponse('SQLite 中存在无效书目');
   return {
     id: rec.id,
-    type: rec.type || 'novel',
-    format: rec.format || null,
-    title: rec.title || '',
+    type: typeof rec.type === 'string' ? rec.type : 'novel',
+    format: typeof rec.format === 'string' ? rec.format : undefined,
+    title: typeof rec.title === 'string' ? rec.title : '',
     favorite: !!rec.favorite,
     pageCount: Number(rec.pageCount) || 0,
     addedAt: Number(rec.addedAt) || 0,
@@ -81,9 +86,9 @@ function normalizeBook(record: unknown) {
   };
 }
 
-function normalizeCollection(record: unknown) {
-  if (!record || typeof record !== 'object' || typeof (record as { id?: unknown }).id !== 'string') throw invalidResponse('SQLite 中存在无效书库');
-  const rec = record as Record<string, unknown>;
+function normalizeCollection(record: unknown): Collection {
+  const rec = record as Record<string, unknown> | null;
+  if (typeof rec?.id !== 'string') throw invalidResponse('SQLite 中存在无效书库');
   return {
     id: rec.id,
     title: String(rec.title || ''),
@@ -94,7 +99,7 @@ function normalizeCollection(record: unknown) {
   };
 }
 
-async function serializeBook(book: Book): Promise<Record<string, unknown>> {
+async function serializeBook(book: BookMetadata): Promise<Record<string, unknown>> {
   return {
     id: String(book.id || ''),
     type: String(book.type || 'novel'),
@@ -121,7 +126,7 @@ function serializeCollection(item: Collection) {
   };
 }
 
-async function serializeBooks(books: Book[]) {
+async function serializeBooks(books: BookMetadata[]) {
   const records: Record<string, unknown>[] = [];
   for (let start = 0; start < books.length; start += COVER_READ_BATCH_SIZE) {
     const batch = books.slice(start, start + COVER_READ_BATCH_SIZE);
@@ -130,7 +135,7 @@ async function serializeBooks(books: Book[]) {
   return records;
 }
 
-async function serializeSnapshot(snapshot: { books?: Book[]; collections?: Collection[]; progress?: unknown[] }) {
+async function serializeSnapshot(snapshot: { books?: BookMetadata[]; collections?: Collection[]; progress?: unknown[] }) {
   return {
     books: await serializeBooks(snapshot.books || []),
     collections: (snapshot.collections || []).map(serializeCollection),
@@ -142,15 +147,18 @@ export async function loadNativeMetadata() {
   const result = await invokeNativeCommand(null, 'metadata_load', {}, { feature: FEATURE });
   if (!result || typeof result !== 'object') throw invalidResponse('原生元数据响应无效');
   return {
+    revision: result.initialized && typeof result.revision === 'string' ? result.revision : null,
     initialized: !!result.initialized,
     books: requireArray(result.books, '书目').map(normalizeBook),
     collections: requireArray(result.collections, '书库').map(normalizeCollection),
-    progress: requireArray(result.progress, '阅读进度')
+    progress: requireArray(result.progress, '阅读进度').filter((record): record is ReadingProgress =>
+      !!record && typeof record === 'object' && 'id' in record && typeof record.id === 'string'
+    )
   };
 }
 
-export async function loadNativeBookCovers(bookId: string) {
-  const result = await invokeNativeCommand(null, 'metadata_load_book_covers', { bookId }, { feature: FEATURE });
+export async function loadNativeBookCovers(bookId: string, revision?: string) {
+  const result = await invokeNativeCommand(null, 'metadata_load_book_covers', revision ? { bookId, revision } : { bookId }, { feature: FEATURE });
   if (result === null) return null;
   if (!result || typeof result !== 'object') throw invalidResponse('原生书本封面响应无效');
   return {
@@ -159,53 +167,41 @@ export async function loadNativeBookCovers(bookId: string) {
   };
 }
 
-export async function replaceNativeMetadata(snapshot: { books?: Book[]; collections?: Collection[]; progress?: unknown[] }) {
+export async function replaceNativeMetadata(snapshot: { books?: BookMetadata[]; collections?: Collection[]; progress?: unknown[]; revision?: string | null }) {
   const payload = await serializeSnapshot(snapshot);
-  await invokeNativeCommand(null, 'metadata_replace_all', { snapshot: payload }, { feature: FEATURE });
+  await invokeNativeCommand(null, 'metadata_replace_all', { snapshot: payload, ...(snapshot.revision ? { revision: snapshot.revision } : {}) }, { feature: FEATURE });
 }
 
-export async function upsertNativeBook(book: Book) {
-  await invokeNativeCommand(
-    null,
-    'metadata_upsert_book',
-    { book: await serializeBook(book) },
-    { feature: FEATURE }
-  );
+async function applyDelta(command: string, args: Record<string, unknown>, revision?: MetadataRevision) {
+  const applied = await invokeNativeCommand(null, command, revision ? { ...args, revision } : args, { feature: FEATURE });
+  return applied !== false;
 }
 
-export async function upsertNativeBooks(books: Book[] | null | undefined) {
-  if (!Array.isArray(books) || books.length === 0) return;
-  await invokeNativeCommand(
-    null,
-    'metadata_upsert_books',
-    { books: await serializeBooks(books) },
-    { feature: FEATURE }
-  );
+export async function upsertNativeBook(book: BookMetadata, revision?: MetadataRevision) {
+  return applyDelta('metadata_upsert_book', { book: await serializeBook(book) }, revision);
 }
 
-export async function saveNativeCollections(collections: Collection[] | null | undefined) {
-  await invokeNativeCommand(
-    null,
-    'metadata_save_collections',
-    {
-      collections: (collections || []).map(serializeCollection)
-    },
-    { feature: FEATURE }
-  );
+export async function upsertNativeBooks(books: BookMetadata[] | null | undefined, revision?: MetadataRevision) {
+  if (!Array.isArray(books) || books.length === 0) return true;
+  return applyDelta('metadata_upsert_books', { books: await serializeBooks(books) }, revision);
 }
 
-export async function saveNativeProgress(record: unknown) {
-  await invokeNativeCommand(null, 'metadata_save_progress', { record }, { feature: FEATURE });
+export function saveNativeCollections(collections: Collection[], revision: MetadataRevision) {
+  return applyDelta('metadata_save_collections', { collections: collections.map(serializeCollection) }, revision);
 }
 
-export async function deleteNativeBook(bookId: string) {
-  await invokeNativeCommand(null, 'metadata_delete_book', { bookId }, { feature: FEATURE });
+export function saveNativeProgress(record: unknown, revision: MetadataRevision) {
+  return applyDelta('metadata_save_progress', { record }, revision);
 }
 
-export async function clearNativeProgress() {
-  await invokeNativeCommand(null, 'metadata_clear_progress', {}, { feature: FEATURE });
+export function deleteNativeBook(bookId: string, collections: Collection[], revision: MetadataRevision) {
+  return applyDelta('metadata_delete_book', { bookId, collections: collections.map(serializeCollection) }, revision);
 }
 
-export async function clearNativeMetadata() {
-  await invokeNativeCommand(null, 'metadata_clear_all', {}, { feature: FEATURE });
+export function clearNativeProgress(revision: MetadataRevision) {
+  return applyDelta('metadata_clear_progress', {}, revision);
+}
+
+export function clearNativeMetadata(revision: MetadataRevision) {
+  return applyDelta('metadata_clear_all', {}, revision);
 }

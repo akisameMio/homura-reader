@@ -161,7 +161,7 @@ test('存档写入失败不会留下幽灵书', async t => {
 test('删除元数据失败时保留书本、进度与书库归属', async t => {
   const store = makeStore();
   silenceExpectedLogs(t);
-  store.unshiftBook(makeBook());
+  store.addSampleBook(makeBook);
   store.setProgressRecord({ id: 'book-1', ratio: 0.5, index: 1, total: 2, updatedAt: 1 });
   stubStore(t, {
     deleteBook: async () => {
@@ -177,7 +177,7 @@ test('删除元数据失败时保留书本、进度与书库归属', async t => 
 
 test('移除成功会同步清理内存进度，避免设置页计数残留', async t => {
   const store = makeStore();
-  store.unshiftBook(makeBook());
+  store.addSampleBook(makeBook);
   store.setProgressRecord({ id: 'book-1', ratio: 0.5, index: 1, total: 2, updatedAt: 1 });
   stubStore(t, {
     deleteBook: async () => {}
@@ -191,7 +191,7 @@ test('移除成功会同步清理内存进度，避免设置页计数残留', as
 test('清空书架失败时不提前清掉界面状态', async t => {
   const store = makeStore();
   silenceExpectedLogs(t);
-  store.unshiftBook(makeBook());
+  store.addSampleBook(makeBook);
   store.setProgressRecord({ id: 'book-1', ratio: 0.5, index: 1, total: 2, updatedAt: 1 });
   stubStore(t, {
     clear: async () => {

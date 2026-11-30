@@ -57,11 +57,11 @@ export async function parseEpubFileLazy(file: File, options: Record<string, unkn
 
 // ---- PDF：每页按需渲染成位图，直接复用漫画渲染管道 ----
 
-export async function parsePdfFileLazy(file: File) {
+export async function parsePdfFileLazy(file: File, signal?: AbortSignal) {
   let pdfDoc: Awaited<ReturnType<typeof openPdfDocument>> | null = null;
   let coverUrl: string | null = null;
   try {
-    pdfDoc = await openPdfDocument(file);
+    pdfDoc = await openPdfDocument(file, signal);
     const pageCount = pdfDoc.numPages || 0;
     if (pageCount === 0) throw new Error('PDF 中没有可显示的页面');
 
@@ -84,7 +84,7 @@ export async function parsePdfFileLazy(file: File) {
   } catch (err) {
     if (coverUrl) URL.revokeObjectURL(coverUrl);
     if (pdfDoc) await destroyPdfDocument(pdfDoc).catch(() => {});
-    console.error(err);
+    if (!signal?.aborted) console.error(err);
     return null;
   }
 }

@@ -83,7 +83,7 @@ async function maintainArchives(book?: Book, activitySnapshot?: ReadingSessionSn
 
 export function scheduleSmartStorage(book?: Book, activity?: ReadingSessionSnapshot) {
   if (!readSmartStorageConfig().enabled) return;
-  void runShelfMutation(() => maintainArchives(book, activity)).catch(error => {
+  return runShelfMutation(() => maintainArchives(book, activity)).catch(error => {
     console.warn('[HOMURA] 智能转存失败', error);
   });
 }

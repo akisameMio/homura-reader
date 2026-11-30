@@ -765,7 +765,7 @@ onBeforeUnmount(() => {
     position: absolute;
     left: 24px;
     right: 24px;
-    bottom: env(safe-area-inset-bottom);
+    bottom: var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px));
     z-index: 40;
     height: 64px;
     max-width: 560px;

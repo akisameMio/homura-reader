@@ -5,13 +5,13 @@
    ========================================================================== */
 
 import { HomuraStore } from './storage.ts';
-import type { Book } from '../types.ts';
+import type { BookMetadata } from '../types.ts';
 
-export function hasCustomBookCover(book: Book) {
+export function hasCustomBookCover(book: BookMetadata) {
   return book.hasCustomCover === true || !!book.customCoverBlob;
 }
 
-export function hasStoredBookCover(book: Book) {
+export function hasStoredBookCover(book: BookMetadata) {
   return hasCustomBookCover(book) || book.hasCover === true || !!book.coverBlob;
 }
 
@@ -73,7 +73,7 @@ function scheduleCoverDrain() {
   queueMicrotask(drainCoverRequests);
 }
 
-function queueBookCover(book: Book, priority: boolean) {
+function queueBookCover(book: BookMetadata, priority: boolean) {
   if (book.cover || !hasStoredBookCover(book) || covers.has(book.id)) return;
   let request = requests.get(book.id);
   if (!request) {
@@ -85,11 +85,11 @@ function queueBookCover(book: Book, priority: boolean) {
   return request;
 }
 
-export function requestBookCover(book: Book) {
+export function requestBookCover(book: BookMetadata) {
   queueBookCover(book, true);
 }
 
-export function requestVisibleBookCover(book: Book) {
+export function requestVisibleBookCover(book: BookMetadata) {
   const request = queueBookCover(book, false);
   if (!request) return;
   request.visible++;

@@ -5,8 +5,9 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   if (specifier.endsWith('?url')) return { url: 'data:text/javascript,export default "fake-worker.mjs"', shortCircuit: true };
   return nextResolve(specifier, context);
 } });
-const { makeRemoteBookSource, normalizeRemoteBookSource, remoteBookId, setRemoteBookCredentialsProvider, resolveRemoteBookConfig, resetRemoteBookRuntime } = await import('../src/services/remoteBookSource.ts');
-const { persistBook, restoreLibrary, hydrateBook } = await import('../src/services/restore.ts');
+const { makeRemoteBookSource, normalizeRemoteBookSource, remoteBookId, setRemoteBookCredentialsProvider, resolveRemoteBookConfig } = await import('../src/services/remoteBookSource.ts');
+const { persistBook, restoreLibrary, readStoredBook } = await import('../src/services/restore.ts');
+const { releaseReadingResources } = await import('../src/services/readingSession.ts');
 const { HomuraStore } = await import('../src/services/storage.ts');
 const { createPinia, setActivePinia } = await import('pinia');
 const { useShelfStore } = await import('../src/stores/shelf.ts');
@@ -66,17 +67,17 @@ test('重开云端书使用当前会话密码，并在关闭后恢复为可重�
     return new Response(bytes.slice(start, end + 1), { status: 206, headers: { 'Content-Range': `bytes ${start}-${end}/${bytes.length}`, ETag: '"v1"' } });
   };
   const book = { id, title: '云端书', remote: true, remoteShelf: true, restored: true, favorite: true };
-  assert.equal(await hydrateBook(book), true);
-  assert.equal(book.favorite, true);
-  assert.ok(book.chapters.length > 0);
-  assert.equal(book.restored, false);
-  book.remoteDispose();
+  const first = await readStoredBook(book);
+  assert.equal(first.favorite, true);
+  assert.ok(first.chapters.length > 0);
+  await releaseReadingResources(first);
   assert.equal(book.restored, true);
-  assert.equal(book.chapters, null);
-  assert.equal(await hydrateBook(book), true);
+  assert.equal('chapters' in book, false);
+  const second = await readStoredBook(book);
+  assert.notEqual(first.chapters, second.chapters);
   assert.equal(calls.length, 4);
   assert.ok(calls.every(call => call.headers.Authorization === `Basic ${Buffer.from('reader:session-only').toString('base64')}`));
-  book.remoteDispose();
+  await releaseReadingResources(second);
 });
 
 test('更换服务器后不会把旧书的凭据发给新连接；失效会话错误保留可操作提示', async () => {
@@ -101,8 +102,6 @@ test('并发重复添加云端书只写一次，取消排队的添加不写入',
   const another = { ...source, href: source.root + 'other.txt' };
   await shelf.addRemoteBook({ ...book, id: await remoteBookId(another) }, another, () => false);
   assert.equal(writes, 1);
-  const runtime = { ...book, pageItems: [{}], chapters: [{}], zipContent: {}, resourceUrls: [] };
-  resetRemoteBookRuntime(runtime);
-  assert.equal(runtime.pageItems, null);
-  assert.equal(runtime.restored, true);
+  assert.equal('pageItems' in shelf.library[0], false);
+  assert.equal('remoteDispose' in shelf.library[0], false);
 });

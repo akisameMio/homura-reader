@@ -88,8 +88,8 @@ Android 端可在「设置 → 外观与阅读」里打开「音量键翻页」�
 
 ## 本地存储与隐私
 
-- IndexedDB 数据库名为 `homura_shelf`，包含 `books`、`sources`、`progress`、`collections` 四个对象仓库，分别保存书籍元数据/封面、原始文件来源、阅读进度以及书库与书本归属；旧书架会自动升级。
-- Tauri 包会把书目、封面缩略图、书库归属与阅读进度镜像到 `$APPDATA/homura-metadata/homura.sqlite3`（WAL）。启动优先读 SQLite；首次启用或发现 `homura-native-metadata-dirty` 时，会从 IndexedDB 完整重建镜像。IndexedDB 仍是数据存在性与原始文件来源的最终兜底，SQLite 清理失败不会让已删除的书复活。
+- IndexedDB 数据库名为 `homura_shelf`，包含 `books`、`sources`、`progress`、`collections`、`metadata` 五个对象仓库，分别保存书籍元数据与封面、原始文件来源、阅读进度、书库归属与镜像提交版本。旧书架会自动升级。
+- Tauri 包会把书目、封面缩略图、书库归属与阅读进度镜像到 `$APPDATA/homura-metadata/homura.sqlite3`（WAL）。启动时核对 IndexedDB 和 SQLite 的提交版本。首次启用、版本不同或存在待恢复标记时，从 IndexedDB 重建镜像。
 - 书架封面优先由 Rust `image` 解码并缩到最长边 480px；AVIF 等原生不支持的格式、旧安装缺少命令或非 Tauri 环境会回退 Canvas / OffscreenCanvas。原生安全上限与像素上限不会继续交给 JS 重试。
 - Tauri 平台（含桌面）优先把原文件写入应用私有 AppData，容量只受磁盘剩余空间限制；桌面普通文件仍保留 `FileSystemFileHandle` 零拷贝引用，无句柄或原生写入失败才回退 OPFS 与 IndexedDB Blob。桌面 EPUB / CBZ 会在解析前 staging 到 AppData，让 Rust 直接随机读取 ZIP 条目；原生失败时仍按 AppData、OPFS、句柄、Blob 逐层恢复或回退 JSZip。
 - 桌面原生 ZIP 通道只接受 `homura-native-sources` 下的路径，EPUB / CBZ 条目按需解到 AppCache，并按最近访问时间保留 24 个文件 / 192MB；安全限制与资源超限错误不会回退到 JSZip。

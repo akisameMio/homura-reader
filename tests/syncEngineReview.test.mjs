@@ -255,7 +255,7 @@ test('同步重建 SQLite 镜像时不覆盖读取快照之后保存的新收藏
     books: [{ id: 'local', type: 'novel', title: '作品', favorite: false, pageCount: 100, addedAt: 1 }],
     progress: [], collections: []
   };
-  const data = copy({ ...initial, sources: [] });
+  const data = copy({ ...initial, sources: [], metadata: [{ id: 'mirrorRevision', value: 'initial' }] });
   let nativeBooks = copy(initial.books);
   let syncCommitted = false;
   let snapshotHeld = false;
@@ -265,7 +265,7 @@ test('同步重建 SQLite 镜像时不覆盖读取快照之后保存的新收藏
   const snapshotReady = new Promise(resolve => { snapshotReached = resolve; });
   const favoriteReady = new Promise(resolve => { favoriteCommitted = resolve; });
 
-  // 暂停同步后续的书库读取：此事务只锁书库，收藏的 books 写入可以先提交。
+  // 暂停同步快照的完成回调，让快照之后的收藏先提交。
   const database = {
     transaction(storeNames, mode) {
       const names = Array.isArray(storeNames) ? storeNames : [storeNames];
@@ -293,9 +293,9 @@ test('同步重建 SQLite 镜像时不覆盖读取快照之后保存的新收藏
         while (requests.length) requests.shift().onsuccess?.();
         if (tx.aborted) return;
         const complete = () => {
-          if (mode === 'readwrite' && names.length > 1) syncCommitted = true;
+          if (mode === 'readwrite' && names.includes('collections')) syncCommitted = true;
           tx.oncomplete?.();
-          if (mode === 'readwrite' && names.length === 1 && names[0] === 'books') favoriteCommitted();
+          if (mode === 'readwrite' && !names.includes('collections') && names.includes('books')) favoriteCommitted();
         };
         if (syncCommitted && !snapshotHeld && mode === 'readonly' && names.includes('collections')) {
           snapshotHeld = true;

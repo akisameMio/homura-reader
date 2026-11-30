@@ -4,10 +4,10 @@
    把导入来源写进 IndexedDB，并在重新打开应用时取回原始文件、重新解析书籍。
    ========================================================================== */
 
-import { normalizeRemoteBookSource, resolveRemoteBookConfig, resetRemoteBookRuntime } from './remoteBookSource.ts';
+import { normalizeRemoteBookSource, resolveRemoteBookConfig } from './remoteBookSource.ts';
 import { WebDavBooksClient } from './webdavBooks.ts';
 import { HomuraStore } from './storage.ts';
-import type { Book, BookSource, SourceFileHandle } from '../types.ts';
+import type { Book, BookMetadata, BookSource, SourceFileHandle } from '../types.ts';
 import { canUseOPFS, isAndroid } from './platform.ts';
 import { putFile, getFile, removeFile, removeBookDir } from './opfs.ts';
 import {
@@ -42,6 +42,7 @@ import {
 import { openNativeReferenceSource, readNativeReferenceFile } from './nativeReference.ts';
 import { parseRangeBook } from './rangeBook.ts';
 import { applyManagedNovel } from './managedBook.ts';
+import { releaseReadingResources } from './readingSession.ts';
 import { loadSmartArchive } from './smartStorageRuntime.ts';
 
 const nowMs = typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -318,7 +319,7 @@ async function stageSource(bookId: string, source: StoredSource) {
   return source;
 }
 
-function createBookMeta(book: BookLike): Book {
+function createBookMeta(book: BookLike): BookMetadata {
   return {
     id: book.id,
     ...(book.remote ? { remote: true } : {}),
@@ -379,7 +380,7 @@ export async function persistBooks(items: Array<{ book: BookLike; source: Stored
     console.warn('[HOMURA] 无法申请持久存储', err);
   }
 
-  const entries: Array<{ book: BookLike; meta: Book; source: BookSource; preStaged: boolean }> = [];
+  const entries: Array<{ book: BookLike; meta: BookMetadata; source: BookSource; preStaged: boolean }> = [];
   const failed: Array<{ book: BookLike; error: unknown }> = [];
   for (const item of items) {
     const { book, source } = item;
@@ -435,8 +436,8 @@ export async function persistBooks(items: Array<{ book: BookLike; source: Stored
 }
 
 // 返回按添加时间倒序的书架数组；IndexedDB 不可用时返回 null
-export async function restoreLibrary() {
-  let metas: Book[] = [];
+export async function restoreLibrary(): Promise<BookMetadata[] | null> {
+  let metas: BookMetadata[] = [];
   try {
     metas = await HomuraStore.listBooks();
   } catch (err) {
@@ -500,7 +501,7 @@ function makeRestoredFile(blob: Blob, name: string, lastModified: number, type?:
   });
 }
 
-function releaseParsedCover(parsed: { cover?: string; pageItems?: Array<{ url?: string }> }) {
+function releaseParsedCover(parsed: Book) {
   const cover = parsed?.cover;
   if (!cover || !cover.startsWith('blob:')) return;
   // 漫画 EPUB / CBZ 的第一页与封面共用同一个 Blob URL，不能直接释放。
@@ -574,9 +575,9 @@ async function resolveStoredFile(source: StoredSource, displayName: string) {
   return { file: null, failures };
 }
 
-function parseStoredFile(file: File, options: Record<string, unknown> = {}) {
+function parseStoredFile(file: File, options: { id?: string; signal?: AbortSignal } = {}) {
   if (/\.epub$/i.test(file.name)) return parseEpubFileLazy(file, options);
-  if (/\.pdf$/i.test(file.name)) return parsePdfFileLazy(file);
+  if (/\.pdf$/i.test(file.name)) return parsePdfFileLazy(file, options.signal);
   if (/\.(cbz|zip)$/i.test(file.name)) return parseCbzFileLazy(file, options);
   if (/\.(mobi|prc|azw)$/i.test(file.name)) return parseMobiFileLazy(file);
   if (/\.md$/i.test(file.name)) return parseMarkdownFile(file);
@@ -588,10 +589,11 @@ function isStoredFileFormatSupported(file: File) {
   return /\.(epub|pdf|cbz|zip|mobi|prc|azw|md|txt)$/i.test(file.name);
 }
 
-async function resolveFolderFiles(source: StoredSource) {
+async function resolveFolderFiles(source: StoredSource, signal?: AbortSignal) {
   const files: File[] = [];
   const failures: Array<{ kind: string; path?: string; error: unknown }> = [];
   for (const entry of source.entries || []) {
+    if (signal?.aborted) break;
     const resolved = await resolveStoredFile(entry as StoredSource, basename(entry.path));
     const file = resolved.file;
     if (!file) {
@@ -708,9 +710,13 @@ function restoreNativeMangaManifest(
   };
 }
 
-// 书架里只有元数据；第一次点开时才回到存档里取原始文件重新解析
-export async function hydrateBook(book: BookLike) {
-  requestBookCover(book);
+export async function readStoredBook(
+  metadata: BookMetadata,
+  signal?: AbortSignal,
+  onReadError?: (message: string) => void
+): Promise<Book | null> {
+  const book: Book = { ...metadata };
+  requestBookCover(metadata);
   let source: StoredSource | null = null;
   let sourceError: unknown = null;
   try {
@@ -720,16 +726,18 @@ export async function hydrateBook(book: BookLike) {
   }
   if (sourceError) {
     console.error('[HOMURA] 读取本地存档失败', sourceError);
-    return false;
+    return null;
   }
   if (!source) {
     console.warn('[HOMURA] 本地存档已丢失', book.id);
-    return false;
+    return null;
   }
+
+  if (signal?.aborted) return null;
 
   if (source.kind === 'managed') {
     applyManagedNovel(book, source.managedArchive);
-    return true;
+    return book;
   }
 
   if (source.nativeReference) {
@@ -738,7 +746,7 @@ export async function hydrateBook(book: BookLike) {
       if (archive) {
         applyManagedNovel(book, archive);
         book.openedFromSmartArchive = true;
-        return true;
+        return book;
       }
     } catch (err) {
       console.warn('[HOMURA] 智能存档读取失败，尝试原文件', err);
@@ -749,22 +757,20 @@ export async function hydrateBook(book: BookLike) {
     const remote = normalizeRemoteBookSource(source);
     const config = await resolveRemoteBookConfig(remote);
     const { openRemoteBook } = await import('./remoteBooks.ts');
+    if (signal?.aborted) return null;
     const parsed = await openRemoteBook(new WebDavBooksClient(config), {
       href: remote.href, name: remote.name, directory: false, size: remote.size ?? null, etag: null
-    }, remote.username, message => {
-      if (typeof book.remoteReadError === 'function') book.remoteReadError(message);
-    });
+    }, remote.username, onReadError, signal);
     if (parsed.id !== book.id) {
-      if (typeof parsed.remoteDispose === 'function') parsed.remoteDispose();
+      await releaseReadingResources(parsed);
       throw new Error('云端书籍引用无效');
     }
-    const preserved = { cover: book.cover, coverBlob: book.coverBlob, customCoverBlob: book.customCoverBlob, favorite: book.favorite };
-    Object.assign(book, parsed, preserved, { remote: true, remoteShelf: true, restored: false });
-    book.remoteDispose = () => {
-      if (typeof parsed.remoteDispose === 'function') parsed.remoteDispose();
-      resetRemoteBookRuntime(book);
-    };
-    return true;
+    Object.assign(book, parsed, {
+      cover: book.cover, coverBlob: book.coverBlob, customCoverBlob: book.customCoverBlob,
+      favorite: book.favorite, remote: true, remoteShelf: true, restored: false
+    });
+    releaseParsedCover(parsed);
+    return book;
   }
 
   let parsed: Book | null = null;
@@ -777,20 +783,22 @@ export async function hydrateBook(book: BookLike) {
       logSourceFailures(book.id, failures);
       if (!lazyBook) {
         console.warn('[HOMURA] 原文件夹恢复失败', sourceFailureMessage(source, failures, true));
-        return false;
+        return null;
       }
       parsed = lazyBook;
     } else {
-      const { files, failures } = await resolveFolderFiles(source);
+      const { files, failures } = await resolveFolderFiles(source, signal);
+      if (signal?.aborted) return null;
       logSourceFailures(book.id, failures);
       if (files.length === 0) {
         console.warn('[HOMURA] 原文件夹恢复失败', sourceFailureMessage(source, failures, true));
-        return false;
+        return null;
       }
       if (failures.length > 0) {
         console.warn(`[HOMURA] 有 ${failures.length} 张图片未从本地存档恢复`);
       }
       const groups = buildImageFolderBooks(files);
+      await Promise.all(groups.slice(1).map(group => releaseReadingResources(group.book as Book)));
       parsed = groups.length > 0 ? (groups[0].book as unknown as Book) : null;
     }
   } else {
@@ -799,9 +807,9 @@ export async function hydrateBook(book: BookLike) {
       const sourceName = source.name || '';
       if (/\.pdf$/i.test(sourceName) || ((isAndroid || !canUseNativeArchive()) && /\.(epub|cbz|zip)$/i.test(sourceName))) {
         parsed = await parseRangeBook(input, sourceName, book.id, {
-          metadataOnly: /\.pdf$/i.test(sourceName) && (hasStoredBookCover(book) || !!book.cover)
+          metadataOnly: /\.pdf$/i.test(sourceName) && (hasStoredBookCover(book) || !!book.cover), signal
         });
-        if (!parsed) return false;
+        if (!parsed) return null;
       }
     }
     // 原生 EPUB / CBZ 不需要把整个原文件读回 JS；允许恢复的失败才回退 Blob 解析。
@@ -820,7 +828,7 @@ export async function hydrateBook(book: BookLike) {
           } catch (err) {
             if (!shouldFallbackNativeArchive(err)) {
               console.warn('[HOMURA] 漫画页清单对应的原生会话被安全或限额规则拒绝', err);
-              return false;
+              return null;
             }
             console.warn('[HOMURA] 漫画页清单原生会话不可用，回退完整存档读取', err);
           }
@@ -833,7 +841,7 @@ export async function hydrateBook(book: BookLike) {
           } catch (err) {
             if (!shouldFallbackNativeArchive(err)) {
               console.warn('[HOMURA] 原生 EPUB 被安全或限额规则拒绝，不再回退', err);
-              return false;
+              return null;
             }
             console.warn('[HOMURA] 原生 EPUB 恢复失败，回退完整存档读取', err);
           }
@@ -857,7 +865,7 @@ export async function hydrateBook(book: BookLike) {
           } catch (err) {
             if (!shouldFallbackNativeArchive(err)) {
               console.warn('[HOMURA] CBZ 页清单对应的原生会话被安全或限额规则拒绝', err);
-              return false;
+              return null;
             }
             console.warn('[HOMURA] CBZ 页清单原生会话不可用，回退完整解析', err);
           }
@@ -871,7 +879,7 @@ export async function hydrateBook(book: BookLike) {
           } catch (err) {
             if (!shouldFallbackNativeArchive(err)) {
               console.warn('[HOMURA] 原生压缩包被安全或限额规则拒绝，不再回退', err);
-              return false;
+              return null;
             }
             console.warn('[HOMURA] 原生压缩包恢复失败，回退完整存档读取', err);
           }
@@ -884,11 +892,12 @@ export async function hydrateBook(book: BookLike) {
       try {
         const range = await openNativeStorageRangeSource(source.nativePath, source.size);
         const hasCover = hasStoredBookCover(book) || !!book.cover;
-        parsed = await parseRangeBook(range, source.name || 'book.pdf', book.id, { metadataOnly: hasCover });
+        parsed = await parseRangeBook(range, source.name || 'book.pdf', book.id, { metadataOnly: hasCover, signal });
       } catch (err) {
+        if (signal?.aborted) return null;
         if ((source.size || 0) > 128 * 1024 * 1024) {
           console.warn('[HOMURA] 大型原生 PDF 分块打开失败，跳过整本回退', book.id, err);
-          return false;
+          return null;
         }
         console.warn('[HOMURA] 原生 PDF 分块打开失败，回退完整存档读取', err);
       }
@@ -902,42 +911,44 @@ export async function hydrateBook(book: BookLike) {
       } catch (err) {
         if ((source.size || 0) > 128 * 1024 * 1024) {
           console.warn('[HOMURA] 大型原生 MOBI 分块打开失败，跳过整本回退', book.id, err);
-          return false;
+          return null;
         }
         console.warn('[HOMURA] 原生 MOBI 分块打开失败，回退完整存档读取', err);
       }
     }
 
     if (!parsed) {
+      if (signal?.aborted) return null;
       if ((source.size || 0) > NATIVE_ONLY_ARCHIVE_BYTES
         && /\.(epub|cbz|zip)$/i.test(source.name || '')) {
         console.warn('[HOMURA] 大型压缩包需要原生通道，跳过整包回退', book.id);
-        return false;
+        return null;
       }
       const { file, failures } = await resolveStoredFile(source, source.name || 'book');
+      if (signal?.aborted) return null;
       logSourceFailures(book.id, failures);
       if (!file) {
         console.warn('[HOMURA] 原文件恢复失败', sourceFailureMessage(source, failures, false));
-        return false;
+        return null;
       }
       try {
-        parsed = (await parseStoredFile(file, { id: book.id })) as unknown as Book;
+        parsed = (await parseStoredFile(file, { id: book.id, signal })) as unknown as Book;
       } catch (err) {
         console.error('[HOMURA] 本地存档解析失败', err);
-        return false;
+        return null;
       }
       if (!parsed) {
         if (!isStoredFileFormatSupported(file)) {
           console.warn('[HOMURA] 无法识别本地存档格式', file.name);
         }
-        return false;
+        return null;
       }
     }
   }
 
-  if (!parsed) return false;
+  if (!parsed) return null;
   const nativePageManifest = createNativeMangaManifest(parsed);
-  if (nativePageManifest && source.nativePath && !isNativeMangaManifestValid(source.nativePageManifest)) {
+  if (!signal?.aborted && nativePageManifest && source.nativePath && !isNativeMangaManifestValid(source.nativePageManifest)) {
     // 旧存档第一次仍要完整解析；把页清单补进来源，下次冷启动直接走快路径。
     try {
       await HomuraStore.updateSourceManifest(book.id, nativePageManifest);
@@ -957,6 +968,7 @@ export async function hydrateBook(book: BookLike) {
   book.pageItems = parsed.pageItems;
   book.readingDirection = (parsed.readingDirection || undefined) as string | undefined;
   book.zipContent = parsed.zipContent;
+  book.resourceUrls = parsed.resourceUrls;
   book.pdfDoc = parsed.pdfDoc;
   book.outline = parsed.outline || null;
   book.chapters = parsed.chapters;
@@ -969,7 +981,7 @@ export async function hydrateBook(book: BookLike) {
   book.nativeArchiveStaged = false;
   // 书架元数据里保存的是小封面，重新解析出的大图不应覆盖它；
   // 只有旧存档没有封面时才回退到解析结果。
-  if (hasStoredBookCover(book) || book.cover) releaseParsedCover(parsed as unknown as { cover?: string; pageItems?: Array<{ url?: string }> });
+  if (hasStoredBookCover(book) || book.cover) releaseParsedCover(parsed);
   else {
     book.cover = parsed.cover || book.cover;
     book.coverBlob = parsed.coverBlob;
@@ -980,7 +992,7 @@ export async function hydrateBook(book: BookLike) {
   const metaNeedsRefresh = previousMeta.type !== book.type
     || previousMeta.format !== (book.format || null)
     || previousMeta.pageCount !== book.pageCount;
-  if (metaNeedsRefresh) {
+  if (!signal?.aborted && metaNeedsRefresh) {
     try {
       await HomuraStore.updateBookMeta(book.id, {
         type: book.type,
@@ -991,5 +1003,5 @@ export async function hydrateBook(book: BookLike) {
       console.warn('[HOMURA] 书本信息回写失败，下次打开会再次校正', err);
     }
   }
-  return true;
+  return book;
 }

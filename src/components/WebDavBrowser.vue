@@ -47,6 +47,7 @@ import { useI18n } from '../composables/useI18n.ts';
 import { WebDavBooksClient, type DavEntry } from '../services/webdavBooks.ts';
 import { normalizeWebDavUrl } from '../services/webdav.ts';
 import { openRemoteBook, canReadRemote, prepareRemoteShelfBook } from '../services/remoteBooks.ts';
+import { releaseReadingResources } from '../services/readingSession.ts';
 import { makeRemoteBookSource, remoteBookId } from '../services/remoteBookSource.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useReaderStore } from '../stores/reader.ts';
@@ -155,14 +156,13 @@ async function read(entry: DavEntry) {
   try {
     const active = createClient(); client = active;
     book = await openRemoteBook(active, entry, props.username, message => {
-      if (book && reader.currentBook?.id === book.id) reader.openError = t(message);
+      if (book && reader.currentBook === book) reader.openError = t(message);
     });
-    if (generation !== token) { if (typeof book.remoteDispose === 'function') book.remoteDispose(); return; }
+    if (generation !== token) { await releaseReadingResources(book); return; }
     // 阅读器接管网络生命周期；设置页卸载不能中止已打开的书。
     client = null;
     const opened = await reader.openRemoteBook(book);
     if (!opened) {
-      if (typeof book.remoteDispose === 'function') book.remoteDispose();
       throw new Error('无法打开远程书籍，请检查网络或文件格式');
     }
   } catch (failure) {

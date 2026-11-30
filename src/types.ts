@@ -35,6 +35,7 @@ export interface PdfOutlineEntry {
 /** PDF 页项：交给 PDF 渲染管道按页懒渲染 */
 export interface PdfPageItem {
   render?: () => Promise<unknown>;
+  signal?: AbortSignal;
   url?: string;
   imageWidth?: number;
   imageHeight?: number;
@@ -51,40 +52,46 @@ export interface ChapterItem {
   [key: string]: unknown;
 }
 
-/** 书目元数据（IndexedDB / SQLite 镜像 / 内存 library 共用） */
-export interface Book {
+export type BookMetadata = {
   id: string;
   title?: string;
   type?: BookType | string;
-  format?: BookFormat | string;
+  format?: BookFormat | string | null;
   cover?: string | null;
   coverBlob?: Blob | null;
+  customCoverBlob?: Blob | null;
+  hasCover?: boolean;
+  hasCustomCover?: boolean;
   author?: string;
   path?: string;
   name?: string;
   size?: number;
   pageCount?: number;
+  remote?: boolean;
+  remoteShelf?: boolean;
+  restored?: boolean;
+  collectionId?: string | null;
+  favorite?: boolean;
+  isFavorite?: boolean;
+  addedAt?: number;
+  updatedAt?: number;
+  lastReadAt?: number;
+};
+
+/** 解析结果与阅读会话中的书籍内容。 */
+export interface Book extends BookMetadata {
   pageItems?: PdfPageItem[] | null;
   outline?: PdfOutlineEntry[] | null;
   chapters?: ChapterItem[] | null;
   pdfDoc?: unknown;
   pdfRange?: unknown;
-  remote?: boolean;
-  remoteShelf?: boolean;
   remoteDispose?: (() => void) | null;
-  remoteReadError?: ((message: string) => void) | null;
   nativePath?: string;
   nativeArchiveId?: string;
   nativeArchivePath?: string | null;
   nativeArchiveMode?: string | null;
   nativeArchive?: unknown;
   nativeArchiveStaged?: boolean;
-  collectionId?: string | null;
-  isFavorite?: boolean;
-  addedAt?: number;
-  updatedAt?: number;
-  lastReadAt?: number;
-  coverThumb?: unknown;
   [key: string]: unknown;
 }
 

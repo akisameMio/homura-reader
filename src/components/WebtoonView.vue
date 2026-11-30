@@ -494,7 +494,7 @@ function syncMangaScrollPosition() {
     scheduleReadingOperationLog(previousIndex);
     reader.pageIndicator = `${nextIndex + 1} / ${reader.activePages.length}`;
     reader.sliderValue = nextIndex;
-    reader.touchProgress();
+    if (!props.opening) reader.touchProgress();
     releaseFarWebtoonPages(nextIndex);
   }
 }
@@ -561,7 +561,7 @@ function syncNovelScrollPosition() {
   scheduleReadingOperationLog(previousIndex);
   reader.pageIndicator = `${nextIndex + 1} / ${reader.activePages.length}`;
   reader.sliderValue = nextIndex;
-  reader.touchProgress();
+  if (!props.opening) reader.touchProgress();
 }
 
 function onScroll() {
@@ -759,7 +759,10 @@ watch(
 );
 
 watch(() => props.opening, opening => {
-  if (!opening && isManga.value) syncMangaScrollPosition();
+  if (!opening) {
+    if (isManga.value) syncMangaScrollPosition();
+    reader.touchProgress();
+  }
 });
 
 onBeforeUnmount(() => {

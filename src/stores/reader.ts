@@ -11,14 +11,13 @@
 
 import { t } from '../composables/useI18n.ts';
 import { defineStore } from 'pinia';
-import { ref, shallowRef, reactive, computed, nextTick } from 'vue';
+import { ref, shallowRef, reactive, computed, nextTick, onScopeDispose } from 'vue';
 import { useShelfStore } from './shelf.ts';
 import { useSettingsStore } from './settings.ts';
 import { TRANSITION_OPTIONS, useThemeStore } from './theme.ts';
-import { resetRemoteBookRuntime } from '../services/remoteBookSource.ts';
-import { hydrateBook } from '../services/restore.ts';
-import { destroyPdfDocument } from '../services/pdf.ts';
-import { buildActivePages, buildActivePageSteps, finishPagination, createNovelPaginator, getNovelPaginationKey, ensureBookImagesResolved, releaseBookPageUrls } from '../services/pagination.ts';
+import { readStoredBook } from '../services/restore.ts';
+import { createReadingSession, releaseReadingResources, type ReadingSession } from '../services/readingSession.ts';
+import { buildActivePages, buildActivePageSteps, finishPagination, createNovelPaginator, getNovelPaginationKey } from '../services/pagination.ts';
 import type { NovelPaginatorBase } from '../services/pagination.ts';
 import {
   READER_FONT_OPTIONS,
@@ -35,8 +34,6 @@ import { isAndroid } from '../services/platform.ts';
 import { showAndroidToast } from '../services/androidToast.ts';
 import { collectionReadingOrder, adjacentCollectionBook, spreadBounds } from '../services/collectionReading.ts';
 import { pageTurnTarget } from '../services/pageTurnGeometry.ts';
-import { hasArchiveSource } from '../services/archiveAccess.ts';
-import { ensureNativeArchiveSession, releaseNativeArchiveSession } from '../services/nativeArchive.ts';
 import { scheduleSmartStorage } from '../services/smartStorageRuntime.ts';
 import { readSmartStorageConfig } from '../services/smartStorageSettings.ts';
 import { SMART_STORAGE_DEFAULTS } from '../services/smartStorage.ts';
@@ -55,6 +52,7 @@ interface NovelPaginationJob {
   idleTimedOut: boolean;
   idle: number | null;
   timer: number | null;
+  releaseMeasurer?: () => void;
 }
 
 /** 排版配置（local，比 ReaderLayoutConfig 更贴合运行时的字符串档位） */
@@ -90,6 +88,7 @@ function clampNovelFontSize(value: number) {
 const NOVEL_INCREMENTAL_MIN_CHAPTERS = 6;
 const NOVEL_INCREMENTAL_MIN_CHARS = 60000;
 const NOVEL_PAGINATION_SLICE_MS = 6;
+const OPENING_PAGINATION_SLICE_MS = isAndroid ? 4 : NOVEL_PAGINATION_SLICE_MS;
 const NOVEL_PAGINATION_BATCH_SIZE = 4;
 const NOVEL_PAGINATION_BATCH_WAIT_MS = 120;
 
@@ -103,7 +102,13 @@ export const useReaderStore = defineStore('reader', () => {
   const readingCollectionId = ref<string | null>(null);
   const collectionOrderIds = shallowRef<string[]>([]);
   const webtoonBounds = shallowRef({ atStart: true, atEnd: false });
-  let openRequestToken = 0;
+  let activeSession: ReadingSession | null = null;
+  let openingSession: ReadingSession | null = null;
+  const closingSessions = new Map<string, Promise<void>>();
+  const retiredSessions = new WeakSet<ReadingSession>();
+  onScopeDispose(() => {
+    if (activeSession || openingSession) closeReader();
+  });
   let deferOpeningPagination = false;
   const currentIndex = ref(0);
   let readingClock: { bookId: string; since: number | null } | null = null;
@@ -126,6 +131,7 @@ export const useReaderStore = defineStore('reader', () => {
 
   let smartReading: {
     book: Book;
+    session: ReadingSession;
     openedAt: number;
     activeSince: number | null;
     activeMs: number;
@@ -147,12 +153,12 @@ export const useReaderStore = defineStore('reader', () => {
 
   function reportSmartReading() {
     if (!smartReading) return;
-    const { book, openedAt, activeMs, progressed, coldOpenMs, cachedOpenMs, sampleSent, readingSent } = smartReading;
+    const { book, session, openedAt, activeMs, progressed, coldOpenMs, cachedOpenMs, sampleSent, readingSent } = smartReading;
     const qualifies = progressed || activeMs >= SMART_STORAGE_DEFAULTS.minReadingSessionMs;
     if ((sampleSent || (coldOpenMs === undefined && cachedOpenMs === undefined)) && (readingSent || !qualifies)) return;
     smartReading.sampleSent = true;
     smartReading.readingSent ||= qualifies;
-    scheduleSmartStorage(book, {
+    session.retainUntil(scheduleSmartStorage(book, {
       bookId: book.id,
       openedAt,
       closedAt: Date.now(),
@@ -160,7 +166,7 @@ export const useReaderStore = defineStore('reader', () => {
       progressed,
       coldOpenMs: sampleSent ? undefined : coldOpenMs,
       cachedOpenMs: sampleSent ? undefined : cachedOpenMs
-    });
+    }));
   }
 
   function updateSmartReadingVisibility() {
@@ -404,6 +410,7 @@ export const useReaderStore = defineStore('reader', () => {
       if (job.idle != null && typeof cancelIdleCallback === 'function') cancelIdleCallback(job.idle);
       if (job.timer != null) window.clearTimeout(job.timer);
       job.chapterSteps?.return(undefined);
+      job.releaseMeasurer?.();
     }
     if (measurerEl.value) measurerEl.value.innerHTML = '';
   }
@@ -454,16 +461,15 @@ export const useReaderStore = defineStore('reader', () => {
     return start + Math.round(ratio * (end - start));
   }
 
-  function* planNovelPages(book: Book, layout: ReaderLayout, anchorOverride?: { chapterIndex: number; ratio: number }): Generator<void, { pages: ReaderPage[]; incremental: boolean; job: NovelPaginationJob | null; restoredIndex: number; key: string }> {
-    cancelNovelPagination();
+  function* planNovelPages(book: Book, layout: ReaderLayout, anchorOverride?: { chapterIndex: number; ratio: number }, measurer = measurerEl.value as HTMLElement): Generator<void, { pages: ReaderPage[]; incremental: boolean; job: NovelPaginationJob | null; restoredIndex: number; key: string }> {
     const key = getNovelPaginationKey(layout);
     if (!shouldUseIncrementalNovelPagination(book, layout)) {
-      return { pages: yield* buildActivePageSteps(book, layout, measurerEl.value as HTMLElement), incremental: false, job: null, restoredIndex: -1, key };
+      return { pages: yield* buildActivePageSteps(book, layout, measurer), incremental: false, job: null, restoredIndex: -1, key };
     }
 
     const chapters = book.chapters || [];
     const anchor = anchorOverride === undefined ? novelAnchorFromProgress(book) : anchorOverride;
-    const paginator = createNovelPaginator(book, layout, measurerEl.value as HTMLElement);
+    const paginator = createNovelPaginator(book, layout, measurer);
     if (paginator.complete) {
       return { pages: paginator.pages || [], incremental: false, job: null, restoredIndex: -1, key };
     }
@@ -620,69 +626,102 @@ export const useReaderStore = defineStore('reader', () => {
     scheduleNovelPagination();
   }
 
-  async function paginateOpeningBook(steps: ReturnType<typeof planNovelPages>, token: number) {
+  async function paginateOpeningBook(steps: ReturnType<typeof planNovelPages>, signal: AbortSignal) {
     let started = performance.now();
-    let step = steps.next();
-    while (!step.done) {
-      if (performance.now() - started >= NOVEL_PAGINATION_SLICE_MS) {
-        await new Promise(resolve => window.setTimeout(resolve, 0));
-        if (token !== openRequestToken) return null;
-        started = performance.now();
+    let cancelSlice: (() => void) | undefined;
+    const abort = () => {
+      steps.return(undefined as never);
+      cancelSlice?.();
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      if (signal.aborted) return null;
+      let step = steps.next();
+      while (!step.done) {
+        if (performance.now() - started >= OPENING_PAGINATION_SLICE_MS) {
+          await new Promise<void>(resolve => {
+            const useFrame = isAndroid && !document.hidden && typeof requestAnimationFrame === 'function';
+            const handle = useFrame ? requestAnimationFrame(() => resolve()) : window.setTimeout(resolve, 0);
+            cancelSlice = () => {
+              if (useFrame) cancelAnimationFrame(handle);
+              else window.clearTimeout(handle);
+              resolve();
+            };
+          });
+          cancelSlice = undefined;
+          if (signal.aborted) return null;
+          started = performance.now();
+        }
+        step = steps.next();
       }
-      step = steps.next();
+      return step.value;
+    } finally {
+      signal.removeEventListener('abort', abort);
     }
-    return step.value;
   }
 
-  function releaseLocalPdf(book: Book) {
-    if (book.remote || !book.pdfDoc) return;
-    const pdfDoc = book.pdfDoc;
-    const saved = useShelfStore().library.find(item => item.id === book.id);
-    const released = { pdfDoc: null, pageItems: null, restored: true };
-    Object.assign(book, released);
-    if (saved?.pdfDoc === pdfDoc) Object.assign(saved, released);
-    void destroyPdfDocument(pdfDoc).catch(() => {});
+  function retireSession(session: ReadingSession) {
+    if (retiredSessions.has(session)) return;
+    retiredSessions.add(session);
+    // 同一本书的原生压缩包句柄与缓存按书籍 ID 共用，重开应等旧句柄释放。
+    const closed = session.close().catch(err => console.warn('[HOMURA] 释放阅读会话失败', err));
+    closingSessions.set(session.id, closed);
+    void closed.then(() => {
+      if (closingSessions.get(session.id) === closed) closingSessions.delete(session.id);
+    });
   }
 
-  function releaseRemoteBook(book: Book) {
-    const dispose = book.remoteDispose;
-    if (typeof dispose !== 'function') return;
-    dispose();
-    resetRemoteBookRuntime(book);
-    const saved = shelf.library.find(item => item.id === book.id);
-    if (saved && saved !== book && saved.remoteDispose === dispose) {
-      resetRemoteBookRuntime(saved);
-      shelf.touchBook(saved);
+  function cancelOpeningSession() {
+    if (openingSession && openingSession !== activeSession) retireSession(openingSession);
+    openingSession = null;
+  }
+
+  function resetRenderWork() {
+    cancelNovelPagination();
+    renderToken.value++;
+    webtoonObserver.value?.disconnect();
+    webtoonObserver.value = null;
+    for (const timer of [preloadTimer.value, resizeTimer.value, fontPaginationTimer]) {
+      window.clearTimeout(timer ?? undefined);
     }
+    fontPaginationTimer = 0;
+    activeTransitionAnims.value.forEach(animation => { try { animation.cancel(); } catch {} });
+    activeTransitionAnims.value = [];
   }
 
   async function openBook(id: string, options: { preserveCollectionOrder?: boolean; position?: 'start' | 'end' | string; finishCurrent?: boolean; onPreparing?: () => void; deferPagination?: boolean; [key: string]: unknown } = {}, remoteBook?: Book) {
-    const book = remoteBook || shelf.library.find((b: Book) => b.id === id);
-    if (!book) return false;
-    const previousBook = currentBook.value;
-    const coldOpen = book.restored === true;
-    const startTime = performance.now();
-    const token = ++openRequestToken;
+    const metadata = remoteBook || shelf.library.find(item => item.id === id);
+    if (!metadata) return false;
+    cancelOpeningSession();
+    if (activeSession?.id === id) {
+      if (remoteBook && remoteBook !== currentBook.value) await releaseReadingResources(remoteBook);
+      openingBook.value = false;
+      openError.value = '';
+      return true;
+    }
+
+    const sample = shelf.sampleSourceFor(id);
+    const coldOpen = !sample && !remoteBook;
+    let startTime = performance.now();
+    const borrowedCover = remoteBook ? undefined : shelf.coverFor(metadata);
+    const session: ReadingSession = createReadingSession(id, remoteBook ?? (async signal => {
+      const entry = { ...metadata, cover: borrowedCover };
+      if (sample) return { ...sample(), ...entry };
+      startTime = performance.now();
+      return readStoredBook(entry, signal, message => {
+        if (activeSession === session) openError.value = t(message);
+      });
+    }), { borrowedCover, previousClose: closingSessions.get(id) });
+    openingSession = session;
     openingBook.value = true;
     openError.value = '';
+    const isCurrent = () => openingSession === session && !session.signal.aborted;
+    let book: Book | null = null;
+    let openingMeasurer: HTMLElement | undefined;
     try {
-      if (book.remote) book.remoteReadError = (message: string) => {
-        if (currentBook.value?.id === book.id) openError.value = t(message);
-      };
-      if (book.restored) {
-        if (!(await hydrateBook(book))) throw new Error(t('本地存档无法读取，请重新导入'));
-        if (token !== openRequestToken) return false;
-        shelf.touchBook(book);
-      }
-      // CBZ 页面项只持有压缩包 id；关书会释放 ZipFile，再开时在这里恢复句柄。
-      if (book.nativeArchiveId) {
-        await ensureNativeArchiveSession(book as unknown as { nativeArchiveId?: string | null; nativeArchivePath?: string | null; pageItems?: { nativeArchiveId?: string; nativeArchivePath?: string }[] | null });
-        if (token !== openRequestToken) return false;
-      }
-      if (book.type !== 'manga' && hasArchiveSource(book) && book.chapters) {
-        await ensureBookImagesResolved(book);
-        if (token !== openRequestToken) return false;
-      }
+      book = await session.ready;
+      if (!isCurrent()) return false;
+      if (!book) throw new Error(t('本地存档无法读取，请重新导入'));
       const collection = shelf.collections.find(item => item.bookIds.includes(id));
       const nextLayout = applyLayoutForBook(book);
       if (options.preserveCollectionOrder && collection?.id === readingCollectionId.value && layoutConfig.direction === 'vertical') {
@@ -695,9 +734,16 @@ export const useReaderStore = defineStore('reader', () => {
           ? { chapterIndex: 0, ratio: 0 }
           : undefined;
       options.onPreparing?.();
-      const pageSteps = planNovelPages(book, nextLayout, explicitAnchor);
-      const pagePlan = options.deferPagination ? await paginateOpeningBook(pageSteps, token) : finishPagination(pageSteps);
-      if (!pagePlan || token !== openRequestToken) return false;
+      if (!isCurrent()) return false;
+      const sharedMeasurer = measurerEl.value;
+      if (activeSession && book.type !== 'manga' && nextLayout.direction !== 'vertical' && sharedMeasurer?.parentElement) {
+        openingMeasurer = sharedMeasurer.cloneNode(false) as HTMLElement;
+        openingMeasurer.removeAttribute('id');
+        sharedMeasurer.after(openingMeasurer);
+      }
+      const pageSteps = planNovelPages(book, nextLayout, explicitAnchor, openingMeasurer ?? undefined);
+      const pagePlan = options.deferPagination ? await paginateOpeningBook(pageSteps, session.signal) : finishPagination(pageSteps);
+      if (!pagePlan || !isCurrent()) return false;
       const pages = pagePlan.pages;
       if (!pages.length) throw new Error(t('没有可阅读的页面'));
       // 固定进入阅读器时的顺序，防止“最近阅读”时间更新后前后本突然重排。
@@ -709,50 +755,42 @@ export const useReaderStore = defineStore('reader', () => {
         if (options.finishCurrent) snapshot.currentIndex = Math.max(0, snapshot.activePages.length - 1);
         await flushProgress(snapshot, shelf);
       }
-      if (token !== openRequestToken) return false;
-      window.clearTimeout(preloadTimer.value ?? undefined);
-      window.clearTimeout(resizeTimer.value ?? undefined);
-      window.clearTimeout(fontPaginationTimer);
-      fontPaginationTimer = 0;
-      cancelNovelPagination();
-      renderToken.value++;
-      webtoonObserver.value?.disconnect();
-      webtoonObserver.value = null;
-      activeTransitionAnims.value.forEach(animation => { try { animation.cancel(); } catch (err) {} });
-      activeTransitionAnims.value = [];
+      if (!isCurrent()) return false;
+      resetRenderWork();
       const restoredIdx = pagePlan.incremental
         ? pagePlan.restoredIndex
         : applyRestoredProgress(book, pages, shelf.progressMap);
       Object.assign(layoutConfig, nextLayout);
       activePages.value = pages;
       currentIndex.value = options.position === 'end' ? pages.length - 1 : options.position === 'start' ? 0 : Math.max(0, restoredIdx);
-      effectiveDouble.value = canUseDoubleSpread();
+      effectiveDouble.value = isDoubleSpreadFor(book, nextLayout);
       readingCollectionId.value = collection?.id || null;
       collectionOrderIds.value = order;
       webtoonBounds.value = { atStart: currentIndex.value === 0, atEnd: false };
       finishSmartReading();
       readingClock = null;
+      const previousSession = activeSession;
+      activeSession = session;
       currentBook.value = book;
+      if (previousSession) retireSession(previousSession);
+      if (!remoteBook) shelf.updateReadMetadata(book);
       previousLocation.value = null;
       activeNovelPaginationKey = pagePlan.key || '';
       deferOpeningPagination = options.deferPagination === true;
+      if (pagePlan.job && openingMeasurer) {
+        pagePlan.job.releaseMeasurer = openingMeasurer.remove.bind(openingMeasurer);
+        openingMeasurer = undefined;
+      }
       beginNovelPagination(pagePlan.job);
-      if (previousBook && previousBook.id !== id) {
-        void releaseNativeArchiveSession(previousBook as unknown as { nativeArchiveId?: string | null; nativeArchivePath?: string | null; pageItems?: { nativeArchiveId?: string; nativeArchivePath?: string }[] | null });
-      }
-      // 先让旧翻页组件卸载、新组件接管渲染入口，再绘制目标书，避免旧缓冲串页。
+      // 先让旧翻页组件卸载、新组件接管渲染入口，再绘制目标书。
       await nextTick();
-      if (token !== openRequestToken) return false;
-      if (previousBook && previousBook !== book) {
-        releaseBookPageUrls(previousBook);
-        releaseRemoteBook(previousBook);
-        releaseLocalPdf(previousBook);
-      }
+      if (activeSession !== session) return false;
       requestRender('none');
       if (!book.remote && canStoreManagedNovel(book) && readSmartStorageConfig().enabled && typeof document !== 'undefined') {
         const openedAt = Date.now();
         smartReading = {
           book,
+          session,
           openedAt,
           activeSince: document.hidden ? null : openedAt,
           activeMs: 0,
@@ -768,15 +806,18 @@ export const useReaderStore = defineStore('reader', () => {
       }
       return true;
     } catch (err: unknown) {
-      if (token === openRequestToken) {
-        openError.value = t('无法打开《{0}》：{1}', { 0: book.title, 1: (err as Error).message || t('请检查本地存档') });
+      if (isCurrent()) {
+        openError.value = t('无法打开《{0}》：{1}', { 0: book?.title ?? metadata.title, 1: (err as Error).message || t('请检查本地存档') });
         console.warn('[HOMURA] 打开书本失败', err);
       }
       return false;
     } finally {
-      if (book.remote && currentBook.value !== book) releaseRemoteBook(book);
-      if (!book.remote && book.pdfDoc && currentBook.value !== book) releaseLocalPdf(book);
-      if (token === openRequestToken) openingBook.value = false;
+      openingMeasurer?.remove();
+      if (session !== activeSession) retireSession(session);
+      if (openingSession === session) {
+        openingSession = null;
+        openingBook.value = false;
+      }
     }
   }
 
@@ -798,35 +839,22 @@ export const useReaderStore = defineStore('reader', () => {
   function closeReader() {
     const snapshot = progressSnapshot();
     finishSmartReading();
-    openRequestToken++;
+    cancelOpeningSession();
     deferOpeningPagination = false;
     openingBook.value = false;
     openError.value = '';
     readingCollectionId.value = null;
     collectionOrderIds.value = [];
     previousLocation.value = null;
-    cancelNovelPagination();
+    resetRenderWork();
     activeNovelPaginationKey = '';
-    const shelf = useShelfStore();
-    // 关闭前把防抖窗口内尚未落盘的位置补写一次，此时 currentBook 仍然有效
-    flushProgress(snapshot, shelf);
+    void flushProgress(snapshot, shelf);
     readingClock = null;
-    if (webtoonObserver.value) {
-      webtoonObserver.value.disconnect();
-      webtoonObserver.value = null;
-    }
-    window.clearTimeout(preloadTimer.value ?? undefined);
-    window.clearTimeout(fontPaginationTimer);
-    fontPaginationTimer = 0;
-    const closedBook = currentBook.value;
+    const closedSession = activeSession;
+    activeSession = null;
     currentBook.value = null;
-    if (closedBook) {
-      releaseBookPageUrls(closedBook);
-      releaseRemoteBook(closedBook);
-      releaseLocalPdf(closedBook);
-    }
-    void releaseNativeArchiveSession(closedBook as unknown as { nativeArchiveId?: string | null; nativeArchivePath?: string | null; pageItems?: { nativeArchiveId?: string; nativeArchivePath?: string }[] | null });
-    // 进度已通过 progressMap 响应式流回书架卡片，无需手动重绘书架
+    activePages.value = [];
+    if (closedSession) retireSession(closedSession);
   }
 
   // ---- 排版设置 ----
@@ -856,6 +884,7 @@ export const useReaderStore = defineStore('reader', () => {
 
     // 阅读器首次挂载时 stage 尺寸探测会触发一次 resize；尺寸没变就别把刚测好的分页推翻重来。
     if (getNovelPaginationKey(layoutConfig) === activeNovelPaginationKey) return;
+    cancelNovelPagination();
     const pagePlan = finishPagination(planNovelPages(book, layoutConfig, anchor ?? undefined));
     activeNovelPaginationKey = pagePlan.key || '';
     activePages.value = pagePlan.pages;
@@ -996,8 +1025,7 @@ export const useReaderStore = defineStore('reader', () => {
   async function setCustomCover(file: File | null) {
     const id = currentBook.value?.id;
     if (!id) return;
-    const book = await shelf.setBookCover(id, file);
-    if (book && currentBook.value?.id === id) currentBook.value = { ...currentBook.value, cover: book.cover, customCoverBlob: book.customCoverBlob };
+    await shelf.setBookCover(id, file);
   }
 
   // ---- 翻页 ----

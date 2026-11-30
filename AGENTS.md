@@ -11,7 +11,7 @@ HOMURA 是一个**本地优先**的 ACGN 阅读器：漫画、轻小说、图集
 - 技术栈：Vue 3 + Pinia + Vite 6 + Tauri 2（Rust）
 - **TypeScript**：`src/services/`（65 个）、`src/stores/`（9 个）、`src/composables/`（15 个）三层的逻辑代码已全部迁移为 `.ts`；`components/`（49 个 `.vue`）的 `<script setup>` 除 `App.vue` 外均已升级为 `lang="ts"`（保留原有运行时 `defineProps({...})` / `defineEmits([...])` 写法，未改写成泛型语法）；入口 `src/main.ts` 亦已迁移。`tsconfig.json` 开 `allowJs: true` 允许 JS/TS 混存，`strict: true`，且 `noImplicitAny` / `noUnusedLocals` / `noUnusedParameters` 均已开启。`npm run typecheck`（`vue-tsc --noEmit`）已清零 0 报错，可作为门槛使用。没有 ESLint；**有单元测试**（`node:test` + jsdom），没有 E2E
 - 新增 / 迁移文件时，指向已迁移 `.ts` 文件（services / stores / composables）的 import 必须写 `.ts` 后缀（Node `--experimental-strip-types` 不会把 `./x.js` 解析到 `x.ts`，只有 Vite / tsc 会）
-- 数据存本机 IndexedDB（`homura_shelf`，v3，4 个 store：`books` / `sources` / `progress` / `collections`）；WebDAV 同步的工作状态单独存 `homura_sync`；Tauri 环境额外把书目 / 书库 / 进度镜像到 `$APPDATA/homura-metadata/homura.sqlite3`；原文件按平台写 `$APPDATA/homura-native-sources`、OPFS（`homura-sources`）或 IndexedDB Blob；主题与设置偏好写 localStorage
+- 数据存本机 IndexedDB（`homura_shelf`，v4，5 个 store：`books` / `sources` / `progress` / `collections` / `metadata`）；WebDAV 同步的工作状态单独存 `homura_sync`；Tauri 环境额外把书目 / 书库 / 进度镜像到 `$APPDATA/homura-metadata/homura.sqlite3`；原文件按平台写 `$APPDATA/homura-native-sources`、OPFS（`homura-sources`）或 IndexedDB Blob；主题与设置偏好写 localStorage
 
 支持的格式：
 
@@ -121,10 +121,11 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
   - `components/` 只负责视图与交互。
 - Pinia 使用 **setup 写法**（`defineStore('x', () => {...})`），动作就是普通函数。现有 store id：`theme`、`shelf`、`reader`、`ui`、`settings`、`importProgress`、`updates`、`sync`、`runtimeLogs`。
 - **重对象必须 `shallowRef`**：`zipContent`、`File`、`Animation`、timer、DOM 引用一律不要被 Vue 深度代理，否则会拖慢动画，甚至让 `Animation.cancel()` 异常。
+- 书架只持有 `BookMetadata`。章节、页图 URL、PDF worker、压缩包句柄和远程连接归 `readingSession.ts` 管理；同一本书重开时先完成旧会话的释放。
 - 翻页引擎 `PaginatedView.vue` / `WebtoonView.vue` **直接操作 ref DOM + Web Animations API**，不走响应式重渲染。不要为了“优雅”改写成 `v-for` + 响应式布局。
 - Tauri 通过 `window.__TAURI__` 全局对象与 `@tauri-apps/plugin-*` 调用，项目不直接依赖 `@tauri-apps/api`。新增原生能力时必须同步 Rust 插件注册与 `src-tauri/capabilities/default.json` 的 permissions。
 - **原生错误码有硬边界**：`nativeRuntime.ts` 的 `NEVER_FALLBACK_CODES = { SECURITY_LIMIT, LIMIT_EXCEEDED }` 绝不允许回退到 JS 实现；其余错误（`UNAVAILABLE` / `UNSUPPORTED` / `DISABLED` / `COMMAND_FAILED` / `INVALID_DATA` / `CANCELLED`）才允许回退。回退链统一走 `archiveAccess.ts`，不要在业务组件里手写 try/catch 降级。
-- P4 的 SQLite 只是元数据镜像，IndexedDB 的 `books + sources` 事务才是书籍是否存在与删除顺序的最终依据。任何原生元数据写入前必须先落 `homura-native-metadata-dirty`，成功后清除；下次启动发现标记时从 IndexedDB 全量重建 SQLite。禁止改成 SQLite 先删、IndexedDB 后删。
+- IndexedDB 是书籍存在性与删除顺序的最终依据。删除书本时，书目、来源、进度和书库归属在一个事务内提交，再回收原文件。IndexedDB 与 SQLite 各自在写入事务内记录版本，原生写入前设置 `homura-native-metadata-dirty`，处理完该批写入后清除。启动时版本不同或存在待恢复标记时，从 IndexedDB 重建 SQLite。
 - SQLite 位于 `$APPDATA/homura-metadata/homura.sqlite3`，使用 WAL 与 `rusqlite` bundled，不能依赖系统 SQLite。`image` 固定 `0.25.5` 以兼容项目 MSRV；升级前先确认其 `rust-version`。
 - 书库、收藏、进度这类会写盘的状态统一走 `mutationQueue.ts` 串行化（`shelf.ts` 内有 `collectionQueue` / `favoriteQueue` / `mutationQueue` 三条队列），不要并发直写。
 - Android 漫画页由 Kotlin 按屏幕长边降采样并转成 WebP，再由 asset 协议直接喂给 `<img>`。`src-tauri/Cargo.toml` 的 `protocol-asset` feature 与 `tauri.conf.json` 的 `$APPCACHE/**` scope 必须保留，删掉会退回 Blob 通道并明显变慢。

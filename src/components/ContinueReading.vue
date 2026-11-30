@@ -66,12 +66,12 @@ import { resolveBookFormat } from '../services/utils.ts';
 import MdIcon from './MdIcon.vue';
 
 const emit = defineEmits(['open']);
-import type { Book } from '../types.ts';
+import type { BookMetadata } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import { useVisibleBookCover } from '../composables/useVisibleBookCover.ts';
 
 const { t, locale } = useI18n();
-const props = defineProps({ books: { type: Array as PropType<Book[] | null>, default: null } });
+const props = defineProps({ books: { type: Array as PropType<BookMetadata[] | null>, default: null } });
 
 const shelf = useShelfStore();
 
@@ -91,7 +91,7 @@ const featured = computed(() => {
   if (items.value.length) return items.value[0];
   const book = (props.books || shelf.library)[0];
   if (!book) return null;
-  const total = book.pageCount || (book.pageItems && book.pageItems.length) || (book.chapters && book.chapters.length) || 0;
+  const total = book.pageCount || 0;
   return { book, progress: { index: 0, total, percent: 0, updatedAt: 0 } };
 });
 
@@ -118,10 +118,7 @@ const totalPages = computed((): number => {
   const item = featured.value;
   if (!item) return 0;
   if (item.progress?.total) return item.progress.total;
-  const book = item.book;
-  if (book.pageCount) return book.pageCount;
-  if (book.pageItems) return book.pageItems.length;
-  return book.chapters ? book.chapters.length : 0;
+  return item.book.pageCount || 0;
 });
 
 const started = computed(() => !!featured.value && (featured.value.progress?.updatedAt || 0) > 0);

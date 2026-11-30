@@ -93,6 +93,7 @@ let lastFrame = 0;
 let sprintAt = 0;
 let sprintFrom = 0;
 let lastAnnounced = 0;
+let metaTop: number | null = null;
 
 function onCoverLoad(event: Event) {
   const image = event.currentTarget as HTMLImageElement;
@@ -109,18 +110,17 @@ async function flyCoverFrom(source?: HTMLElement | null) {
   const shadow = shadowEl.value;
   const running = playShelfToReaderSplash(source, coverEl.value, rootEl.value);
   if (!running) return;
+  metaTop = metaEl.value ? metaEl.value.getBoundingClientRect().top : null;
   const flyingImage = coverEl.value.querySelector('img');
   const release = retainBookCover(flyingImage?.currentSrc || flyingImage?.src);
   shadow.style.visibility = 'hidden';
   flight = running;
-  try {
-    await running.finished;
-  } finally {
+  void running.finished.finally(() => {
     release();
-  }
-  // 旧飞行动画的清理不能改写重试时的新封面。
-  if (!flight || flight === running) shadow.style.visibility = '';
-  if (flight === running) flight = null;
+    // 旧飞行动画的清理不能改写重试时的新封面。
+    if (!flight || flight === running) shadow.style.visibility = '';
+    if (flight === running) flight = null;
+  });
 }
 
 defineExpose({ flyCoverFrom });
@@ -128,6 +128,7 @@ defineExpose({ flyCoverFrom });
 function stopMotion() {
   if (progressFrame !== undefined) cancelAnimationFrame(progressFrame);
   progressFrame = undefined;
+  metaTop = null;
   flight?.cancel();
   flight = null;
   opening?.cancel();
@@ -135,6 +136,8 @@ function stopMotion() {
 }
 
 function hide() {
+  if (rootEl.value) rootEl.value.style.visibility = 'hidden';
+  if (underlayEl.value) underlayEl.value.style.visibility = 'hidden';
   stopMotion();
   shown.value = false;
   theme.setReaderLoadingActive(false);
@@ -142,8 +145,8 @@ function hide() {
 
 function finishReveal() {
   if (!shown.value || !props.reveal || props.visible) return;
-  emit('revealed');
   props.frame?.mask?.classList.remove('is-opening');
+  emit('revealed');
   hide();
 }
 
@@ -174,7 +177,7 @@ function clearLoadingContent() {
 function paintProgress() {
   if (fillEl.value) fillEl.value.style.transform = `scaleX(${displayProgress / 100})`;
   const announced = Math.floor(displayProgress);
-  if (announced !== lastAnnounced) {
+  if (announced !== lastAnnounced && (announced === 0 || announced === 100 || announced - lastAnnounced >= 5)) {
     lastAnnounced = announced;
     barEl.value?.setAttribute('aria-valuenow', String(announced));
   }
@@ -182,9 +185,11 @@ function paintProgress() {
 
 function tickProgress(now: number) {
   // 底排封面飞过文案区域时，等封面下沿让出空间后再显示文案。
-  if (!metaVisible.value && now - shownAt >= 110 && metaEl.value
-    && (!flight || flight.bottom <= metaEl.value.getBoundingClientRect().top)) {
-    metaVisible.value = true;
+  if (!metaVisible.value && now - shownAt >= 110 && metaEl.value) {
+    if (metaTop === null) metaTop = metaEl.value.getBoundingClientRect().top;
+    if (!flight || flight.bottom <= metaTop) {
+      metaVisible.value = true;
+    }
   }
   if (props.reveal) {
     displayProgress = prefersReducedMotion() ? 100 : sprintReaderProgress(sprintFrom, Math.max(0, now - sprintAt));
@@ -201,6 +206,7 @@ function tickProgress(now: number) {
 function startProgress() {
   motion.value = 'waiting';
   metaVisible.value = prefersReducedMotion();
+  metaTop = null;
   displayProgress = lastAnnounced = 0;
   shownAt = lastFrame = performance.now();
   if (fillEl.value) fillEl.value.style.transform = 'scaleX(0)';
@@ -211,6 +217,8 @@ function startProgress() {
 watch(() => [props.visible, props.reveal, props.phase] as const, ([visible, reveal, phase], previous) => {
   if (visible) {
     shown.value = true;
+    if (rootEl.value) rootEl.value.style.visibility = '';
+    if (underlayEl.value) underlayEl.value.style.visibility = '';
     theme.setReaderLoadingActive(true);
     if (phase === 'error') stopMotion();
     else if (!previous?.[0] || previous[2] === 'error') {
@@ -235,9 +243,11 @@ onBeforeUnmount(hide);
 <style scoped>
 .rlp-root {
   --rlp-flight-shadow: drop-shadow(0 7px 15px color-mix(in oklab, var(--md-shadow-color-soft) 22%, transparent));
+  --rlp-flight-box-shadow: 0 7px 20px color-mix(in oklab, var(--md-shadow-color-soft) 30%, transparent);
   overflow: hidden;
   overscroll-behavior: none;
   touch-action: none;
+  contain: layout style paint;
 }
 .rlp-paper {
   position: fixed;
@@ -246,11 +256,17 @@ onBeforeUnmount(hide);
   pointer-events: none;
   background: var(--md-reader-paper);
   visibility: hidden;
+  contain: layout style paint;
 }
 .rlp-backdrop,
 .rlp-entry-backdrop {
   position: absolute;
   inset: 0;
+}
+.rlp-entry-backdrop,
+.rlp-entry-backdrop > .rlp-backdrop,
+.rlp-paper > .rlp-backdrop {
+  will-change: opacity;
 }
 .rlp-backdrop {
   background:
@@ -287,11 +303,14 @@ onBeforeUnmount(hide);
   box-shadow: 0 7px 20px color-mix(in oklab, var(--md-shadow-color-soft) 30%, transparent);
   transform-origin: left top;
 }
+.rlp-root[data-opening-motion="sprint"] .rlp-meta,
+.rlp-root[data-opening-motion="sprint"] .rlp-cover-shadow,
 .rlp-root[data-opening-motion="clear"] .rlp-meta,
 .rlp-root[data-opening-motion="expand"] .rlp-meta,
 .rlp-root[data-opening-motion="expand"] .rlp-cover-shadow {
   will-change: transform, opacity;
 }
+.rlp-root[data-opening-motion="sprint"] .rlp-cover,
 .rlp-root[data-opening-motion="expand"] .rlp-cover {
   will-change: transform, opacity, clip-path;
 }

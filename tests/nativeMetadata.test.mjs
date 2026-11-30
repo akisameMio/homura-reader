@@ -28,11 +28,19 @@ function installIndexedDb(records, onTransactionComplete = () => {}, beforeTrans
     books: records.books || [],
     sources: records.sources || [],
     collections: records.collections || [],
-    progress: records.progress || []
+    progress: records.progress || [],
+    metadata: records.metadata || [{ id: 'mirrorRevision', value: 'initial' }]
   };
   const makeStore = (name, reads) => ({
+    getAllKeys() {
+      const request = { result: data[name].map(item => item.id) };
+      reads.push(request);
+      return request;
+    },
     getAll() {
-      return { result: data[name].slice() };
+      const request = { result: data[name].slice() };
+      reads.push(request);
+      return request;
     },
     get(id) {
       const request = { result: data[name].find(item => item.id === id) };
@@ -60,8 +68,9 @@ function installIndexedDb(records, onTransactionComplete = () => {}, beforeTrans
       tx.objectStore = name => makeStore(name, reads);
       queueMicrotask(() => {
         for (const request of reads) request.onsuccess?.();
-        onTransactionComplete(storeNames, mode);
-        tx.oncomplete?.();
+        const delay = onTransactionComplete(storeNames, mode);
+        if (delay) void delay.then(() => tx.oncomplete?.());
+        else tx.oncomplete?.();
       });
       return tx;
     }
@@ -81,6 +90,7 @@ function installIndexedDb(records, onTransactionComplete = () => {}, beforeTrans
     ...(globalThis.window || {}),
     indexedDB
   };
+  return data;
 }
 
 afterEach(() => {
@@ -281,18 +291,19 @@ test('单本书目继续使用原有的单本命令', async () => {
 });
 
 test('原生初始化读取不会触发 IndexedDB 全量扫描', async () => {
-  let transactions = 0;
+  const transactions = [];
   installIndexedDb({
     books: [{ id: 'idb-book', title: '不该读取' }],
     collections: [],
     progress: []
-  }, () => { transactions++; });
+  }, stores => { transactions.push(stores); });
   let calls = 0;
   installNative(async command => {
     calls++;
     assert.equal(command, 'metadata_load');
     return {
       initialized: true,
+      revision: 'initial',
       books: [{
         id: 'native-book',
         type: 'novel',
@@ -314,7 +325,7 @@ test('原生初始化读取不会触发 IndexedDB 全量扫描', async () => {
   assert.deepEqual(await HomuraStore.listCollections(), []);
   assert.deepEqual(await HomuraStore.listProgress(), []);
   assert.equal(calls, 1);
-  assert.equal(transactions, 0);
+  assert.deepEqual(transactions, ['metadata', 'metadata', 'metadata']);
 });
 
 test('点查优先使用 IndexedDB，成功查空不会读 SQLite', async () => {
@@ -506,18 +517,24 @@ test('dirty 标记会跳过原生读取并从 IndexedDB 重建镜像', async () 
 test('删除先提交 IndexedDB 事务，再删 SQLite 镜像', async () => {
   let metadataVersion = 0;
   let nativeDeleteVersion = -1;
-  installIndexedDb({
+  const collection = { id: 'series', title: '系列', bookIds: ['book-1', 'book-2'] };
+  const data = installIndexedDb({
     books: [{ id: 'book-1', title: '书' }],
     sources: [{ id: 'book-1' }],
-    collections: [],
+    collections: [collection],
     progress: [{ id: 'book-1', ratio: 0.2 }]
   }, (storeNames, mode) => {
-    if (mode === 'readwrite') metadataVersion++;
+    if (mode === 'readwrite') {
+      assert.deepEqual(storeNames, ['books', 'sources', 'progress', 'collections', 'metadata']);
+      metadataVersion++;
+    }
   });
   installNative(async (command, args) => {
     if (command === 'metadata_delete_book') {
       nativeDeleteVersion = metadataVersion;
       assert.equal(args.bookId, 'book-1');
+      assert.deepEqual(args.collections[0].bookIds, ['book-2']);
+      assert.deepEqual(args.revision, { previous: 'initial', next: data.metadata[0].value });
       return null;
     }
     if (command === 'clearBook') return null;
@@ -528,4 +545,68 @@ test('删除先提交 IndexedDB 事务，再删 SQLite 镜像', async () => {
   await HomuraStore.deleteBook('book-1');
   assert.equal(metadataVersion, 1);
   assert.equal(nativeDeleteVersion, 1);
+  assert.deepEqual(data.books, []);
+  assert.deepEqual(data.sources, []);
+  assert.deepEqual(data.progress, []);
+  assert.deepEqual(data.collections[0].bookIds, ['book-2']);
+});
+
+test('并发写入完成顺序交错时保留 dirty，重启凭版本差异恢复已提交书目', { timeout: 5000 }, async () => {
+  const markers = new Map();
+  globalThis.localStorage = {
+    getItem: key => markers.get(key) ?? null,
+    setItem: (key, value) => markers.set(key, value),
+    removeItem: key => markers.delete(key)
+  };
+  const firstMirrorStarted = Promise.withResolvers();
+  const finishFirstMirror = Promise.withResolvers();
+  const secondCommitted = Promise.withResolvers();
+  const finishSecondCallback = Promise.withResolvers();
+  let writes = 0;
+  const data = installIndexedDb({}, (_stores, mode) => {
+    if (mode === 'readwrite' && ++writes === 2) {
+      secondCommitted.resolve();
+      return finishSecondCallback.promise;
+    }
+  });
+  let native = { initialized: true, revision: 'initial', books: [], collections: [], progress: [] };
+  const changes = [];
+  installNative(async (command, args) => {
+    if (command === 'metadata_load') return native;
+    if (command === 'metadata_replace_all') {
+      native = { initialized: true, revision: args.revision, ...args.snapshot };
+      return null;
+    }
+    assert.equal(command, 'metadata_upsert_book');
+    changes.push(args.revision);
+    if (args.book.id === 'first') {
+      firstMirrorStarted.resolve();
+      await finishFirstMirror.promise;
+    }
+    if (args.revision.previous !== native.revision) return false;
+    native = { ...native, revision: args.revision.next, books: [...native.books, args.book] };
+    return true;
+  });
+  const { HomuraStore } = await import('../src/services/storage.ts?concurrent-mirror');
+  const first = HomuraStore.saveBook({ id: 'first' }, { id: 'first' });
+  await firstMirrorStarted.promise;
+  const second = HomuraStore.saveBook({ id: 'second' }, { id: 'second' });
+  await secondCommitted.promise;
+  try {
+    finishFirstMirror.resolve();
+    await first;
+    assert.deepEqual(native.books.map(book => book.id), ['first']);
+    assert.notEqual(native.revision, data.metadata[0].value);
+    assert.equal(markers.get('homura-native-metadata-dirty'), '1');
+
+    markers.clear();
+    const { HomuraStore: restarted } = await import('../src/services/storage.ts?reopened-after-commit');
+    assert.deepEqual((await restarted.listBooks()).map(book => book.id), ['first', 'second']);
+    assert.equal(native.revision, data.metadata[0].value);
+  } finally {
+    finishSecondCallback.resolve();
+    await second;
+  }
+  assert.equal(changes[1].previous, changes[0].next);
+  assert.deepEqual(native.books.map(book => book.id), ['first', 'second']);
 });

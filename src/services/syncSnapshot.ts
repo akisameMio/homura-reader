@@ -4,10 +4,10 @@
    只导出阅读位置、收藏与书库；路径、原文件、封面和设备排版不进入远端文档。
    ========================================================================== */
 
-import type { Book, Collection, ReadingProgress } from '../types.ts';
+import type { BookMetadata, Collection, ReadingProgress } from '../types.ts';
 
 export interface SyncLocalSnapshot {
-  books: Book[];
+  books: BookMetadata[];
   progress: ReadingProgress[];
   collections: Collection[];
 }

@@ -26,7 +26,6 @@ import {
 } from '../services/restore.ts';
 import { canUseNativeArchive, NATIVE_ONLY_ARCHIVE_BYTES, releaseNativeArchiveSession } from '../services/nativeArchive.ts';
 import { canUseNativeStorage, openNativeStorageRangeSource, removeNativeBookDir } from '../services/nativeStorage.ts';
-import { destroyPdfDocument } from '../services/pdf.ts';
 import {
   isAndroidContentUri,
   isNativeImportFile,
@@ -40,7 +39,7 @@ import {
   shouldFallbackNativeImport
 } from '../services/nativeImport.ts';
 import { createCoverThumbnail } from '../services/coverThumb.ts';
-import { releaseBookPageUrls } from '../services/pagination.ts';
+import { releaseReadingResources } from '../services/readingSession.ts';
 import { runShelfMutation } from '../services/mutationQueue.ts';
 import { NativeErrorCode } from '../services/nativeRuntime.ts';
 import { fingerprintNativeReference, openNativeReferenceSource, pickNativeReferenceFiles, pickNativeReferenceFolder, readNativeReferenceFile } from '../services/nativeReference.ts';
@@ -1131,33 +1130,18 @@ export function useImporter() {
     return prepared;
   }
 
-  // 保存成功后书架只需要元数据与封面；下次打开由 hydrateBook 重新解析原文件。
   async function releaseImportedBookRuntime(book: Book, coverThumb: Blob | null | undefined) {
-    try {
-      releaseBookPageUrls(book);
-      for (const url of new Set((book.resourceUrls as String[] | null | undefined) || [])) {
-        if (typeof url === 'string' && url.startsWith('blob:') && url !== book.cover) URL.revokeObjectURL(url);
-      }
-      await destroyPdfDocument(book.pdfDoc);
-    } catch (err) {
-      console.warn('[HOMURA] 释放导入后的页面资源失败', book.title, err);
-    }
-    try {
-      await releaseNativeArchiveSession(book as unknown as { nativeArchiveId?: string | null; nativeArchivePath?: string | null; pageItems?: { nativeArchiveId?: string; nativeArchivePath?: string }[] | null });
-    } catch (err) {
-      console.warn('[HOMURA] 释放导入后的原生 EPUB / CBZ 会话失败', book.title, err);
-    }
-
+    let cover = book.cover;
     if (coverThumb && coverThumb !== book.coverBlob) {
       try {
-        const previousCover = book.cover;
+        cover = URL.createObjectURL(coverThumb);
         book.coverBlob = coverThumb;
-        book.cover = URL.createObjectURL(coverThumb);
-        if (previousCover?.startsWith('blob:') && previousCover !== book.cover) URL.revokeObjectURL(previousCover);
       } catch (err) {
         console.warn('[HOMURA] 替换导入后的封面缩略图失败', book.title, err);
       }
     }
+    await releaseReadingResources(book, cover);
+    book.cover = cover;
     (book as { chapters?: unknown }).chapters = null;
     (book as { pageItems?: unknown }).pageItems = null;
     (book as { resourceUrls?: unknown }).resourceUrls = null;

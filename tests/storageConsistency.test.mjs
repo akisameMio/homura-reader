@@ -32,7 +32,16 @@ test('删除与清空先提交 IndexedDB，再回收 OPFS 原始文件', async t
         objectStore() {
           return {
             delete() {},
-            clear() {}
+            clear() {},
+            get() { return { result: undefined }; },
+            put() {},
+            getAll() {
+              const request = { result: [] };
+              queueMicrotask(() => {
+                request.onsuccess?.();
+              });
+              return request;
+            }
           };
         }
       };
@@ -44,7 +53,7 @@ test('删除与清空先提交 IndexedDB，再回收 OPFS 原始文件', async t
           return;
         }
         metadataVersion++;
-        tx.oncomplete?.();
+        queueMicrotask(() => tx.oncomplete?.());
       });
       return tx;
     }

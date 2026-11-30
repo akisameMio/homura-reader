@@ -39,7 +39,7 @@ interface PageItemLike {
 }
 
 /** 会话所需的书本字段 */
-interface ArchiveSessionBook {
+export interface ArchiveSessionBook {
   nativeArchiveId?: string | null;
   nativeArchivePath?: string | null;
   nativeArchiveMode?: string | null;

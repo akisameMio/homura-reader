@@ -452,7 +452,8 @@ async function loadReaderBook(coverSource) {
   try {
     await nextTick();
     if (signal.aborted) return;
-    void readerLoadingRef.value?.flyCoverFrom(coverSource);
+    await readerLoadingRef.value?.flyCoverFrom(coverSource);
+    if (signal.aborted) return;
     await waitForOpeningPaint(signal);
     if (signal.aborted) return;
     const opened = await reader.openBook(book.id, {

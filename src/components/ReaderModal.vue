@@ -298,6 +298,7 @@ function measureFixedViewportWidth() {
 }
 
 function setReaderScrollLock(locked: boolean) {
+  if (isAndroid) return;
   const html = document.documentElement;
   const isLocked = html.classList.contains('reader-scroll-locked');
   if (locked === isLocked) return;

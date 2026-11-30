@@ -1721,14 +1721,12 @@ function setSurfaceMode(value: string, origin: { x: number; y: number } | null) 
 }
 
 function addDemoManga() {
-  const book = createDemoManga();
-  shelf.unshiftBook(book);
+  const book = shelf.addSampleBook(createDemoManga);
   debugNote.value = t('已添加「{0}」', { 0: book.title });
 }
 
 function addDemoNovel() {
-  const book = createDemoNovel();
-  shelf.unshiftBook(book);
+  const book = shelf.addSampleBook(createDemoNovel);
   debugNote.value = t('已添加「{0}」', { 0: book.title });
 }
 

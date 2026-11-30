@@ -7,7 +7,7 @@ IndexedDB 仍保存完整数据与原始文件来源；这里的每个事务只�
 ========================================================================== */
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -100,6 +100,7 @@ pub struct BookCovers {
 #[serde(rename_all = "camelCase")]
 pub struct MetadataSnapshot {
     pub initialized: bool,
+    pub revision: Option<String>,
     pub books: Vec<BookSummary>,
     pub collections: Vec<CollectionRecord>,
     pub progress: Vec<Value>,
@@ -114,6 +115,13 @@ pub struct MetadataSnapshotInput {
     pub collections: Vec<CollectionRecord>,
     #[serde(default)]
     pub progress: Vec<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MetadataRevision {
+    previous: Option<String>,
+    next: String,
 }
 
 pub struct MetadataState {
@@ -359,22 +367,14 @@ fn upsert_book(connection: &Connection, book: &BookRecord) -> Result<(), String>
     Ok(())
 }
 
-fn upsert_books(connection: &mut Connection, books: &[BookRecord]) -> Result<(), String> {
-    if books.is_empty() {
-        return Ok(());
-    }
+fn upsert_books(connection: &Connection, books: &[BookRecord]) -> Result<(), String> {
     if books.len() > MAX_BOOKS {
         return Err(limit_exceeded("书目数量过多"));
     }
-    let transaction = connection
-        .transaction()
-        .map_err(|error| db_error("开始书目批量写入事务失败", error))?;
     for book in books {
-        upsert_book(&transaction, book)?;
+        upsert_book(connection, book)?;
     }
-    transaction
-        .commit()
-        .map_err(|error| db_error("提交书目批量写入事务失败", error))
+    Ok(())
 }
 
 fn normalize_collection(collection: &CollectionRecord) -> Result<String, String> {
@@ -416,8 +416,8 @@ fn normalize_progress(record: &Value) -> Result<(String, String, i64), String> {
     Ok((id.to_string(), record_json, updated_at))
 }
 
-fn save_collections(
-    connection: &mut Connection,
+fn upsert_collections(
+    connection: &Connection,
     collections: &[CollectionRecord],
 ) -> Result<(), String> {
     if collections.len() > MAX_COLLECTIONS {
@@ -428,17 +428,14 @@ fn save_collections(
         normalized.push((collection, normalize_collection(collection)?));
     }
 
-    let transaction = connection
-        .transaction()
-        .map_err(|error| db_error("开始书库事务失败", error))?;
-    transaction
-        .execute("DELETE FROM collections", [])
-        .map_err(|error| db_error("清空旧书库失败", error))?;
     {
-        let mut statement = transaction
+        let mut statement = connection
             .prepare(
                 "INSERT INTO collections (id, title, created_at, book_ids_json, parent_id, import_folder_key)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(id) DO UPDATE SET title = excluded.title,
+                    created_at = excluded.created_at, book_ids_json = excluded.book_ids_json,
+                    parent_id = excluded.parent_id, import_folder_key = excluded.import_folder_key",
             )
             .map_err(|error| db_error("准备书库写入失败", error))?;
         for (collection, book_ids_json) in normalized {
@@ -454,9 +451,17 @@ fn save_collections(
                 .map_err(|error| db_error("写入书库失败", error))?;
         }
     }
-    transaction
-        .commit()
-        .map_err(|error| db_error("提交书库事务失败", error))
+    Ok(())
+}
+
+fn save_collections(
+    connection: &Connection,
+    collections: &[CollectionRecord],
+) -> Result<(), String> {
+    connection
+        .execute("DELETE FROM collections", [])
+        .map_err(|error| db_error("清空旧书库失败", error))?;
+    upsert_collections(connection, collections)
 }
 
 fn save_progress(connection: &Connection, record: &Value) -> Result<(), String> {
@@ -476,69 +481,85 @@ fn save_progress(connection: &Connection, record: &Value) -> Result<(), String> 
     Ok(())
 }
 
-fn replace_all(
-    connection: &mut Connection,
-    snapshot: &MetadataSnapshotInput,
-) -> Result<(), String> {
-    if snapshot.books.len() > MAX_BOOKS {
-        return Err(limit_exceeded("书目数量过多"));
-    }
-    if snapshot.collections.len() > MAX_COLLECTIONS {
-        return Err(limit_exceeded("书库数量过多"));
-    }
+fn replace_all(connection: &Connection, snapshot: &MetadataSnapshotInput) -> Result<(), String> {
     if snapshot.progress.len() > MAX_PROGRESS_RECORDS {
         return Err(limit_exceeded("阅读进度记录过多"));
     }
-
-    let transaction = connection
-        .transaction()
-        .map_err(|error| db_error("开始元数据迁移事务失败", error))?;
-    transaction
-        .execute_batch("DELETE FROM books; DELETE FROM collections; DELETE FROM progress;")
-        .map_err(|error| db_error("清空旧元数据失败", error))?;
-    for book in &snapshot.books {
-        upsert_book(&transaction, book)?;
+    clear_all(connection)?;
+    upsert_books(connection, &snapshot.books)?;
+    upsert_collections(connection, &snapshot.collections)?;
+    for record in &snapshot.progress {
+        save_progress(connection, record)?;
     }
-    {
-        let mut statement = transaction
-            .prepare(
-                "INSERT INTO collections (id, title, created_at, book_ids_json, parent_id, import_folder_key)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )
-            .map_err(|error| db_error("准备书库写入失败", error))?;
-        for collection in &snapshot.collections {
-            let book_ids_json = normalize_collection(collection)?;
-            statement
-                .execute(params![
-                    collection.id,
-                    collection.title,
-                    collection.created_at.max(0),
-                    book_ids_json,
-                    collection.parent_id,
-                    collection.import_folder_key,
-                ])
-                .map_err(|error| db_error("写入书库失败", error))?;
+    Ok(())
+}
+
+fn read_revision(connection: &Connection) -> Result<Option<String>, String> {
+    connection
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'mirror_revision'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| db_error("读取元数据镜像版本失败", error))
+}
+
+fn write_metadata(
+    connection: &mut Connection,
+    revision: Option<&str>,
+    action: impl FnOnce(&Connection) -> Result<bool, String>,
+) -> Result<bool, String> {
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|error| db_error("开始元数据镜像事务失败", error))?;
+    if !action(&transaction)? {
+        return Ok(false);
+    }
+    match revision {
+        Some(revision) => {
+            transaction
+                .execute(
+                    "INSERT INTO settings (key, value) VALUES ('mirror_revision', ?1)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    [revision],
+                )
+                .map_err(|error| db_error("写入元数据镜像版本失败", error))?;
+        }
+        None => {
+            transaction
+                .execute("DELETE FROM settings WHERE key = 'mirror_revision'", [])
+                .map_err(|error| db_error("清除元数据镜像版本失败", error))?;
         }
     }
-    for record in &snapshot.progress {
-        let (id, record_json, updated_at) = normalize_progress(record)?;
-        transaction
-            .execute(
-                "INSERT INTO progress (id, record_json, updated_at) VALUES (?1, ?2, ?3)",
-                params![id, record_json, updated_at],
-            )
-            .map_err(|error| db_error("写入阅读进度失败", error))?;
-    }
-    transaction
-        .execute(
-            "INSERT INTO settings (key, value) VALUES ('initialized', '1')
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [],
-        )
-        .map_err(|error| db_error("标记 SQLite 初始化失败", error))?;
     transaction
         .commit()
-        .map_err(|error| db_error("提交元数据迁移事务失败", error))
+        .map_err(|error| db_error("提交元数据镜像事务失败", error))?;
+    Ok(true)
+}
+
+fn apply_delta(
+    connection: &mut Connection,
+    revision: Option<&MetadataRevision>,
+    action: impl FnOnce(&Connection) -> Result<(), String>,
+) -> Result<bool, String> {
+    write_metadata(
+        connection,
+        revision.map(|change| change.next.as_str()),
+        |tx| {
+            if let Some(change) = revision {
+                let current = read_revision(tx)?;
+                if current.as_deref() == Some(change.next.as_str()) {
+                    return Ok(true);
+                }
+                if change.previous.is_none() || current != change.previous {
+                    return Ok(false);
+                }
+            }
+            action(tx)?;
+            Ok(true)
+        },
+    )
 }
 
 fn load_all(connection: &Connection) -> Result<MetadataSnapshot, String> {
@@ -633,26 +654,22 @@ fn load_all(connection: &Connection) -> Result<MetadataSnapshot, String> {
 
     Ok(MetadataSnapshot {
         initialized,
+        revision: read_revision(connection)?,
         books,
         collections,
         progress,
     })
 }
 
-fn delete_book(connection: &mut Connection, book_id: &str) -> Result<(), String> {
+fn delete_book(connection: &Connection, book_id: &str) -> Result<(), String> {
     validate_id(book_id, "书本 ID")?;
-    let transaction = connection
-        .transaction()
-        .map_err(|error| db_error("开始删除书目事务失败", error))?;
-    transaction
+    connection
         .execute("DELETE FROM progress WHERE id = ?1", params![book_id])
         .map_err(|error| db_error("删除阅读进度失败", error))?;
-    transaction
+    connection
         .execute("DELETE FROM books WHERE id = ?1", params![book_id])
         .map_err(|error| db_error("删除书目失败", error))?;
-    transaction
-        .commit()
-        .map_err(|error| db_error("提交删除书目事务失败", error))
+    Ok(())
 }
 
 fn clear_progress(connection: &Connection) -> Result<(), String> {
@@ -662,23 +679,18 @@ fn clear_progress(connection: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-fn clear_all(connection: &mut Connection) -> Result<(), String> {
-    let transaction = connection
-        .transaction()
-        .map_err(|error| db_error("开始清空元数据事务失败", error))?;
-    transaction
+fn clear_all(connection: &Connection) -> Result<(), String> {
+    connection
         .execute_batch("DELETE FROM books; DELETE FROM collections; DELETE FROM progress;")
         .map_err(|error| db_error("清空元数据失败", error))?;
-    transaction
+    connection
         .execute(
             "INSERT INTO settings (key, value) VALUES ('initialized', '1')
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             [],
         )
         .map_err(|error| db_error("写入 SQLite 初始化标记失败", error))?;
-    transaction
-        .commit()
-        .map_err(|error| db_error("提交清空元数据事务失败", error))
+    Ok(())
 }
 
 fn load_book_covers(connection: &Connection, book_id: &str) -> Result<Option<BookCovers>, String> {
@@ -722,10 +734,19 @@ fn load_book_covers(connection: &Connection, book_id: &str) -> Result<Option<Boo
 pub async fn metadata_load_book_covers(
     app: AppHandle,
     book_id: String,
+    revision: Option<String>,
 ) -> Result<Option<BookCovers>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<MetadataState>()
-            .with_connection(&app, |connection| load_book_covers(connection, &book_id))
+            .with_connection(&app, |connection| {
+                let tx = connection
+                    .transaction()
+                    .map_err(|error| db_error("开始读取书本封面事务失败", error))?;
+                if revision.is_some() && read_revision(&tx)? != revision {
+                    return Ok(None);
+                }
+                load_book_covers(&tx, &book_id)
+            })
     })
     .await
     .map_err(|error| command_failed(format!("读取书本封面任务失败：{error}")))?
@@ -736,7 +757,12 @@ pub fn metadata_load(
     app: AppHandle,
     state: State<'_, MetadataState>,
 ) -> Result<MetadataSnapshot, String> {
-    state.with_connection(&app, |connection| load_all(connection))
+    state.with_connection(&app, |connection| {
+        let tx = connection
+            .transaction()
+            .map_err(|error| db_error("开始读取元数据事务失败", error))?;
+        load_all(&tx)
+    })
 }
 
 #[tauri::command]
@@ -744,8 +770,15 @@ pub fn metadata_replace_all(
     app: AppHandle,
     state: State<'_, MetadataState>,
     snapshot: MetadataSnapshotInput,
+    revision: Option<String>,
 ) -> Result<(), String> {
-    state.with_connection(&app, |connection| replace_all(connection, &snapshot))
+    state.with_connection(&app, |connection| {
+        write_metadata(connection, revision.as_deref(), |tx| {
+            replace_all(tx, &snapshot)?;
+            Ok(true)
+        })
+        .map(|_| ())
+    })
 }
 
 #[tauri::command]
@@ -753,8 +786,11 @@ pub fn metadata_upsert_book(
     app: AppHandle,
     state: State<'_, MetadataState>,
     book: BookRecord,
-) -> Result<(), String> {
-    state.with_connection(&app, |connection| upsert_book(connection, &book))
+    revision: Option<MetadataRevision>,
+) -> Result<bool, String> {
+    state.with_connection(&app, |connection| {
+        apply_delta(connection, revision.as_ref(), |tx| upsert_book(tx, &book))
+    })
 }
 
 #[tauri::command(async)]
@@ -762,8 +798,11 @@ pub fn metadata_upsert_books(
     app: AppHandle,
     state: State<'_, MetadataState>,
     books: Vec<BookRecord>,
-) -> Result<(), String> {
-    state.with_connection(&app, |connection| upsert_books(connection, &books))
+    revision: Option<MetadataRevision>,
+) -> Result<bool, String> {
+    state.with_connection(&app, |connection| {
+        apply_delta(connection, revision.as_ref(), |tx| upsert_books(tx, &books))
+    })
 }
 
 #[tauri::command]
@@ -771,8 +810,18 @@ pub fn metadata_delete_book(
     app: AppHandle,
     state: State<'_, MetadataState>,
     book_id: String,
-) -> Result<(), String> {
-    state.with_connection(&app, |connection| delete_book(connection, &book_id))
+    collections: Option<Vec<CollectionRecord>>,
+    revision: Option<MetadataRevision>,
+) -> Result<bool, String> {
+    state.with_connection(&app, |connection| {
+        apply_delta(connection, revision.as_ref(), |tx| {
+            delete_book(tx, &book_id)?;
+            if let Some(collections) = &collections {
+                upsert_collections(tx, collections)?;
+            }
+            Ok(())
+        })
+    })
 }
 
 #[tauri::command]
@@ -780,9 +829,12 @@ pub fn metadata_save_collections(
     app: AppHandle,
     state: State<'_, MetadataState>,
     collections: Vec<CollectionRecord>,
-) -> Result<(), String> {
+    revision: Option<MetadataRevision>,
+) -> Result<bool, String> {
     state.with_connection(&app, |connection| {
-        save_collections(connection, &collections)
+        apply_delta(connection, revision.as_ref(), |tx| {
+            save_collections(tx, &collections)
+        })
     })
 }
 
@@ -791,21 +843,35 @@ pub fn metadata_save_progress(
     app: AppHandle,
     state: State<'_, MetadataState>,
     record: Value,
-) -> Result<(), String> {
-    state.with_connection(&app, |connection| save_progress(connection, &record))
+    revision: Option<MetadataRevision>,
+) -> Result<bool, String> {
+    state.with_connection(&app, |connection| {
+        apply_delta(connection, revision.as_ref(), |tx| {
+            save_progress(tx, &record)
+        })
+    })
 }
 
 #[tauri::command]
 pub fn metadata_clear_progress(
     app: AppHandle,
     state: State<'_, MetadataState>,
-) -> Result<(), String> {
-    state.with_connection(&app, |connection| clear_progress(connection))
+    revision: Option<MetadataRevision>,
+) -> Result<bool, String> {
+    state.with_connection(&app, |connection| {
+        apply_delta(connection, revision.as_ref(), clear_progress)
+    })
 }
 
 #[tauri::command]
-pub fn metadata_clear_all(app: AppHandle, state: State<'_, MetadataState>) -> Result<(), String> {
-    state.with_connection(&app, |connection| clear_all(connection))
+pub fn metadata_clear_all(
+    app: AppHandle,
+    state: State<'_, MetadataState>,
+    revision: Option<MetadataRevision>,
+) -> Result<bool, String> {
+    state.with_connection(&app, |connection| {
+        apply_delta(connection, revision.as_ref(), clear_all)
+    })
 }
 
 #[cfg(test)]
@@ -868,24 +934,28 @@ mod tests {
         let (dir, path) = temp_db();
         {
             let mut connection = open_database(&path).unwrap();
-            replace_all(
-                &mut connection,
-                &MetadataSnapshotInput {
-                    books: vec![BookRecord {
-                        custom_cover_base64: Some(STANDARD.encode([8, 9])),
-                        custom_cover_mime: Some("image/png".to_string()),
-                        ..book("book-1", 10)
-                    }],
-                    collections: vec![collection("collection-1")],
-                    progress: vec![progress("book-1")],
-                },
-            )
+            write_metadata(&mut connection, Some("initial"), |tx| {
+                replace_all(
+                    tx,
+                    &MetadataSnapshotInput {
+                        books: vec![BookRecord {
+                            custom_cover_base64: Some(STANDARD.encode([8, 9])),
+                            custom_cover_mime: Some("image/png".to_string()),
+                            ..book("book-1", 10)
+                        }],
+                        collections: vec![collection("collection-1")],
+                        progress: vec![progress("book-1")],
+                    },
+                )?;
+                Ok(true)
+            })
             .unwrap();
         }
 
         let connection = open_database(&path).unwrap();
         let loaded = load_all(&connection).unwrap();
         assert!(loaded.initialized);
+        assert_eq!(loaded.revision.as_deref(), Some("initial"));
         assert_eq!(loaded.books.len(), 1);
         assert_eq!(loaded.books[0].id, "book-1");
         assert!(loaded.books[0].has_cover);
@@ -944,7 +1014,9 @@ mod tests {
         let mut connection = open_database(&path).unwrap();
         upsert_book(&connection, &book("book-1", 10)).unwrap();
         upsert_book(&connection, &book("book-2", 20)).unwrap();
-        save_collections(&mut connection, &[collection("collection-1")]).unwrap();
+        let mut members = collection("collection-1");
+        members.book_ids.push("book-2".into());
+        save_collections(&connection, &[members.clone()]).unwrap();
         save_progress(&connection, &progress("book-1")).unwrap();
         save_progress(&connection, &progress("book-2")).unwrap();
 
@@ -957,11 +1029,19 @@ mod tests {
         assert_eq!(loaded.books[1].title, "改名后的书");
         assert!(!loaded.books[1].favorite);
 
-        delete_book(&mut connection, "book-1").unwrap();
+        members.book_ids.retain(|id| id != "book-1");
+        write_metadata(&mut connection, Some("deleted"), |tx| {
+            delete_book(tx, "book-1")?;
+            upsert_collections(tx, &[members])?;
+            Ok(true)
+        })
+        .unwrap();
         let loaded = load_all(&connection).unwrap();
         assert_eq!(loaded.books.len(), 1);
         assert_eq!(loaded.progress.len(), 1);
         assert_eq!(loaded.progress[0]["id"], "book-2");
+        assert_eq!(loaded.collections[0].book_ids, ["book-2"]);
+        assert_eq!(loaded.revision.as_deref(), Some("deleted"));
         drop(connection);
         let _ = fs::remove_dir_all(dir);
     }
@@ -970,22 +1050,46 @@ mod tests {
     fn batch_upserts_in_one_transaction_and_rolls_back_on_error() {
         let (dir, path) = temp_db();
         let mut connection = open_database(&path).unwrap();
-        upsert_books(&mut connection, &[book("book-1", 10), book("book-2", 20)]).unwrap();
+        write_metadata(&mut connection, Some("initial"), |tx| {
+            upsert_books(tx, &[book("book-1", 10), book("book-2", 20)])?;
+            Ok(true)
+        })
+        .unwrap();
         let loaded = load_all(&connection).unwrap();
         assert_eq!(loaded.books.len(), 2);
         assert_eq!(loaded.books[1].id, "book-1");
 
         let mut invalid = book("book-3", 30);
         invalid.cover_base64 = Some("不是 base64".to_string());
-        let error = upsert_books(
-            &mut connection,
-            &[book("book-4", 40), invalid, book("book-5", 50)],
-        )
+        let revision = MetadataRevision {
+            previous: Some("initial".into()),
+            next: "updated".into(),
+        };
+        let error = apply_delta(&mut connection, Some(&revision), |tx| {
+            upsert_books(tx, &[book("book-4", 40), invalid, book("book-5", 50)])
+        })
         .unwrap_err();
         assert!(error.starts_with("NATIVE_INVALID_DATA"));
         let loaded = load_all(&connection).unwrap();
         assert_eq!(loaded.books.len(), 2);
         assert!(loaded.books.iter().all(|item| item.id != "book-4"));
+        assert_eq!(loaded.revision.as_deref(), Some("initial"));
+        assert!(apply_delta(&mut connection, Some(&revision), |tx| {
+            upsert_book(tx, &book("book-4", 40))
+        })
+        .unwrap());
+        assert!(apply_delta(&mut connection, Some(&revision), |tx| {
+            delete_book(tx, "book-4")
+        })
+        .unwrap());
+        let loaded = load_all(&connection).unwrap();
+        assert_eq!(loaded.revision.as_deref(), Some("updated"));
+        assert_eq!(loaded.books.len(), 3);
+        let outdated = MetadataRevision {
+            previous: Some("initial".into()),
+            next: "outdated".into(),
+        };
+        assert!(!apply_delta(&mut connection, Some(&outdated), |_| Ok(())).unwrap());
         drop(connection);
         let _ = fs::remove_dir_all(dir);
     }

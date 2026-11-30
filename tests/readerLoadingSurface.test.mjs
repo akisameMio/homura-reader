@@ -29,7 +29,7 @@ window.matchMedia = query => ({ matches: query.includes('prefers-reduced-motion'
 const { createApp, h, reactive, nextTick } = await import('vue');
 const { createPinia, disposePinia } = await import('pinia');
 const { useThemeStore } = await import('../src/stores/theme.ts');
-const { advanceReaderProgress, playShelfToReaderSplash, READER_OPEN_SPRINT_MS, sprintReaderProgress } = await import('../src/services/readerTransition.ts');
+const { advanceReaderProgress, playReaderOpening, playShelfToReaderSplash, READER_OPEN_SPRINT_MS, sprintReaderProgress } = await import('../src/services/readerTransition.ts');
 const require = createRequire(import.meta.url);
 const source = await readFile(new URL('../src/components/ReaderLoadingPage.vue', import.meta.url), 'utf8');
 const tokens = await readFile(new URL('../src/assets/styles/tokens.css', import.meta.url), 'utf8');
@@ -285,3 +285,242 @@ test('展开终点实际绘制后才交接加载层', () => fixture(async ({ pro
     window.HTMLElement.prototype.animate = originalAnimate;
   }
 }));
+
+test('Android 低开销飞行动画只使用 transform 与静态 boxShadow，无 clipPath 且解析估算 bottom', async () => {
+  reducedMotion = false;
+  const animate = window.HTMLElement.prototype.animate;
+  const rect = (left, top, width, height) => new window.DOMRect(left, top, width, height);
+
+  for (const sameAspect of [true, false]) {
+    const source = document.createElement('div');
+    const layer = document.createElement('div');
+    const target = document.createElement('div');
+    layer.append(target);
+    document.body.append(source, layer);
+    source.getBoundingClientRect = () => (sameAspect ? rect(20, 400, 80, 120) : rect(20, 400, 100, 100));
+    target.getBoundingClientRect = () => rect(120, 160, 160, 240);
+    layer.getBoundingClientRect = () => rect(0, 0, 400, 800);
+
+    const animations = [];
+    let progress = 0;
+    window.HTMLElement.prototype.animate = function (keyframes, timing) {
+      let finish;
+      const finished = new Promise(resolve => { finish = resolve; });
+      const anim = {
+        element: this,
+        keyframes,
+        timing,
+        finished,
+        currentTime: 0,
+        effect: { getComputedTiming: () => ({ progress }) },
+        updatePlaybackRate() {},
+        finish,
+        cancel: finish
+      };
+      animations.push(anim);
+      return anim;
+    };
+
+    try {
+      for (const cancelled of [false, true]) {
+        animations.length = 0;
+        progress = 0;
+        const flight = playShelfToReaderSplash(source, target, layer, true);
+        assert.ok(flight);
+        const flying = layer.querySelector('.rlp-flying-cover');
+        assert.ok(flying);
+        assert.equal(flying.style.filter, '');
+        assert.equal(flying.style.boxShadow, 'var(--rlp-flight-box-shadow)');
+        assert.equal(source.style.opacity, '0');
+        assert.equal(target.style.opacity, '0');
+        assert.equal(animations.length, sameAspect ? 1 : 2);
+        for (const anim of animations) {
+          for (const frame of anim.keyframes) {
+            assert.equal(frame.clipPath, undefined);
+            assert.equal(typeof frame.transform, 'string');
+          }
+        }
+        let layoutRead = false;
+        flying.getBoundingClientRect = () => {
+          layoutRead = true;
+          return rect(0, 0, 0, 0);
+        };
+        const b0 = flight.bottom;
+        progress = 0.5;
+        const b50 = flight.bottom;
+        progress = 1;
+        const b100 = flight.bottom;
+        assert.equal(layoutRead, false);
+        const expectedB0 = sameAspect ? 520 : 500;
+        assert.equal(b0, expectedB0);
+        assert.ok(b50 < b0 && b50 > b100);
+        assert.equal(b100, 400);
+
+        if (cancelled) flight.cancel();
+        else animations[0].finish();
+        await flight.finished;
+        assert.equal(layer.querySelector('.rlp-flying-cover'), null);
+        assert.equal(source.style.opacity, '');
+        assert.equal(target.style.opacity, '');
+      }
+    } finally {
+      window.HTMLElement.prototype.animate = animate;
+      source.remove();
+      layer.remove();
+    }
+  }
+});
+
+test('Android 低开销揭幕：非共享分支无 clipPath 动画，共享分支置 opacity 为 1 并无缝交接', async () => {
+  reducedMotion = false;
+  const originalAnimate = window.HTMLElement.prototype.animate;
+  const originalImage = globalThis.Image;
+  const originalDOMRect = globalThis.DOMRect;
+  const originalGlobalComputedStyle = globalThis.getComputedStyle;
+  const originalWindowComputedStyle = window.getComputedStyle;
+  const rect = (left, top, width, height) => new window.DOMRect(left, top, width, height);
+
+  for (const sharedMode of [false, true]) {
+    globalThis.DOMRect = window.DOMRect;
+    const mask = document.createElement('div');
+    const backdrop = document.createElement('div');
+    const underlay = document.createElement('div');
+    const tint = document.createElement('div');
+    underlay.append(tint);
+    const face = document.createElement('div');
+    const shadow = document.createElement('div');
+    const meta = document.createElement('div');
+    document.body.append(mask, backdrop, underlay, face, shadow, meta);
+
+    mask.getBoundingClientRect = () => rect(0, 0, 400, 800);
+    face.getBoundingClientRect = () => rect(120, 280, 160, 240);
+
+    let targetImg = null;
+    if (sharedMode) {
+      face.style.borderRadius = '12px';
+      const sourceImg = document.createElement('img');
+      Object.defineProperty(sourceImg, 'naturalWidth', { value: 160, configurable: true });
+      Object.defineProperty(sourceImg, 'naturalHeight', { value: 240, configurable: true });
+      sourceImg.decode = async () => {};
+      face.append(sourceImg);
+
+      targetImg = document.createElement('img');
+      targetImg.src = 'blob:cover';
+      Object.defineProperty(targetImg, 'currentSrc', { value: 'blob:cover', configurable: true });
+      Object.defineProperty(targetImg, 'naturalWidth', { value: 320, configurable: true });
+      Object.defineProperty(targetImg, 'naturalHeight', { value: 480, configurable: true });
+      targetImg.getBoundingClientRect = () => rect(40, 100, 320, 480);
+      mask.append(targetImg);
+
+      globalThis.Image = function MockImage() {
+        const img = document.createElement('img');
+        Object.defineProperty(img, 'naturalWidth', { value: 320, configurable: true });
+        Object.defineProperty(img, 'naturalHeight', { value: 480, configurable: true });
+        img.decode = () => Promise.resolve();
+        return img;
+      };
+      globalThis.getComputedStyle = window.getComputedStyle = el => {
+        if (el === targetImg) {
+          return {
+            objectFit: 'contain',
+            objectPosition: '50% 50%',
+            backgroundColor: 'rgba(0, 0, 0, 0)',
+            boxShadow: 'none',
+            borderTopLeftRadius: '0px',
+            filter: 'none'
+          };
+        }
+        if (el === face) {
+          return { borderTopLeftRadius: face.style.borderTopLeftRadius || '12px' };
+        }
+        return originalWindowComputedStyle.call(window, el);
+      };
+    }
+
+    const animations = [];
+    window.HTMLElement.prototype.animate = function (keyframes, timing) {
+      let finish;
+      const finished = new Promise(resolve => { finish = resolve; });
+      const anim = { element: this, keyframes, timing, finished, finish, cancel: finish };
+      animations.push(anim);
+      return anim;
+    };
+
+    let expanded = false;
+    let finishedCount = 0;
+    try {
+      const opening = playReaderOpening({
+        backdrop,
+        underlay,
+        face,
+        shadow,
+        meta,
+        frame: { mask, cover: targetImg, knownCover: sharedMode },
+        onExpand: () => { expanded = true; },
+        onFinish: () => { finishedCount++; },
+        lowPower: true
+      });
+      assert.ok(opening);
+      assert.equal(animations.length, 1);
+      animations[0].finish();
+      await new Promise(setImmediate);
+      await new Promise(setImmediate);
+
+      assert.equal(expanded, true);
+      const expandAnimations = animations.slice(1);
+      assert.ok(expandAnimations.length > 0);
+      if (sharedMode) {
+        assert.equal(mask.style.opacity, '1');
+        assert.equal(mask.style.clipPath, 'none');
+        assert.equal(face.style.borderRadius, '0px');
+        assert.equal(face.querySelectorAll('img').length, 2);
+        assert.equal(expandAnimations.some(a => a.element === targetImg), false);
+        assert.equal(expandAnimations.filter(a => a.element === mask).length, 0);
+        const faceAnims = expandAnimations.filter(a => a.element === face);
+        assert.equal(faceAnims.length, 2);
+        assert.equal(faceAnims.every(a => a.keyframes.every(k => k.opacity === undefined)), true);
+        assert.ok(faceAnims.some(a => a.keyframes.every(k => typeof k.transform === 'string')));
+        const faceClip = faceAnims.find(a => a.keyframes.every(k => typeof k.clipPath === 'string'));
+        assert.ok(faceClip);
+        assert.equal(faceClip.keyframes[0].clipPath, 'inset(0px round 12px)');
+        assert.equal(faceClip.keyframes[1].clipPath, 'inset(0px round 0px)');
+        const shadowAnims = expandAnimations.filter(a => a.element === shadow);
+        assert.equal(shadowAnims.length, 1);
+        assert.equal(shadowAnims[0].keyframes[0].transform, undefined);
+        assert.equal(targetImg.style.opacity, '0');
+      } else {
+        for (const anim of expandAnimations) {
+          for (const frame of anim.keyframes) {
+            assert.equal(frame.clipPath, undefined);
+          }
+        }
+        assert.equal(mask.style.clipPath, 'none');
+        assert.ok(expandAnimations.some(a => a.element === mask && a.keyframes.some(k => k.transform)));
+      }
+
+      expandAnimations.forEach(anim => anim.finish());
+      await new Promise(setImmediate);
+      if (sharedMode) assert.equal(targetImg.style.opacity, '1');
+      await paintFrame();
+      await paintFrame();
+      assert.equal(finishedCount, 1);
+      opening.cancel();
+      if (sharedMode) {
+        assert.equal(face.querySelectorAll('img').length, 1);
+        assert.equal(face.style.borderRadius, '12px');
+      }
+    } finally {
+      window.HTMLElement.prototype.animate = originalAnimate;
+      globalThis.Image = originalImage;
+      globalThis.DOMRect = originalDOMRect;
+      globalThis.getComputedStyle = originalGlobalComputedStyle;
+      window.getComputedStyle = originalWindowComputedStyle;
+      mask.remove();
+      backdrop.remove();
+      underlay.remove();
+      face.remove();
+      shadow.remove();
+      meta.remove();
+    }
+  }
+});

@@ -7,7 +7,7 @@
     }
 
     .safe-bottom {
-      padding-bottom: env(safe-area-inset-bottom);
+      padding-bottom: var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px));
     }
 
     .safe-top {
@@ -17,7 +17,7 @@
     /* 底部标签栏：固定高度 + 安全区，内容区用它做底部留白 */
     .mobile-tabbar {
       min-height: 3.5rem;
-      padding-bottom: env(safe-area-inset-bottom);
+      padding-bottom: var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px));
     }
 
     /* 触屏阅读手势层：翻页模式无需滚动，全部手势交给 JS，避免纵向抖动触发 pointercancel */

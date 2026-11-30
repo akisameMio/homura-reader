@@ -163,3 +163,29 @@ test('discardParsedBook 在只有 pdfDoc.destroy() 而无 loadingTask 时也能�
   });
   assert.equal(destroyed, 1);
 });
+
+test('关闭阅读会话销毁 PDF，迟到页图会立即回收并保留书架封面', async () => {
+  const { createReadingSession } = await import('../src/services/readingSession.ts');
+  const { ensurePageUrlLoaded } = await import('../src/services/pagination.ts');
+  const cover = URL.createObjectURL(new Blob(['封面']));
+  const late = URL.createObjectURL(new Blob(['迟到页图']));
+  const page = Promise.withResolvers();
+  taskDestroyed = 0;
+  const session = createReadingSession('pdf-session', async signal => ({
+    id: 'pdf-session', type: 'manga', cover, pdfDoc: await openPdfDocument(new Blob(['PDF']), signal),
+    pageItems: [{ render: () => page.promise }]
+  }), { borrowedCover: cover });
+  try {
+    const book = await session.ready;
+    const loading = ensurePageUrlLoaded(book.pageItems[0]);
+    await session.close();
+    page.resolve(late);
+    assert.equal(await loading, '');
+    assert.equal(taskDestroyed, 1);
+    assert.equal(await (await fetch(cover)).text(), '封面');
+    await assert.rejects(fetch(late));
+  } finally {
+    URL.revokeObjectURL(cover);
+    URL.revokeObjectURL(late);
+  }
+});

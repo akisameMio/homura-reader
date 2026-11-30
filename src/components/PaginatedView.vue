@@ -374,7 +374,7 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
   const pair = reader.getSpreadPair(targetIndex);
   if (targetIndex === reader.currentIndex) {
     reader.sliderValue = targetIndex;
-    reader.touchProgress();
+    if (!props.opening) reader.touchProgress();
     reader.pageIndicator = `${pair.map(p => p.pageNumber).join('-')} / ${total}`;
   }
   try {
@@ -673,7 +673,10 @@ function scheduleIdlePreload() {
 }
 
 watch(() => props.opening, opening => {
-  if (!opening && initialized) scheduleIdlePreload();
+  if (!opening && initialized) {
+    reader.touchProgress();
+    scheduleIdlePreload();
+  }
 });
 
 // ---- 统一指针手势：移动越过阈值后，即使回到原位也不再当成点击 ----

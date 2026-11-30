@@ -6,6 +6,10 @@ let failNextTransaction = false;
 const writes = [];
 
 const objectStores = {
+  metadata: {
+    get() { return { result: undefined }; },
+    put() {}
+  },
   books: {
     put(record) {
       writes.push({ store: 'books', record });

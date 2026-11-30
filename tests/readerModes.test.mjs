@@ -53,6 +53,11 @@ async function fixture(run, saved = {}) {
   }
 }
 
+function setSampleBooks(shelf, books) {
+  shelf.library = [];
+  for (const book of books.slice().reverse()) shelf.addSampleBook(() => structuredClone(book));
+}
+
 function manga(id = 'manga') {
   return { id, type: 'manga', format: 'images', pageItems: Array.from({ length: 6 }, (_, index) => ({ url: `page-${index}.webp` })) };
 }
@@ -83,7 +88,7 @@ test('设置页滚动默认值持久化，切回分页恢复 RTL，旧纵向默�
 }, { homura_reader_defaults: JSON.stringify({ direction: 'vertical', pagedDirection: 'rtl' }) }));
 
 test('漫画滚动复用按屏滚动与进度跳转，重开保存滚动模式及原来的左右方向', () => fixture(async ({ reader, settings, shelf, records }) => {
-  shelf.library = [manga(), manga('other')];
+  setSampleBooks(shelf, [manga(), manga('other')]);
   assert.equal(await reader.openBook('manga'), true);
   reader.setDirection('rtl');
   reader.setTransitionStyle('scroll');
@@ -113,7 +118,7 @@ test('漫画滚动复用按屏滚动与进度跳转，重开保存滚动模式�
 }));
 
 test('旧条漫记录继续纵向阅读，默认滚动仅用于没有排版记忆的新书', () => fixture(async ({ reader, settings, shelf }) => {
-  shelf.library = [manga('old-scroll'), manga('old-paged'), manga('new')];
+  setSampleBooks(shelf, [manga('old-scroll'), manga('old-paged'), manga('new')]);
   shelf.progressMap = {
     'old-scroll': { id: 'old-scroll', type: 'manga', ratio: 0.4, layout: { direction: 'vertical' } },
     'old-paged': { id: 'old-paged', type: 'manga', ratio: 0, layout: { direction: 'rtl' } }
@@ -132,10 +137,10 @@ test('旧条漫记录继续纵向阅读，默认滚动仅用于没有排版记�
 }));
 
 test('小说切换滚动后按章节展开，切回分页和再次打开保留所在章节', () => fixture(async ({ reader, shelf }) => {
-  shelf.library = [{
+  setSampleBooks(shelf, [{
     id: 'novel', type: 'novel', format: 'txt',
     chapters: Array.from({ length: 3 }, (_, index) => ({ title: `章节 ${index}`, htmlContent: `<p>${`第${index}章的故事。`.repeat(180)}</p>` }))
-  }];
+  }]);
   assert.equal(await reader.openBook('novel'), true);
   assert.ok(reader.activePages.length > 3);
   reader.currentIndex = reader.activePages.findIndex(page => page.chapterIndex === 1);
@@ -158,10 +163,10 @@ test('小说切换滚动后按章节展开，切回分页和再次打开保留�
 }));
 
 test('竖排文字按书保存、重开恢复，切换横竖排保留所在章节且不改左右方向', () => fixture(async ({ reader, settings, shelf, records }) => {
-  shelf.library = [{
+  setSampleBooks(shelf, [{
     id: 'vertical-novel', type: 'novel', format: 'epub',
     chapters: Array.from({ length: 3 }, (_, index) => ({ title: `章节 ${index}`, htmlContent: `<p>${`第${index}章的故事。`.repeat(100)}</p>` }))
-  }, manga('bitmap')];
+  }, manga('bitmap')]);
   assert.equal(await reader.openBook('vertical-novel'), true);
   assert.equal(reader.layoutConfig.verticalText, false);
   reader.currentIndex = reader.activePages.findIndex(page => page.chapterIndex === 1);
@@ -195,7 +200,7 @@ test('竖排默认值只给未保存该选项的作品，已有横排记录不�
   settings.setReaderDefault('verticalText', true);
   assert.equal(JSON.parse(localStorage.getItem('homura_reader_defaults')).verticalText, true);
   const novel = id => ({ id, type: 'novel', format: 'txt', chapters: [{ title: '第一章', htmlContent: '<p>正文。</p>' }] });
-  shelf.library = [novel('new'), novel('horizontal')];
+  setSampleBooks(shelf, [novel('new'), novel('horizontal')]);
   shelf.progressMap = { horizontal: { id: 'horizontal', ratio: 0, layout: { verticalText: false } } };
   assert.equal(await reader.openBook('new'), true);
   assert.equal(reader.layoutConfig.verticalText, true);
@@ -204,7 +209,7 @@ test('竖排默认值只给未保存该选项的作品，已有横排记录不�
 }));
 
 test('小说实际单双页与分页测量共用断点，899px 不会把两页挤入单页宽度', () => fixture(async ({ reader, shelf }) => {
-  shelf.library = [{ id: 'geometry', type: 'novel', format: 'txt', chapters: [{ title: '第一章', htmlContent: '<p>正文。</p>' }] }];
+  setSampleBooks(shelf, [{ id: 'geometry', type: 'novel', format: 'txt', chapters: [{ title: '第一章', htmlContent: '<p>正文。</p>' }] }]);
   assert.equal(await reader.openBook('geometry'), true);
   reader.layoutConfig.coverOffset = false;
   for (const [width, double] of [[390, false], [899, false], [900, true], [1440, true]]) {
@@ -215,10 +220,10 @@ test('小说实际单双页与分页测量共用断点，899px 不会把两页�
 }));
 
 test('EPUB 跨章脚注跳转可返回，滚动模式接收精确锚点，坏链接不改页码', () => fixture(async ({ reader, shelf }) => {
-  shelf.library = [{ id: 'epub-links', type: 'epub', format: 'epub', chapters: [
+  setSampleBooks(shelf, [{ id: 'epub-links', type: 'epub', format: 'epub', chapters: [
     { sourcePath: 'OPS/Text/one.xhtml', title: '正文', htmlContent: '<p id="ref">正文与脚注引用。</p>' },
     { sourcePath: 'OPS/Notes/two.xhtml', title: '注释', htmlContent: '<p>开头</p><p id="note">脚注内容。</p>' }
-  ] }];
+  ] }]);
   assert.equal(await reader.openBook('epub-links'), true);
   reader.followEpubLink('../Notes/two.xhtml#note', 0);
   assert.equal(reader.activePages[reader.currentIndex].chapterIndex, 1);
@@ -293,7 +298,7 @@ function assertFinalPagination(reader) {
 test('后台分页跨切片推进长段落，每四章发布，翻页队列和滑条可延后最终发布', t => fixture(async ({ reader, shelf }) => {
   window.innerWidth = 390;
   const clock = paginationClock(t);
-  shelf.library = [paginationBook('sliced', { 1: `<p>${'长段落'.repeat(600)}</p>` })];
+  setSampleBooks(shelf, [paginationBook('sliced', { 1: `<p>${'长段落'.repeat(600)}</p>` })]);
   assert.equal(await reader.openBook('sliced', { deferPagination: true }), true);
   const initial = reader.activePages;
   assert.equal(clock.tasks.size, 0);
@@ -337,7 +342,7 @@ test('后台分页跨切片推进长段落，每四章发布，翻页队列和�
 test('后台分页的定时器回退支持等待上限和可见占位章优先发布', t => fixture(async ({ reader, shelf }) => {
   window.innerWidth = 390;
   const clock = paginationClock(t, { timerFallback: true });
-  shelf.library = [paginationBook('timed')];
+  setSampleBooks(shelf, [paginationBook('timed')]);
   assert.equal(await reader.openBook('timed'), true);
   const initial = reader.activePages;
   for (let i = 0; i < 3; i++) clock.slice({ stepCost: 6 });
@@ -359,7 +364,7 @@ test('后台分页的定时器回退支持等待上限和可见占位章优先�
 test('空闲分页超时后继续按切片预算运行，后续回调切到定时器', t => fixture(async ({ reader, shelf }) => {
   window.innerWidth = 390;
   const clock = paginationClock(t);
-  shelf.library = [paginationBook('idle-timeout')];
+  setSampleBooks(shelf, [paginationBook('idle-timeout')]);
   assert.equal(await reader.openBook('idle-timeout'), true);
   const initial = reader.activePages;
   assert.ok(clock.tasks.keys().next().value > 0);
@@ -379,7 +384,7 @@ for (const spread of [1, 2]) {
     window.innerWidth = 1440;
     const clock = paginationClock(t);
     const twoPages = `<p>${'甲'.repeat(130)}</p><p>${'乙'.repeat(130)}</p>`;
-    shelf.library = [paginationBook('renumbered', { 1: twoPages, 2: twoPages })];
+    setSampleBooks(shelf, [paginationBook('renumbered', { 1: twoPages, 2: twoPages })]);
     shelf.progressMap = { renumbered: { chapterIndex: 2, chapterRatio: 0, layout: { spread, coverOffset: false } } };
     assert.equal(await reader.openBook('renumbered'), true);
     const initial = reader.activePages;
@@ -409,7 +414,7 @@ for (const targetChapter of [1, 3]) {
   test(`EPUB 脚注可跳入${targetChapter === 1 ? '当前待测章' : '另一未测章'}并返回，后台最终页表一致`, t => fixture(async ({ reader, shelf }) => {
     window.innerWidth = 390;
     const clock = paginationClock(t);
-    shelf.library = [paginationBook('footnotes', { 1: `<p>${'先测正文。'.repeat(360)}</p>` })];
+    setSampleBooks(shelf, [paginationBook('footnotes', { 1: `<p>${'先测正文。'.repeat(360)}</p>` })]);
     assert.equal(await reader.openBook('footnotes'), true);
     clock.slice();
     clock.slice();
@@ -430,7 +435,7 @@ for (const targetChapter of [1, 3]) {
 test('关闭重开或字号重排时清理暂停的测量，并忽略旧切片回调', t => fixture(async ({ reader, shelf }) => {
   window.innerWidth = 390;
   const clock = paginationClock(t);
-  shelf.library = [paginationBook('cancelled', { 1: `<p>${'待测文字'.repeat(300)}</p>` })];
+  setSampleBooks(shelf, [paginationBook('cancelled', { 1: `<p>${'待测文字'.repeat(300)}</p>` })]);
   assert.equal(await reader.openBook('cancelled'), true);
   clock.slice();
   clock.slice();
@@ -458,4 +463,145 @@ test('关闭重开或字号重排时清理暂停的测量，并忽略旧切片�
   assert.equal(reader.activePages, repaginated);
   clock.until(() => !reader.paginationPending);
   assertFinalPagination(reader);
+}));
+
+test('切书时首屏分页不覆盖当前书的测量节点，取消后释放临时节点', { timeout: 5000 }, t => fixture(async ({ reader, shelf }) => {
+  window.innerWidth = 390;
+  const clock = paginationClock(t);
+  setSampleBooks(shelf, [
+    paginationBook('current', { 1: `<p>${'旧书文字'.repeat(360)}</p>` }),
+    paginationBook('incoming', { 0: `<p>${'新书文字'.repeat(360)}</p>` })
+  ]);
+  assert.equal(await reader.openBook('current'), true);
+  clock.slice();
+  clock.slice();
+  const measurer = reader.measurerEl;
+  const previousHtml = measurer.innerHTML;
+  assert.ok(previousHtml);
+  const yielded = Promise.withResolvers();
+  const { setTimeout } = window;
+  t.mock.method(window, 'setTimeout', (callback, delay, ...args) => {
+    if (delay === 0) yielded.resolve();
+    return setTimeout.call(window, callback, delay === 0 ? 3000 : delay, ...args);
+  });
+  let now = performance.now();
+  t.mock.method(performance, 'now', () => (now += 10));
+  const opening = reader.openBook('incoming', { deferPagination: true });
+  await yielded.promise;
+  const temporary = measurer.nextElementSibling;
+  assert.ok(temporary);
+  assert.equal(measurer.innerHTML, previousHtml);
+  assert.equal(await reader.openBook('current'), true);
+  assert.equal(await opening, false);
+  assert.equal(temporary.isConnected, false);
+  assert.equal(measurer.innerHTML, previousHtml);
+  assert.equal(reader.currentBook.id, 'current');
+}));
+
+test('切书时晚到的旧来源不能替换当前会话或向书架写入正文', () => fixture(async ({ reader, shelf }) => {
+  const sourceRequested = Promise.withResolvers();
+  const source = Promise.withResolvers();
+  const originalGetSource = HomuraStore.getSource;
+  HomuraStore.getSource = id => {
+    assert.equal(id, 'slow');
+    sourceRequested.resolve();
+    return source.promise;
+  };
+  try {
+    const metadata = Object.freeze({ id: 'slow', type: 'novel', format: 'txt', restored: true });
+    setSampleBooks(shelf, [manga('next')]);
+    shelf.library = [metadata, ...shelf.library];
+    const opening = reader.openBook('slow');
+    await sourceRequested.promise;
+    assert.equal(await reader.openBook('next'), true);
+    source.resolve({ kind: 'file', name: 'slow.txt', blob: new Blob(['晚到正文']) });
+    assert.equal(await opening, false);
+    assert.equal(reader.currentBook.id, 'next');
+    assert.notEqual(reader.currentBook, shelf.library[1]);
+    assert.equal('pageItems' in shelf.library[1], false);
+    assert.equal('chapters' in metadata, false);
+  } finally {
+    source.resolve(null);
+    HomuraStore.getSource = originalGetSource;
+  }
+}));
+
+test('立即重开同一本原生漫画时先关闭旧句柄，再打开新会话', () => fixture(async ({ reader, shelf }) => {
+  const bookId = 'session-native';
+  const closed = Promise.withResolvers();
+  const finishClose = Promise.withResolvers();
+  const commands = [];
+  const originalGetSource = HomuraStore.getSource;
+  HomuraStore.getSource = async () => ({
+    kind: 'file', name: 'book.cbz', nativePath: 'homura-native-sources/session-native/source/book.cbz',
+    nativePageManifest: { version: 1, items: [{ index: 0, width: 650, height: 900 }] }
+  });
+  window.__TAURI__ = { core: { async invoke(command, { archiveId }) {
+    assert.equal(archiveId, bookId);
+    commands.push(command);
+    if (commands.length === 2) {
+      closed.resolve();
+      await finishClose.promise;
+    }
+    return {};
+  } } };
+  try {
+    shelf.library = [{ id: bookId, type: 'manga', format: 'cbz', pageCount: 1, restored: true }];
+    assert.equal(await reader.openBook(bookId), true);
+    const first = reader.currentBook;
+    reader.closeReader();
+    const reopening = reader.openBook(bookId);
+    await closed.promise;
+    assert.deepEqual(commands, ['open', 'close']);
+    finishClose.resolve();
+    assert.equal(await reopening, true);
+    assert.deepEqual(commands, ['open', 'close', 'open']);
+    assert.equal(first.pageItems[0].signal.aborted, true);
+    assert.notEqual(first.pageItems, reader.currentBook.pageItems);
+    assert.equal('nativeArchiveId' in shelf.library[0], false);
+    reader.closeReader();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(commands, ['open', 'close', 'open', 'close']);
+  } finally {
+    finishClose.resolve();
+    HomuraStore.getSource = originalGetSource;
+  }
+}));
+
+test('切换到本地书会取消正在打开的 WebDAV 会话', { timeout: 5000 }, () => fixture(async ({ reader, shelf }) => {
+  const { makeRemoteBookSource, remoteBookId, setRemoteBookCredentialsProvider } = await import('../src/services/remoteBookSource.ts');
+  const config = { url: 'https://example.com/books/', username: 'reader', password: '' };
+  const source = makeRemoteBookSource(config, {
+    href: config.url + 'pending.txt', name: 'pending.txt', directory: false, size: 42, etag: null
+  });
+  const id = await remoteBookId(source);
+  const originalFetch = globalThis.fetch;
+  const originalGetSource = HomuraStore.getSource;
+  const started = Promise.withResolvers();
+  const stopped = Promise.withResolvers();
+  setRemoteBookCredentialsProvider(() => config);
+  HomuraStore.getSource = async () => source;
+  globalThis.fetch = async (_url, { signal }) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => {
+      stopped.resolve();
+      reject(new DOMException('已关闭', 'AbortError'));
+    }, { once: true });
+    started.resolve();
+  });
+  try {
+    setSampleBooks(shelf, [manga('local')]);
+    shelf.library = [{ id, title: '云端书', format: 'txt', remote: true, remoteShelf: true }, ...shelf.library];
+    const opening = reader.openBook(id);
+    await started.promise;
+    assert.equal(await reader.openBook('local'), true);
+    await stopped.promise;
+    assert.equal(await opening, false);
+    assert.equal(reader.currentBook.id, 'local');
+    assert.equal(reader.openError, '');
+  } finally {
+    reader.closeReader();
+    HomuraStore.getSource = originalGetSource;
+    globalThis.fetch = originalFetch;
+    setRemoteBookCredentialsProvider(() => { throw new Error('无 WebDAV 配置'); });
+  }
 }));

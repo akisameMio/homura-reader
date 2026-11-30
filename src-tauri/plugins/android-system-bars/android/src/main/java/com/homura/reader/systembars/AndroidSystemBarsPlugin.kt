@@ -20,13 +20,22 @@ class SystemBarsOptions {
 
 @TauriPlugin
 class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity) {
+  private var attachedWebView: WebView? = null
+  private var lastSafeBottomPx = 0
+
   override fun load(webView: WebView) {
+    attachedWebView = webView
     // 禁用 WebView 双指捏合与内置缩放，避免整页缩放破坏移动端布局与悬浮底栏。
     webView.settings.setSupportZoom(false)
     webView.settings.builtInZoomControls = false
     webView.settings.displayZoomControls = false
     var lastVisibleHeight = 0
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+      val navBottom = safeBottomFromInsets(insets)
+      if (navBottom != lastSafeBottomPx) {
+        lastSafeBottomPx = navBottom
+        pushSafeBottomInset(webView, navBottom)
+      }
       val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
       val visibleHeight = if (imeBottom > 0) visibleHeightAboveIme(webView, imeBottom) else 0
       if (visibleHeight != lastVisibleHeight) {
@@ -40,6 +49,27 @@ class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity)
       }
       ViewCompat.onApplyWindowInsets(view, insets)
     }
+    ViewCompat.getRootWindowInsets(webView)?.let { insets ->
+      lastSafeBottomPx = safeBottomFromInsets(insets)
+      pushSafeBottomInset(webView, lastSafeBottomPx)
+    }
+    ViewCompat.requestApplyInsets(webView)
+  }
+
+  private fun safeBottomFromInsets(insets: WindowInsetsCompat): Int {
+    return insets.getInsets(
+      WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
+    ).bottom.coerceAtLeast(0)
+  }
+
+  private fun pushSafeBottomInset(webView: WebView, bottomPx: Int) {
+    val clamped = bottomPx.coerceAtLeast(0)
+    // 部分 Android WebView 在三大金刚键导航下不会把 navigationBars 写入 CSS env(safe-area-inset-bottom)，
+    // 由原生 WindowInsets 同步真实底部安全区高度，避免悬浮底栏被导航栏遮挡。
+    webView.evaluateJavascript("""
+      document.documentElement.style.setProperty('--homura-android-safe-bottom',
+        $clamped ? ($clamped / (window.devicePixelRatio || 1)) + 'px' : '0px');
+    """.trimIndent(), null)
   }
 
   private fun visibleHeightAboveIme(webView: WebView, imeBottom: Int): Int {
@@ -74,6 +104,13 @@ class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity)
           val controller = WindowCompat.getInsetsController(window, window.decorView)
           controller.isAppearanceLightStatusBars = !options.dark
           controller.isAppearanceLightNavigationBars = !options.dark
+          attachedWebView?.let { webView ->
+            val currentBottom = ViewCompat.getRootWindowInsets(webView)
+              ?.let(::safeBottomFromInsets)
+              ?: lastSafeBottomPx
+            lastSafeBottomPx = currentBottom
+            pushSafeBottomInset(webView, currentBottom)
+          }
           invoke.resolve()
         } catch (ex: Exception) {
           invoke.reject(ex.message ?: "Failed to update Android system bars")

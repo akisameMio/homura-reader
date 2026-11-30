@@ -4,6 +4,7 @@ dist/
 public/pdfjs/
 src-tauri/target/
 src-tauri/gen/
+.claude/
 .trae/
 .trae-html-share-packages/
 .idea/

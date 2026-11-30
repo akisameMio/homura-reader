@@ -3,6 +3,7 @@
    ========================================================================== */
 
 import { prefersReducedMotion } from './spring.ts';
+import { isAndroid } from './platform.ts';
 
 const OPEN_EASE = 'cubic-bezier(0.27, 0.68, 0.42, 1)';
 const SHELF_FLIGHT_MS = 610;
@@ -12,6 +13,26 @@ export const READER_OPEN_CLEAR_MS = 108;
 const EXPAND_MS = 450;
 const OPEN_WATCHDOG_MS = 1500;
 const FULL_CLIP = 'inset(0px round 0px)';
+
+// 解析求解 OPEN_EASE (0.27, 0.68, 0.42, 1)，用于反缩放关键帧与无回流位置估算。
+function evalOpenEase(t: number) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  const cx = 3 * 0.27;
+  const bx = 3 * (0.42 - 0.27) - cx;
+  const ax = 1 - cx - bx;
+  let s = t;
+  for (let i = 0; i < 6; i++) {
+    const dx = (3 * ax * s + 2 * bx) * s + cx;
+    if (Math.abs(dx) < 1e-6) break;
+    const x = ((ax * s + bx) * s + cx) * s;
+    s = Math.min(1, Math.max(0, s - (x - t) / dx));
+  }
+  const cy = 3 * 0.68;
+  const by = 3 * (1 - 0.68) - cy;
+  const ay = 1 - cy - by;
+  return ((ay * s + by) * s + cy) * s;
+}
 
 export function advanceReaderProgress(display: number, rendering: boolean, dt: number, trickle: boolean) {
   const stageTarget = rendering ? 68 : 28;
@@ -66,7 +87,7 @@ export function standaloneCover(flow: HTMLElement | null) {
   return images.length === 1 ? images[0] : null;
 }
 
-export function playShelfToReaderSplash(source: HTMLElement, target: HTMLElement, layer: HTMLElement) {
+export function playShelfToReaderSplash(source: HTMLElement, target: HTMLElement, layer: HTMLElement, lowPower = isAndroid) {
   if (prefersReducedMotion() || typeof target.animate !== 'function') return null;
   const from = source.getBoundingClientRect();
   const to = target.getBoundingClientRect();
@@ -81,6 +102,8 @@ export function playShelfToReaderSplash(source: HTMLElement, target: HTMLElement
   const clipY = Math.max(0, (to.height - from.height / scale) / 2);
   const sourceRadius = parseFloat(getComputedStyle(source).borderTopLeftRadius) || 0;
   const targetRadius = parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0;
+  const fromBottom = from.bottom ?? (from.top + from.height);
+  const toBottom = to.bottom ?? (to.top + to.height);
 
   const flight = document.createElement('div');
   flight.className = 'rlp-flying-cover';
@@ -92,8 +115,10 @@ export function playShelfToReaderSplash(source: HTMLElement, target: HTMLElement
     width: `${to.width}px`,
     height: `${to.height}px`,
     pointerEvents: 'none',
-    filter: 'var(--rlp-flight-shadow)',
-    willChange: 'transform'
+    willChange: 'transform',
+    ...(lowPower
+      ? { boxShadow: 'var(--rlp-flight-box-shadow)', borderRadius: `${targetRadius}px`, overflow: 'hidden' }
+      : { filter: 'var(--rlp-flight-shadow)' })
   });
   const face = target.cloneNode(true) as HTMLElement;
   Object.assign(face.style, { width: '100%', height: '100%', borderRadius: '0' });
@@ -103,14 +128,51 @@ export function playShelfToReaderSplash(source: HTMLElement, target: HTMLElement
   const sourceOpacity = source.style.opacity;
   const targetOpacity = target.style.opacity;
   const timing = { duration: SHELF_FLIGHT_MS, easing: OPEN_EASE, fill: 'both' } as const;
-  const movement = flight.animate([
-    { transform: `translate(${x}px, ${y}px) scale(${scale})` },
-    { transform: 'translate(0, 0) scale(1)' }
-  ], timing);
-  const crop = face.animate([
-    { clipPath: `inset(${clipY}px ${clipX}px round ${sourceRadius / scale}px)` },
-    { clipPath: `inset(0px 0px round ${targetRadius}px)` }
-  ], timing);
+  let movement: Animation;
+  let secondary: Animation | null = null;
+  let sampledEase = false;
+
+  if (lowPower) {
+    const sx0 = from.width / to.width;
+    const sy0 = from.height / to.height;
+    if (Math.abs(sx0 - sy0) < 0.04) {
+      movement = flight.animate([
+        { transform: `translate3d(${x}px, ${y}px, 0) scale(${scale})` },
+        { transform: 'translate3d(0px, 0px, 0) scale(1)' }
+      ], timing);
+    } else {
+      sampledEase = true;
+      face.style.transformOrigin = 'center center';
+      face.style.willChange = 'transform';
+      const steps = 16;
+      const flightFrames: Keyframe[] = [];
+      const faceFrames: Keyframe[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const u = evalOpenEase(i / steps);
+        const sx = sx0 + (1 - sx0) * u;
+        const sy = sy0 + (1 - sy0) * u;
+        const s = scale + (1 - scale) * u;
+        flightFrames.push({
+          transform: `translate3d(${x * (1 - u)}px, ${y * (1 - u)}px, 0) scale(${sx}, ${sy})`
+        });
+        faceFrames.push({
+          transform: `scale(${s / sx}, ${s / sy})`
+        });
+      }
+      const sampledTiming = { duration: SHELF_FLIGHT_MS, easing: 'linear', fill: 'both' } as const;
+      movement = flight.animate(flightFrames, sampledTiming);
+      secondary = face.animate(faceFrames, sampledTiming);
+    }
+  } else {
+    movement = flight.animate([
+      { transform: `translate(${x}px, ${y}px) scale(${scale})` },
+      { transform: 'translate(0, 0) scale(1)' }
+    ], timing);
+    secondary = face.animate([
+      { clipPath: `inset(${clipY}px ${clipX}px round ${sourceRadius / scale}px)` },
+      { clipPath: `inset(0px 0px round ${targetRadius}px)` }
+    ], timing);
+  }
   source.style.opacity = '0';
   target.style.opacity = '0';
 
@@ -121,7 +183,7 @@ export function playShelfToReaderSplash(source: HTMLElement, target: HTMLElement
     target.style.opacity = targetOpacity;
     flight.remove();
     movement.cancel();
-    crop.cancel();
+    secondary?.cancel();
   }
 
   window.addEventListener('resize', finish, { once: true });
@@ -129,12 +191,19 @@ export function playShelfToReaderSplash(source: HTMLElement, target: HTMLElement
     // 落位和静态封面交接在同一次 DOM 更新中完成。
     finished: movement.finished.then(finish, () => {}),
     cancel: finish,
-    get bottom() { return flight.getBoundingClientRect().bottom; },
+    get bottom() {
+      const progress = movement.effect?.getComputedTiming?.().progress;
+      if (typeof progress === 'number' && Number.isFinite(progress)) {
+        const eased = sampledEase ? evalOpenEase(progress) : progress;
+        return fromBottom + (toBottom - fromBottom) * eased;
+      }
+      return flight.isConnected ? flight.getBoundingClientRect().bottom : toBottom;
+    },
     settleWithin(duration: number) {
       const remaining = timing.duration - Number(movement.currentTime || 0);
       if (remaining <= duration) return;
       movement.updatePlaybackRate(remaining / duration);
-      crop.updatePlaybackRate(remaining / duration);
+      secondary?.updatePlaybackRate(remaining / duration);
     }
   };
 }
@@ -193,7 +262,7 @@ function sharedCover(target: HTMLImageElement, bounds: DOMRect) {
 }
 
 export function playReaderOpening({
-  backdrop, underlay, face, shadow, meta, frame, flightFinished, onExpand, onFinish
+  backdrop, underlay, face, shadow, meta, frame, flightFinished, onExpand, onFinish, lowPower = isAndroid
 }: {
   backdrop: HTMLElement;
   underlay: HTMLElement;
@@ -204,6 +273,7 @@ export function playReaderOpening({
   flightFinished?: Promise<void>;
   onExpand: () => void;
   onFinish: () => void;
+  lowPower?: boolean;
 }) {
   const { mask, cover: target } = frame;
   if (!mask.isConnected || typeof meta.animate !== 'function' || prefersReducedMotion()) return null;
@@ -248,7 +318,8 @@ export function playReaderOpening({
 
   async function prepareCover() {
     const source = face.querySelector('img');
-    if (!source || !target?.naturalWidth) return null;
+    if (!source || !target?.naturalWidth || !target.isConnected) return null;
+    if (!sharedCover(target, mask.getBoundingClientRect())) return null;
     try {
       if (!source.naturalWidth) await source.decode();
       const url = target.currentSrc || target.src;
@@ -277,60 +348,122 @@ export function playReaderOpening({
     ]);
     if (paint.signal.aborted) return;
 
-    onExpand();
     const bounds = mask.getBoundingClientRect();
     const from = face.getBoundingClientRect();
+    const radius = parseFloat(getComputedStyle(face).borderTopLeftRadius) || 0;
+    const shared = copy && target?.isConnected ? sharedCover(target, bounds) : null;
+    onExpand();
     if (!from.width || !from.height || !bounds.width || !bounds.height || !mask.isConnected) {
       setStyle(mask, 'clip-path', FULL_CLIP);
+      setStyle(mask, 'opacity', '1');
       await waitForOpeningPaint(paint.signal);
       if (!paint.signal.aborted) onFinish();
       return;
     }
 
-    const radius = parseFloat(getComputedStyle(face).borderTopLeftRadius) || 0;
-    const shared = copy && target?.isConnected ? sharedCover(target, bounds) : null;
     const to = shared?.rect ?? bounds;
-    const movement = [
-      { transform: 'translate(0px, 0px) scale(1, 1)' },
-      { transform: `translate(${to.left - from.left}px, ${to.top - from.top}px) scale(${to.width / from.width}, ${to.height / from.height})` }
-    ];
-    const crop = [
-      { clipPath: `inset(0px round ${radius}px)` },
-      { clipPath: FULL_CLIP }
-    ];
+    const targetRadius = shared ? (parseFloat(shared.style.borderTopLeftRadius) || 0) : 0;
+    const endLocalRadius = targetRadius > 0
+      ? targetRadius / Math.max(1, (to.width / from.width + to.height / from.height) / 2)
+      : 0;
+    const endClip = endLocalRadius > 0 ? `inset(0px round ${endLocalRadius.toFixed(2)}px)` : FULL_CLIP;
     const start = animations.length;
 
-    if (shared && copy) {
-      const { filter, backgroundColor } = shared.style;
-      Object.assign(copy.style, {
-        position: 'absolute', inset: '0', display: 'block',
-        width: '100%', height: '100%', objectFit: 'fill', filter, backgroundColor
-      });
-      const source = face.querySelector('img');
-      if (source) setStyle(source, 'visibility', 'hidden');
-      face.append(copy);
-      restore.push(() => copy.remove());
-      // 展开时只绘制加载封面。真实首屏仍留在原来的阅读层和位置。
-      setStyle(shared.target, 'opacity', '0');
-      setStyle(mask, 'clip-path', FULL_CLIP);
-      animate(backdrop, [{ opacity: 1 }, { opacity: 0 }], EXPAND_MS * 0.65);
+    if (lowPower) {
+      if (shared && copy) {
+        const { filter, backgroundColor } = shared.style;
+        Object.assign(copy.style, {
+          position: 'absolute', inset: '0', display: 'block',
+          width: '100%', height: '100%', objectFit: 'fill', filter, backgroundColor
+        });
+        const source = face.querySelector('img');
+        if (source) setStyle(source, 'visibility', 'hidden');
+        face.append(copy);
+        restore.push(() => copy.remove());
+        setStyle(shared.target, 'opacity', '0');
+        setStyle(mask, 'clip-path', 'none');
+        setStyle(mask, 'opacity', '1');
+        animate(backdrop, [{ opacity: 1 }, { opacity: 0 }], EXPAND_MS * 0.65);
+        animate(face, [
+          { transform: 'translate3d(0px, 0px, 0px) scale(1, 1)' },
+          { transform: `translate3d(${to.left - from.left}px, ${to.top - from.top}px, 0px) scale(${to.width / from.width}, ${to.height / from.height})` }
+        ]);
+        if (radius > 0 || endLocalRadius > 0) {
+          setStyle(face, 'border-radius', '0px');
+          animate(face, [
+            { clipPath: `inset(0px round ${radius}px)` },
+            { clipPath: endClip }
+          ]);
+        }
+        animate(shadow, [{ opacity: 1 }, { opacity: 0 }], Math.round(EXPAND_MS * 0.35));
+      } else {
+        const originX = from.left + from.width / 2 - bounds.left;
+        const originY = from.top + from.height / 2 - bounds.top;
+        setStyle(mask, 'clip-path', 'none');
+        setStyle(mask, 'transform-origin', `${originX}px ${originY}px`);
+        setStyle(backdrop, 'visibility', 'hidden');
+        setStyle(underlay, 'visibility', 'visible');
+        const tint = underlay.firstElementChild;
+        if (tint instanceof HTMLElement) animate(tint, [{ opacity: 1 }, { opacity: 0 }], Math.round(EXPAND_MS * 0.55));
+        animate(mask, [
+          { transform: 'translate3d(0px, 0px, 0px) scale(0.92)' },
+          { transform: 'translate3d(0px, 0px, 0px) scale(1)' }
+        ], Math.round(EXPAND_MS * 0.85));
+        animate(mask, [{ opacity: 0 }, { opacity: 1 }], Math.round(EXPAND_MS * 0.55));
+        animate(face, [
+          { transform: 'translate3d(0px, 0px, 0px) scale(1)' },
+          { transform: 'translate3d(0px, 0px, 0px) scale(1.16)' }
+        ], Math.round(EXPAND_MS * 0.5));
+        animate(face, [{ opacity: 1 }, { opacity: 0 }], Math.round(EXPAND_MS * 0.42));
+        animate(shadow, [{ opacity: 1 }, { opacity: 0 }], Math.round(EXPAND_MS * 0.35));
+      }
     } else {
-      animate(mask, [
-        { clipPath: clipFrom(from, bounds, radius) },
-        { clipPath: FULL_CLIP }
-      ]);
-      setStyle(backdrop, 'visibility', 'hidden');
-      setStyle(underlay, 'visibility', 'visible');
-      const tint = underlay.firstElementChild;
-      if (tint instanceof HTMLElement) animate(tint, [{ opacity: 1 }, { opacity: 0 }], EXPAND_MS * 0.55);
-      animate(face, [{ opacity: 1 }, { opacity: 0 }], EXPAND_MS * 0.45);
-    }
+      const movement = [
+        { transform: 'translate(0px, 0px) scale(1, 1)' },
+        { transform: `translate(${to.left - from.left}px, ${to.top - from.top}px) scale(${to.width / from.width}, ${to.height / from.height})` }
+      ];
+      const crop = [
+        { clipPath: `inset(0px round ${radius}px)` },
+        { clipPath: endClip }
+      ];
 
-    animate(face, movement);
-    animate(face, crop);
-    animate(shadow, movement);
-    animate(shadow, [{ opacity: 1 }, { opacity: 0 }], EXPAND_MS * 0.55);
+      if (shared && copy) {
+        const { filter, backgroundColor } = shared.style;
+        Object.assign(copy.style, {
+          position: 'absolute', inset: '0', display: 'block',
+          width: '100%', height: '100%', objectFit: 'fill', filter, backgroundColor
+        });
+        const source = face.querySelector('img');
+        if (source) setStyle(source, 'visibility', 'hidden');
+        face.append(copy);
+        restore.push(() => copy.remove());
+        // 展开时只绘制加载封面。真实首屏仍留在原来的阅读层和位置。
+        setStyle(shared.target, 'opacity', '0');
+        setStyle(mask, 'clip-path', FULL_CLIP);
+        animate(backdrop, [{ opacity: 1 }, { opacity: 0 }], EXPAND_MS * 0.65);
+      } else {
+        animate(mask, [
+          { clipPath: clipFrom(from, bounds, radius) },
+          { clipPath: FULL_CLIP }
+        ]);
+        setStyle(backdrop, 'visibility', 'hidden');
+        setStyle(underlay, 'visibility', 'visible');
+        const tint = underlay.firstElementChild;
+        if (tint instanceof HTMLElement) animate(tint, [{ opacity: 1 }, { opacity: 0 }], EXPAND_MS * 0.55);
+        animate(face, [{ opacity: 1 }, { opacity: 0 }], EXPAND_MS * 0.45);
+      }
+
+      setStyle(face, 'border-radius', '0px');
+      animate(face, movement);
+      animate(face, crop);
+      animate(shadow, movement);
+      animate(shadow, [{ opacity: 1 }, { opacity: 0 }], EXPAND_MS * 0.55);
+    }
     await Promise.all(animations.slice(start).map(animation => animation.finished));
+    if (lowPower && shared && copy && !paint.signal.aborted) {
+      // 在加载封面正下方先让真实首屏满不透明度落位，再跨过一次绘制移除加载层。
+      shared.target.style.setProperty('opacity', '1');
+    }
     // 保持 fill 终点跨过一次绘制，再同帧移除加载页并交还封面。
     await waitForOpeningPaint(paint.signal);
     if (!paint.signal.aborted) onFinish();
@@ -339,6 +472,7 @@ export function playReaderOpening({
   void run().catch(async () => {
     if (paint.signal.aborted) return;
     setStyle(mask, 'clip-path', FULL_CLIP);
+    setStyle(mask, 'opacity', '1');
     await waitForOpeningPaint(paint.signal);
     if (!paint.signal.aborted) onFinish();
   });

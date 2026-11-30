@@ -113,8 +113,8 @@ async function parseRangeCbz(source: RangeSource, name: string, id: string): Pro
   }
 }
 
-async function parseRangePdf(source: RangeSource, name: string, id: string, metadataOnly: boolean): Promise<Book | null> {
-  const pdf = await openRemotePdfDocument(source);
+async function parseRangePdf(source: RangeSource, name: string, id: string, metadataOnly: boolean, signal?: AbortSignal): Promise<Book | null> {
+  const pdf = await openRemotePdfDocument(source, undefined, signal);
   let cover: string | null = null;
   try {
     const pageCount = pdf.document.numPages || 0;
@@ -148,7 +148,7 @@ export async function parseRangeBook(
   source: RangeSource,
   name: string,
   id: string,
-  options: { metadataOnly?: boolean } = {}
+  options: { metadataOnly?: boolean; signal?: AbortSignal } = {}
 ): Promise<Book | null> {
   if (!source || !Number.isSafeInteger(source.size) || source.size < 1) throw new Error('书籍文件大小无效');
   if (!validName(name) || typeof id !== 'string' || !id.trim()) throw new Error('书籍名称或 ID 无效');
@@ -157,6 +157,6 @@ export async function parseRangeBook(
 
   if (/\.epub$/i.test(cleanName)) return await parseRangeEpub(source, cleanName, cleanId, options.metadataOnly === true);
   if (/\.(cbz|zip)$/i.test(cleanName)) return await parseRangeCbz(source, cleanName, cleanId);
-  if (/\.pdf$/i.test(cleanName)) return await parseRangePdf(source, cleanName, cleanId, options.metadataOnly === true);
+  if (/\.pdf$/i.test(cleanName)) return await parseRangePdf(source, cleanName, cleanId, options.metadataOnly === true, options.signal);
   return null;
 }

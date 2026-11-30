@@ -9,11 +9,12 @@
               Android 存原生 AppData 相对路径，其余平台存 OPFS 或 IndexedDB Blob。
    progress : 每本书的阅读进度（页码索引 / 总页数 / 比例）
 
-   原生写入前会落下 dirty 标记，成功后清除；若进程在两次写入之间退出，下次
-   启动会从 IndexedDB 完整重建 SQLite，避免半截镜像把已删除的书复活。
+   IndexedDB 与 SQLite 各自在事务内记录镜像版本。进程在两次提交之间退出时，
+   下次启动会从 IndexedDB 重建镜像；dirty 标记也用于兼容旧版本。
    浏览器禁用 IndexedDB（例如直接 file:// 打开）时自动降级为纯内存模式。
    ========================================================================== */
 
+import { moveCollectionBooks } from './collections.ts';
 import { removeBookDir, clearAll } from './opfs.ts';
 import { clearNativeSources, removeNativeBookDir } from './nativeStorage.ts';
 import { canUseNativeBridge, disableNativeFeature } from './nativeRuntime.ts';
@@ -28,9 +29,10 @@ import {
   saveNativeCollections,
   saveNativeProgress,
   upsertNativeBook,
-  upsertNativeBooks
+  upsertNativeBooks,
+  type MetadataRevision
 } from './nativeMetadata.ts';
-import type { Book, BookSource, Collection, ReadingProgress } from '../types.ts';
+import type { BookMetadata, BookSource, Collection, ReadingProgress } from '../types.ts';
 import { localSnapshotSignature, replacePortableProgress, type SyncLocalSnapshot } from './syncSnapshot.ts';
 import { nativeReferencesOf } from './nativeReference.ts';
 
@@ -54,14 +56,14 @@ export interface BookCovers {
   customCoverBlob: Blob | null;
 }
 
-function bookCovers(book: Book): BookCovers {
+function bookCovers(book: BookMetadata): BookCovers {
   return {
     coverBlob: book.coverBlob instanceof Blob && book.coverBlob.size > 0 ? book.coverBlob : null,
     customCoverBlob: book.customCoverBlob instanceof Blob && book.customCoverBlob.size > 0 ? book.customCoverBlob : null
   };
 }
 
-function withoutCoverBlobs(book: Book): Book {
+function withoutCoverBlobs(book: BookMetadata): BookMetadata {
   const { coverBlob, customCoverBlob, ...summary } = book;
   return {
     ...summary,
@@ -72,11 +74,13 @@ function withoutCoverBlobs(book: Book): Book {
 
 export const HomuraStore = (() => {
   const DB_NAME = 'homura_shelf';
-  const DB_VERSION = 3;
+  const DB_VERSION = 4;
   const STORE_BOOKS = 'books';
   const STORE_SOURCES = 'sources';
   const STORE_PROGRESS = 'progress';
   const STORE_COLLECTIONS = 'collections';
+  const STORE_METADATA = 'metadata';
+  const REVISION_ID = 'mirrorRevision';
   const NATIVE_DIRTY_KEY = 'homura-native-metadata-dirty';
   /** 逐本书维度写入的计时器（仅诊断用）；调用方可传任意数值字段 */
   interface SaveTiming {
@@ -86,14 +90,14 @@ export const HomuraStore = (() => {
   }
   /** SQLite 元数据的内存镜像快照 */
   interface MetadataSnapshot {
-    books: Book[];
+    books: BookMetadata[];
     collections: Collection[];
     progress: ReadingProgress[];
-    initialized?: boolean;
+    revision: string | null;
   }
   /** saveBooks 的整批条目 */
   interface SaveEntry {
-    meta: Book;
+    meta: BookMetadata;
     source: BookSource;
   }
   let dbPromise: Promise<IDBDatabase> | null = null;
@@ -101,10 +105,15 @@ export const HomuraStore = (() => {
   let nativeSnapshot: MetadataSnapshot | null = null;
   let nativeSnapshotPromise: Promise<MetadataSnapshot | null> | null = null;
   let nativeWriteQueue: Promise<unknown> = Promise.resolve();
-  let pendingNativeWrites = 0;
+  let pendingMetadataWrites = 0;
   let nativeDirtyMemory = false;
   let nativeMirrorFailed = false;
+  let nativeRebuildRequired = false;
   let nativeWriteVersion = 0;
+
+  function newRevision() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
 
   function openDb(): Promise<IDBDatabase> {
     if (dbPromise) return dbPromise;
@@ -121,6 +130,10 @@ export const HomuraStore = (() => {
         if (!db.objectStoreNames.contains(STORE_SOURCES)) db.createObjectStore(STORE_SOURCES, { keyPath: 'id' });
         if (!db.objectStoreNames.contains(STORE_PROGRESS)) db.createObjectStore(STORE_PROGRESS, { keyPath: 'id' });
         if (!db.objectStoreNames.contains(STORE_COLLECTIONS)) db.createObjectStore(STORE_COLLECTIONS, { keyPath: 'id' });
+        if (!db.objectStoreNames.contains(STORE_METADATA)) {
+          const metadata = db.createObjectStore(STORE_METADATA, { keyPath: 'id' });
+          metadata.put({ id: REVISION_ID, value: newRevision() });
+        }
       };
       req.onsuccess = () => {
         req.result.onversionchange = () => {
@@ -154,79 +167,69 @@ export const HomuraStore = (() => {
     }));
   }
 
-  // 书籍元数据与源文件在同一次事务里写入，保证不会出现「有书没源」的孤儿记录
-  function idbSaveBook(meta: Book, source: BookSource) {
-    if (disabled) return Promise.reject(new Error('IndexedDB 不可用'));
-    return openDb().then(db => new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([STORE_BOOKS, STORE_SOURCES], 'readwrite');
-      tx.objectStore(STORE_BOOKS).put(meta);
-      tx.objectStore(STORE_SOURCES).put(source);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
-    }));
+  async function commitMetadata<T>(
+    stores: string[],
+    apply: (tx: IDBTransaction, abort: (error: Error) => void) => () => T
+  ) {
+    const db = await openDb();
+    return new Promise<{ value: T; revision: MetadataRevision }>((resolve, reject) => {
+      const next = newRevision();
+      const tx = db.transaction([...stores, STORE_METADATA], 'readwrite');
+      let failure: unknown;
+      const abort = (error: unknown) => {
+        failure = error;
+        tx.abort();
+      };
+      tx.onerror = tx.onabort = () => reject(failure || tx.error || new Error('本地元数据保存失败'));
+      try {
+        const metadata = tx.objectStore(STORE_METADATA);
+        const previous = metadata.get(REVISION_ID);
+        metadata.put({ id: REVISION_ID, value: next });
+        const result = apply(tx, abort);
+        tx.oncomplete = () => resolve({ value: result(), revision: { previous: previous.result?.value ?? null, next } });
+      } catch (error) {
+        abort(error);
+      }
+    });
   }
 
-  // 批量导入时把整批书目与来源放进同一次事务，避免每本一次提交。
   function idbSaveBooks(entries: SaveEntry[]) {
     if (disabled) return Promise.reject(new Error('IndexedDB 不可用'));
-    return openDb().then(db => new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([STORE_BOOKS, STORE_SOURCES], 'readwrite');
+    return commitMetadata([STORE_BOOKS, STORE_SOURCES], tx => {
       const books = tx.objectStore(STORE_BOOKS);
       const sources = tx.objectStore(STORE_SOURCES);
       for (const entry of entries) {
         books.put(entry.meta);
         sources.put(entry.source);
       }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
-    }));
+      return () => undefined;
+    });
   }
 
   function idbListBooks() {
-    return run(STORE_BOOKS, 'readonly', (store) => store.getAll()).then((list) => (list as Book[]) || []);
+    return run(STORE_BOOKS, 'readonly', (store) => store.getAll()).then((list) => (list as BookMetadata[]) || []);
   }
 
   function idbGetBook(id: string) {
-    return run(STORE_BOOKS, 'readonly', (store) => store.get(id)).then((meta) => (meta as Book | undefined) || null);
+    return run(STORE_BOOKS, 'readonly', (store) => store.get(id)).then((meta) => (meta as BookMetadata | undefined) || null);
   }
 
-  function idbUpdateBookCover(id: string, covers: BookCovers) {
-    if (disabled) return Promise.reject(new Error('本地存储不可用，封面未保存'));
-    return openDb().then(db => new Promise<Book>((resolve, reject) => {
-      const tx = db.transaction(STORE_BOOKS, 'readwrite');
+  function idbUpdateBook(id: string, patch: Partial<BookMetadata>) {
+    if (disabled) return Promise.reject(new Error('本地存储不可用，书本信息未保存'));
+    return commitMetadata([STORE_BOOKS], (tx, abort) => {
       const store = tx.objectStore(STORE_BOOKS);
-      let updated: Book | undefined;
+      let updated: BookMetadata;
       const req = store.get(id);
       req.onsuccess = () => {
-        if (!req.result) return;
-        updated = { ...req.result, ...covers };
+        if (!req.result) {
+          abort(new Error('书本尚未保存，请稍后重试'));
+          return;
+        }
+        updated = { ...req.result, ...patch };
         store.put(updated);
       };
-      tx.oncomplete = () => updated ? resolve(updated) : reject(new Error('书本尚未保存，请稍后重试'));
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
-    }));
-  }
-
-  // 只更新解析后可能变化的元数据，保留加入时间、收藏与自定义封面。
-  function idbUpdateBookMeta(id: string, patch: Partial<Book>) {
-    if (disabled) return Promise.reject(new Error('本地存储不可用，书本信息未保存'));
-    return openDb().then(db => new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_BOOKS, 'readwrite');
-      const store = tx.objectStore(STORE_BOOKS);
-      let found = false;
-      const req = store.get(id);
-      req.onsuccess = () => {
-        if (!req.result) return;
-        found = true;
-        store.put({ ...req.result, ...patch });
-      };
-      tx.oncomplete = () => found ? resolve() : reject(new Error('书本尚未保存，请稍后重试'));
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
-    }));
+      return () => updated;
+    });
   }
 
   function idbGetSource(id: string) {
@@ -251,48 +254,31 @@ export const HomuraStore = (() => {
     }));
   }
 
-  function idbUpdateBookFavorite(id: string, favorite: boolean) {
-    if (disabled) return Promise.reject(new Error('本地存储不可用，收藏未保存'));
-    return openDb().then(db => new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_BOOKS, 'readwrite');
-      const store = tx.objectStore(STORE_BOOKS);
-      let found = false;
-      const req = store.get(id);
-      req.onsuccess = () => {
-        if (!req.result) return;
-        found = true;
-        store.put({ ...req.result, favorite: !!favorite });
-      };
-      tx.oncomplete = () => found ? resolve() : reject(new Error('书本尚未保存，请稍后重试'));
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
-    }));
-  }
-
   function idbListCollections() {
     return run(STORE_COLLECTIONS, 'readonly', (store) => store.getAll()).then((list) => (list as Collection[]) || []);
   }
 
-  // 整批写入归属，移动多个书本时不会留下同时属于两个书库的中间状态。
   function idbSaveCollections(collections: Collection[]) {
     if (disabled) return Promise.reject(new Error('IndexedDB 不可用，书库无法保存'));
-    return openDb().then(db => new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_COLLECTIONS, 'readwrite');
+    return commitMetadata([STORE_BOOKS, STORE_COLLECTIONS], tx => {
       const store = tx.objectStore(STORE_COLLECTIONS);
-      store.clear();
-      collections.forEach((item) => store.put(item));
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
-    }));
+      const books = tx.objectStore(STORE_BOOKS).getAllKeys();
+      let saved: Collection[];
+      books.onsuccess = () => {
+        const ids = new Set(books.result);
+        saved = collections.map(item => ({
+          ...item,
+          bookIds: item.bookIds.filter(id => ids.has(id) || id.startsWith('demo_'))
+        }));
+        store.clear();
+        saved.forEach(item => store.put(item));
+      };
+      return () => saved;
+    });
   }
 
-  async function idbSaveProgress(record: ReadingProgress, elapsedMs: number): Promise<ReadingProgress> {
-    const id = record.id;
-    if (disabled || typeof id !== 'string') return record;
-    const db = await openDb();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_PROGRESS, 'readwrite');
+  function idbSaveProgress(id: string, record: ReadingProgress, elapsedMs: number) {
+    return commitMetadata([STORE_PROGRESS], tx => {
       const store = tx.objectStore(STORE_PROGRESS);
       const previous = store.get(id);
       let merged = record;
@@ -304,21 +290,16 @@ export const HomuraStore = (() => {
         }
         store.put(merged);
       };
-      tx.oncomplete = () => resolve(merged);
-      tx.onerror = tx.onabort = () => reject(tx.error);
+      return () => merged;
     });
   }
 
   function idbGetProgress(id: string) {
-    return run(STORE_PROGRESS, 'readonly', (store) => store.get(id)).then((rec) => (rec as ReadingProgress | undefined) || null);
+    return run(STORE_PROGRESS, 'readonly', store => store.get(id)).then(rec => (rec as ReadingProgress | undefined) || null);
   }
 
   function idbListProgress() {
-    return run(STORE_PROGRESS, 'readonly', (store) => store.getAll()).then((list) => (list as ReadingProgress[]) || []);
-  }
-
-  function idbClearProgress() {
-    return run(STORE_PROGRESS, 'readwrite', (store) => store.clear());
+    return run(STORE_PROGRESS, 'readonly', store => store.getAll()).then(list => (list as ReadingProgress[]) || []);
   }
 
   function setNativeDirtyMarker() {
@@ -345,10 +326,6 @@ export const HomuraStore = (() => {
     }
   }
 
-  function markNativeDirty() {
-    if (canUseNativeMetadata()) setNativeDirtyMarker();
-  }
-
   function disableBrokenNativeMetadata(error: unknown) {
     console.warn('[HomuraStore] 原生元数据不可用，回退 IndexedDB', error);
     nativeMirrorFailed = true;
@@ -356,101 +333,86 @@ export const HomuraStore = (() => {
     nativeSnapshot = null;
   }
 
-  // 原生镜像写入串行执行，等最后一项落盘后才清除 dirty 标记。
-  // 任一项失败会保留标记，下次启动从 IndexedDB 重建 SQLite。
-  function queueNativeMirror(task: () => Promise<unknown>) {
-    if (!canUseNativeMetadata()) return Promise.resolve(false);
-    pendingNativeWrites++;
+  async function trackNativeWrite<T>(task: () => Promise<T>) {
+    if (!pendingMetadataWrites && hasNativeDirtyMarker()) nativeRebuildRequired = true;
+    pendingMetadataWrites++;
     setNativeDirtyMarker();
-    const runTask = nativeWriteQueue.then(task);
-    nativeWriteQueue = runTask.catch(() => {});
-    return runTask.then(
-      () => {
-        pendingNativeWrites--;
-        if (pendingNativeWrites === 0 && !nativeMirrorFailed) clearNativeDirtyMarker();
-        return true;
-      },
-      error => {
-        pendingNativeWrites--;
-        disableBrokenNativeMetadata(error);
-        return false;
-      }
-    );
-  }
-
-  function upsertCachedBook(meta: Book) {
-    if (!nativeSnapshot) return;
-    const books = nativeSnapshot.books.filter((book) => book.id !== meta.id);
-    books.push(withoutCoverBlobs(meta));
-    books.sort((a, b) => (Number(b.addedAt) || 0) - (Number(a.addedAt) || 0));
-    nativeSnapshot = { ...nativeSnapshot, books };
-  }
-
-  function removeCachedBook(id: string) {
-    if (!nativeSnapshot) return;
-    nativeSnapshot = {
-      ...nativeSnapshot,
-      books: nativeSnapshot.books.filter((book) => book.id !== id),
-      progress: nativeSnapshot.progress.filter((record) => record.id !== id)
-    };
-  }
-
-  function replaceCachedCollections(collections: Collection[]) {
-    if (nativeSnapshot) nativeSnapshot = { ...nativeSnapshot, collections };
-  }
-
-  function upsertCachedProgress(record: ReadingProgress) {
-    if (!nativeSnapshot) return;
-    nativeSnapshot = {
-      ...nativeSnapshot,
-      progress: nativeSnapshot.progress.filter((item) => item.id !== record.id).concat(record)
-    };
-  }
-
-  function clearCachedProgress() {
-    if (nativeSnapshot) nativeSnapshot = { ...nativeSnapshot, progress: [] };
-  }
-
-  async function readIndexedDbSnapshot(): Promise<MetadataSnapshot> {
-    return {
-      books: await idbListBooks(),
-      collections: await idbListCollections(),
-      progress: await idbListProgress()
-    };
-  }
-
-  async function loadNativeOrMigrate() {
     try {
-      const loaded = (await loadNativeMetadata()) as unknown as MetadataSnapshot;
-      if (loaded.initialized) {
-        nativeSnapshot = loaded;
-        return nativeSnapshot;
+      return await task();
+    } finally {
+      pendingMetadataWrites--;
+      if (pendingMetadataWrites === 0 && !nativeMirrorFailed && !nativeRebuildRequired) clearNativeDirtyMarker();
+    }
+  }
+
+  function queueNativeMirror(task: () => Promise<unknown>) {
+    nativeWriteQueue = nativeWriteQueue.then(async () => {
+      if (!canUseNativeMetadata()) return;
+      try {
+        await task();
+      } catch (error) {
+        disableBrokenNativeMetadata(error);
       }
-    } catch (err) {
-      disableBrokenNativeMetadata(err);
+    });
+    return nativeWriteQueue;
+  }
+
+  async function rebuildNativeMetadata() {
+    const snapshot = await readIndexedDbSnapshot();
+    await replaceNativeMetadata(snapshot);
+    nativeRebuildRequired = false;
+    return { ...snapshot, books: snapshot.books.map(withoutCoverBlobs) };
+  }
+
+  async function writeAndMirror<T>(
+    commit: () => Promise<{ value: T; revision: MetadataRevision }>,
+    mirror: (value: T, revision: MetadataRevision) => Promise<boolean>,
+    onCommit?: () => void
+  ) {
+    const apply = async () => {
+      const { value, revision } = await commit();
+      nativeSnapshot = null;
+      const mirrored = queueNativeMirror(async () => {
+        if (nativeRebuildRequired || !(await mirror(value, revision))) await rebuildNativeMetadata();
+      });
+      onCommit?.();
+      await mirrored;
+      return value;
+    };
+    return canUseNativeMetadata() ? trackNativeWrite(apply) : apply();
+  }
+
+  async function readMetadataRevision() {
+    const record = await run(STORE_METADATA, 'readonly', store => store.get(REVISION_ID)) as { value?: string } | undefined;
+    return record?.value ?? null;
+  }
+
+  async function loadNativeOrRebuild() {
+    try {
+      if (pendingMetadataWrites) return null;
+      if (!hasNativeDirtyMarker()) {
+        const loaded = nativeSnapshot ?? await loadNativeMetadata();
+        const revision = await readMetadataRevision();
+        if (loaded.revision && loaded.revision === revision && !hasNativeDirtyMarker()) {
+          nativeSnapshot = loaded;
+          return loaded;
+        }
+      }
+      if (pendingMetadataWrites) return null;
+      await trackNativeWrite(() => queueNativeMirror(async () => {
+        nativeSnapshot = await rebuildNativeMetadata();
+      }));
+      return nativeSnapshot;
+    } catch (error) {
+      disableBrokenNativeMetadata(error);
       return null;
     }
-
-    // 首次启用 SQLite，或上次镜像中途失败：IndexedDB 是唯一完整快照。
-    const fallback = await readIndexedDbSnapshot();
-    nativeSnapshot = { ...fallback, books: fallback.books.map(withoutCoverBlobs) };
-    await queueNativeMirror(() => replaceNativeMetadata(fallback));
-    return nativeSnapshot;
   }
 
   async function getNativeSnapshot() {
     if (!canUseNativeMetadata()) return null;
-    if (nativeSnapshot) return nativeSnapshot;
     if (!nativeSnapshotPromise) {
-      nativeSnapshotPromise = (hasNativeDirtyMarker()
-        ? (async () => {
-          const fallback = await readIndexedDbSnapshot();
-          nativeSnapshot = { ...fallback, books: fallback.books.map(withoutCoverBlobs) };
-          await queueNativeMirror(() => replaceNativeMetadata(fallback));
-          return nativeSnapshot;
-        })()
-        : loadNativeOrMigrate()
-      ).finally(() => {
+      nativeSnapshotPromise = loadNativeOrRebuild().finally(() => {
         nativeSnapshotPromise = null;
       });
     }
@@ -459,46 +421,38 @@ export const HomuraStore = (() => {
 
   async function readMetadataList<K extends 'books' | 'collections' | 'progress'>(key: K, fallback: () => Promise<MetadataSnapshot[K]>) {
     const snapshot = await getNativeSnapshot();
-    return snapshot ? snapshot[key] || ([] as MetadataSnapshot[K]) : fallback();
+    return snapshot ? snapshot[key] : fallback();
   }
 
-  async function mirrorBook(meta: Book) {
-    if (!canUseNativeMetadata()) return;
-    const written = await queueNativeMirror(() => upsertNativeBook(meta));
-    if (written) upsertCachedBook(meta);
-  }
-
-  async function mirrorBooks(metas: Book[]) {
-    if (!canUseNativeMetadata() || metas.length === 0) return;
-    const written = await queueNativeMirror(() => upsertNativeBooks(metas));
-    if (written) metas.forEach(upsertCachedBook);
-  }
-
-  async function saveBook(meta: Book, source: BookSource, options: { timing?: SaveTiming | null } = {}) {
-    const timing = options.timing || null;
-    markNativeDirty();
+  async function saveBookRecords(
+    entries: SaveEntry[],
+    options: { timing?: SaveTiming | null },
+    mirror: (revision: MetadataRevision) => Promise<boolean>
+  ) {
+    const timing = options.timing;
     const idbStarted = timing ? nowMs() : 0;
-    await idbSaveBook(meta, source);
-    notifyMetadataChanges();
-    if (timing) timing.idbMs += nowMs() - idbStarted;
-    upsertCachedBook(meta);
-    const sqliteStarted = timing ? nowMs() : 0;
-    await mirrorBook(meta);
+    let sqliteStarted = 0;
+    await writeAndMirror(
+      () => idbSaveBooks(entries),
+      (_, revision) => mirror(revision),
+      () => {
+        if (timing) {
+          sqliteStarted = nowMs();
+          timing.idbMs += sqliteStarted - idbStarted;
+        }
+        notifyMetadataChanges();
+      }
+    );
     if (timing) timing.sqliteMs += nowMs() - sqliteStarted;
+  }
+
+  function saveBook(meta: BookMetadata, source: BookSource, options: { timing?: SaveTiming | null } = {}) {
+    return saveBookRecords([{ meta, source }], options, revision => upsertNativeBook(meta, revision));
   }
 
   async function saveBooks(entries: SaveEntry[], options: { timing?: SaveTiming | null } = {}) {
     if (!entries.length) return;
-    const timing = options.timing || null;
-    markNativeDirty();
-    const idbStarted = timing ? nowMs() : 0;
-    await idbSaveBooks(entries);
-    notifyMetadataChanges();
-    if (timing) timing.idbMs += nowMs() - idbStarted;
-    entries.forEach(entry => upsertCachedBook(entry.meta));
-    const sqliteStarted = timing ? nowMs() : 0;
-    await mirrorBooks(entries.map(entry => entry.meta));
-    if (timing) timing.sqliteMs += nowMs() - sqliteStarted;
+    await saveBookRecords(entries, options, revision => upsertNativeBooks(entries.map(entry => entry.meta), revision));
   }
 
   function listBooks() {
@@ -516,8 +470,10 @@ export const HomuraStore = (() => {
     } catch (error) {
       if (!canUseNativeMetadata() || nativeMirrorFailed || hasNativeDirtyMarker()) throw error;
       const version = nativeWriteVersion;
-      const covers = await loadNativeBookCovers(id);
-      if (version !== nativeWriteVersion || !canUseNativeMetadata() || hasNativeDirtyMarker()) throw error;
+      const revision = await readMetadataRevision();
+      if (!revision) throw error;
+      const covers = await loadNativeBookCovers(id, revision);
+      if (revision !== await readMetadataRevision() || version !== nativeWriteVersion || !canUseNativeMetadata() || hasNativeDirtyMarker()) throw error;
       return covers;
     }
   }
@@ -529,21 +485,12 @@ export const HomuraStore = (() => {
     const original = bookCovers(current).coverBlob;
     const coverBlob = original ? new Blob([await original.arrayBuffer()], { type: original.type }) : null;
     const covers = { coverBlob, customCoverBlob: customCoverBlob ?? null };
-    markNativeDirty();
-    const meta = await idbUpdateBookCover(id, covers);
-    upsertCachedBook(meta);
-    await mirrorBook(meta);
+    await writeAndMirror(() => idbUpdateBook(id, covers), upsertNativeBook);
     return covers;
   }
 
-  async function updateBookMeta(id: string, patch: Partial<Book>) {
-    markNativeDirty();
-    await idbUpdateBookMeta(id, patch);
-    const meta = await idbGetBook(id);
-    if (meta) {
-      upsertCachedBook(meta);
-      await mirrorBook(meta);
-    }
+  async function updateBookMeta(id: string, patch: Partial<BookMetadata>) {
+    await writeAndMirror(() => idbUpdateBook(id, patch), upsertNativeBook);
   }
 
   function getSource(id: string) {
@@ -593,44 +540,30 @@ export const HomuraStore = (() => {
   }
 
   async function updateBookFavorite(id: string, favorite: boolean) {
-    markNativeDirty();
-    await idbUpdateBookFavorite(id, favorite);
-    notifyMetadataChanges();
-    const meta = await idbGetBook(id);
-    if (meta) {
-      upsertCachedBook(meta);
-      await mirrorBook(meta);
-    }
+    await writeAndMirror(() => idbUpdateBook(id, { favorite: !!favorite }), upsertNativeBook, notifyMetadataChanges);
   }
 
   function listCollections() {
     return readMetadataList('collections', idbListCollections);
   }
 
-  async function saveCollections(collections: Collection[]) {
-    markNativeDirty();
-    await idbSaveCollections(collections);
-    notifyMetadataChanges();
-    replaceCachedCollections(collections);
-    if (!canUseNativeMetadata()) return;
-    const written = await queueNativeMirror(() => saveNativeCollections(collections));
-    if (written) replaceCachedCollections(collections);
+  function saveCollections(collections: Collection[]) {
+    return writeAndMirror(
+      () => idbSaveCollections(collections),
+      saveNativeCollections,
+      notifyMetadataChanges
+    );
   }
 
-  // ---- 阅读进度：按书籍 id 记录当前位置，翻页时高频写入 ----
-  async function saveProgress(record: ReadingProgress, elapsedMs = 0) {
-    markNativeDirty();
-    const saved = await idbSaveProgress(record, elapsedMs);
-    notifyMetadataChanges();
-    upsertCachedProgress(saved);
-    if (canUseNativeMetadata()) await queueNativeMirror(() => saveNativeProgress(saved));
-    return saved;
+  function saveProgress(record: ReadingProgress, elapsedMs = 0) {
+    if (disabled || typeof record.id !== 'string') return Promise.resolve(record);
+    const id = record.id;
+    return writeAndMirror(() => idbSaveProgress(id, record, elapsedMs), saveNativeProgress, notifyMetadataChanges);
   }
 
   async function getProgress(id: string) {
     const snapshot = await getNativeSnapshot();
-    if (snapshot) return snapshot.progress.find((record) => record?.id === id);
-    return idbGetProgress(id);
+    return snapshot ? snapshot.progress.find(record => record?.id === id) : idbGetProgress(id);
   }
 
   function listProgress() {
@@ -638,119 +571,113 @@ export const HomuraStore = (() => {
   }
 
   async function clearProgress() {
-    markNativeDirty();
-    await idbClearProgress();
-    notifyMetadataChanges();
-    clearCachedProgress();
-    if (!canUseNativeMetadata()) return;
-    const written = await queueNativeMirror(clearNativeProgress);
-    if (written) clearCachedProgress();
+    if (disabled) return;
+    await writeAndMirror(
+      () => commitMetadata([STORE_PROGRESS], tx => {
+        tx.objectStore(STORE_PROGRESS).clear();
+        return () => undefined;
+      }),
+      (_, revision) => clearNativeProgress(revision),
+      notifyMetadataChanges
+    );
   }
 
   async function deleteBook(id: string) {
-    markNativeDirty();
-    // 先提交元数据删除，再回收原始文件；事务失败时不能留下「记录还在、源文件已删」的坏书。
-    if (!disabled) {
-      const db = await openDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction([STORE_BOOKS, STORE_SOURCES, STORE_PROGRESS], 'readwrite');
+    if (disabled) throw new Error('本地存储不可用，书本无法删除');
+    // 书目、来源、进度和归属一起提交，提交后才回收原文件。
+    await writeAndMirror(
+      () => commitMetadata([STORE_BOOKS, STORE_SOURCES, STORE_PROGRESS, STORE_COLLECTIONS], tx => {
         tx.objectStore(STORE_BOOKS).delete(id);
         tx.objectStore(STORE_SOURCES).delete(id);
         tx.objectStore(STORE_PROGRESS).delete(id);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error);
-      });
-    }
-    removeCachedBook(id);
-    notifyMetadataChanges();
-    if (canUseNativeMetadata()) {
-      const written = await queueNativeMirror(() => deleteNativeBook(id));
-      if (written) removeCachedBook(id);
-    }
+        const store = tx.objectStore(STORE_COLLECTIONS);
+        const request = store.getAll();
+        let updated: Collection[];
+        request.onsuccess = () => {
+          const current = (request.result as Collection[]).filter(item => Array.isArray(item.bookIds) && item.bookIds.includes(id));
+          updated = moveCollectionBooks(current, [id], null);
+          updated.forEach(item => store.put(item));
+        };
+        return () => updated;
+      }),
+      (updated, revision) => deleteNativeBook(id, updated, revision),
+      notifyMetadataChanges
+    );
     await Promise.allSettled([removeBookDir(id), removeNativeBookDir(id)]);
   }
 
   async function clear() {
-    markNativeDirty();
-    // 清空也必须先完成元数据事务，再由调用方在互斥队列内回收源文件。
-    if (!disabled) {
-      const db = await openDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction([STORE_BOOKS, STORE_SOURCES, STORE_PROGRESS, STORE_COLLECTIONS], 'readwrite');
-        tx.objectStore(STORE_BOOKS).clear();
-        tx.objectStore(STORE_SOURCES).clear();
-        tx.objectStore(STORE_PROGRESS).clear();
-        tx.objectStore(STORE_COLLECTIONS).clear();
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error);
-      });
-    }
-    nativeSnapshot = null;
-    notifyMetadataChanges();
-    if (canUseNativeMetadata()) {
-      const written = await queueNativeMirror(clearNativeMetadata);
-      if (written) nativeSnapshot = null;
-    }
+    if (disabled) throw new Error('本地存储不可用，书架无法清空');
+    const stores = [STORE_BOOKS, STORE_SOURCES, STORE_PROGRESS, STORE_COLLECTIONS];
+    await writeAndMirror(
+      () => commitMetadata(stores, tx => {
+        for (const name of stores) tx.objectStore(name).clear();
+        return () => undefined;
+      }),
+      (_, revision) => clearNativeMetadata(revision),
+      notifyMetadataChanges
+    );
     await Promise.allSettled([clearAll(), clearNativeSources()]);
   }
 
-  // 同步快照始终读 IndexedDB，并在单个只读事务中取得一致版本。
-  async function readSyncSnapshot(): Promise<SyncLocalSnapshot> {
-    if (disabled) throw new Error('本地存储不可用，无法同步');
+  async function readIndexedDbSnapshot(): Promise<MetadataSnapshot> {
+    if (disabled) throw new Error('本地存储不可用，无法读取元数据');
     const db = await openDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction([STORE_BOOKS, STORE_PROGRESS, STORE_COLLECTIONS], 'readonly');
+      const tx = db.transaction([STORE_BOOKS, STORE_PROGRESS, STORE_COLLECTIONS, STORE_METADATA], 'readonly');
       const books = tx.objectStore(STORE_BOOKS).getAll();
       const progress = tx.objectStore(STORE_PROGRESS).getAll();
       const collections = tx.objectStore(STORE_COLLECTIONS).getAll();
-      tx.oncomplete = () => resolve({ books: books.result, progress: progress.result, collections: collections.result });
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error('本地存储不可用，无法同步'));
+      const revision = tx.objectStore(STORE_METADATA).get(REVISION_ID);
+      tx.oncomplete = () => resolve({
+        books: books.result, progress: progress.result, collections: collections.result, revision: revision.result?.value ?? null
+      });
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error('本地存储不可用，无法读取元数据'));
     });
+  }
+
+  async function readSyncSnapshot(): Promise<SyncLocalSnapshot> {
+    const { books, progress, collections } = await readIndexedDbSnapshot();
+    return { books, progress, collections };
   }
 
   // 网络等待期间仍可阅读和编辑；提交前在事务内核对快照，变化时让同步引擎重试。
   async function applySyncMetadata(expected: SyncLocalSnapshot, next: SyncLocalSnapshot) {
     if (disabled) throw new Error('本地存储不可用，无法同步');
-    const db = await openDb();
-    markNativeDirty();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([STORE_BOOKS, STORE_PROGRESS, STORE_COLLECTIONS], 'readwrite');
-      const books = tx.objectStore(STORE_BOOKS).getAll();
-      const progress = tx.objectStore(STORE_PROGRESS).getAll();
-      const collections = tx.objectStore(STORE_COLLECTIONS).getAll();
-      let conflict = false;
-      let ready = 0;
-      const apply = () => {
-        if (++ready !== 3) return;
-        const current = { books: books.result, progress: progress.result, collections: collections.result };
-        if (localSnapshotSignature(current) !== localSnapshotSignature(expected)) {
-          conflict = true;
-          tx.abort();
-          return;
-        }
-        const favorites = new Map(next.books.map(book => [book.id, !!book.favorite]));
-        for (const book of current.books as Book[]) {
-          if (favorites.has(book.id)) tx.objectStore(STORE_BOOKS).put({ ...book, favorite: favorites.get(book.id) });
-        }
-        const oldProgress = new Map((current.progress as ReadingProgress[]).map(record => [String(record.id), record]));
-        tx.objectStore(STORE_PROGRESS).clear();
-        for (const record of next.progress) {
-          // 远端只替换定位，保留每台设备自己的字体、方向与单双页设置。
-          tx.objectStore(STORE_PROGRESS).put({ ...replacePortableProgress(oldProgress.get(String(record.id)), record), id: record.id });
-        }
-        tx.objectStore(STORE_COLLECTIONS).clear();
-        for (const item of next.collections) tx.objectStore(STORE_COLLECTIONS).put(item);
-      };
-      books.onsuccess = progress.onsuccess = collections.onsuccess = apply;
-      tx.oncomplete = () => resolve();
-      tx.onerror = tx.onabort = () => reject(conflict ? new Error('SYNC_LOCAL_CHANGED') : tx.error || new Error('同步数据保存失败'));
-    });
-    nativeSnapshot = null;
-    if (canUseNativeMetadata()) {
-      await queueNativeMirror(async () => replaceNativeMetadata(await readSyncSnapshot()));
-    }
+    await writeAndMirror(
+      () => commitMetadata([STORE_BOOKS, STORE_PROGRESS, STORE_COLLECTIONS], (tx, abort) => {
+        const books = tx.objectStore(STORE_BOOKS).getAll();
+        const progress = tx.objectStore(STORE_PROGRESS).getAll();
+        const collections = tx.objectStore(STORE_COLLECTIONS).getAll();
+        let ready = 0;
+        const apply = () => {
+          if (++ready !== 3) return;
+          const current = { books: books.result, progress: progress.result, collections: collections.result };
+          if (localSnapshotSignature(current) !== localSnapshotSignature(expected)) {
+            abort(new Error('SYNC_LOCAL_CHANGED'));
+            return;
+          }
+          const favorites = new Map(next.books.map(book => [book.id, !!book.favorite]));
+          for (const book of current.books as BookMetadata[]) {
+            if (favorites.has(book.id)) tx.objectStore(STORE_BOOKS).put({ ...book, favorite: favorites.get(book.id) });
+          }
+          const oldProgress = new Map((current.progress as ReadingProgress[]).map(record => [String(record.id), record]));
+          tx.objectStore(STORE_PROGRESS).clear();
+          for (const record of next.progress) {
+            // 远端只替换定位，保留每台设备自己的字体、方向与单双页设置。
+            tx.objectStore(STORE_PROGRESS).put({ ...replacePortableProgress(oldProgress.get(String(record.id)), record), id: record.id });
+          }
+          tx.objectStore(STORE_COLLECTIONS).clear();
+          for (const item of next.collections) tx.objectStore(STORE_COLLECTIONS).put(item);
+        };
+        books.onsuccess = progress.onsuccess = collections.onsuccess = apply;
+        return () => undefined;
+      }),
+      async () => {
+        await rebuildNativeMetadata();
+        return true;
+      }
+    );
   }
 
   // 存储用量：usage/quota 来自浏览器估算，用于书架展示与配额预警

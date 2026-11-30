@@ -1,4 +1,4 @@
-import type { Book, BookSource } from '../types.ts';
+import type { Book, BookMetadata, BookSource } from '../types.ts';
 import { runShelfMutation } from './mutationQueue.ts';
 import { fingerprintNativeReference, nativeReferencesOf, openNativeReferenceSource, pickNativeReferenceFiles, readNativeReferenceFile, releaseNativeReferences } from './nativeReference.ts';
 import { removeNativeBookDir } from './nativeStorage.ts';
@@ -40,7 +40,7 @@ async function validateReplacementSource(source: BookSource & { nativeReference:
   await discardParsedBook(preview);
 }
 
-export async function relinkBookSource(book: Book) {
+export async function relinkBookSource(book: BookMetadata) {
   const [file] = await pickNativeReferenceFiles(false);
   if (!file) return false;
   return runShelfMutation(async () => {
@@ -66,8 +66,6 @@ export async function relinkBookSource(book: Book) {
       await validateReplacementSource(next);
       await HomuraStore.replaceBookSource(book.id, next);
       replaced = true;
-      book.restored = true;
-      book.openedFromSmartArchive = false;
       await Promise.allSettled([
         forgetSmartArchive(book.id),
         removeNativeBookDir(book.id),
@@ -83,7 +81,7 @@ export async function relinkBookSource(book: Book) {
   });
 }
 
-export async function keepSmartArchive(book: Book) {
+export async function keepSmartArchive(book: BookMetadata) {
   return runShelfMutation(async () => {
     const previous = await HomuraStore.getSource(book.id) as BookSource | null;
     if (!previous) return false;
@@ -92,8 +90,6 @@ export async function keepSmartArchive(book: Book) {
     await HomuraStore.replaceBookSource(book.id, makeManagedNovelSource(previous, archive));
     await forgetSmartArchive(book.id).catch(error => console.warn('[HOMURA] 回收临时阅读存档失败', error));
     await releaseUnusedReferences(nativeReferencesOf(previous)).catch(error => console.warn('[HOMURA] 释放导入授权失败', error));
-    book.restored = true;
-    book.openedFromSmartArchive = false;
     return true;
   });
 }

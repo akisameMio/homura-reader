@@ -3,7 +3,7 @@
    ----------------------------------------------------------------------------
    只持久化远端定位信息；密码由当前 WebDAV 会话提供，永不进入书籍来源。
    ========================================================================== */
-import type { Book, BookSource } from '../types.ts';
+import type { BookSource } from '../types.ts';
 import { normalizeWebDavUrl, WebDavClient, type WebDavConfig } from './webdav.ts';
 import { scopedDavUrl, type DavEntry } from './webdavBooks.ts';
 
@@ -55,15 +55,4 @@ export async function resolveRemoteBookConfig(source: RemoteBookSource): Promise
     throw new Error('请在 WebDAV 设置中连接此云端书籍的服务器');
   }
   return { url: source.root, username: source.username, password: config.password };
-}
-
-export function resetRemoteBookRuntime(book: Book) {
-  if (!book.remoteShelf) return;
-  for (const url of (book.resourceUrls || []) as string[]) {
-    if (url.startsWith('blob:') && url !== book.cover) URL.revokeObjectURL(url);
-  }
-  book.pageItems = null; book.chapters = null; book.zipContent = null; book.pdfDoc = null;
-  book.outline = null;
-  book.epubImageUrls = null; book.epubImageDecodes = null; book.resourceUrls = null;
-  book.restored = true; book.remoteDispose = null; book.remoteReadError = null;
 }

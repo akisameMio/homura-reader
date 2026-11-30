@@ -4,7 +4,7 @@
    在线阅读创建内存中的 Book；云端书架仅保存引用与封面，原文件不入本地存档。
    关闭阅读器后中止网络并释放远程会话与位图。
    ========================================================================== */
-import type { Book } from '../types.ts';
+import type { Book, BookMetadata } from '../types.ts';
 import { type DavEntry, WebDavBooksClient } from './webdavBooks.ts';
 import { openRemoteZip } from './remoteZip.ts';
 import { parseEpubArchive, type EpubArchive } from './epubParser.ts';
@@ -13,17 +13,27 @@ import { makeRemoteBookSource, remoteBookId, type RemoteBookSource } from './rem
 import { createCoverThumbnail } from './coverThumb.ts';
 import { createPdfPageItems, openRemotePdfDocument, renderPdfCoverBlob } from './pdf.ts';
 import { readPdfOutline } from './pdfOutline.ts';
+import { releaseReadingResources } from './readingSession.ts';
 
 export function canReadRemote(entry: DavEntry) {
   return !entry.directory && /\.(epub|cbz|zip|pdf|txt|md)$/i.test(entry.name);
 }
 
-export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry, username: string, onError?: (message: string) => void): Promise<Book> {
-  const sourceRef = makeRemoteBookSource({ url: client.root, username, password: '' }, entry);
-  const id = await remoteBookId(sourceRef);
+export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry, username: string, onError?: (message: string) => void, signal?: AbortSignal): Promise<Book> {
   let book: Book | null = null;
-  let destroyPdf: (() => void) | undefined;
+  let destroyPdf: (() => Promise<void>) | undefined;
+  let closed = false;
+  const closeClient = () => {
+    if (closed) return;
+    closed = true;
+    signal?.removeEventListener('abort', closeClient);
+    client.close();
+  };
+  signal?.addEventListener('abort', closeClient, { once: true });
   try {
+    if (signal?.aborted) throw new DOMException('阅读已取消', 'AbortError');
+    const sourceRef = makeRemoteBookSource({ url: client.root, username, password: '' }, entry);
+    const id = await remoteBookId(sourceRef);
     if (!canReadRemote(entry)) throw new Error('此格式暂不支持远程阅读');
     const original = await client.open(entry);
     const source: typeof original = {
@@ -37,8 +47,8 @@ export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry,
       }
     };
     if (/\.pdf$/i.test(entry.name)) {
-      const pdf = await openRemotePdfDocument(source);
-      destroyPdf = () => { void pdf.destroy().catch(() => {}); };
+      const pdf = await openRemotePdfDocument(source, undefined, signal);
+      destroyPdf = pdf.destroy;
       const outline = await readPdfOutline(pdf.document);
       book = { id, type: 'manga', format: 'pdf', title: entry.name.replace(/\.pdf$/i, ''), pdfDoc: pdf.document, outline, pageItems: createPdfPageItems(pdf.document, pdf.document.numPages), pageCount: pdf.document.numPages };
     } else if (/\.(txt|md)$/i.test(entry.name)) {
@@ -81,22 +91,17 @@ export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry,
     if (!book) throw new Error('无法解析远程书籍');
     book.id = id;
     book.remote = true;
-    book.remoteDispose = () => {
-      client.close();
-      destroyPdf?.();
-      for (const url of [book?.cover, ...((book?.resourceUrls || []) as string[])]) {
-        if (typeof url === 'string' && url.startsWith('blob:')) URL.revokeObjectURL(url);
-      }
-    };
+    book.remoteDispose = closeClient;
     return book;
   } catch (error) {
-    client.close(); destroyPdf?.();
+    closeClient();
+    await destroyPdf?.().catch(() => {});
     throw error;
   }
 }
 
 // 入架时只保留轻量书目和封面缩略图，解析会话在返回前释放。
-export async function prepareRemoteShelfBook(client: WebDavBooksClient, entry: DavEntry, username: string): Promise<{ book: Book; source: RemoteBookSource }> {
+export async function prepareRemoteShelfBook(client: WebDavBooksClient, entry: DavEntry, username: string): Promise<{ book: BookMetadata; source: RemoteBookSource }> {
   let parsed: Book | null = null;
   try {
     const source = makeRemoteBookSource({ url: client.root, username, password: '' }, entry);
@@ -117,7 +122,7 @@ export async function prepareRemoteShelfBook(client: WebDavBooksClient, entry: D
       }
     };
   } finally {
-    if (typeof parsed?.remoteDispose === 'function') parsed.remoteDispose();
+    if (parsed) await releaseReadingResources(parsed);
     else client.close();
   }
 }

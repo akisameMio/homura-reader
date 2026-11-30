@@ -30,6 +30,7 @@ export interface MangaPageItem {
   assetTask?: Promise<{ url?: string } | null> | null;
   archiveTask?: Promise<string> | null;
   renderTask?: Promise<unknown> | null;
+  signal?: AbortSignal;
   [key: string]: unknown;
 }
 
@@ -80,7 +81,7 @@ function canUseNativeAsset() {
 // ---- 页面资源：漫画图 / EPUB 内嵌图按需生成 URL 并解码 ----
 
 export async function ensurePageUrlLoaded(pageObj: MangaPageItem | null | undefined) {
-  if (!pageObj) return '';
+  if (!pageObj || pageObj.signal?.aborted) return '';
   if (pageObj.url) return pageObj.url;
   if (pageObj.file) {
     pageObj.url = URL.createObjectURL(pageObj.file);
@@ -99,12 +100,13 @@ export async function ensurePageUrlLoaded(pageObj: MangaPageItem | null | undefi
     if (!pageObj.assetTask) {
       pageObj.assetTask = ensureNativePageAsset(pageObj.nativeArchiveId, pageObj.nativeIndex as number)
         .catch(err => {
-          console.warn('[HOMURA] 原生页资源不可用，回退 Blob', err);
+          if (!pageObj.signal?.aborted) console.warn('[HOMURA] 原生页资源不可用，回退 Blob', err);
           return null;
         });
     }
     try {
       const asset = await pageObj.assetTask;
+      if (pageObj.signal?.aborted) return '';
       if (asset?.url) {
         pageObj.url = asset.url;
         pageObj.urlIsAsset = true;
@@ -123,11 +125,11 @@ export async function ensurePageUrlLoaded(pageObj: MangaPageItem | null | undefi
     if (!pageObj.archiveTask) {
       const task = readArchivePageBlob(pageObj as { nativeArchiveId?: string | null; nativeIndex?: number; zipEntry?: { async(type: 'blob'): Promise<Blob> } | null })
         .then(blob => {
-          if (blob && !pageObj.url) pageObj.url = URL.createObjectURL(blob);
+          if (blob && !pageObj.url && !pageObj.signal?.aborted) pageObj.url = URL.createObjectURL(blob);
           return pageObj.url || '';
         })
         .catch(err => {
-          console.warn('[HOMURA] 页面读取失败，显示为空页', err);
+          if (!pageObj.signal?.aborted) console.warn('[HOMURA] 页面读取失败，显示为空页', err);
           return '';
         })
         .finally(() => {
@@ -141,7 +143,12 @@ export async function ensurePageUrlLoaded(pageObj: MangaPageItem | null | undefi
   if (pageObj.render) {
     if (!pageObj.renderTask) pageObj.renderTask = pageObj.render();
     try {
-      pageObj.url = (await pageObj.renderTask) as string | undefined;
+      const url = (await pageObj.renderTask) as string | undefined;
+      if (pageObj.signal?.aborted) {
+        if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
+        return '';
+      }
+      pageObj.url = url;
     } finally {
       pageObj.renderTask = null;
     }
@@ -292,21 +299,22 @@ function scheduleEpubImageDecode(book: Book & BookImageCache, url: string) {
   return task;
 }
 
-export async function ensureChapterImagesResolved(chap: ChapterItem | null | undefined, book: Book & BookImageCache) {
-  if (!chap || chap.imagesResolved || !hasArchiveSource(book)) return;
+export async function ensureChapterImagesResolved(chap: ChapterItem | null | undefined, book: Book & BookImageCache, signal?: AbortSignal) {
+  if (!chap || chap.imagesResolved || signal?.aborted || !hasArchiveSource(book)) return;
   const wrapper = document.createElement('div');
   wrapper.innerHTML = chap.htmlContent || '';
   const pendingImgs = wrapper.querySelectorAll('[data-zip-path]');
   const urlCache = book.epubImageUrls instanceof Map ? book.epubImageUrls : (book.epubImageUrls = new Map());
   const decodedImages: Array<{ img: Element; decodeTask: Promise<{ width: number; height: number } | null> | null }> = [];
   for (const img of pendingImgs) {
+    if (signal?.aborted) return;
     const zipPath = img.getAttribute('data-zip-path');
     let cached = urlCache.get(zipPath);
     if (!cached) {
       // 并发章节可能引用同一张图，缓存 Promise 避免重复解包和生成 URL。
       cached = (async () => {
         const blob = await readArchiveBlobByPath(book, zipPath);
-        if (!blob) return null;
+        if (!blob || signal?.aborted) return null;
         const url = URL.createObjectURL(blob);
         if (!Array.isArray(book.resourceUrls)) book.resourceUrls = [];
         book.resourceUrls.push(url);
@@ -352,15 +360,15 @@ export async function ensureChapterImagesResolved(chap: ChapterItem | null | und
 }
 
 // 分章节并发解包插图，避免整本 EPUB 的图片串行等待。
-export async function ensureBookImagesResolved(book: Book & BookImageCache | null | undefined, concurrency = 8) {
+export async function ensureBookImagesResolved(book: Book & BookImageCache | null | undefined, concurrency = 8, signal?: AbortSignal) {
   if (!book) return;
   const chapters = book.chapters || [];
   if (!hasArchiveSource(book) || chapters.length === 0) return;
   let nextIndex = 0;
   const workers = Array.from({ length: Math.min(concurrency, chapters.length) }, async () => {
-    while (nextIndex < chapters.length) {
+    while (!signal?.aborted && nextIndex < chapters.length) {
       const chapter = chapters[nextIndex++];
-      await ensureChapterImagesResolved(chapter, book);
+      await ensureChapterImagesResolved(chapter, book, signal);
     }
   });
   await Promise.all(workers);
