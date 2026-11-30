@@ -150,9 +150,17 @@ test('旧连接请求失败时不把错误写入另一标签已更新的配置',
 }));
 
 
-test('连接密码随配置恢复，移除连接清除已保存密码', () => fixture(async ({ store, externalConfig }) => {
+test('纯 Web 模式下保存配置不向 localStorage 明文写入密码，历史残留密码会自动剥离', () => fixture(async ({ store, externalConfig }) => {
+  const savedAfterInit = JSON.parse(localStorage.getItem(CONFIG_KEY));
+  assert.equal(savedAfterInit.password, undefined, '纯 Web 模式不应将密码明文写入 localStorage');
+  assert.equal(store.password, 'session-secret', '当前会话内存中应保留密码');
+
   externalConfig({ ...config('https://saved.example/dav/', 'reader'), password: 'saved-test-password' });
   assert.equal(store.password, 'saved-test-password');
+  const stripped = JSON.parse(localStorage.getItem(CONFIG_KEY));
+  assert.equal(stripped.password, undefined, '恢复历史配置后应立即从 localStorage 剥离明文密码');
+  assert.equal(stripped.url, 'https://saved.example/dav/');
+
   await store.clearConfig();
   assert.equal(store.password, '');
   assert.equal(localStorage.getItem(CONFIG_KEY), null);

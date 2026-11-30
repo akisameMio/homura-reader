@@ -1,8 +1,9 @@
 /* ============================================================================
    HOMURA · 可选 WebDAV 元数据同步
    ----------------------------------------------------------------------------
-   配置保存地址、账号、密码与开关；移除连接时一起清除。同步失败不阻断本地操作；
-   自动同步限流，重新联网、回到前台和退出阅读后再次尝试。
+   localStorage 仅保存地址、账号与开关；原生端密码存入私有凭据文件，纯 Web 端
+   仅保留在当前会话内存中，移除连接时一并清除。同步失败不阻断本地操作；自动同步
+   限流，重新联网、回到前台和退出阅读后再次尝试。
    ========================================================================== */
 
 import { ref, shallowRef, watch } from 'vue';
@@ -23,11 +24,14 @@ const AUTO_SYNC_DELAY = 15_000;
 const REFRESH_INTERVAL = 60_000;
 
 interface SavedConfig {
-  password?: string;
   url: string;
   username: string;
   enabled: boolean;
   autoSync: boolean;
+}
+
+interface LegacySavedConfig extends Partial<SavedConfig> {
+  password?: unknown;
 }
 
 export const useSyncStore = defineStore('sync', () => {
@@ -190,14 +194,25 @@ export const useSyncStore = defineStore('sync', () => {
     try {
       const raw = localStorage.getItem(CONFIG_KEY);
       if (raw) {
-        const saved = JSON.parse(raw) as Partial<SavedConfig>;
+        const saved = JSON.parse(raw) as LegacySavedConfig;
         if (typeof saved.url === 'string' && saved.url) {
           config.value = { url: normalizeWebDavUrl(saved.url), username: typeof saved.username === 'string' ? saved.username : '' };
           enabled.value = saved.enabled === true;
           autoSync.value = saved.autoSync !== false;
-          password.value = typeof saved.password === 'string' ? saved.password : '';
-          if (typeof saved.password === 'string' && saved.password) legacyPassword = saved.password;
-          sessionReady = typeof saved.password === 'string' || !config.value.username;
+          const hasLegacyPassword = typeof saved.password === 'string';
+          password.value = hasLegacyPassword ? saved.password as string : '';
+          if (hasLegacyPassword && password.value) legacyPassword = password.value;
+          sessionReady = hasLegacyPassword || !config.value.username;
+          // 历史版本若在纯 Web 环境残留明文密码字段，读取入当前会话内存后立即从 localStorage 剥离
+          if (hasLegacyPassword && !canUseNativeBridge()) {
+            const stripped: SavedConfig = {
+              url: config.value.url,
+              username: config.value.username,
+              enabled: enabled.value,
+              autoSync: autoSync.value
+            };
+            localStorage.setItem(CONFIG_KEY, JSON.stringify(stripped));
+          }
         }
       }
     } catch {
@@ -244,12 +259,11 @@ export const useSyncStore = defineStore('sync', () => {
           username: next.username,
           password: next.password
         });
-        const saved = { url, username: next.username, enabled: next.enabled, autoSync: next.autoSync };
-        localStorage.setItem(CONFIG_KEY, JSON.stringify(saved));
-      } else {
-        const saved = { url, username: next.username, password: next.password, enabled: next.enabled, autoSync: next.autoSync };
-        localStorage.setItem(CONFIG_KEY, JSON.stringify(saved));
       }
+      // 无论原生还是纯 Web 环境，localStorage 仅保存非敏感连接元数据，绝不明文持久化密码；
+      // 纯 Web 环境密码仅保留在当前会话内存中。
+      const saved: SavedConfig = { url, username: next.username, enabled: next.enabled, autoSync: next.autoSync };
+      localStorage.setItem(CONFIG_KEY, JSON.stringify(saved));
       resetTimers();
       config.value = { url, username: next.username };
       password.value = next.password;
