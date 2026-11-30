@@ -286,7 +286,8 @@ fn parse_mobi_container_bytes(bytes: &[u8], fallback_title: &str) -> Result<Mobi
     };
     let first_image = read_u32(bytes, rec0 + 0x6c).unwrap_or(0) as usize;
     let full_name_offset = read_u32(bytes, rec0 + 0x54).unwrap_or(0) as usize;
-    let full_name_length = (read_u32(bytes, rec0 + 0x58).unwrap_or(0) as usize).min(MAX_FULL_NAME_BYTES);
+    let full_name_length =
+        (read_u32(bytes, rec0 + 0x58).unwrap_or(0) as usize).min(MAX_FULL_NAME_BYTES);
     let exth = read_exth(bytes, rec0, mobi_length);
     let header_title = if full_name_length > 0 && full_name_offset > 0 {
         rec0.checked_add(full_name_offset)

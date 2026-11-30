@@ -145,8 +145,11 @@ fn is_allowed_redirect_url(url: &Url) -> bool {
     if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
         return false;
     }
-    url.host_str()
-        .is_some_and(|host| ALLOWED_REDIRECT_HOSTS.iter().any(|allowed| host.eq_ignore_ascii_case(allowed)))
+    url.host_str().is_some_and(|host| {
+        ALLOWED_REDIRECT_HOSTS
+            .iter()
+            .any(|allowed| host.eq_ignore_ascii_case(allowed))
+    })
 }
 
 fn validate_release_tag(tag: &str) -> Result<String, DownloadCommandError> {

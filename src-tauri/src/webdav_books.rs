@@ -93,9 +93,7 @@ fn valid_etag_header(value: &str) -> bool {
 fn valid_http_date_header(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
-        && value
-            .bytes()
-            .all(|byte| (0x20..=0x7e).contains(&byte))
+        && value.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
 }
 
 #[tauri::command]
