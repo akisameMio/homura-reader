@@ -38,7 +38,7 @@
     <div class="md-mobile-sheet-card">
       <div v-if="display.status === 'running'" class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon is-accent"><MdIcon name="upload_file" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ display.currentName || t('准备下一本…') }}</b><small>{{ desktop ? t('当前文件') : t('当前{0}', { 0: phaseLabel }) }}</small></span>
+        <span class="md-mobile-sheet-copy"><b class="import-failure-name" :title="display.currentName || undefined">{{ display.currentName || t('准备下一本…') }}</b><small>{{ desktop ? t('当前文件') : t('当前{0}', { 0: phaseLabel }) }}</small></span>
       </div>
       <div class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon"><MdIcon name="folder_open" /></span>

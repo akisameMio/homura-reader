@@ -7,11 +7,16 @@
    任一环境不支持 OPFS 时由调用方回落到 IndexedDB Blob。
    ========================================================================== */
 
+import { sanitizeFileSegment, sanitizePathSegmentChars } from './utils.ts';
+
 const ROOT_DIR = 'homura-sources';
 
 function safeSegment(name: unknown) {
-  const segment = String(name || 'source').replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, '_').slice(0, 120);
-  return !segment || segment === '.' || segment === '..' ? 'source' : segment;
+  return sanitizeFileSegment(name, { maxChars: 120, maxBytes: 200 });
+}
+
+function directorySegment(name: string) {
+  return sanitizePathSegmentChars(sanitizePathSegmentChars(name).slice(0, 120));
 }
 
 function splitPath(path: unknown) {
@@ -30,7 +35,7 @@ async function resolveExistingParent(segments: string[]) {
   const root = await getRoot(false);
   let dir = root;
   for (const segment of segments) {
-    dir = await dir.getDirectoryHandle(safeSegment(segment));
+    dir = await dir.getDirectoryHandle(directorySegment(segment));
   }
   return dir;
 }
@@ -40,7 +45,7 @@ async function resolveParent(segments: string[]) {
   const root = await getRoot(true);
   let dir = root;
   for (const segment of segments) {
-    dir = await dir.getDirectoryHandle(safeSegment(segment), { create: true });
+    dir = await dir.getDirectoryHandle(directorySegment(segment), { create: true });
   }
   return dir;
 }
@@ -60,7 +65,7 @@ export async function putFile(path: unknown, blob: Blob) {
 export async function getFile(path: unknown) {
   const segments = splitPath(path);
   if (segments.length < 2) throw new Error('OPFS 路径无效');
-  const fileName = safeSegment(segments.pop());
+  const fileName = sanitizePathSegmentChars(segments.pop());
   const dir = await resolveExistingParent(segments);
   const handle = await dir.getFileHandle(fileName);
   return handle.getFile();
@@ -70,7 +75,7 @@ export async function removeFile(path: unknown) {
   try {
     const segments = splitPath(path);
     if (segments.length < 2) return;
-    const fileName = safeSegment(segments.pop());
+    const fileName = sanitizePathSegmentChars(segments.pop());
     const dir = await resolveExistingParent(segments);
     await dir.removeEntry(fileName);
   } catch (err) {}
@@ -80,7 +85,7 @@ export async function removeBookDir(bookId: string | null | undefined) {
   if (!bookId) return;
   try {
     const root = await getRoot(false);
-    await root.removeEntry(safeSegment(bookId), { recursive: true });
+    await root.removeEntry(directorySegment(bookId), { recursive: true });
   } catch (err) {}
 }
 

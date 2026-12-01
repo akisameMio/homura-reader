@@ -50,7 +50,7 @@
       opacity: 0.38;
       cursor: default;
     }
-    /* 阅读器书眉：通栏平铺在纸面上，不抢正文的注意力 */
+    /* 阅读器书眉：通栏平铺在纸面上，浅渐变保护插画上的可读性 */
     .md-reader-topbar {
       position: absolute;
       z-index: 30;
@@ -58,13 +58,18 @@
       right: 0;
       left: 0;
       display: grid;
-      grid-template-columns: 1fr auto 1fr;
+      grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
       align-items: center;
       gap: 12px;
-      min-height: 64px;
-      padding: 10px 20px;
+      min-height: 52px;
+      padding: 6px 20px;
       color: var(--md-reader-ink);
-      background: transparent;
+      background: linear-gradient(
+        to bottom,
+        color-mix(in oklab, var(--md-reader-paper) 88%, transparent) 0%,
+        color-mix(in oklab, var(--md-reader-paper) 52%, transparent) 70%,
+        transparent 100%
+      );
     }
     .md-reader-topbar-side {
       display: flex;
@@ -78,55 +83,76 @@
       grid-column: 3;
       justify-content: flex-end;
     }
-    .md-reader-topbar-group,
     .reader-page-arrow:hover {
       background: color-mix(in oklab, var(--md-reader-ink) 6%, transparent);
     }
     .md-reader-topbar-group {
       display: flex;
       align-items: center;
-      gap: 5px;
+      gap: 2px;
       margin-left: 0;
-      padding: 4px;
+      padding: 3px;
       border-radius: 999px;
-      box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-reader-ink) 7%, transparent);
+      background: color-mix(in oklab, var(--md-reader-paper) 84%, var(--md-reader-ink) 5%);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      box-shadow:
+        inset 0 0 0 1px color-mix(in oklab, var(--md-reader-ink) 8%, transparent),
+        0 2px 10px -6px color-mix(in oklab, var(--md-shadow-color-soft) 28%, transparent);
     }
-    /* 顶栏图标比常规按钮收一档，保持书眉轻盈 */
+    /* 顶栏图标收轻一档，给正文第一行留出更舒展的呼吸感 */
     .md-reader-topbar .md-icon-button {
-      width: 40px;
-      height: 40px;
+      width: 36px;
+      height: 36px;
       color: var(--md-reader-ink);
     }
     .md-reader-topbar .md-icon-button svg {
-      width: 20px;
-      height: 20px;
+      width: 19px;
+      height: 19px;
     }
     .md-reader-topbar-divider {
       width: 1px;
       height: 14px;
       background: color-mix(in oklab, var(--md-reader-ink) 14%, transparent);
     }
+    .md-reader-topbar-heading {
+      grid-column: 2;
+      min-width: 0;
+      max-width: min(46vw, 520px);
+      text-align: center;
+    }
     .md-reader-topbar-title {
       min-width: 0;
       margin: 0;
       overflow: hidden;
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 600;
-      line-height: 1.4;
-      letter-spacing: 0.08em;
-      text-indent: 0.08em;
+      line-height: 1.3;
+      letter-spacing: 0.06em;
+      text-indent: 0.06em;
       color: var(--md-reader-ink);
       text-align: center;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    /* 字号入口：Aa 字形直接作为图标，不铺胶囊底色 */
+    .md-reader-topbar-chapter {
+      min-width: 0;
+      margin: 1px 0 0;
+      overflow: hidden;
+      color: var(--md-reader-ink-soft);
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.3;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .md-reader-topbar .md-reader-type-button {
-      width: 40px;
+      width: 36px;
       padding: 0;
       border-radius: 999px;
     }
-    .md-reader-topbar .md-reader-type-button.is-active {
+    .md-reader-topbar .md-reader-type-button.is-active,
+    .md-reader-topbar .md-icon-button.is-active {
       color: var(--md-primary);
     }
 
@@ -164,14 +190,14 @@
     .md-reader-footer-history {
       display: inline-flex;
       align-items: center;
-      gap: 9px;
-      padding: 2px 10px 2px 2px;
+      gap: 7px;
+      padding: 3px 10px 3px 4px;
       border: 0;
       border-radius: 999px;
-      background: transparent;
+      background: color-mix(in oklab, var(--md-reader-ink) 7%, transparent);
       color: var(--md-reader-ink);
       font-family: inherit;
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 600;
       line-height: 1;
       cursor: pointer;
@@ -180,25 +206,30 @@
         background-color var(--md-duration-short) var(--md-ease-emphasized),
         opacity 180ms var(--md-ease-emphasized);
     }
+    .md-reader-footer-history.is-quiet {
+      opacity: 0.48;
+    }
     .md-reader-footer-history-icon {
       display: grid;
-      width: 26px;
-      height: 26px;
+      width: 22px;
+      height: 22px;
       place-items: center;
       border-radius: 50%;
-      color: var(--md-reader-paper);
-      background: color-mix(in oklab, var(--md-reader-ink) 88%, var(--md-reader-paper));
+      color: var(--md-reader-ink);
+      background: color-mix(in oklab, var(--md-reader-ink) 11%, transparent);
       transition: transform var(--md-duration-short) var(--md-ease-emphasized);
     }
     @media (hover: hover) and (pointer: fine) {
       .md-reader-footer-history:hover {
-        background: color-mix(in oklab, var(--md-reader-ink) 6%, transparent);
+        opacity: 1;
+        background: color-mix(in oklab, var(--md-reader-ink) 12%, transparent);
       }
       .md-reader-footer-history:hover .md-reader-footer-history-icon {
         transform: scale(1.06);
       }
     }
     .md-reader-footer-history:focus-visible {
+      opacity: 1;
       outline: 2px solid var(--md-primary);
       outline-offset: 2px;
     }
@@ -208,6 +239,11 @@
       white-space: nowrap;
       transform: translateY(-4px);
       pointer-events: none;
+      transition: opacity var(--md-duration-short) var(--md-ease-emphasized);
+    }
+    .md-reader-footer-row.is-scrubbing .md-reader-footer-pages,
+    .md-reader-footer-row.is-scrubbing .md-reader-footer-remaining {
+      opacity: 0.35;
     }
     .md-reader-footer-folio {
       position: absolute;
@@ -285,17 +321,34 @@
       background: color-mix(in oklab, var(--md-reader-ink) 32%, transparent);
       transition: background-color var(--md-duration-short) var(--md-ease-emphasized);
     }
+    .md-reader-footer-tick {
+      position: absolute;
+      top: 50%;
+      width: 2px;
+      height: 5px;
+      border-radius: 999px;
+      background: color-mix(in oklab, var(--md-reader-ink) 26%, transparent);
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      transition:
+        height 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+        background-color 180ms var(--md-ease-emphasized),
+        opacity 180ms var(--md-ease-emphasized);
+    }
     .md-reader-footer-thumb {
       position: absolute;
+      z-index: 1;
       top: 50%;
       left: var(--reader-footer-progress, 0%);
       width: 10px;
       height: 10px;
       border-radius: 50%;
       background: var(--md-reader-ink);
-      box-shadow: 0 1px 4px color-mix(in oklab, var(--md-shadow-color-soft) 35%, transparent);
+      box-shadow:
+        0 0 0 2px var(--md-reader-paper),
+        0 1px 4px color-mix(in oklab, var(--md-shadow-color-soft) 35%, transparent);
       transform: translate(-50%, -50%);
-      opacity: 0.7;
+      opacity: 0.78;
       pointer-events: none;
       transition:
         width var(--md-duration-short) var(--md-ease-emphasized),
@@ -305,6 +358,7 @@
     }
     .md-reader-footer-track.is-hidden .md-reader-footer-track-rail,
     .md-reader-footer-track.is-hidden .md-reader-footer-track-fill,
+    .md-reader-footer-track.is-hidden .md-reader-footer-tick,
     .md-reader-footer-track.is-hidden .md-reader-footer-thumb {
       opacity: 0;
     }
@@ -327,6 +381,10 @@
     .md-reader-footer-track.is-dragging .md-reader-footer-track-fill {
       height: 7px;
     }
+    .md-reader-footer-track.is-dragging .md-reader-footer-tick {
+      height: 7px;
+      background: color-mix(in oklab, var(--md-reader-paper) 65%, var(--md-reader-ink));
+    }
     .md-reader-footer-track.is-scrubbing .md-reader-footer-track-fill {
       background: color-mix(in oklab, var(--md-reader-ink) 46%, transparent);
       transition:
@@ -336,7 +394,8 @@
     }
     @media (prefers-reduced-motion: reduce) {
       .md-reader-footer-track.is-dragging .md-reader-footer-track-rail,
-      .md-reader-footer-track.is-dragging .md-reader-footer-track-fill {
+      .md-reader-footer-track.is-dragging .md-reader-footer-track-fill,
+      .md-reader-footer-track.is-dragging .md-reader-footer-tick {
         transition: none;
         height: 7px;
       }
@@ -346,24 +405,28 @@
       height: 14px;
       opacity: 1;
       box-shadow:
-        0 0 0 4px color-mix(in oklab, var(--md-primary) 26%, transparent),
+        0 0 0 2px var(--md-reader-paper),
+        0 0 0 5px color-mix(in oklab, var(--md-primary) 28%, transparent),
         0 1px 4px color-mix(in oklab, var(--md-shadow-color-soft) 35%, transparent);
     }
-    /* 拖动气泡：跟随手柄，显示目标章节与页码 */
+    /* 拖动气泡：位于轨道坐标系内跟随手柄，显示目标章节、页码与百分比 */
     .md-reader-footer-bubble {
       position: absolute;
       z-index: 3;
-      bottom: calc(100% + 8px);
-      left: clamp(150px, var(--reader-footer-progress, 0%), calc(100% - 150px));
-      min-width: 168px;
-      max-width: min(72vw, 300px);
-      padding: 9px 18px 8px;
-      border-radius: 12px;
+      bottom: calc(100% + 12px);
+      left: clamp(120px, var(--reader-footer-progress, 0%), calc(100% - 120px));
+      min-width: 176px;
+      max-width: min(72vw, 310px);
+      padding: 10px 18px 9px;
+      border: 1px solid color-mix(in oklab, var(--md-reader-ink) 10%, transparent);
+      border-radius: 14px;
       color: var(--md-reader-ink);
-      background: color-mix(in oklab, var(--md-reader-ink) 7%, var(--md-reader-paper));
+      background: color-mix(in oklab, var(--md-reader-paper) 92%, var(--md-reader-ink) 8%);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
       box-shadow:
-        0 10px 28px -18px var(--md-shadow-color-soft),
-        0 1px 3px color-mix(in oklab, var(--md-shadow-color-soft) 22%, transparent);
+        0 12px 28px -14px color-mix(in oklab, var(--md-shadow-color-soft) 42%, transparent),
+        0 2px 6px color-mix(in oklab, var(--md-shadow-color-soft) 18%, transparent);
       text-align: center;
       transform: translateX(-50%);
       pointer-events: none;
@@ -499,25 +562,30 @@
         top: max(env(safe-area-inset-top, 0px), var(--homura-window-titlebar-inset));
         right: 0;
         left: 0;
-        min-height: 56px;
+        min-height: 50px;
         gap: 8px;
-        padding: 8px 12px;
+        padding: 6px 12px;
+      }
+      .md-reader-topbar-heading {
+        max-width: 34vw;
       }
       .md-reader-topbar-title {
-        max-width: 34vw;
-        font-size: 13px;
-        letter-spacing: 0.05em;
-        text-indent: 0.05em;
+        font-size: 12.5px;
+        letter-spacing: 0.04em;
+        text-indent: 0.04em;
+      }
+      .md-reader-topbar-chapter {
+        display: none;
       }
       .md-reader-topbar .md-icon-button {
-        width: 36px;
-        height: 36px;
+        width: 34px;
+        height: 34px;
       }
       .md-reader-topbar-side {
-        gap: 9px;
+        gap: 6px;
       }
       .md-reader-topbar-group {
-        gap: 13px;
+        gap: 4px;
         padding: 3px;
       }
       .md-reader-topbar-group .md-icon-button {
@@ -525,12 +593,12 @@
         height: 32px;
       }
       .md-reader-topbar .md-icon-button svg {
-        width: 19px;
-        height: 19px;
+        width: 18px;
+        height: 18px;
       }
       /* 手机侧栏位已经被 Aa / 设置 / 收藏占满，书眉再挤只会被按钮压住 */
       @media (max-width: 479px) {
-        .md-reader-topbar-title {
+        .md-reader-topbar-heading {
           display: none;
         }
       }

@@ -581,7 +581,8 @@ const PROSE_BLOCK_TAGS = new Set([
   'div', 'section', 'article', 'main', 'header', 'footer', 'aside',
   'span', 'a', 'em', 'strong', 'b', 'i', 'u', 'small', 'sub', 'sup'
 ]);
-const novelPageCache = new WeakMap();
+const NOVEL_PAGE_CACHE_LIMIT = 6;
+const novelPageCache = new WeakMap<Book, { chapters: Book['chapters']; layouts: Map<string, NovelPageEntry[]> }>();
 
 // 有的 EPUB 把插图包在 <p><img></p> 里，块类型不是 img，需要看内容。
 function blockContainsMedia(block: { type: string; html: string }) {
@@ -846,21 +847,26 @@ function* paginateNovelChapter(chap: ChapterItem, chapterIndex: number, measurer
 // 增量分页器：先测当前章节，其余章节在后台按片补齐。
 // 未测章节用「整章一页」占位，保证补页期间目录、页码和阅读位置仍然有效。
 export function createNovelPaginator(book: Book, layoutConfig: ReaderLayoutConfig, measurer: HTMLElement): NovelPaginatorBase {
-  const chapters = book.chapters || [];
+  const sourceChapters = book.chapters;
+  const chapters = sourceChapters || [];
   const metrics = computeNovelMetrics(layoutConfig);
-  const cached = novelPageCache.get(book);
-  if (cached && cached.key === metrics.cacheKey && cached.chapters === book.chapters) {
+  const entry = novelPageCache.get(book);
+  const layouts = entry?.chapters === sourceChapters ? entry?.layouts : undefined;
+  const cachedPages = layouts?.get(metrics.cacheKey);
+  if (layouts && cachedPages) {
+    layouts.delete(metrics.cacheKey);
+    layouts.set(metrics.cacheKey, cachedPages);
     return {
       complete: true,
       cacheKey: metrics.cacheKey,
-      pages: cached.pages,
+      pages: cachedPages,
       totalChapters: chapters.length,
       hasPaginatedChapter: chapterIndex => chapterIndex >= 0 && chapterIndex < chapters.length,
       paginateChapter() {},
       *paginateChapterSteps() {},
-      buildPages() { return cached.pages; },
+      buildPages() { return cachedPages; },
       isComplete() { return true; },
-      commitCache() { return cached.pages; }
+      commitCache() { return cachedPages; }
     };
   }
 
@@ -928,8 +934,19 @@ export function createNovelPaginator(book: Book, layoutConfig: ReaderLayoutConfi
 
   function commitCache() {
     const pages = buildPages();
-    novelPageCache.set(book, { key: metrics.cacheKey, chapters: book.chapters, pages });
     measurer.innerHTML = '';
+    if (sourceChapters !== book.chapters || !isComplete()) return pages;
+    let entry = novelPageCache.get(book);
+    if (!entry || entry.chapters !== sourceChapters) {
+      entry = { chapters: sourceChapters, layouts: new Map() };
+      novelPageCache.set(book, entry);
+    }
+    entry.layouts.delete(metrics.cacheKey);
+    entry.layouts.set(metrics.cacheKey, pages);
+    while (entry.layouts.size > NOVEL_PAGE_CACHE_LIMIT) {
+      const oldest = entry.layouts.keys().next().value;
+      if (oldest !== undefined) entry.layouts.delete(oldest);
+    }
     return pages;
   }
 

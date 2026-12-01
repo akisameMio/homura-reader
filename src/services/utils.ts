@@ -72,3 +72,81 @@ export function resolveBookFormat(book: Book | null | undefined): BookFormat | s
   // 早期 EPUB 直接以 type 标记，仍按 EPUB 归类
   return (book.type as string) === 'epub' ? 'epub' : null;
 }
+
+const UNSAFE_SEGMENT_RE = /[\u0000-\u001f\u007f\\/:*?"<>|]/g;
+const utf8Encoder = new TextEncoder();
+
+function fnv1a32(bytes: Uint8Array): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++) {
+    hash ^= bytes[i];
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+function splitFileExtension(name: string): [string, string] {
+  if (name.length > 11 && name.slice(-11).toLowerCase() === '.kepub.epub') {
+    return [name.slice(0, -11), name.slice(-11)];
+  }
+  const dot = name.lastIndexOf('.');
+  if (dot > 0) {
+    const after = name.slice(dot + 1);
+    if (/^[0-9A-Za-z]{1,16}$/.test(after)) {
+      return [name.slice(0, dot), name.slice(dot)];
+    }
+  }
+  return [name, ''];
+}
+
+function utf8CodePointBytes(cp: number): number {
+  if (cp <= 0x7f) return 1;
+  if (cp <= 0x7ff) return 2;
+  if (cp <= 0xffff) return 3;
+  return 4;
+}
+
+/** 清理路径段中的非法字符并规避空名称或相对目录段 */
+export function sanitizePathSegmentChars(name: unknown, fallback = 'source'): string {
+  const segment = String(name || fallback).replace(UNSAFE_SEGMENT_RE, '_');
+  return !segment || segment === '.' || segment === '..' ? fallback : segment;
+}
+
+/** 按字符与 UTF-8 字节上限安全截断文件名，保留扩展名并附加确定性哈希避免冲突 */
+export function sanitizeFileSegment(
+  name: unknown,
+  options: { maxChars?: number; maxBytes?: number; fallback?: string } = {}
+): string {
+  const maxChars = options.maxChars ?? 160;
+  const maxBytes = options.maxBytes ?? 200;
+  const fallback = options.fallback ?? 'source';
+  const sanitized = sanitizePathSegmentChars(name, fallback);
+  const totalBytes = utf8Encoder.encode(sanitized);
+  if (Array.from(sanitized).length <= maxChars && totalBytes.byteLength <= maxBytes) {
+    return sanitized;
+  }
+
+  const [stem, ext] = splitFileExtension(sanitized);
+  const suffix = `_${fnv1a32(totalBytes).toString(16).padStart(8, '0')}`;
+  const extChars = Array.from(ext).length;
+  const extBytes = utf8Encoder.encode(ext).byteLength;
+  const stemMaxChars = Math.max(0, maxChars - extChars - suffix.length);
+  const stemMaxBytes = Math.max(0, maxBytes - extBytes - suffix.length);
+
+  let prefix = '';
+  let prefixChars = 0;
+  let prefixBytes = 0;
+  for (const ch of stem) {
+    const chBytes = utf8CodePointBytes(ch.codePointAt(0) ?? 0);
+    if (prefixChars + 1 > stemMaxChars || prefixBytes + chBytes > stemMaxBytes) {
+      break;
+    }
+    prefix += ch;
+    prefixChars += 1;
+    prefixBytes += chBytes;
+  }
+  if (!prefix || prefix === '.' || prefix === '..') {
+    prefix = fallback;
+  }
+  return `${prefix}${suffix}${ext}`;
+}

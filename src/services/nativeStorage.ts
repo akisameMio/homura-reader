@@ -9,6 +9,7 @@
 import { BaseDirectory, SeekMode, mkdir, open, readFile, remove, stat, writeFile } from '@tauri-apps/plugin-fs';
 import { canUseNativeBridge } from './nativeRuntime.ts';
 import { clearNativeArchiveBookCache, clearNativeArchiveCache } from './nativeArchive.ts';
+import { sanitizeFileSegment } from './utils.ts';
 import type { RangeSource } from './webdavBooks.ts';
 
 const ROOT_DIR = 'homura-native-sources';
@@ -20,8 +21,7 @@ export function canUseNativeStorage() {
 }
 
 function safeSegment(name: unknown) {
-  const segment = String(name || 'source').replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, '_').slice(0, 160);
-  return !segment || segment === '.' || segment === '..' ? 'source' : segment;
+  return sanitizeFileSegment(name, { maxChars: 160, maxBytes: 200 });
 }
 
 export function assertValidNativeSourcePath(path: string) {

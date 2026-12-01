@@ -587,3 +587,50 @@ test('章节容器锚点与长段落锚点跨页后仍能定位', () => {
     assert.equal(parts.slice(1).some(part => part.includes(`id="${id}"`)), false);
   }
 });
+
+test('同一本书切换字号或行距后切回，命中多套排版 LRU 缓存无需重新分页', () => {
+  const measurer = document.createElement('div');
+  Object.defineProperty(measurer, 'scrollHeight', { get() { return this.childNodes.length * 160; } });
+  const book = {
+    type: 'novel',
+    chapters: [{ title: '第一章', htmlContent: '<p>甲</p><p>乙</p><p>丙</p><p>丁</p>' }]
+  };
+  const normal = { direction: 'ltr', spread: 1, fontSize: 18, lineHeight: 'normal', pageMargin: 'normal', fontFamily: 'song' };
+  const loose = { ...normal, lineHeight: 'loose' };
+
+  const first = createNovelPaginator(book, normal, measurer);
+  assert.equal(first.complete, false);
+  first.paginateChapter(0);
+  const normalPages = first.commitCache();
+
+  const second = createNovelPaginator(book, loose, measurer);
+  assert.equal(second.complete, false);
+  second.paginateChapter(0);
+  second.commitCache();
+
+  const backToNormal = createNovelPaginator(book, normal, measurer);
+  assert.equal(backToNormal.complete, true);
+  assert.equal(backToNormal.pages, normalPages);
+
+  for (const fontSize of [14, 16, 20, 22, 24]) {
+    const paginator = createNovelPaginator(book, { ...normal, fontSize }, measurer);
+    paginator.paginateChapter(0);
+    paginator.commitCache();
+  }
+  assert.equal(createNovelPaginator(book, loose, measurer).complete, false);
+  assert.equal(createNovelPaginator(book, normal, measurer).complete, true);
+});
+
+test('旧章节的分页任务完成时不能覆盖替换后的缓存', () => {
+  const measurer = document.createElement('div');
+  const book = { type: 'novel', chapters: [{ title: '旧章节', htmlContent: '<p>甲</p>' }] };
+  const layout = { direction: 'ltr', spread: 1, fontSize: 18 };
+  const stale = createNovelPaginator(book, layout, measurer);
+  book.chapters = [{ title: '新章节', htmlContent: '<p>乙</p>' }];
+  const fresh = createNovelPaginator(book, layout, measurer);
+  fresh.paginateChapter(0);
+  const freshPages = fresh.commitCache();
+  stale.paginateChapter(0);
+  stale.commitCache();
+  assert.equal(createNovelPaginator(book, layout, measurer).pages, freshPages);
+});

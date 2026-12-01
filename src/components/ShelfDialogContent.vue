@@ -41,7 +41,7 @@
       </ul>
     </template>
     <template v-else-if="request.kind === 'move'">
-      <p class="md-mobile-sheet-label">{{ request.message || t('选择目标书库') }}</p>
+      <p class="md-mobile-sheet-label shelf-dialog-move-label" :title="request.message || undefined">{{ request.message || t('选择目标书库') }}</p>
       <div class="md-mobile-sheet-card">
         <button v-for="option in request.options" :key="option.value" type="button" class="md-mobile-sheet-row" @click="$emit('resolve', option.value)">
           <span class="md-mobile-sheet-icon"><MdIcon name="folder" /></span>
@@ -199,6 +199,12 @@ defineExpose({ focusInitial, primaryAction, runPrimaryAction });
 .shelf-dialog-content { font-variant-numeric: tabular-nums; }
 .shelf-dialog-content .md-mobile-sheet-field-meta { justify-content: flex-end; }
 .shelf-dialog-content .md-mobile-sheet-notice p { margin: 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.shelf-dialog-move-label {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .folder-preview {
   list-style: none;
   margin-inline: 0;

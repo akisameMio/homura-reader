@@ -89,6 +89,7 @@
   color: var(--md-on-surface-variant);
   font-size: 12px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .md-mobile-sheet-label:first-child { margin-top: 2px; }
 .md-mobile-sheet-row {

@@ -146,7 +146,7 @@
           <img v-if="currentCover" :src="currentCover" :alt="t('当前书本封面')" />
           <div v-else class="reader-cover-placeholder" aria-hidden="true"><MdIcon name="auto_stories" :size="32" /><span>{{ reader.currentBook?.title }}</span></div>
         </div>
-        <h3>{{ reader.currentBook?.title }}</h3>
+        <h3 :title="reader.currentBook?.title">{{ reader.currentBook?.title }}</h3>
         <input ref="coverInput" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.avif,.bmp" class="hidden" :aria-label="t('选择自定义封面图片')" @change="onCoverSelected" />
         <button type="button" class="md-tonal-button reader-settings-upload" :disabled="coverBusy || (!!reader.currentBook?.remote && !reader.currentBook?.remoteShelf)" @click="coverInput?.click()"><MdIcon name="upload_file" :size="18" />{{ coverBusy ? t('正在保存…') : t('选择封面图片') }}</button>
         <button v-if="hasCustomCover" type="button" class="md-text-button reader-settings-restore-cover" :disabled="coverBusy || (!!reader.currentBook?.remote && !reader.currentBook?.remoteShelf)" @click="saveCover(null)">{{ t('恢复原封面') }}</button>
@@ -472,8 +472,27 @@ function selectTab(tab: SettingsTab) {
 .reader-cover-preview { width: 148px; aspect-ratio: 3 / 4; margin: 0 auto 24px; overflow: hidden; border-radius: 6px 13px 13px 6px; background: var(--md-primary-container); box-shadow: 0 8px 20px color-mix(in oklab, var(--md-shadow-color-soft) 12%, transparent); }
 .reader-cover-preview img { width: 100%; height: 100%; object-fit: cover; }
 .reader-cover-placeholder { display: flex; height: 100%; flex-direction: column; justify-content: center; align-items: center; gap: 20px; padding: 20px; color: var(--md-on-primary-container); }
-.reader-cover-placeholder span { font-family: 'Songti SC', serif; font-size: 20px; line-height: 1.6; overflow-wrap: anywhere; }
-.reader-settings-cover > h3 { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.reader-cover-placeholder > svg { flex: none; }
+.reader-cover-placeholder span {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-family: 'Songti SC', serif;
+  font-size: 20px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.reader-settings-cover > h3 {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .reader-settings-upload { width: 100%; margin-top: 20px; }
 .reader-settings-restore-cover { width: 100%; margin-top: 8px; }
 .reader-settings-cover-error { margin-top: 12px; color: var(--md-error); font-size: 12px; line-height: 1.7; }

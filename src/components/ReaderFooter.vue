@@ -8,12 +8,13 @@
     @pointerdown.stop
     @click.stop
   >
-    <div class="md-reader-footer-row">
+    <div class="md-reader-footer-row" :class="{ 'is-scrubbing': scrubbing }">
       <div class="md-reader-footer-side is-start">
         <button
           v-if="previousPageNumber"
           type="button"
           class="md-reader-footer-history"
+          :class="{ 'is-quiet': !ui.readerChromeVisible && !scrubbing }"
           :title="t('回到上次位置（第 {0} 页）', { 0: previousPageNumber })"
           :aria-label="t('回到上次位置，第 {0} 页', { 0: previousPageNumber })"
           @click="reader.returnToPreviousLocation()"
@@ -43,9 +44,9 @@
             leave-to-class="opacity-0"
           >
             <span
-              :key="`${pageCountVisible ? 'total' : 'current'}-${folio.pageNumber}`"
+              :key="folioLabelKey(folio.pageNumber)"
               class="md-reader-footer-page-label"
-            >{{ pageCountVisible ? t('{0}/{1}页', { 0: folio.pageNumber, 1: total }) : t('{0}页', { 0: folio.pageNumber }) }}</span>
+            >{{ folioLabelText(folio.pageNumber) }}</span>
           </Transition>
         </div>
       </div>
@@ -71,7 +72,7 @@
         :value="sliderValue"
         :disabled="maxIndex === 0"
         :aria-label="t('阅读进度')"
-        :aria-valuetext="t('{0}，第 {1} 页', { 0: previewChapterTitle, 1: previewPageNumber })"
+        :aria-valuetext="rangeValueText"
         @input="onInput"
         @change="onRangeChange"
         @pointerdown="onPointerDown"
@@ -81,22 +82,28 @@
       />
       <span class="md-reader-footer-track-rail" aria-hidden="true"></span>
       <span class="md-reader-footer-track-fill" aria-hidden="true"></span>
+      <span
+        v-for="tick in chapterTicks"
+        :key="tick"
+        class="md-reader-footer-tick"
+        :style="{ left: `${tick}%` }"
+        aria-hidden="true"
+      ></span>
       <span class="md-reader-footer-thumb" aria-hidden="true"></span>
+      <Transition
+        enter-active-class="md-fade-enter-active"
+        enter-from-class="opacity-0"
+        enter-to-class="opacity-100"
+        leave-active-class="md-fade-leave-active"
+        leave-from-class="opacity-100"
+        leave-to-class="opacity-0"
+      >
+        <div v-if="seeking" class="md-reader-footer-bubble" aria-hidden="true">
+          <p class="md-reader-footer-bubble-title">{{ previewChapterTitle }}</p>
+          <p class="md-reader-footer-bubble-page">{{ bubblePageLabel }}</p>
+        </div>
+      </Transition>
     </div>
-
-    <Transition
-      enter-active-class="md-fade-enter-active"
-      enter-from-class="opacity-0"
-      enter-to-class="opacity-100"
-      leave-active-class="md-fade-leave-active"
-      leave-from-class="opacity-100"
-      leave-to-class="opacity-0"
-    >
-      <div v-if="bubbleVisible" class="md-reader-footer-bubble" aria-hidden="true">
-        <p class="md-reader-footer-bubble-title">{{ previewChapterTitle }}</p>
-        <p class="md-reader-footer-bubble-page">{{ t('第 {0} 页', { 0: previewPageNumber }) }}</p>
-      </div>
-    </Transition>
   </footer>
 </template>
 
@@ -126,8 +133,10 @@ const rangeEl = shallowRef<HTMLInputElement | null>(null);
 const scrubbing = ref(false);
 const dragging = ref(false);
 const trackVisible = ref(true);
+const trackHovered = ref(false);
 const pageCountVisible = ref(false);
 const keyboardFocus = ref(false);
+const seeking = computed(() => scrubbing.value || keyboardFocus.value);
 const pointerActive = ref(false);
 watch(pointerActive, active => { reader.progressPointerActive = active; }, { flush: 'sync' });
 let activePointerId: number | null = null;
@@ -147,6 +156,46 @@ const maxIndex = computed(() => Math.max(0, total.value - 1));
 const sliderValue = ref(reader.currentIndex);
 const previewIndex = computed(() => Math.max(0, Math.min(maxIndex.value, Math.round(sliderValue.value))));
 let pageCountTimer: ReturnType<typeof setTimeout> | null = null;
+let lastSilentRemap = reader.silentRemapCount;
+
+const isNovelPaginating = computed(() => reader.paginationPending
+  && reader.currentBook?.type !== 'manga'
+  && reader.layoutConfig.direction !== 'vertical');
+
+// 增量分页未完成时按全书字符权重计算稳定进度与章节刻度，避免未测章节占位导致滑条左右横跳。
+const chapterCharPrefix = computed(() => {
+  const chapters = reader.currentBook?.chapters;
+  if (!chapters?.length || reader.currentBook?.type === 'manga') return null;
+  const prefix = new Array<number>(chapters.length + 1);
+  prefix[0] = 0;
+  for (let i = 0; i < chapters.length; i++) {
+    const len = chapters[i]?.htmlContent?.length || 0;
+    prefix[i + 1] = prefix[i] + Math.max(1, len);
+  }
+  return prefix;
+});
+
+function estimateNovelProgress(pageIndex: number): number | null {
+  if (!isNovelPaginating.value) return null;
+  const prefix = chapterCharPrefix.value;
+  const pages = reader.activePages;
+  if (!prefix || !pages.length) return null;
+  const totalWeight = prefix[prefix.length - 1];
+  if (!totalWeight) return null;
+  const idx = Math.min(pageIndex, pages.length - 1);
+  const chapter = pages[idx]?.chapterIndex;
+  if (typeof chapter !== 'number' || chapter < 0 || chapter >= prefix.length - 1) return null;
+  let start = idx;
+  let end = idx;
+  while (start > 0 && pages[start - 1]?.chapterIndex === chapter) start--;
+  while (end + 1 < pages.length && pages[end + 1]?.chapterIndex === chapter) end++;
+  const chapterPages = end - start + 1;
+  const inChapter = chapterPages > 1 ? (idx - start) / chapterPages : 0;
+  const weight = prefix[chapter] + inChapter * (prefix[chapter + 1] - prefix[chapter]);
+  return Math.min(100, Math.max(0, (weight / totalWeight) * 100));
+}
+
+const stableNovelProgress = computed(() => estimateNovelProgress(reader.currentIndex));
 
 // 当前实际可见的页：双页取整屏，条漫只取滚动到的那一页。
 const visiblePages = computed<ReaderPage[]>(() => {
@@ -159,11 +208,26 @@ const visiblePages = computed<ReaderPage[]>(() => {
   return reader.getSpreadPair(reader.currentIndex);
 });
 
-const visibleFolios = computed(() => resolveReaderFolios(visiblePages.value, {
-  rtl: reader.layoutConfig.direction === 'rtl',
-  singleOnRight: reader.layoutConfig.direction !== 'vertical' && reader.effectiveDouble && reader.currentBook?.type !== 'manga',
-  startIndex: Math.max(0, reader.activePages.indexOf(visiblePages.value[0]!))
-}));
+const visibleFolios = computed(() => {
+  if (isNovelPaginating.value && stableNovelProgress.value !== null) {
+    return [{ pageNumber: Math.round(stableNovelProgress.value), position: 'center' as const }];
+  }
+  return resolveReaderFolios(visiblePages.value, {
+    rtl: reader.layoutConfig.direction === 'rtl',
+    singleOnRight: reader.layoutConfig.direction !== 'vertical' && reader.effectiveDouble && reader.currentBook?.type !== 'manga',
+    startIndex: Math.max(0, reader.activePages.indexOf(visiblePages.value[0]!))
+  });
+});
+
+function folioLabelKey(pageNumber: number) {
+  if (isNovelPaginating.value && stableNovelProgress.value !== null) return `pct-${pageNumber}`;
+  return `${pageCountVisible.value ? 'total' : 'current'}-${pageNumber}`;
+}
+
+function folioLabelText(pageNumber: number) {
+  if (isNovelPaginating.value && stableNovelProgress.value !== null) return `${pageNumber}%`;
+  return pageCountVisible.value ? t('{0}/{1}页', { 0: pageNumber, 1: total.value }) : t('{0}页', { 0: pageNumber });
+}
 
 const chapterRemaining = computed(() => {
   const pages = reader.activePages;
@@ -197,29 +261,84 @@ const previousPageNumber = computed<number | null>(() => {
 });
 
 const progress = computed(() => {
+  if (!seeking.value && stableNovelProgress.value !== null) return stableNovelProgress.value;
   if (!maxIndex.value) return 0;
   return Math.min(100, Math.max(0, (sliderValue.value / maxIndex.value) * 100));
 });
 
-const bubbleVisible = computed(() => scrubbing.value || keyboardFocus.value);
+const chapterTicks = computed<number[]>(() => {
+  // 拖动和键盘定位按当前页索引操作，刻度随滑块采用同一比例。
+  if (!seeking.value && isNovelPaginating.value && chapterCharPrefix.value) {
+    const prefix = chapterCharPrefix.value;
+    const totalWeight = prefix[prefix.length - 1];
+    if (!totalWeight || prefix.length < 4) return [];
+    const ticks: number[] = [];
+    let lastPercent = -10;
+    for (let i = 1; i < prefix.length - 1; i++) {
+      const pct = (prefix[i] / totalWeight) * 100;
+      if (pct < 1.5 || pct > 98.5 || pct - lastPercent < 2.2) continue;
+      ticks.push(Math.round(pct * 10) / 10);
+      lastPercent = pct;
+    }
+    return ticks;
+  }
+  const pages = reader.activePages;
+  const max = maxIndex.value;
+  if (max <= 0 || pages.length < 3 || reader.currentBook?.type === 'manga') return [];
+  const ticks: number[] = [];
+  let prevChapter = pages[0]?.chapterIndex;
+  let lastPercent = -10;
+  for (let i = 1; i < pages.length; i++) {
+    const chapter = pages[i]?.chapterIndex;
+    if (chapter === undefined || chapter === prevChapter) continue;
+    prevChapter = chapter;
+    const pct = (i / max) * 100;
+    if (pct < 1.5 || pct > 98.5 || pct - lastPercent < 2.2) continue;
+    ticks.push(Math.round(pct * 10) / 10);
+    lastPercent = pct;
+  }
+  return ticks;
+});
 
 const previewPage = computed(() => reader.activePages[previewIndex.value]);
 const previewPageNumber = computed(() => pageNumberFor(previewPage.value, previewIndex.value));
 const previewChapterTitle = computed(() => chapterTitleFor(previewPage.value));
+const previewNovelProgress = computed(() => estimateNovelProgress(previewIndex.value));
+const rangeValueText = computed(() => previewNovelProgress.value === null
+  ? t('{0}，第 {1} 页', { 0: previewChapterTitle.value, 1: previewPageNumber.value })
+  : `${previewChapterTitle.value} · ${Math.round(previewNovelProgress.value)}%`);
+const bubblePageLabel = computed(() => {
+  if (previewNovelProgress.value !== null) {
+    return `${Math.round(previewNovelProgress.value)}%`;
+  }
+  if (total.value > 0) {
+    return `${t('第 {0} / {1} 页', { 0: previewPageNumber.value, 1: total.value })} · ${Math.round(progress.value)}%`;
+  }
+  return t('第 {0} 页', { 0: previewPageNumber.value });
+});
 
 watch(() => reader.currentIndex, value => {
-  trackVisible.value = false;
+  if (!scrubbing.value) sliderValue.value = Math.min(value, maxIndex.value);
+  // 后台增量分页引起的页码重映射不弹总页数提示，也不隐藏滑条。
+  if (reader.silentRemapCount !== lastSilentRemap) {
+    lastSilentRemap = reader.silentRemapCount;
+    return;
+  }
+  if (!ui.readerChromeVisible && !trackHovered.value && !pointerActive.value && !keyboardFocus.value) {
+    trackVisible.value = false;
+  }
+  if (isNovelPaginating.value) return;
   pageCountVisible.value = true;
   if (pageCountTimer) clearTimeout(pageCountTimer);
   pageCountTimer = setTimeout(() => {
     pageCountVisible.value = false;
     pageCountTimer = null;
   }, 1200);
-  if (!scrubbing.value) sliderValue.value = Math.min(value, maxIndex.value);
 });
 
 watch(() => ui.readerChromeVisible, visible => {
   if (visible) trackVisible.value = true;
+  else if (!pointerActive.value && !keyboardFocus.value && !trackHovered.value) trackVisible.value = false;
 });
 
 watch(maxIndex, value => {
@@ -230,6 +349,7 @@ watch(() => reader.currentBook?.id, () => {
   scrubbing.value = false;
   dragging.value = false;
   trackVisible.value = true;
+  trackHovered.value = false;
   pageCountVisible.value = false;
   if (pageCountTimer) {
     clearTimeout(pageCountTimer);
@@ -333,12 +453,18 @@ function onPointerDown(event: PointerEvent) {
 }
 
 function onTrackPointerEnter(event: PointerEvent) {
-  if (event.pointerType === 'mouse' && canHoverTrack()) trackVisible.value = true;
+  if (event.pointerType === 'mouse' && canHoverTrack()) {
+    trackHovered.value = true;
+    trackVisible.value = true;
+  }
 }
 
 function onTrackPointerLeave(event: PointerEvent) {
-  if (event.pointerType === 'mouse' && canHoverTrack() && !pointerActive.value && !keyboardFocus.value) {
-    trackVisible.value = false;
+  if (event.pointerType === 'mouse' && canHoverTrack()) {
+    trackHovered.value = false;
+    if (!pointerActive.value && !keyboardFocus.value && !ui.readerChromeVisible) {
+      trackVisible.value = false;
+    }
   }
 }
 

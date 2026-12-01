@@ -352,6 +352,7 @@ onBeforeUnmount(hide);
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .rlp-meta {
   position: absolute;

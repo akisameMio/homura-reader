@@ -61,6 +61,7 @@ private const val MAX_TEXT_TOTAL_BYTES = 32L * 1024 * 1024
 private const val MAX_IMPORT_FILE_BYTES = 4L * 1024 * 1024 * 1024
 private const val MAX_IMPORT_ARCHIVE_BYTES = 16L * 1024 * 1024 * 1024
 private const val MAX_IMPORT_NAME_CHARS = 180
+private const val MAX_IMPORT_NAME_BYTES = 200
 private const val MAX_IMPORT_TREE_ENTRIES = 20_000
 private const val MAX_IMPORT_TREE_DEPTH = 64
 private const val IMPORT_PART_PREFIX = ".homura-import-"
@@ -1141,10 +1142,14 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     val metadata = inspectImportUri(options.uri)
-    if (metadata.name.contains('.') && !isSupportedImportName(safeImportFileName(metadata.name))) {
+    if (metadata.name.contains('.') && !isSupportedImportName(metadata.name)) {
       throw NativeImportException("NATIVE_INVALID_DATA", "不支持的导入文件格式")
     }
-    val safeName = safeImportFileName(options.name?.takeIf { it.isNotBlank() } ?: metadata.name)
+    val requestedName = options.name?.takeIf { it.isNotBlank() } ?: metadata.name
+    if (!isSupportedImportName(requestedName)) {
+      throw NativeImportException("NATIVE_INVALID_DATA", "不支持的导入文件格式")
+    }
+    val safeName = safeImportFileName(requestedName)
     if (!isSupportedImportName(safeName)) {
       throw NativeImportException("NATIVE_INVALID_DATA", "不支持的导入文件格式")
     }
@@ -1264,17 +1269,78 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     return if (segment.isBlank() || segment == "." || segment == "..") "book" else segment
   }
 
+  private fun fnv1a32(bytes: ByteArray): Int {
+    var hash = 0x811c9dc5.toInt()
+    for (byte in bytes) {
+      hash = hash xor (byte.toInt() and 0xff)
+      hash *= 0x01000193
+    }
+    return hash
+  }
+
+  private fun splitFileExtension(name: String): Pair<String, String> {
+    if (name.length > 11 && name.endsWith(".kepub.epub", ignoreCase = true)) {
+      val split = name.length - 11
+      return name.substring(0, split) to name.substring(split)
+    }
+    val dot = name.lastIndexOf('.')
+    if (dot > 0) {
+      val after = name.substring(dot + 1)
+      if (after.length in 1..16 && after.all { it in '0'..'9' || it in 'A'..'Z' || it in 'a'..'z' }) {
+        return name.substring(0, dot) to name.substring(dot)
+      }
+    }
+    return name to ""
+  }
+
   private fun safeImportFileName(value: String): String {
     val base = value.replace('\\', '/').substringAfterLast('/')
-    var segment = buildString {
+    var sanitized = buildString {
       for (character in base) {
         append(
           if (character.isISOControl() || character in "/\\:*?\"<>|") '_' else character
         )
       }
-    }.take(MAX_IMPORT_NAME_CHARS)
-    if (segment.startsWith(".")) segment = "_" + segment.drop(1)
-    return if (segment.isBlank() || segment == "." || segment == "..") "source" else segment
+    }
+    if (sanitized.startsWith(".")) sanitized = "_" + sanitized.drop(1)
+    if (sanitized.isBlank() || sanitized == "." || sanitized == "..") return "source"
+
+    val totalBytes = sanitized.toByteArray(Charsets.UTF_8)
+    val totalChars = sanitized.codePointCount(0, sanitized.length)
+    if (totalChars <= MAX_IMPORT_NAME_CHARS && totalBytes.size <= MAX_IMPORT_NAME_BYTES) {
+      return sanitized
+    }
+
+    val (stem, ext) = splitFileExtension(sanitized)
+    val hash = fnv1a32(totalBytes).toLong() and 0xffffffffL
+    val suffix = "_" + hash.toString(16).padStart(8, '0')
+    val extChars = ext.codePointCount(0, ext.length)
+    val extBytes = ext.toByteArray(Charsets.UTF_8).size
+    val stemMaxChars = max(0, MAX_IMPORT_NAME_CHARS - extChars - suffix.length)
+    val stemMaxBytes = max(0, MAX_IMPORT_NAME_BYTES - extBytes - suffix.length)
+
+    var prefixChars = 0
+    var prefixBytes = 0
+    var cut = 0
+    while (cut < stem.length) {
+      val cp = Character.codePointAt(stem, cut)
+      val cpChars = Character.charCount(cp)
+      val cpBytes = when {
+        cp <= 0x7f -> 1
+        cp <= 0x7ff -> 2
+        cp <= 0xffff -> 3
+        else -> 4
+      }
+      if (prefixChars + 1 > stemMaxChars || prefixBytes + cpBytes > stemMaxBytes) {
+        break
+      }
+      prefixChars += 1
+      prefixBytes += cpBytes
+      cut += cpChars
+    }
+    var prefix = stem.substring(0, cut)
+    if (prefix.isBlank() || prefix == "." || prefix == "..") prefix = "source"
+    return "$prefix$suffix$ext"
   }
 
   private fun isSupportedImportName(name: String): Boolean {

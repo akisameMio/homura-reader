@@ -20,6 +20,7 @@ const MAX_SCAN_ENTRIES: usize = 20_000;
 const MAX_SCAN_ROOTS: usize = 4_096;
 const MAX_SCAN_DEPTH: usize = 64;
 const MAX_FILE_NAME_CHARS: usize = 180;
+const MAX_FILE_NAME_BYTES: usize = 200;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,12 +86,40 @@ fn safe_book_segment(value: &str) -> String {
     }
 }
 
+fn fnv1a_32(bytes: &[u8]) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for &byte in bytes {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash
+}
+
+fn split_file_extension(name: &str) -> (&str, &str) {
+    let bytes = name.as_bytes();
+    if bytes.len() > 11 && bytes[bytes.len() - 11..].eq_ignore_ascii_case(b".kepub.epub") {
+        let split = bytes.len() - 11;
+        return (&name[..split], &name[split..]);
+    }
+    if let Some(dot) = name.rfind('.') {
+        if dot > 0 {
+            let after = &name[dot + 1..];
+            if (1..=16).contains(&after.len())
+                && after.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            {
+                return (&name[..dot], &name[dot..]);
+            }
+        }
+    }
+    (name, "")
+}
+
 fn safe_file_name(value: &str) -> String {
     let base = Path::new(value)
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("source");
-    let segment: String = base
+    let sanitized: String = base
         .chars()
         .map(|character| {
             if character.is_control()
@@ -104,13 +133,39 @@ fn safe_file_name(value: &str) -> String {
                 character
             }
         })
-        .take(MAX_FILE_NAME_CHARS)
         .collect();
-    if segment.is_empty() || segment == "." || segment == ".." {
+    let sanitized = if sanitized.is_empty() || sanitized == "." || sanitized == ".." {
         "source".to_string()
     } else {
-        segment
+        sanitized
+    };
+    if sanitized.chars().count() <= MAX_FILE_NAME_CHARS && sanitized.len() <= MAX_FILE_NAME_BYTES {
+        return sanitized;
     }
+
+    let (stem, ext) = split_file_extension(&sanitized);
+    let suffix = format!("_{:08x}", fnv1a_32(sanitized.as_bytes()));
+    let stem_max_chars = MAX_FILE_NAME_CHARS.saturating_sub(ext.chars().count() + suffix.len());
+    let stem_max_bytes = MAX_FILE_NAME_BYTES.saturating_sub(ext.len() + suffix.len());
+    let mut prefix_chars = 0usize;
+    let mut prefix_bytes = 0usize;
+    let mut cut = 0usize;
+    for ch in stem.chars() {
+        let ch_bytes = ch.len_utf8();
+        if prefix_chars + 1 > stem_max_chars || prefix_bytes + ch_bytes > stem_max_bytes {
+            break;
+        }
+        prefix_chars += 1;
+        prefix_bytes += ch_bytes;
+        cut += ch_bytes;
+    }
+    let prefix = &stem[..cut];
+    let prefix = if prefix.is_empty() || prefix == "." || prefix == ".." {
+        "source"
+    } else {
+        prefix
+    };
+    format!("{prefix}{suffix}{ext}")
 }
 
 fn modified_ms(metadata: &fs::Metadata) -> u64 {
@@ -193,7 +248,11 @@ fn stage_import_path_to(
     if !metadata.is_file() {
         return Err(invalid_data("导入路径不是文件"));
     }
-    let name = safe_file_name(&source.file_name().unwrap_or_default().to_string_lossy());
+    let raw_name = source.file_name().unwrap_or_default().to_string_lossy();
+    if !is_supported_import_name(&raw_name) {
+        return Err(invalid_data("不支持的导入文件格式"));
+    }
+    let name = safe_file_name(&raw_name);
     if !is_supported_import_name(&name) {
         return Err(invalid_data("不支持的导入文件格式"));
     }
@@ -493,9 +552,76 @@ mod tests {
         assert!(stage_import_path_to(&data_root, "book", &source)
             .unwrap_err()
             .starts_with("NATIVE_INVALID_DATA"));
+        let long_invalid = source_root.join(format!("{}.pdf.tmp", "a".repeat(200)));
+        fs::write(&long_invalid, b"no").unwrap();
+        assert!(stage_import_path_to(&data_root, "book", &long_invalid)
+            .unwrap_err()
+            .starts_with("NATIVE_INVALID_DATA"));
+        let long_ext = source_root.join(format!("{}.pdf.invalidlongextension", "b".repeat(200)));
+        fs::write(&long_ext, b"no").unwrap();
+        assert!(stage_import_path_to(&data_root, "book", &long_ext)
+            .unwrap_err()
+            .starts_with("NATIVE_INVALID_DATA"));
         assert_eq!(safe_book_segment(".."), "book");
         assert_eq!(safe_file_name("../../ok.epub"), "ok.epub");
         assert_eq!(safe_file_name(".."), "source");
+
+        let _ = fs::remove_dir_all(data_root);
+        let _ = fs::remove_dir_all(source_root);
+    }
+
+    #[test]
+    fn preserves_extension_and_byte_limit_when_staging_long_filenames() {
+        let data_root = temp_dir("long-stage");
+        let source_root = temp_dir("long-source");
+
+        let long_ascii_name = format!("{}.pdf", "A".repeat(220));
+        let long_ascii_path = source_root.join(&long_ascii_name);
+        fs::write(&long_ascii_path, b"%PDF-1.6 ascii").unwrap();
+        let staged_ascii =
+            stage_import_path_to(&data_root, "book-ascii", &long_ascii_path).unwrap();
+        assert!(staged_ascii.name.ends_with(".pdf"));
+        assert!(staged_ascii.name.chars().count() <= MAX_FILE_NAME_CHARS);
+        assert!(staged_ascii.name.len() <= MAX_FILE_NAME_BYTES);
+        assert_eq!(
+            fs::read(data_root.join(&staged_ascii.native_path)).unwrap(),
+            b"%PDF-1.6 ascii"
+        );
+
+        let long_cjk_name = format!("{}.pdf", "汉".repeat(75));
+        let long_cjk_path = source_root.join(&long_cjk_name);
+        fs::write(&long_cjk_path, b"%PDF-1.3 cjk").unwrap();
+        let staged_cjk = stage_import_path_to(&data_root, "book-cjk", &long_cjk_path).unwrap();
+        assert!(staged_cjk.name.ends_with(".pdf"));
+        assert!(staged_cjk.name.chars().count() <= MAX_FILE_NAME_CHARS);
+        assert!(staged_cjk.name.len() <= MAX_FILE_NAME_BYTES);
+        assert_eq!(
+            fs::read(data_root.join(&staged_cjk.native_path)).unwrap(),
+            b"%PDF-1.3 cjk"
+        );
+
+        let mixed_name = format!(
+            "{} -- {}.pdf",
+            "古文书学研究初编".repeat(5),
+            "M".repeat(100)
+        );
+        let mixed_path = source_root.join(&mixed_name);
+        fs::write(&mixed_path, b"%PDF-1.3 mixed").unwrap();
+        let staged_mixed = stage_import_path_to(&data_root, "book-mixed", &mixed_path).unwrap();
+        assert!(staged_mixed.name.ends_with(".pdf"));
+        assert!(staged_mixed.name.chars().count() <= MAX_FILE_NAME_CHARS);
+        assert!(staged_mixed.name.len() <= MAX_FILE_NAME_BYTES);
+
+        let kepub = safe_file_name(&format!("{}.KEPUB.EPUB", "k".repeat(210)));
+        assert!(kepub.ends_with(".KEPUB.EPUB"));
+        assert!(kepub.chars().count() <= MAX_FILE_NAME_CHARS);
+        assert!(kepub.len() <= MAX_FILE_NAME_BYTES);
+
+        let img_a = safe_file_name(&format!("{}1.jpg", "p".repeat(190)));
+        let img_b = safe_file_name(&format!("{}2.jpg", "p".repeat(190)));
+        assert_ne!(img_a, img_b);
+        assert!(img_a.ends_with(".jpg"));
+        assert!(img_b.ends_with(".jpg"));
 
         let _ = fs::remove_dir_all(data_root);
         let _ = fs::remove_dir_all(source_root);

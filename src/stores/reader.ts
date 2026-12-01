@@ -212,6 +212,8 @@ export const useReaderStore = defineStore('reader', () => {
   let fontPaginationTimer = 0;
   // 长篇小说在后台按章节增量补页；补页期间不把当前页判定成全书末页。
   const paginationPending = ref(false);
+  // 区分用户主动翻页与后台增量补页导致的页码重映射，避免底栏反复闪出临时总页数。
+  const silentRemapCount = ref(0);
   let novelPaginationJob: NovelPaginationJob | null = null;
   // 已测出的分页尺寸；阅读器刚挂载时的 ResizeObserver 不应重复跑同一套分页。
   let activeNovelPaginationKey = '';
@@ -560,8 +562,10 @@ export const useReaderStore = defineStore('reader', () => {
       ? novelAnchorFromPages(oldPages, oldBounds.start)
       : null;
     const nextIndex = findAnchorIndex(pages, anchor);
+    const resolvedIndex = nextIndex >= 0 ? nextIndex : Math.min(oldIndex, Math.max(0, pages.length - 1));
+    if (resolvedIndex !== oldIndex) silentRemapCount.value++;
     activePages.value = pages;
-    currentIndex.value = nextIndex >= 0 ? nextIndex : Math.min(oldIndex, Math.max(0, pages.length - 1));
+    currentIndex.value = resolvedIndex;
     sliderValue.value = currentIndex.value;
     if (smartReading?.startIndex === oldIndex) smartReading.startIndex = currentIndex.value;
     const location = previousLocation.value;
@@ -1254,6 +1258,7 @@ export const useReaderStore = defineStore('reader', () => {
     preloadTimer,
     resizeTimer,
     paginationPending,
+    silentRemapCount,
     measurerEl,
     renderFn,
     remapRenderedSpread,

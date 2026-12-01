@@ -274,6 +274,8 @@
     }
 
     .md-shelf-cover-title {
+      min-width: 0;
+      max-width: 100%;
       font-family: 'Songti SC', 'Noto Serif CJK SC', var(--font-display, serif);
       font-size: clamp(13px, 3.2vw, 16px);
       font-weight: 650;

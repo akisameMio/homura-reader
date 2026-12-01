@@ -232,7 +232,16 @@ async function openBook(id: string) {
 }
 .reader-toc-summary > svg { flex: none; margin-top: 2px; }
 .reader-toc-summary > div { min-width: 0; }
-.reader-toc-summary h3 { color: var(--md-on-surface); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.reader-toc-summary h3 {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--md-on-surface);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .reader-toc-summary p { margin-top: 5px; font-size: 11px; line-height: 1.6; }
 .reader-toc-card { border-radius: 26px; background: var(--md-surface); color: var(--md-on-surface); }
 .reader-toc-list { padding: 8px; }

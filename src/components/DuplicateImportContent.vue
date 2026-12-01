@@ -4,11 +4,11 @@
     <div class="md-mobile-sheet-card">
       <div v-if="!pending.batch && pending.existingTitle" class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon"><MdIcon name="local_library" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ pending.existingTitle }}</b><small>{{ t('已在书架') }}</small></span>
+        <span class="md-mobile-sheet-copy"><b class="duplicate-title" :title="pending.existingTitle">{{ pending.existingTitle }}</b><small>{{ t('已在书架') }}</small></span>
       </div>
       <div v-for="item in incomingItems" :key="item.title" class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon is-accent"><MdIcon name="upload_file" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ item.title }}</b><small>{{ pending.batch && (item.count ?? 0) > 1 ? t('待导入 {0} 个文件', { 0: item.count }) : t('待导入') }}</small></span>
+        <span class="md-mobile-sheet-copy"><b class="duplicate-title" :title="item.title">{{ item.title }}</b><small>{{ pending.batch && (item.count ?? 0) > 1 ? t('待导入 {0} 个文件', { 0: item.count }) : t('待导入') }}</small></span>
       </div>
     </div>
     <div class="md-mobile-sheet-notice" :class="desktop ? 'is-island-note' : 'md-mobile-sheet-card'">
@@ -61,6 +61,12 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial });
 
 <style scoped>
 .duplicate-content { font-variant-numeric: tabular-nums; }
+.duplicate-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .is-island-note { padding: 0 14px; }
 .is-island-note > .md3-icon { width: 18px; height: 18px; }
 </style>
