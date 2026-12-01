@@ -1,11 +1,11 @@
 <template>
-  <section ref="panelRef" class="import-progress-content" :class="{ 'is-island': desktop }" tabindex="-1">
+  <section ref="panelRef" class="import-progress-content" :class="{ 'is-island': desktop, 'is-all-failed': isAllFailed, 'has-failures': showFailureState }" tabindex="-1">
     <div v-if="display.total > 0" class="md-mobile-sheet-card is-padded">
       <div class="import-overview mobile-import-overview">
         <div class="import-count"><b>{{ display.done }}<span> / {{ display.total }}</span></b><small>{{ t('本作品已处理') }}</small></div>
         <div class="import-percent"><b v-if="!isIndeterminate">{{ display.percent }}%</b><span>{{ statusMeta }}</span></div>
       </div>
-      <div class="import-track" :class="{ 'is-indeterminate': isIndeterminate }" role="progressbar"
+      <div class="import-track" :class="{ 'is-indeterminate': isIndeterminate, 'is-partial-failed': isPartialFailed }" :style="trackStyle" role="progressbar"
         :aria-label="t('导入进度')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="isIndeterminate ? undefined : display.percent">
         <i ref="progressFill"></i>
       </div>
@@ -18,9 +18,9 @@
         </template>
       </div>
     </div>
-    <div v-if="!display.isRunning" class="md-mobile-sheet-card">
+    <div v-if="!display.isRunning && !isAllFailed" class="md-mobile-sheet-card">
       <div class="md-mobile-sheet-row">
-        <span class="md-mobile-sheet-icon is-accent"><MdIcon name="check" /></span>
+        <span class="md-mobile-sheet-icon" :class="{ 'is-accent': display.saved > 0 }"><MdIcon :name="display.saved > 0 ? 'check' : 'remove'" /></span>
         <span class="md-mobile-sheet-copy"><b>{{ t('已添加 {0} 本', { 0: display.saved }) }}</b></span>
       </div>
       <div v-if="display.skipped > 0" class="md-mobile-sheet-row">
@@ -29,10 +29,10 @@
       </div>
     </div>
     <p v-if="display.hasFailures" class="md-mobile-sheet-label">{{ t('未导入 · {0} 本', { 0: display.failed }) }}</p>
-    <div v-if="display.hasFailures" class="md-mobile-sheet-card">
+    <div v-if="display.hasFailures" class="md-mobile-sheet-card" :class="{ 'is-retry-feedback': retryFeedback }">
       <div v-for="(failure, index) in display.failures" :key="`${failure.name}-${index}`" class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon is-danger"><MdIcon name="warning" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ failure.name }}</b><small>{{ t(failure.reason) }}</small></span>
+        <span class="md-mobile-sheet-copy"><b class="import-failure-name" :title="failure.name">{{ failure.name }}</b><small>{{ t(failure.reason) }}</small></span>
       </div>
     </div>
     <div class="md-mobile-sheet-card">
@@ -83,11 +83,13 @@ function readProgress() {
     failures: store.failures,
     targetLabel: store.targetLabel,
     startedAt: store.startedAt,
+    finishedAt: store.finishedAt,
     cancelRequested: store.cancelRequested,
     isRunning: store.isRunning,
     etaLabel: store.etaLabel,
     hasFailures: store.hasFailures,
-    canRetry: store.canRetry
+    canRetry: store.canRetry,
+    retryCount: store.retryCount
   };
 }
 const display = computed<ReturnType<typeof readProgress>>(previous => (
@@ -124,7 +126,37 @@ watch(
   },
   { flush: 'post' }
 );
-onBeforeUnmount(() => stopProgressSpring?.());
+const retryFeedback = ref(false);
+let retryFeedbackTimer = 0;
+let retryFeedbackFrame = 0;
+function clearRetryFeedbackTimers() {
+  window.clearTimeout(retryFeedbackTimer);
+  cancelAnimationFrame(retryFeedbackFrame);
+  retryFeedbackTimer = 0;
+  retryFeedbackFrame = 0;
+}
+watch(
+  () => [display.value.status, display.value.finishedAt, display.value.retryCount, display.value.hasFailures] as const,
+  ([status, finishedAt, retryCount, hasFailures], previous) => {
+    if (status !== 'done' || !hasFailures || retryCount <= 0 || finishedAt <= 0 || finishedAt === previous?.[1]) {
+      if (status === 'running') {
+        clearRetryFeedbackTimers();
+        retryFeedback.value = false;
+      }
+      return;
+    }
+    clearRetryFeedbackTimers();
+    retryFeedback.value = false;
+    retryFeedbackFrame = requestAnimationFrame(() => {
+      retryFeedback.value = true;
+      retryFeedbackTimer = window.setTimeout(() => { retryFeedback.value = false; }, 1800);
+    });
+  }
+);
+onBeforeUnmount(() => {
+  stopProgressSpring?.();
+  clearRetryFeedbackTimers();
+});
 
 const steps = [
   { key: 'read', label: '读取' },
@@ -137,10 +169,25 @@ const bytesLabel = computed(() => (
     ? `${formatImportBytes(display.value.bytesDone)} / ${formatImportBytes(display.value.bytesTotal)}`
     : formatImportBytes(display.value.bytesDone)
 ));
+const showFailureState = computed(() => !display.value.isRunning && display.value.hasFailures);
+const isAllFailed = computed(() => (
+  showFailureState.value && display.value.saved === 0 && display.value.skipped === 0
+));
+const isPartialFailed = computed(() => showFailureState.value && !isAllFailed.value);
+const trackStyle = computed(() => {
+  if (!isPartialFailed.value || display.value.done <= 0) return undefined;
+  const okRatio = Math.max(0, Math.min(100, ((display.value.done - display.value.failed) / display.value.done) * 100));
+  return { '--import-ok-pct': `${okRatio.toFixed(1)}%` };
+});
 const statusMeta = computed(() => {
   if (display.value.status === 'running') return display.value.etaLabel ? t('剩余 {0}', { 0: display.value.etaLabel }) : phaseLabel.value;
   if (display.value.status === 'cancelled') return t('已停止');
-  return display.value.hasFailures ? t('失败 {0}', { 0: display.value.failed }) : t('全部完成');
+  if (display.value.hasFailures) {
+    return retryFeedback.value
+      ? t('重试仍失败 {0}', { 0: display.value.failed })
+      : t('失败 {0}', { 0: display.value.failed });
+  }
+  return t('全部完成');
 });
 const primaryAction = computed(() => {
   if (display.value.status === 'running') {
@@ -297,6 +344,15 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial });
   background: var(--md-surface-high);
 }
 
+.import-progress-content.has-failures .import-percent span {
+  color: var(--md-error);
+  font-weight: 650;
+}
+
+.import-progress-content.is-all-failed .import-percent b {
+  color: var(--md-error);
+}
+
 .import-track i {
   display: block;
   width: 100%;
@@ -305,6 +361,41 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial });
   background: var(--md-primary);
   transform-origin: left center;
   transform: scaleX(var(--import-fill, 0));
+}
+
+.import-progress-content.is-all-failed .import-track i {
+  background: var(--md-error);
+}
+
+.import-track.is-partial-failed i {
+  background: linear-gradient(
+    to right,
+    var(--md-primary) 0%,
+    var(--md-primary) var(--import-ok-pct, 0%),
+    var(--md-error) var(--import-ok-pct, 0%),
+    var(--md-error) 100%
+  );
+}
+
+.import-failure-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .md-mobile-sheet-card.is-retry-feedback {
+    animation: import-failure-nudge 340ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+  }
+
+  @keyframes import-failure-nudge {
+    0%, 100% { transform: translateX(0); }
+    22% { transform: translateX(-4px); }
+    48% { transform: translateX(4px); }
+    74% { transform: translateX(-2px); }
+  }
 }
 
 .import-track.is-indeterminate i {

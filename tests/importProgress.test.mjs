@@ -8,6 +8,7 @@ import {
   importFailureReason,
   importPercent,
   importPhaseLabel,
+  isImportFailureRetryable,
   useImportProgressStore
 } from '../src/stores/importProgress.ts';
 
@@ -125,7 +126,7 @@ test('phase 文案覆盖读取、解析、封面、保存与确认', () => {
   assert.equal(importPhaseLabel('unknown'), '读取');
 });
 
-test('失败原因把常见压缩包错误转成中文短句', () => {
+test('失败原因把常见压缩包错误转成中文短句并清理原生错误码前缀', () => {
   assert.equal(
     importFailureReason(new Error("Can't find end of central directory : is this a zip file ?")),
     '文件不是有效的 EPUB 压缩包'
@@ -135,6 +136,48 @@ test('失败原因把常见压缩包错误转成中文短句', () => {
     code: 'NATIVE_LIMIT_EXCEEDED',
     message: 'NATIVE_LIMIT_EXCEEDED: 单个压缩包超过 16 GiB'
   }), '单个压缩包超过 16 GiB');
+  assert.equal(importFailureReason({
+    code: 'NATIVE_INVALID_DATA',
+    message: 'NATIVE_INVALID_DATA: 无法读取导入的文件内容'
+  }), '无法读取导入的文件内容');
+  assert.equal(
+    importFailureReason('NATIVE_INVALID_DATA: 无法读取导入的文件内容'),
+    '无法读取导入的文件内容'
+  );
+});
+
+test('并发记录失败项按原始任务顺序稳定排列', () => {
+  const store = createStore();
+  const firstFile = { name: 'first.epub' };
+  const secondFile = { name: 'second.epub' };
+  store.begin({ total: 2 });
+  store.recordFailure({ name: '第二本', reason: '失败', files: [secondFile], order: 1 });
+  store.recordFailure({ name: '第一本', reason: '失败', files: [firstFile], order: 0 });
+
+  assert.deepEqual(store.failures.map(item => item.name), ['第一本', '第二本']);
+  assert.deepEqual(store.retryFiles, [firstFile, secondFile]);
+});
+
+test('确定性不可恢复错误不进入重试列表，retryCount 随重试递增', () => {
+  const store = createStore();
+  const badPdf = { name: 'bad.pdf' };
+  const transient = { name: 'flaky.epub' };
+  assert.equal(isImportFailureRetryable({ code: 'NATIVE_SECURITY_LIMIT', message: 'Security limit reached' }), false);
+  assert.equal(isImportFailureRetryable('NATIVE_LIMIT_EXCEEDED: 上限に達しました'), false);
+
+  store.begin({ total: 1 });
+  store.recordFailure({ name: '损坏格式', reason: '不支持的导入文件格式', files: [badPdf] });
+  store.finish();
+  assert.equal(store.hasFailures, true);
+  assert.equal(store.canRetry, false);
+  assert.equal(store.retryFiles.length, 0);
+
+  store.begin({ total: 1, retry: true });
+  store.recordFailure({ name: '临时失败', reason: '无法读取这个文件', files: [transient] });
+  store.finish();
+  assert.equal(store.retryCount, 1);
+  assert.equal(store.canRetry, true);
+  assert.deepEqual(store.retryFiles, [transient]);
 });
 
 test('dismiss 只能在完成或取消后清空状态', () => {

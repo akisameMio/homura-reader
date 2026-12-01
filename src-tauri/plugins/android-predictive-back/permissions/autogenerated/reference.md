@@ -7,6 +7,7 @@ Allows HOMURA to receive Android predictive back progress.
 - `allow-enable`
 - `allow-disable`
 - `allow-supported`
+- `allow-moveToBackground`
 
 ## Permission Table
 
@@ -65,6 +66,32 @@ Enables the enable command without any pre-configured scope.
 <td>
 
 Denies the enable command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`android-predictive-back:allow-moveToBackground`
+
+</td>
+<td>
+
+Enables the moveToBackground command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`android-predictive-back:deny-moveToBackground`
+
+</td>
+<td>
+
+Denies the moveToBackground command without any pre-configured scope.
 
 </td>
 </tr>

@@ -2,11 +2,14 @@
   <form v-if="request" ref="formRef" class="shelf-dialog-content" @submit.prevent="submitName">
     <template v-if="request.kind === 'name'">
       <div class="md-mobile-sheet-card is-padded">
-        <label for="mobile-collection-name" class="md-mobile-sheet-field-label">{{ t('书库名称') }}</label>
+        <div class="md-mobile-sheet-field-head">
+          <label for="mobile-collection-name" class="md-mobile-sheet-field-label">{{ t('书库名称') }}</label>
+          <span class="md-mobile-sheet-field-count md-mobile-sheet-hint">{{ name.length }} / 80</span>
+        </div>
         <input id="mobile-collection-name" ref="nameInput" v-model="name" class="md-mobile-sheet-field"
-          maxlength="80" autocomplete="off" :aria-invalid="!!error" :aria-describedby="error ? 'mobile-collection-name-error' : undefined" />
-        <div class="md-mobile-sheet-field-meta md-mobile-sheet-hint justify-end">{{ name.length }} / 80</div>
-        <p v-if="error" id="mobile-collection-name-error" role="alert" class="md-mobile-sheet-field-error">{{ t(error) }}</p>
+          maxlength="80" autocomplete="off" :placeholder="t('请输入书库名称')"
+          :aria-invalid="!!displayError" :aria-describedby="displayError ? 'mobile-collection-name-error' : undefined" />
+        <p v-if="displayError" id="mobile-collection-name-error" role="alert" class="md-mobile-sheet-field-error">{{ t(displayError) }}</p>
       </div>
       <div v-if="request.message" class="md-mobile-sheet-card md-mobile-sheet-notice">
         <MdIcon name="folder" /><span class="md-mobile-sheet-copy"><small>{{ request.message }}</small></span>
@@ -95,6 +98,12 @@ const folderScanHint = computed(() => {
 const nameActionLabel = computed(() => (
   props.request?.intent === 'rename' ? t('保存名称') : t('创建书库')
 ));
+const liveNameError = computed(() => {
+  const request = props.request;
+  if (request?.kind !== 'name' || !name.value.trim()) return '';
+  return request.validate?.(name.value) || '';
+});
+const displayError = computed(() => error.value || liveNameError.value);
 const primaryAction = computed(() => {
   const request = props.request;
   if (!request) return null;
@@ -112,14 +121,14 @@ const primaryAction = computed(() => {
       label: nameActionLabel.value,
       icon: 'create_new_folder',
       variant: 'primary',
-      disabled: false
+      disabled: !name.value.trim() || !!liveNameError.value
     };
   }
   if (request.kind === 'confirm') {
     return {
       label: request.confirmLabel || t('确认'),
       icon: request.confirmIcon || (isDestructive.value ? 'delete' : 'star'),
-      variant: isDestructive.value ? 'danger' : 'tonal',
+      variant: isDestructive.value ? 'danger' : 'primary',
       disabled: false
     };
   }
@@ -140,6 +149,9 @@ watch(
   },
   { immediate: true }
 );
+watch(name, () => {
+  if (error.value) error.value = '';
+});
 
 async function focusInitial(cancelButton?: HTMLElement | null) {
   await nextTick();

@@ -107,6 +107,11 @@
               {{ t('直接导入') }}
             </button>
           </template>
+          <template v-else-if="surface === 'import'">
+            <button v-if="importStatus !== 'running' && importProgress.canRetry" type="button" class="md-surface-text-button" @click="closeImport">
+              {{ t('清除结果') }}
+            </button>
+          </template>
           <template v-else-if="surface === 'update'">
             <button v-if="updateStatus === 'available'" type="button" class="md-surface-text-button" @click="closeUpdate">
               {{ t('稍后提醒') }}
@@ -220,7 +225,7 @@
         aria-hidden="true"
       >
         <MdIcon :name="importProgress.hasFailures ? 'warning' : 'check'" />
-        <span>{{ importProgress.hasFailures ? t('有失败') : t('完成') }}</span>
+        <span>{{ importProgress.hasFailures ? t('失败 {0}', { 0: importProgress.failed }) : t('完成') }}</span>
       </span>
     </button>
   </div>
@@ -238,6 +243,8 @@ import {
 } from 'vue';
 import { useImportProgressStore } from '../stores/importProgress.ts';
 import { useUpdateStore } from '../stores/updates.ts';
+import { releaseUnusedReferences } from '../services/bookStorage.ts';
+import { runShelfMutation } from '../services/mutationQueue.ts';
 import { useShelfDialogs } from '../composables/useShelfDialogs.ts';
 import { usePanelResizeTransition } from '../composables/usePanelResizeTransition.ts';
 import { DUPLICATE_SKIP_ALL, useDuplicateImport } from '../composables/useDuplicateImport.ts';
@@ -336,7 +343,7 @@ const cardPage = computed<string | undefined>(previous => {
     const request = shelfDialogDisplay.value;
     return `shelf-${request?.kind}-${request?.title}`;
   }
-  if (surface.value === 'import') return `import-${importStatus.value}`;
+  if (surface.value === 'import') return 'import';
   if (surface.value === 'update') return `update-${updateStatus.value}`;
   return surface.value ?? undefined;
 });
@@ -474,7 +481,14 @@ function finishImportDismissal() {
   importToDismiss = null;
   if (result && !importProgress.expanded && !importProgress.isRunning
     && importProgress.startedAt === result.startedAt && importProgress.finishedAt === result.finishedAt) {
+    const files = importProgress.retryFiles as Array<File & { nativeReference?: string }>;
+    const references = files.flatMap(file => file.nativeReference ? [file.nativeReference] : []);
     importProgress.dismiss();
+    if (references.length) {
+      void runShelfMutation(() => releaseUnusedReferences(references)).catch(error => {
+        console.warn('[HOMURA] 释放未使用的导入授权失败', error);
+      });
+    }
   }
 }
 
@@ -922,8 +936,9 @@ onBeforeUnmount(() => {
 
 .island-action-face > span {
   min-width: 0;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .island-action-face :deep(svg) {
@@ -944,6 +959,10 @@ onBeforeUnmount(() => {
   transition:
     opacity var(--md-duration-short) var(--md-ease-emphasized),
     transform var(--md-duration-short) var(--md-ease-emphasized);
+}
+
+.island-import-layer > span {
+  white-space: nowrap;
 }
 
 .island-import-layer :deep(svg) {

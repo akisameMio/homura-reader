@@ -93,6 +93,7 @@ test('Android 返回监听在书架与阅读器之间保持注册', async () => 
   assert.equal(toasts, 2);
   assert.equal(exits, 0);
   backHandler();
+  await nextTick();
   assert.equal(exits, 1);
   app.unmount();
   await nextTick();
@@ -309,6 +310,61 @@ test('启动时 onBackButtonPress 注册失败会在开书时自动重试，阅�
   }
 });
 
+test('主页双击返回优先退回后台不杀进程，回到前台后可再次双击退回后台', async () => {
+  let backHandler = null;
+  let exits = 0;
+  let toasts = 0;
+  let movedToBackground = 0;
+  window.__TAURI__ = {
+    app: {
+      onBackButtonPress: async handler => {
+        backHandler = handler;
+        return { unregister: async () => {} };
+      },
+      exit: async () => { exits++; }
+    },
+    core: {
+      invoke: async command => {
+        if (command === 'plugin:android-toast|show') toasts++;
+        if (command === 'plugin:android-predictive-back|moveToBackground') {
+          movedToBackground++;
+          return { moved: true };
+        }
+      }
+    }
+  };
+  const { createApp, h, reactive } = await import('vue');
+  const { useAndroidBackExit } = await import('../src/composables/useAndroidBackExit.ts');
+  const reader = reactive({ currentBook: null });
+  const app = createApp({
+    setup() {
+      useAndroidBackExit(reader, () => false);
+      return () => h('div');
+    }
+  });
+  app.mount('#app');
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    await tick();
+    backHandler();
+    assert.equal(toasts, 1);
+    assert.equal(movedToBackground, 0);
+    backHandler();
+    await tick();
+    assert.equal(movedToBackground, 1);
+    assert.equal(exits, 0);
+
+    // 再次切回前台后仍可正常触发双击退回后台
+    backHandler();
+    backHandler();
+    await tick();
+    assert.equal(movedToBackground, 2);
+    assert.equal(exits, 0);
+  } finally {
+    app.unmount();
+  }
+});
+
 test('Android 原生插件守卫主线程调度、预见式返回优先级与压缩包编码回退', () => {
   const root = new URL('../src-tauri/plugins/', import.meta.url);
   const read = path => readFileSync(new URL(path, root), 'utf8');
@@ -317,6 +373,7 @@ test('Android 原生插件守卫主线程调度、预见式返回优先级与压
   assert.match(predictivePlugin, /activity\.runOnUiThread/);
   assert.match(predictivePlugin, /OnBackPressedCallback/);
   assert.match(predictivePlugin, /override fun onDestroy/);
+  assert.match(predictivePlugin, /activity\.moveTaskToBack\(true\)/);
 
   const predictiveReg = read('android-predictive-back/android/src/main/java/com/homura/reader/predictiveback/PredictiveBackRegistration.kt');
   assert.match(predictiveReg, /activity\.onBackInvokedDispatcher\.registerOnBackInvokedCallback/);

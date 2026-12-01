@@ -87,13 +87,24 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
     if (exitRequested) return;
     exitRequested = true;
 
+    const core = window.__TAURI__?.core;
     const app = window.__TAURI__ && window.__TAURI__.app;
     try {
+      // 优先将 Activity 移入后台而非杀进程：再次点桌面图标直接热恢复，不触发冷启动重启。
+      if (core && typeof core.invoke === 'function') {
+        try {
+          const result = await core.invoke('plugin:android-predictive-back|moveToBackground') as { moved?: boolean } | undefined;
+          if (result?.moved === true) return;
+        } catch (err) {
+          console.warn('[HOMURA] Android 退回后台失败，回退到退出进程', err);
+        }
+      }
       if (!app || typeof app.exit !== 'function') throw new Error('Tauri app.exit 不可用');
       await app.exit(0);
     } catch (err) {
-      exitRequested = false;
       console.warn('[HOMURA] Android 退出失败', err);
+    } finally {
+      exitRequested = false;
     }
   }
 

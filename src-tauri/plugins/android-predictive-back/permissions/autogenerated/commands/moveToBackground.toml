@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-moveToBackground"
+description = "Enables the moveToBackground command without any pre-configured scope."
+commands.allow = ["moveToBackground"]
+
+[[permission]]
+identifier = "deny-moveToBackground"
+description = "Denies the moveToBackground command without any pre-configured scope."
+commands.deny = ["moveToBackground"]

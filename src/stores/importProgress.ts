@@ -59,18 +59,38 @@ export function importPhaseLabel(phase: string) {
   return t((IMPORT_PHASE_LABELS as Record<string, string>)[phase] || IMPORT_PHASE_LABELS.read);
 }
 
+const NON_RETRYABLE_ERROR_CODES = new Set(['NATIVE_SECURITY_LIMIT', 'NATIVE_LIMIT_EXCEEDED']);
+const NON_RETRYABLE_REASON_RE = /^(?:NATIVE_SECURITY_LIMIT|NATIVE_LIMIT_EXCEEDED)(?:\s*:|$)|不支持的导入文件格式|文件不是有效的 EPUB 压缩包|文件受密码或 DRM 保护|文件触发原生安全限制|文件超出原生解析限额|单个(?:压缩包|导入文件)超过 \d+ GiB|图片目录为空|图片分组缺失|end of central directory|not a zip|invalid zip|password|encrypted|drm/i;
+
+function stripNativeErrorPrefix(text: string) {
+  return text.replace(/^NATIVE_[A-Z0-9_]+:\s*/, '').trim();
+}
+
+export function isImportFailureRetryable(error: unknown, reason = '') {
+  if (error && typeof error === 'object') {
+    const err = error as { code?: string; message?: string };
+    if (err.code && NON_RETRYABLE_ERROR_CODES.has(err.code)) return false;
+    if (err.message && NON_RETRYABLE_REASON_RE.test(err.message)) return false;
+  } else if (typeof error === 'string' && NON_RETRYABLE_REASON_RE.test(error)) {
+    return false;
+  }
+  if (reason && NON_RETRYABLE_REASON_RE.test(reason)) return false;
+  return true;
+}
+
 export function importFailureReason(error: unknown) {
   if (!error) return t('无法读取这个文件');
-  if (typeof error === 'string') return error;
+  if (typeof error === 'string') return stripNativeErrorPrefix(error) || t('无法读取这个文件');
   const err = error as { code?: string; message?: string; name?: string };
   if (err.code === 'NATIVE_SECURITY_LIMIT') return t('文件触发原生安全限制');
   if (err.code === 'NATIVE_LIMIT_EXCEEDED') {
     const fileLimit = err.message?.match(/单个(?:压缩包|导入文件)超过 \d+ GiB/)?.[0];
     return fileLimit || t('文件超出原生解析限额');
   }
-  const message = err.message || err.name || '';
+  const message = stripNativeErrorPrefix(err.message || err.name || '');
   if (/end of central directory|not a zip|invalid zip/i.test(message)) return t('文件不是有效的 EPUB 压缩包');
   if (/password|encrypted|drm/i.test(message)) return t('文件受密码或 DRM 保护');
+  if (err.code === 'NATIVE_INVALID_DATA') return message || t('无法读取导入的文件内容');
   return message || t('无法读取这个文件');
 }
 
@@ -92,6 +112,8 @@ export const useImportProgressStore = defineStore('importProgress', () => {
   const skipped = ref(0);
   const failed = ref(0);
   const failures = ref<{ name: string; reason: string; kind: string }[]>([]);
+  const failureEntries = shallowRef<{ order: number; seq: number; item: { name: string; reason: string; kind: string }; files: File[] }[]>([]);
+  let failureSeq = 0;
   const targetLabel = ref(t('全部作品'));
   const targetId = ref('');
   const startedAt = ref(0);
@@ -99,6 +121,7 @@ export const useImportProgressStore = defineStore('importProgress', () => {
   const expanded = ref(false);
   const cancelRequested = ref(false);
   const retryFiles = shallowRef<File[]>([]);
+  const retryCount = ref(0);
 
   const isRunning = computed(() => status.value === 'running');
   const percent = computed(() => importPercent({
@@ -134,6 +157,8 @@ export const useImportProgressStore = defineStore('importProgress', () => {
     skipped.value = Math.max(0, Number(options.skipped) || 0);
     failed.value = 0;
     failures.value = [];
+    failureEntries.value = [];
+    failureSeq = 0;
     targetLabel.value = options.targetLabel || t('全部作品');
     targetId.value = options.targetId || '';
     startedAt.value = Date.now();
@@ -141,6 +166,7 @@ export const useImportProgressStore = defineStore('importProgress', () => {
     expanded.value = options.expanded !== false;
     cancelRequested.value = false;
     retryFiles.value = [];
+    retryCount.value = options.retry ? retryCount.value + 1 : 0;
   }
 
   function taskStarted(_task: unknown, name = '') {
@@ -176,17 +202,26 @@ export const useImportProgressStore = defineStore('importProgress', () => {
     pending.value = Math.max(0, pending.value - settled);
   }
 
-  function recordFailure({ name = '', reason = t('无法读取这个文件'), kind = '', files = null }: { name?: string; reason?: string; kind?: string; files?: FileList | File[] | null } = {}) {
+  function recordFailure({ name = '', reason = t('无法读取这个文件'), kind = '', files = null, order, retryable }: { name?: string; reason?: string; kind?: string; files?: FileList | File[] | null; order?: number; retryable?: boolean } = {}) {
     if (status.value !== 'running') return;
-    failures.value = [...failures.value, {
-      name: name || currentName.value || t('未命名文件'),
-      reason: reason || t('无法读取这个文件'),
-      kind
-    }];
+    const normalizedReason = reason || t('无法读取这个文件');
+    const allowRetry = typeof retryable === 'boolean' ? retryable : isImportFailureRetryable(null, normalizedReason);
+    const seq = failureSeq++;
+    const nextEntries = [...failureEntries.value, {
+      order: typeof order === 'number' ? order : Number.MAX_SAFE_INTEGER,
+      seq,
+      item: {
+        name: name || currentName.value || t('未命名文件'),
+        reason: normalizedReason,
+        kind
+      },
+      files: allowRetry ? normalizeRetryFiles(files) : []
+    }].sort((a, b) => (a.order - b.order) || (a.seq - b.seq));
+    failureEntries.value = nextEntries;
+    failures.value = nextEntries.map(entry => entry.item);
     failed.value++;
     pending.value = Math.max(0, pending.value - 1);
-    const nextFiles = normalizeRetryFiles(files);
-    if (nextFiles.length) retryFiles.value = [...retryFiles.value, ...nextFiles];
+    retryFiles.value = nextEntries.flatMap(entry => entry.files);
   }
 
   function requestCancel() {
@@ -222,6 +257,8 @@ export const useImportProgressStore = defineStore('importProgress', () => {
     skipped.value = 0;
     failed.value = 0;
     failures.value = [];
+    failureEntries.value = [];
+    failureSeq = 0;
     targetLabel.value = t('全部作品');
     targetId.value = '';
     startedAt.value = 0;
@@ -229,6 +266,7 @@ export const useImportProgressStore = defineStore('importProgress', () => {
     expanded.value = false;
     cancelRequested.value = false;
     retryFiles.value = [];
+    retryCount.value = 0;
   }
 
   return {
@@ -251,6 +289,7 @@ export const useImportProgressStore = defineStore('importProgress', () => {
     expanded,
     cancelRequested,
     retryFiles,
+    retryCount,
     isRunning,
     percent,
     etaSeconds,

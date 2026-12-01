@@ -319,6 +319,18 @@
           "markdownDescription": "Denies the enable command without any pre-configured scope."
         },
         {
+          "description": "Enables the moveToBackground command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-moveToBackground",
+          "markdownDescription": "Enables the moveToBackground command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the moveToBackground command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-moveToBackground",
+          "markdownDescription": "Denies the moveToBackground command without any pre-configured scope."
+        },
+        {
           "description": "Enables the supported command without any pre-configured scope.",
           "type": "string",
           "const": "allow-supported",
@@ -331,10 +343,10 @@
           "markdownDescription": "Denies the supported command without any pre-configured scope."
         },
         {
-          "description": "Allows HOMURA to receive Android predictive back progress.\n#### This default permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-supported`",
+          "description": "Allows HOMURA to receive Android predictive back progress.\n#### This default permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-supported`\n- `allow-moveToBackground`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows HOMURA to receive Android predictive back progress.\n#### This default permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-supported`"
+          "markdownDescription": "Allows HOMURA to receive Android predictive back progress.\n#### This default permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-supported`\n- `allow-moveToBackground`"
         }
       ]
     }

@@ -86,6 +86,22 @@ class PredictiveBackPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  @Command
+  fun moveToBackground(invoke: Invoke) {
+    activity.runOnUiThread {
+      try {
+        if (activity.isFinishing || activity.isDestroyed) {
+          invoke.reject("Activity is finishing")
+          return@runOnUiThread
+        }
+        val moved = activity.moveTaskToBack(true)
+        invoke.resolve(JSObject().put("moved", moved))
+      } catch (ex: Exception) {
+        invoke.reject(ex.message ?: "Failed to move task to background")
+      }
+    }
+  }
+
   @android.annotation.TargetApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
   private fun registerCallback(refresh: Boolean = false) {
     if (callback != null) {

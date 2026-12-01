@@ -7,7 +7,7 @@
 import { t } from './useI18n.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useSettingsStore } from '../stores/settings.ts';
-import { useImportProgressStore, importFailureReason } from '../stores/importProgress.ts';
+import { useImportProgressStore, importFailureReason, isImportFailureRetryable } from '../stores/importProgress.ts';
 import { useDuplicateImport } from './useDuplicateImport.ts';
 import { useShelfDialogs } from './useShelfDialogs.ts';
 import { planFolderCollections, planImportFolders, importFolderPath, availableCollectionName, collectionNameError, type ImportFolder } from '../services/collections.ts';
@@ -63,6 +63,8 @@ interface ImportTask {
   titleIsReliable?: boolean;
   size?: number;
   failureReason?: string;
+  failureRetryable?: boolean;
+  order?: number;
   duplicateApprovedTitleKey?: string;
 }
 
@@ -356,15 +358,20 @@ export function useImporter() {
   }
 
   function markTaskFailure(task: ImportTask | null | undefined, error: unknown) {
-    if (task && !task.failureReason) task.failureReason = importFailureReason(error);
+    if (!task || task.failureReason) return;
+    task.failureReason = importFailureReason(error);
+    task.failureRetryable = isImportFailureRetryable(error);
   }
 
   function recordTaskFailure(task: ImportTask | null | undefined, error: unknown, fallbackName = '') {
+    const reason = task?.failureReason || importFailureReason(error);
     importProgress.recordFailure({
       name: task?.title || fallbackName || t('未命名文件'),
-      reason: task?.failureReason || importFailureReason(error),
+      reason,
       kind: task?.kind || '',
-      files: taskFiles(task)
+      files: taskFiles(task),
+      order: task?.order,
+      retryable: task?.failureRetryable ?? isImportFailureRetryable(error)
     });
   }
 
@@ -409,7 +416,7 @@ export function useImporter() {
     return handleFiles(files, { targetId: importProgress.targetId, retry: true });
   }
 
-  async function importFolderBooks(files: ImportFile[], folderImport: FolderImport) {
+  async function importFolderBooks(files: ImportFile[], folderImport: FolderImport, { retry = false } = {}) {
     const booksByPath = new Map<string, string[]>();
     const collectionPaths = new Set(folderImport.folders.map(folder => folder.path));
     for (const file of files) {
@@ -420,6 +427,7 @@ export function useImporter() {
       return await importFiles(files, {
         targetId: null,
         targetLabel: t('按目录导入'),
+        retry,
         onSaved: (book, task) => {
           const file = task.file ?? task.group?.files[0];
           if (!file) return;
@@ -443,18 +451,19 @@ export function useImporter() {
       : t('全部作品');
     // 返回本批实际入架的书籍 id，调用方靠它判断导入结果；别把返回值吞在这里。
     const importIntoCurrent = async () => {
-      const ids = await importFiles(files, { targetId, targetLabel });
+      const ids = await importFiles(files, { targetId, targetLabel, retry });
       if (ids.length && targetId && shelf.collections.some(item => item.id === targetId)) await shelf.moveBooks(ids, targetId);
       return ids;
     };
     if (retry) {
       const folderImport = retryFolderImports.get(files[0]);
-      return folderImport ? importFolderBooks(files, folderImport) : importIntoCurrent();
+      return folderImport ? importFolderBooks(files, folderImport, { retry: true }) : importIntoCurrent();
     }
     if (!folderSelection && !settings.importCollectionPrompt) return importIntoCurrent();
     const plan = planFolderCollections(files);
     if (plan.hasDirectories) {
       const folders = planImportFolders(plan.groups);
+      if (folders.length === 0) return importIntoCurrent();
       const shelfBookCount = plan.bookCount - folders.reduce((total, folder) => total + folder.bookCount, 0);
       const create = await askShelfDialog({
         kind: 'folder', title: t('预览导入目录'), bookCount: plan.bookCount,
@@ -973,7 +982,7 @@ export function useImporter() {
       let group = task.group;
       if (!group) {
         metrics.parseFailed++;
-        markTaskFailure(task, new Error(t('图片分组缺失')));
+        markTaskFailure(task, new Error('图片分组缺失'));
         return null;
       }
       if (group.files.every(file => !!file.nativeReference)) {
@@ -1275,7 +1284,7 @@ export function useImporter() {
     }
   }
 
-  async function importFiles(files: ImportFile[], { targetId = shelf.activeCollectionId, targetLabel = '', onSaved }: { targetId?: string | null; targetLabel?: string; onSaved?: (book: Book, task: ImportTask) => void } = {}) {
+  async function importFiles(files: ImportFile[], { targetId = shelf.activeCollectionId, targetLabel = '', onSaved, retry = false }: { targetId?: string | null; targetLabel?: string; onSaved?: (book: Book, task: ImportTask) => void; retry?: boolean } = {}) {
     const tasks = buildImportTasks(files);
     const metrics = createImportMetrics(files, tasks);
     if (!tasks.length) {
@@ -1296,13 +1305,15 @@ export function useImporter() {
         logImportMetrics(metrics, 0);
         return [];
       }
+      importTasks.forEach((task, order) => { task.order = order; });
       const targetCollection = shelf.collections.find(item => item.id === targetId);
       importProgress.begin({
         total: importTasks.length,
         bytesTotal: importTasks.reduce((sum: number, task: ImportTask) => sum + (task.size || 0), 0),
         skipped: preflight.skipped,
         targetId,
-        targetLabel: targetLabel || targetCollection?.title || t('全部作品')
+        targetLabel: targetLabel || targetCollection?.title || t('全部作品'),
+        retry
       });
 
       const savedBooks: Book[] = [];
