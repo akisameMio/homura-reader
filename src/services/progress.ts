@@ -22,6 +22,7 @@ interface ProgressLayout {
   fontSize?: number;
   webtoonFit?: unknown;
   fontFamily?: string | unknown;
+  latinFontFamily?: string | unknown;
   lineHeight?: number | unknown;
   pageMargin?: number | unknown;
 }
@@ -85,6 +86,7 @@ function makeRecord(reader: ReaderLike) {
       fontSize: reader.layoutConfig.fontSize,
       webtoonFit: reader.layoutConfig.webtoonFit,
       fontFamily: reader.layoutConfig.fontFamily,
+      latinFontFamily: reader.layoutConfig.latinFontFamily,
       lineHeight: reader.layoutConfig.lineHeight,
       pageMargin: reader.layoutConfig.pageMargin
     },

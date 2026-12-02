@@ -5,15 +5,17 @@
    已读作品继续使用各自的排版记忆；调试开关用于覆盖平台界面能力与启动行为。
    ========================================================================== */
 
-import { defineStore } from 'pinia';
+import { acceptHMRUpdate, defineStore } from 'pinia';
 import { computed, reactive, ref } from 'vue';
 import { isWindows } from '../services/platform.ts';
-import { resolveFontValue } from '../services/readerLayout.ts';
+import { extractInstalledFontName, LATIN_FONT_FOLLOW, resolveFontValue, resolveLatinFontValue } from '../services/readerLayout.ts';
 import { configureRuntimeLogs, RUNTIME_LOG_LEVELS, type RuntimeLogLevel } from '../services/runtimeLogs.ts';
 import { readSmartStorageConfig, writeSmartStorageConfig } from '../services/smartStorageSettings.ts';
 import { TRANSITION_OPTIONS, useThemeStore } from './theme.ts';
 
 const READER_DEFAULTS_KEY = 'homura_reader_defaults';
+const PINNED_FONTS_KEY = 'homura_pinned_fonts';
+const LEGACY_FAVORITE_FONTS_KEY = 'homura_favorite_fonts';
 const SHOW_FULLSCREEN_BUTTON_KEY = 'homura_show_fullscreen_button';
 const LEGACY_FORCE_FULLSCREEN_KEY = 'homura_debug_force_fullscreen';
 const BLOCK_STARTUP_UPDATE_CHECK_KEY = 'homura_block_startup_update_check';
@@ -35,9 +37,10 @@ export const DEFAULT_READER_SETTINGS = Object.freeze({
   verticalText: false,
   spread: 2,
   coverOffset: true,
-  fontSize: 18,
+  fontSize: 16,
   webtoonFit: 'screen',
   fontFamily: 'song',
+  latinFontFamily: LATIN_FONT_FOLLOW,
   lineHeight: 'normal',
   pageMargin: 'normal'
 });
@@ -66,6 +69,7 @@ function normalizeReaderDefaults(value: unknown) {
       ? (source.webtoonFit as string)
       : DEFAULT_READER_SETTINGS.webtoonFit,
     fontFamily: resolveFontValue(source.fontFamily),
+    latinFontFamily: resolveLatinFontValue(source.latinFontFamily),
     lineHeight: LINE_HEIGHTS.includes(source.lineHeight as string)
       ? (source.lineHeight as string)
       : DEFAULT_READER_SETTINGS.lineHeight,
@@ -157,10 +161,43 @@ function readRuntimeLogCapture() {
   }
 }
 
+function normalizePinnedFonts(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string' || extractInstalledFontName(item) === null) continue;
+    if (seen.has(item)) continue;
+    seen.add(item);
+    result.push(item);
+  }
+  return result;
+}
+
+function readPinnedFonts(): string[] {
+  try {
+    const raw = localStorage.getItem(PINNED_FONTS_KEY);
+    if (raw !== null) return normalizePinnedFonts(JSON.parse(raw));
+    const legacy = localStorage.getItem(LEGACY_FAVORITE_FONTS_KEY);
+    return legacy !== null ? normalizePinnedFonts(JSON.parse(legacy)) : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function writePinnedFonts(list: string[]) {
+  try {
+    localStorage.setItem(PINNED_FONTS_KEY, JSON.stringify(list));
+  } catch (err) {
+    console.warn('[HOMURA] 置顶字体保存失败', err);
+  }
+}
+
 export const useSettingsStore = defineStore('settings', () => {
   const theme = useThemeStore();
   const initialSmartStorageConfig = readSmartStorageConfig();
   const readerDefaults = reactive(readReaderDefaults());
+  const pinnedFonts = ref<string[]>(readPinnedFonts());
   const transitionStyle = computed(() => readerDefaults.direction === 'vertical' ? 'scroll' : theme.transitionStyle);
   const showFullscreenButton = ref(readShowFullscreenButton());
   const blockStartupUpdateCheck = ref(readBlockStartupUpdateCheck());
@@ -287,8 +324,23 @@ export const useSettingsStore = defineStore('settings', () => {
     persistSmartStorageConfig();
   }
 
+  function isPinnedFont(value: string) {
+    return pinnedFonts.value.includes(value);
+  }
+
+  function togglePinnedFont(value: string) {
+    if (extractInstalledFontName(value) === null) return false;
+    const exists = pinnedFonts.value.includes(value);
+    pinnedFonts.value = exists
+      ? pinnedFonts.value.filter(item => item !== value)
+      : [value, ...pinnedFonts.value];
+    writePinnedFonts(pinnedFonts.value);
+    return !exists;
+  }
+
   return {
     readerDefaults,
+    pinnedFonts,
     transitionStyle,
     showFullscreenButton,
     blockStartupUpdateCheck,
@@ -302,6 +354,8 @@ export const useSettingsStore = defineStore('settings', () => {
     setReaderDefault,
     setTransitionStyle,
     resetReaderDefaults,
+    isPinnedFont,
+    togglePinnedFont,
     setShowFullscreenButton,
     setBlockStartupUpdateCheck,
     setImportCollectionPrompt,
@@ -313,3 +367,7 @@ export const useSettingsStore = defineStore('settings', () => {
     setSmartStorageBudget
   };
 });
+
+if (import.meta.hot) {
+  import.meta.hot.accept(acceptHMRUpdate(useSettingsStore, import.meta.hot));
+}

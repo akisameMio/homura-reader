@@ -17,6 +17,7 @@ export const useUiStore = defineStore('ui', () => {
   const tocOpen = ref(false);
   // 字体浮层：贴顶栏的小菜单，打开期间等同抽屉，钉住工具栏并收起箭头
   const fontMenuOpen = ref(false);
+  const fontMenuTab = ref<'cjk' | 'latin'>('cjk');
   const imagePreview = shallowRef<ReaderImagePreviewTarget | null>(null);
   const imagePreviewClosing = ref(false);
   // 拖动阅读滑条等连续操作期间钉住工具栏，避免 2.2 秒自动隐藏打断手指
@@ -95,7 +96,8 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   // 字体抽屉与其他阅读抽屉互斥，打开时钉住工具栏。
-  function openFontMenu() {
+  function openFontMenu(tab?: 'cjk' | 'latin') {
+    if (tab) fontMenuTab.value = tab;
     settingsOpen.value = false;
     tocOpen.value = false;
     fontMenuOpen.value = true;
@@ -182,6 +184,7 @@ export const useUiStore = defineStore('ui', () => {
     tocOpen,
     readerDrawerOpen,
     fontMenuOpen,
+    fontMenuTab,
     openFontMenu,
     closeFontMenu,
     toggleFontMenu,

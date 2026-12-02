@@ -13,10 +13,12 @@ import {
   ensurePageUrlLoaded,
   decodeImgIntoElement
 } from '../src/services/pagination.ts';
+import { sanitizeEpubHtml, sanitizeShadowEpubHtml } from '../src/services/sanitize.ts';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>');
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
+globalThis.DOMParser = dom.window.DOMParser;
 globalThis.Node = dom.window.Node;
 globalThis.NodeFilter = dom.window.NodeFilter;
 
@@ -633,4 +635,79 @@ test('旧章节的分页任务完成时不能覆盖替换后的缓存', () => {
   stale.paginateChapter(0);
   stale.commitCache();
   assert.equal(createNovelPaginator(book, layout, measurer).pages, freshPages);
+});
+
+test('sanitizeEpubHtml 与 collectNovelBlocks 会将并排目录链接拆为独立块级节点', () => {
+  const cases = [
+    {
+      name: '纯 div 内并排链接',
+      html: '<div>目录</div><div><a href="1">版权信息</a><a href="2">永远在上</a><a href="3">译后记</a></div>',
+      expectedTypes: ['div', 'div', 'div', 'div'],
+      expectedTexts: ['目录', '版权信息', '永远在上', '译后记']
+    },
+    {
+      name: '标题块与裸链接兄弟',
+      html: '<div><div>目录</div><a href="1">版权信息</a><a href="2">永远在上</a></div>',
+      expectedTypes: ['div', 'div', 'div'],
+      expectedTexts: ['目录', '版权信息', '永远在上']
+    },
+    {
+      name: 'br 后并排链接',
+      html: '<div>目录<br><a href="1">版权信息</a><a href="2">永远在上</a></div>',
+      expectedTypes: ['div', 'div', 'div'],
+      expectedTexts: ['目录', '版权信息', '永远在上']
+    },
+    {
+      name: 'p 内并排链接且不产生 p>div 非法嵌套',
+      html: '<p id="toc"><a href="1">版权信息</a><a href="2">永远在上</a></p>',
+      expectedTypes: ['div', 'div'],
+      expectedTexts: ['版权信息', '永远在上']
+    },
+    {
+      name: 'span 包装并排链接、nav 目录与 Sigil 嵌套目录',
+      html: '<nav><a href="1">版权信息</a><span><a href="2">永远在上</a></span></nav><div class="sgc-toc-level-1"><a href="3">哲学与自然之镜</a><div class="sgc-toc-level-2"><a href="4">子节</a></div></div>',
+      expectedTypes: ['div', 'div', 'div', 'div'],
+      expectedTexts: ['版权信息', '永远在上', '哲学与自然之镜', '子节']
+    }
+  ];
+
+  for (const item of cases) {
+    const sanitized = sanitizeEpubHtml(item.html);
+    assert.equal(/<p\b[^>]*>[\s\S]*?<div\b/i.test(sanitized), false, `${item.name} 不应产生 p 内嵌套 div`);
+    if (item.html.includes('id="toc"')) {
+      assert.ok(sanitized.includes('id="toc"'), `${item.name} 应保留 id="toc"`);
+    }
+    for (const blocks of [collectNovelBlocks(sanitized), collectNovelBlocks(item.html)]) {
+      assert.deepEqual(blocks.map(block => block.type), item.expectedTypes, item.name);
+      assert.deepEqual(blocks.map(block => block.text), item.expectedTexts, item.name);
+      assert.equal(blocks.some(block => block.type === 'a'), false, `${item.name} 不应输出裸行内 a 块`);
+    }
+  }
+});
+
+test('行内链接列表规范化不误伤正文行内链接、脚注上标、锚点与 Shadow DOM 原书结构', () => {
+  const proseHtml = '<p>参见<a href="1">第一章</a>和<a href="2">第二章</a>。</p>';
+  const proseSanitized = sanitizeEpubHtml(proseHtml);
+  assert.equal(proseSanitized, proseHtml);
+  const proseBlocks = collectNovelBlocks(proseSanitized);
+  assert.equal(proseBlocks.length, 1);
+  assert.equal(proseBlocks[0].type, 'p');
+
+  const footnoteHtml = '<p>正文<sup><a href="#n1">1</a></sup><sup><a href="#n2">2</a></sup></p>';
+  const footnoteSanitized = sanitizeEpubHtml(footnoteHtml);
+  assert.equal(footnoteSanitized, footnoteHtml);
+  const supOnlyHtml = '<p><sup><a href="#n1">1</a></sup><sup><a href="#n2">2</a></sup></p>';
+  assert.equal(sanitizeEpubHtml(supOnlyHtml), supOnlyHtml);
+
+  const anchorHtml = '<div><a id="anchor-top"></a><a href="1">第一章</a><a id="anchor-mid"></a><a href="2">第二章</a><a id="anchor-end"></a></div>';
+  const anchorSanitized = sanitizeEpubHtml(anchorHtml);
+  for (const id of ['anchor-top', 'anchor-mid', 'anchor-end']) {
+    assert.ok(anchorSanitized.includes(`id="${id}"`), `应保留空锚点 ${id}`);
+  }
+  const anchorBlocks = collectNovelBlocks(anchorSanitized);
+  assert.equal(anchorBlocks.length, 2);
+
+  const rawToc = '<div class="toc"><a class="item" href="1" style="display:block">第一章</a><a class="item" href="2" style="display:block">第二章</a></div>';
+  const shadowOut = sanitizeShadowEpubHtml(rawToc);
+  assert.equal((shadowOut.match(/<div\b/gi) || []).length, 1, 'Shadow DOM 保留原书样式时不应重写目录结构');
 });

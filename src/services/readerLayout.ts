@@ -58,21 +58,75 @@ export const READER_FONT_OPTIONS = [
   }
 ];
 
+export const INSTALLED_FONT_PREFIX = 'installed:';
+export const LATIN_FONT_FOLLOW = 'follow';
+const INSTALLED_FONT_MAX_LENGTH = 120;
+const INSTALLED_FONT_FALLBACK_STACK = '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif';
+const FORBIDDEN_FONT_CHARS = /[\u0000-\u001f\u007f"';{}\\():/]/;
+
 // 早期版本只存了 song / hei / kai，旧值在这里归一，避免老读者书掉回默认。
 const FONT_ALIASES = { hei: 'square', default: 'system' };
 
-export function resolveFontValue(value: unknown): string {
-  const normalized = (FONT_ALIASES as Record<string, string>)[value as string] || value;
-  return READER_FONT_OPTIONS.some((option) => option.value === normalized)
-    ? (normalized as string)
-    : 'song';
+export function isValidInstalledFontName(name: unknown): name is string {
+  if (typeof name !== 'string') return false;
+  const trimmed = name.trim();
+  if (!trimmed || trimmed !== name || trimmed.length > INSTALLED_FONT_MAX_LENGTH) return false;
+  if (trimmed.startsWith('.') || trimmed.startsWith('@')) return false;
+  return !FORBIDDEN_FONT_CHARS.test(trimmed);
 }
 
-/** 行距档位：中文长行需要比西文更松，标准档取 1.9。 */
+export function toInstalledFontValue(name: string): string {
+  return `${INSTALLED_FONT_PREFIX}${name.trim()}`;
+}
+
+export function extractInstalledFontName(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.startsWith(INSTALLED_FONT_PREFIX)) return null;
+  const name = value.slice(INSTALLED_FONT_PREFIX.length);
+  return isValidInstalledFontName(name) ? name : null;
+}
+
+export function isValidFontValue(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (READER_FONT_OPTIONS.some((option) => option.value === value)) return true;
+  return extractInstalledFontName(value) !== null;
+}
+
+export function isValidLatinFontValue(value: unknown): value is string {
+  if (value === LATIN_FONT_FOLLOW) return true;
+  return extractInstalledFontName(value) !== null;
+}
+
+export function resolveFontValue(value: unknown): string {
+  const normalized = (FONT_ALIASES as Record<string, string>)[value as string] || value;
+  if (isValidFontValue(normalized)) return normalized;
+  return 'song';
+}
+
+export function resolveLatinFontValue(value: unknown): string {
+  if (isValidLatinFontValue(value)) return value;
+  return LATIN_FONT_FOLLOW;
+}
+
+export function resolveFontLabel(value: unknown): { text: string; translate: boolean } {
+  const resolved = resolveFontValue(value);
+  const installed = extractInstalledFontName(resolved);
+  if (installed) return { text: installed, translate: false };
+  const match = READER_FONT_OPTIONS.find((option) => option.value === resolved);
+  return { text: match?.label || '宋体', translate: true };
+}
+
+export function resolveLatinFontLabel(value: unknown): { text: string; translate: boolean } {
+  const resolved = resolveLatinFontValue(value);
+  const installed = extractInstalledFontName(resolved);
+  if (installed) return { text: installed, translate: false };
+  return { text: '跟随中文字体', translate: true };
+}
+
+/** 行距档位：贴近纸书与苹果图书的中文阅读密度，标准档取 1.68。 */
 export const READER_LINE_HEIGHT_OPTIONS = [
-  { value: 'tight', label: '紧凑', ratio: 1.62 },
-  { value: 'normal', label: '标准', ratio: 1.9 },
-  { value: 'loose', label: '宽松', ratio: 2.12 }
+  { value: 'tight', label: '紧凑', ratio: 1.5 },
+  { value: 'normal', label: '标准', ratio: 1.68 },
+  { value: 'loose', label: '宽松', ratio: 1.95 }
 ];
 
 /** 页边距档位：桌面按视口宽度取比例，手机取固定值。 */
@@ -82,20 +136,25 @@ export const READER_MARGIN_OPTIONS = [
   { value: 'wide', label: '宽' }
 ];
 
-const DESKTOP_PAD_RATIO = { narrow: 0.058, normal: 0.083, wide: 0.112 };
+const DESKTOP_PAD_RATIO = { narrow: 0.048, normal: 0.068, wide: 0.10 };
 const COMPACT_PAD = { narrow: 16, normal: 22, wide: 30 };
 
 const FOLIO_HEIGHT = 24;
-const TOP_CHROME = { compact: 104, desktop: 96 };
-const BOTTOM_CHROME = { compact: 72, desktop: 56 };
-const DOUBLE_PAGE_MAX = 540;
+const TOP_CHROME = { compact: 104, desktop: 72 };
+const BOTTOM_CHROME = { compact: 72, desktop: 52 };
+const DOUBLE_PAGE_MAX = 600;
 const SINGLE_PAGE_MAX = 640;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-export function resolveFontStack(value: unknown) {
-  const match = READER_FONT_OPTIONS.find((option) => option.value === resolveFontValue(value));
-  return (match || READER_FONT_OPTIONS.find((option) => option.value === 'song'))!.stack;
+export function resolveFontStack(value: unknown, latinValue?: unknown) {
+  const resolved = resolveFontValue(value);
+  const installed = extractInstalledFontName(resolved);
+  const cjkStack = installed
+    ? `"${installed}", ${INSTALLED_FONT_FALLBACK_STACK}`
+    : (READER_FONT_OPTIONS.find((option) => option.value === resolved) || READER_FONT_OPTIONS.find((option) => option.value === 'song'))!.stack;
+  const latinName = extractInstalledFontName(resolveLatinFontValue(latinValue));
+  return latinName ? `"${latinName}", ${cjkStack}` : cjkStack;
 }
 
 export function resolveLineHeight(value: unknown) {
@@ -109,7 +168,7 @@ export function resolveLineHeight(value: unknown) {
  * @param {object} input
  * @param {number} input.width   阅读舞台宽度
  * @param {number} input.height  阅读舞台高度
- * @param {object} input.layout  reader.layoutConfig（direction / spread / fontFamily / lineHeight / pageMargin）
+ * @param {object} input.layout  reader.layoutConfig（direction / spread / fontFamily / latinFontFamily / lineHeight / pageMargin）
  * @param {boolean} [input.compact] 是否走手机版式（<900px）
  */
 interface ReaderLayoutPrefs {
@@ -117,6 +176,7 @@ interface ReaderLayoutPrefs {
   spread?: number | string;
   fontSize?: number | string;
   fontFamily?: string | unknown;
+  latinFontFamily?: string | unknown;
   lineHeight?: unknown;
   verticalText?: boolean;
   [key: string]: unknown;
@@ -132,7 +192,7 @@ export function resolveReaderMetrics({ width, height, layout = {}, compact = fal
   const padX = compact
     ? COMPACT_PAD[marginKey]
     : clamp(Math.round(safeWidth * DESKTOP_PAD_RATIO[marginKey]), 20, 150);
-  const gutter = compact ? 24 : clamp(Math.round(safeWidth * 0.083), 48, 144);
+  const gutter = compact ? 24 : clamp(Math.round(safeWidth * 0.068), 44, 120);
   const padTop = compact ? TOP_CHROME.compact : TOP_CHROME.desktop;
   const padBottom = compact ? BOTTOM_CHROME.compact : BOTTOM_CHROME.desktop;
 
@@ -165,7 +225,7 @@ export function resolveReaderMetrics({ width, height, layout = {}, compact = fal
 export function resolveProseStyle(layout: ReaderLayoutPrefs = {}, _metrics: Record<string, unknown> = {}) {
   const fontSize = Number(layout.fontSize) || 18;
   return {
-    '--reader-font-family': resolveFontStack(layout.fontFamily),
+    '--reader-font-family': resolveFontStack(layout.fontFamily, layout.latinFontFamily),
     '--reader-font-size': `${fontSize}px`,
     '--reader-line-height': String(resolveLineHeight(layout.lineHeight)),
     '--reader-para-gap': `${(fontSize * 0.42).toFixed(1)}px`,

@@ -5,6 +5,8 @@
    版本使用逻辑计数器；设备时间不会决定覆盖顺序，删除标记参与相同的合并。
    ========================================================================== */
 
+import { isValidFontValue, isValidLatinFontValue } from './readerLayout.ts';
+
 export type SyncKind = 'progress' | 'favorite' | 'collection' | 'membership';
 
 export interface SyncVersion {
@@ -65,16 +67,23 @@ function layoutValue(input: unknown) {
     coverOffset: [true, false],
     fontSize: [14, 16, 18, 20, 22, 24, 26, 28],
     webtoonFit: ['screen', 'medium', 'wide'],
-    fontFamily: ['system', 'square', 'song', 'kai', 'round'],
     lineHeight: ['tight', 'normal', 'loose'],
     pageMargin: ['narrow', 'normal', 'wide']
   };
-  onlyKeys(raw, Object.keys(values));
+  onlyKeys(raw, [...Object.keys(values), 'fontFamily', 'latinFontFamily']);
   const result: Record<string, unknown> = {};
   for (const [key, allowed] of Object.entries(values)) {
     if (raw[key] === undefined) continue;
     if (!allowed.includes(raw[key])) invalid();
     result[key] = raw[key];
+  }
+  if (raw.fontFamily !== undefined) {
+    if (!isValidFontValue(raw.fontFamily)) invalid();
+    result.fontFamily = raw.fontFamily;
+  }
+  if (raw.latinFontFamily !== undefined) {
+    if (!isValidLatinFontValue(raw.latinFontFamily)) invalid();
+    result.latinFontFamily = raw.latinFontFamily;
   }
   return result;
 }

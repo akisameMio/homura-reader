@@ -349,3 +349,37 @@ test('原生 Esc 提前关闭模态层时重新撑住，离场结束后再释放
     assert.deepEqual(events, ['closed']);
   } finally { app.unmount(); }
 });
+
+test('桌面阅读侧栏拖出关闭后，遮罩离场期间保持透明不闪回', async () => {
+  window.innerWidth = 1280;
+  const { app, state, events } = mount({ reader: true });
+  try {
+    await flush();
+    await advance();
+    const sheet = document.querySelector('.md-reader-sheet');
+    const scrim = document.querySelector('.md-scrim');
+    const firePointer = (type, x, y) => {
+      const event = new window.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+      sheet.dispatchEvent(event);
+    };
+    firePointer('pointerdown', 1000, 120);
+    firePointer('pointermove', 1200, 122);
+    await advance(20);
+    firePointer('pointerup', 1200, 122);
+    await advance(600);
+    assert.deepEqual(events, ['close']);
+    assert.equal(scrim.style.opacity, '0');
+    state.open = false;
+    await flush();
+    // 面板同步退场结束后，仍在离场中的遮罩不应恢复为默认不透明
+    assert.equal(scrim.style.opacity, '0');
+    assert.equal(scrim.style.transition, 'none');
+    await advance(60);
+    assert.equal(document.querySelector('.md-scrim'), null);
+  } finally {
+    app.unmount();
+    window.innerWidth = 390;
+  }
+});

@@ -972,6 +972,7 @@ export async function readStoredBook(
   book.pdfDoc = parsed.pdfDoc;
   book.outline = parsed.outline || null;
   book.chapters = parsed.chapters;
+  book.epubStyleSheets = parsed.epubStyleSheets;
   book.nativeArchiveId = (parsed.nativeArchiveId || undefined) as string | undefined;
   book.nativeArchivePath = parsed.nativeArchiveId
     ? (parsed.nativeArchivePath || source.nativePath || null)

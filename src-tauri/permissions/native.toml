@@ -5,6 +5,8 @@ identifier = "allow-native-commands"
 description = "允许本地主窗口调用 HOMURA 原生功能"
 commands.allow = [
   "window_titlebar_inset",
+  "list_system_fonts",
+  "list_system_fonts_info",
   "stageImportPath",
   "scanImportPaths",
   "pickNativeReference",

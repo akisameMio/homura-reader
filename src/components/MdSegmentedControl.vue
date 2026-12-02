@@ -334,6 +334,7 @@ onBeforeUnmount(() => {
   border-radius: 20px;
   background-color: var(--md-segmented-bg, var(--md-surface-high));
   isolation: isolate;
+  -webkit-user-select: none;
   user-select: none;
   transition: opacity 200ms ease;
 }

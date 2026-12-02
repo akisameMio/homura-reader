@@ -20,10 +20,12 @@ import { createReadingSession, releaseReadingResources, type ReadingSession } fr
 import { buildActivePages, buildActivePageSteps, finishPagination, createNovelPaginator, getNovelPaginationKey } from '../services/pagination.ts';
 import type { NovelPaginatorBase } from '../services/pagination.ts';
 import {
-  READER_FONT_OPTIONS,
+  isValidFontValue,
+  isValidLatinFontValue,
   READER_LINE_HEIGHT_OPTIONS,
   READER_MARGIN_OPTIONS,
   resolveFontValue,
+  resolveLatinFontValue,
   resolveReaderMetrics
 } from '../services/readerLayout.ts';
 import { applyRestoredProgress, scheduleProgressSave, flushProgress } from '../services/progress.ts';
@@ -65,6 +67,7 @@ interface ReaderLayout {
   fontSize: number;
   webtoonFit: string;
   fontFamily: string;
+  latinFontFamily: string;
   lineHeight: number | string;
   pageMargin: number | string;
   rtlInvertButtons?: boolean;
@@ -392,6 +395,7 @@ export const useReaderStore = defineStore('reader', () => {
     if (Number.isFinite(saved.fontSize)) next.fontSize = clampNovelFontSize(saved.fontSize);
     if (WEBTOON_FITS.includes(saved.webtoonFit)) next.webtoonFit = saved.webtoonFit;
     if (saved.fontFamily) next.fontFamily = resolveFontValue(saved.fontFamily);
+    if (saved.latinFontFamily) next.latinFontFamily = resolveLatinFontValue(saved.latinFontFamily);
     if (LINE_HEIGHTS.includes(saved.lineHeight as string)) next.lineHeight = saved.lineHeight;
     if (PAGE_MARGINS.includes(saved.pageMargin as string)) next.pageMargin = saved.pageMargin;
     // 旧版把 comic MOBI 当小说读过，ltr 只是当时的默认值；转成漫画后按书里的方向来。
@@ -546,7 +550,10 @@ export const useReaderStore = defineStore('reader', () => {
   function sameSpread(before: ReaderPage[], after: ReaderPage[]) {
     return before.length === after.length && before.every((page, index) => {
       const next = after[index];
-      return page.chapterIndex === next.chapterIndex && page.html === next.html && page.provisional === next.provisional;
+      return page.chapterIndex === next.chapterIndex
+        && page.columnIndex === next.columnIndex
+        && page.html === next.html
+        && page.provisional === next.provisional;
     });
   }
 
@@ -1044,8 +1051,13 @@ export const useReaderStore = defineStore('reader', () => {
   }
 
   function setFontFamily(value: string) {
-    if (!READER_FONT_OPTIONS.some(option => option.value === value)) return;
+    if (!isValidFontValue(value)) return;
     updateNovelTypography({ fontFamily: value });
+  }
+
+  function setLatinFontFamily(value: string) {
+    if (!isValidLatinFontValue(value)) return;
+    updateNovelTypography({ latinFontFamily: value });
   }
 
   function setLineHeight(value: string) {
@@ -1295,6 +1307,7 @@ export const useReaderStore = defineStore('reader', () => {
     changeFontSize,
     setFontSize,
     setFontFamily,
+    setLatinFontFamily,
     setLineHeight,
     setPageMargin,
     setVerticalText,

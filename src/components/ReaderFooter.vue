@@ -226,7 +226,7 @@ function folioLabelKey(pageNumber: number) {
 
 function folioLabelText(pageNumber: number) {
   if (isNovelPaginating.value && stableNovelProgress.value !== null) return `${pageNumber}%`;
-  return pageCountVisible.value ? t('{0}/{1}页', { 0: pageNumber, 1: total.value }) : t('{0}页', { 0: pageNumber });
+  return pageCountVisible.value ? `${pageNumber} / ${total.value}` : String(pageNumber);
 }
 
 const chapterRemaining = computed(() => {

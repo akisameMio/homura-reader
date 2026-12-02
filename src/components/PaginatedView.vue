@@ -32,11 +32,10 @@
         <!-- Manga: 2P Double -->
         <div class="w-full h-full items-center justify-center overflow-hidden" :class="slotVMs[slot] && slotVMs[slot].mode === 'double' ? 'flex' : 'hidden'">
           <div class="flex items-center justify-center w-full h-full relative">
-            <div class="w-1/2 h-full flex items-center justify-end overflow-hidden">
+            <div class="flex-1 min-w-0 h-full flex items-center justify-end overflow-hidden">
               <img :ref="el => { if (el) imgEls[slot].left = el as HTMLImageElement; }" class="manga-page-img h-full max-h-full w-auto max-w-full object-contain object-right select-none" />
             </div>
-            <div class="w-2 h-full book-spine-shadow pointer-events-none z-10 shrink-0"></div>
-            <div class="w-1/2 h-full flex items-center justify-start overflow-hidden">
+            <div class="flex-1 min-w-0 h-full flex items-center justify-start overflow-hidden">
               <img :ref="el => { if (el) imgEls[slot].right = el as HTMLImageElement; }" class="manga-page-img h-full max-h-full w-auto max-w-full object-contain object-left select-none" />
             </div>
           </div>
@@ -57,6 +56,15 @@
         </div>
       </template>
     </div>
+
+    <header
+      v-if="!isManga && !opening && reader.currentBook?.title"
+      class="reader-running-header"
+      :class="{ 'is-hidden': ui.readerChromeVisible }"
+      aria-hidden="true"
+    >
+      <span class="reader-running-header-title">{{ reader.currentBook.title }}</span>
+    </header>
 
     <ReaderFooter />
   </div>
@@ -968,7 +976,9 @@ function onPointerUp(e: PointerEvent) {
 }
 
 function onContentLink(event: MouseEvent) {
-  const link = (event.target as Element)?.closest<HTMLAnchorElement>('a[href]');
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+  const link = (path.find((node): node is HTMLAnchorElement => node instanceof Element && node.matches('a[href]'))
+    || (event.target as Element)?.closest<HTMLAnchorElement>('a[href]')) ?? null;
   if (!link) return;
   event.preventDefault();
   event.stopPropagation();
@@ -1038,6 +1048,7 @@ onMounted(() => {
       reader.layoutConfig.pageMargin,
       reader.layoutConfig.fontSize,
       reader.layoutConfig.fontFamily,
+      reader.layoutConfig.latinFontFamily,
       reader.layoutConfig.lineHeight,
       reader.layoutConfig.verticalText,
       isCompact.value

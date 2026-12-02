@@ -47,20 +47,25 @@ function hitInRect(rect: DOMRect, x: number, y: number) {
     && y <= rect.bottom;
 }
 
-/** 穿透手势层，查找阅读容器内位于屏幕坐标 (x, y) 处的有效图片或 SVG 插图。 */
-export function readerImageAtPoint(
-  root: HTMLElement | null | undefined,
+function findImageInContainer(
+  container: ParentNode,
   x: number,
-  y: number
+  y: number,
+  clipRect?: DOMRect
 ): ReaderImagePreviewTarget | null {
-  if (!root) return null;
-  const images = root.querySelectorAll<HTMLImageElement>('img');
+  const inClip = (rect: DOMRect) => !clipRect || (
+    x >= clipRect.left && x <= clipRect.right && y >= clipRect.top && y <= clipRect.bottom
+    && rect.left < clipRect.right && rect.right > clipRect.left
+    && rect.top < clipRect.bottom && rect.bottom > clipRect.top
+  );
+
+  const images = container.querySelectorAll<HTMLImageElement>('img');
   for (let i = images.length - 1; i >= 0; i--) {
     const img = images[i];
     const src = (img.currentSrc || img.getAttribute('src') || '').trim();
     if (!src || !img.naturalWidth || !img.naturalHeight) continue;
     const rect = img.getBoundingClientRect();
-    if (!hitInRect(rect, x, y)) continue;
+    if (!hitInRect(rect, x, y) || !inClip(rect)) continue;
     return {
       src,
       alt: img.alt || undefined,
@@ -71,13 +76,13 @@ export function readerImageAtPoint(
     };
   }
 
-  const svgImages = root.querySelectorAll('svg image');
+  const svgImages = container.querySelectorAll('svg image');
   for (let i = svgImages.length - 1; i >= 0; i--) {
     const node = svgImages[i];
     const src = extractSvgImageHref(node);
     if (!src) continue;
     const rect = node.getBoundingClientRect();
-    if (!hitInRect(rect, x, y)) continue;
+    if (!hitInRect(rect, x, y) || !inClip(rect)) continue;
     const width = Number(node.getAttribute('width')) || Math.round(rect.width);
     const height = Number(node.getAttribute('height')) || Math.round(rect.height);
     return {
@@ -87,6 +92,28 @@ export function readerImageAtPoint(
       naturalHeight: Math.max(1, height),
       isMangaImage: false
     };
+  }
+  return null;
+}
+
+/** 穿透手势层与 Shadow DOM，查找阅读容器内位于屏幕坐标 (x, y) 处的有效图片或 SVG 插图。 */
+export function readerImageAtPoint(
+  root: HTMLElement | null | undefined,
+  x: number,
+  y: number
+): ReaderImagePreviewTarget | null {
+  if (!root) return null;
+  const direct = findImageInContainer(root, x, y);
+  if (direct) return direct;
+
+  for (const host of root.querySelectorAll<HTMLElement>('.epub-column-host')) {
+    const shadow = host.shadowRoot;
+    if (!shadow) continue;
+    const clipEl = shadow.querySelector<HTMLElement>('.epub-viewport') || host;
+    const clipRect = clipEl.getBoundingClientRect();
+    if (x < clipRect.left || x > clipRect.right || y < clipRect.top || y > clipRect.bottom) continue;
+    const hit = findImageInContainer(shadow, x, y, clipRect);
+    if (hit) return hit;
   }
   return null;
 }

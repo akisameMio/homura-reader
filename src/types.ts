@@ -17,6 +17,8 @@ export interface ReaderPage {
   htmlContent?: string;
   chapterIndex?: number;
   chapterTitle?: string;
+  columnIndex?: number;
+  anchorIds?: string[];
   index?: number;
   pageNumber?: number;
   itemRef?: unknown;
@@ -48,6 +50,9 @@ export interface ChapterItem {
   title?: string;
   html?: string;
   htmlContent?: string;
+  shadowHtml?: string;
+  stylePaths?: string[];
+  inlineStyles?: string[];
   imagesResolved?: boolean;
   [key: string]: unknown;
 }
@@ -83,6 +88,7 @@ export interface Book extends BookMetadata {
   pageItems?: PdfPageItem[] | null;
   outline?: PdfOutlineEntry[] | null;
   chapters?: ChapterItem[] | null;
+  epubStyleSheets?: Record<string, string>;
   pdfDoc?: unknown;
   pdfRange?: unknown;
   remoteDispose?: (() => void) | null;
@@ -149,6 +155,7 @@ export interface ReaderLayoutConfig {
   spread?: number | string;
   fontSize?: number | string;
   fontFamily?: string;
+  latinFontFamily?: string;
   lineHeight?: number | string;
   pageMargin?: number | string;
   coverOffset?: boolean;
@@ -163,6 +170,7 @@ export interface ReadingProgress {
   spread?: number;
   fontSize?: number;
   fontFamily?: string;
+  latinFontFamily?: string;
   lineHeight?: number;
   pageMargin?: number;
   updatedAt?: number;

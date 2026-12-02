@@ -18,6 +18,7 @@
 }
 .md-mobile-sheet-dialog::backdrop {
   background: color-mix(in oklab, var(--md-shadow-color) 32%, transparent);
+  opacity: var(--md-sheet-scrim-alpha, 1);
 }
 .md-mobile-sheet {
   position: absolute;
@@ -29,6 +30,8 @@
   max-height: calc(var(--md-sheet-viewport-height, 100dvh) - env(safe-area-inset-top, 0px) - 8px);
   overflow: hidden;
   overscroll-behavior: contain;
+  -webkit-user-select: none;
+  user-select: none;
   border-radius: 28px 28px 0 0;
   background: color-mix(in oklab, var(--md-surface-container) 65%, var(--md-surface-low));
   color: var(--md-on-surface);

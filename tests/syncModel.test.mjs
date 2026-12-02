@@ -73,3 +73,32 @@ test('校验生成独立便携快照，不保留可变对象引用', () => {
   assert.equal(output.records[0].version.counter, 1);
   assert.equal(output.records[0].value.layout.fontSize, 18);
 });
+
+test('同步模型允许合法已安装字体，拒绝含非法字符的已安装字体名', () => {
+  const valid = document(record('progress', {
+    ratio: 0.4,
+    layout: { fontFamily: 'installed:Hiragino Mincho ProN' }
+  }));
+  assert.equal(validateSyncDocument(valid).records[0].value.layout.fontFamily, 'installed:Hiragino Mincho ProN');
+
+  for (const bad of ['installed:url(https://example.com)', 'installed:.SF NS', 'installed:Bad;Font']) {
+    assert.throws(
+      () => validateSyncDocument(document(record('progress', { ratio: 0.4, layout: { fontFamily: bad } }))),
+      /同步数据格式无效/
+    );
+  }
+
+  const withLatin = document(record('progress', {
+    ratio: 0.4,
+    layout: { fontFamily: 'song', latinFontFamily: 'installed:Georgia' }
+  }));
+  assert.equal(validateSyncDocument(withLatin).records[0].value.layout.latinFontFamily, 'installed:Georgia');
+  assert.equal(
+    validateSyncDocument(document(record('progress', { ratio: 0.4, layout: { latinFontFamily: 'follow' } }))).records[0].value.layout.latinFontFamily,
+    'follow'
+  );
+  assert.throws(
+    () => validateSyncDocument(document(record('progress', { ratio: 0.4, layout: { latinFontFamily: 'song' } }))),
+    /同步数据格式无效/
+  );
+});

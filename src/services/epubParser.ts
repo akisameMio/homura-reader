@@ -8,7 +8,8 @@
 import JSZip from 'jszip';
 import type { Book } from '../types.ts';
 import { openRemoteZip } from './remoteZip.ts';
-import { sanitizeEpubHtml } from './sanitize.ts';
+import { sanitizeEpubHtml, sanitizeShadowEpubHtml } from './sanitize.ts';
+import { sanitizeEpubCss } from './epubCss.ts';
 import { shouldReadEpubAsManga, TEXT_CHAPTER_MIN_LENGTH } from './epubType.ts';
 import {
   clearNativeArchiveBookCache,
@@ -679,7 +680,15 @@ async function parseEpubFull(archive: EpubArchive, pkg: EpubPackage, id: string)
   const rawHtmls = await archive.readTexts(spine.map((item) => item.path));
   const lazyMangaPaths: string[] = [];
   const seenGlobalPaths = new Set<string>();
-  const chapters: Array<{ title: string; htmlContent: string; sourcePath: string }> = [];
+  const referencedCssPaths = new Set<string>();
+  const chapters: Array<{
+    title: string;
+    htmlContent: string;
+    shadowHtml: string;
+    sourcePath: string;
+    stylePaths?: string[];
+    inlineStyles?: string[];
+  }> = [];
   let imageHeavyCount = 0;
   let textChapterCount = 0;
   let totalTextLength = 0;
@@ -743,13 +752,53 @@ async function parseEpubFull(archive: EpubArchive, pkg: EpubPackage, id: string)
       marker.id = htmlDoc.body.id;
       htmlDoc.body.prepend(marker);
     }
-    const bodyHtml = sanitizeEpubHtml(htmlDoc.body ? htmlDoc.body.innerHTML : rawHtml);
+    // 收集章节引用的外部样式表与内联 <style>，供 Shadow DOM 还原原书排版。
+    const chapterStylePaths: string[] = [];
+    const seenChapterCss = new Set<string>();
+    htmlDoc.querySelectorAll('link[href]').forEach(link => {
+      const rel = (link.getAttribute('rel') || '').toLowerCase();
+      const type = (link.getAttribute('type') || '').toLowerCase();
+      if (!rel.split(/\s+/).includes('stylesheet') && type !== 'text/css') return;
+      const href = (link.getAttribute('href') || '').trim();
+      if (!href || /^[a-z][a-z\d+.-]*:|^\/\//i.test(href)) return;
+      const rawHref = href.split(/[?#]/)[0];
+      const cleanHref = safeDecodePath(rawHref);
+      const cssPath = archive.resolvePath([
+        resolveRelativePath(item.path, cleanHref),
+        resolveRelativePath(item.path, rawHref),
+        cleanHref,
+        rawHref
+      ]);
+      if (!cssPath || seenChapterCss.has(cssPath)) return;
+      seenChapterCss.add(cssPath);
+      chapterStylePaths.push(cssPath);
+      referencedCssPaths.add(cssPath);
+    });
+    const inlineStyles: string[] = [];
+    htmlDoc.querySelectorAll('style').forEach(styleEl => {
+      const cleaned = sanitizeEpubCss(styleEl.textContent || '');
+      if (cleaned) inlineStyles.push(cleaned);
+    });
+
+    const rawBodyHtml = htmlDoc.body ? htmlDoc.body.innerHTML : rawHtml;
+    const bodyHtml = sanitizeEpubHtml(rawBodyHtml);
     if (bodyHtml.length > 0) {
-      chapters.push({
+      const chapterEntry: {
+        title: string;
+        sourcePath: string;
+        htmlContent: string;
+        shadowHtml: string;
+        stylePaths?: string[];
+        inlineStyles?: string[];
+      } = {
         title: chapterHeading,
         sourcePath: item.path,
-        htmlContent: bodyHtml
-      });
+        htmlContent: bodyHtml,
+        shadowHtml: sanitizeShadowEpubHtml(rawBodyHtml)
+      };
+      if (chapterStylePaths.length > 0) chapterEntry.stylePaths = chapterStylePaths;
+      if (inlineStyles.length > 0) chapterEntry.inlineStyles = inlineStyles;
+      chapters.push(chapterEntry);
     }
   }
 
@@ -784,6 +833,23 @@ async function parseEpubFull(archive: EpubArchive, pkg: EpubPackage, id: string)
 
   if (chapters.length === 0) throw new Error('未能提取出有效章节内容');
 
+  // 批量读取并清洗全书去重后的外部 CSS，避免按章重复解析与存储。
+  const epubStyleSheets: Record<string, string> = Object.create(null);
+  if (referencedCssPaths.size > 0) {
+    const cssPaths = Array.from(referencedCssPaths);
+    const rawCssTexts = await archive.readTexts(cssPaths);
+    cssPaths.forEach((cssPath, index) => {
+      const cleaned = sanitizeEpubCss(rawCssTexts[index] || '');
+      if (cleaned) epubStyleSheets[cssPath] = cleaned;
+    });
+    for (const chapter of chapters) {
+      if (!chapter.stylePaths) continue;
+      const validPaths = chapter.stylePaths.filter(path => Boolean(epubStyleSheets[path]));
+      if (validPaths.length > 0) chapter.stylePaths = validPaths;
+      else delete chapter.stylePaths;
+    }
+  }
+
   const opfCoverPath = await readOpfCoverPath(archive, pkg);
   const coverPath = opfCoverPath || lazyMangaPaths[0] || null;
   let coverFields: EpubCoverFields = { cover: null, coverBlob: null, coverNative: null };
@@ -807,6 +873,7 @@ async function parseEpubFull(archive: EpubArchive, pkg: EpubPackage, id: string)
     title: pkg.bookTitle,
     ...coverFields,
     chapters,
+    epubStyleSheets,
     pageCount: chapters.length,
     ...archive.bookFields()
   };

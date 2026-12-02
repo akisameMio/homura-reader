@@ -50,7 +50,7 @@
             <i class="block w-[0.5px] h-3 shrink-0 bg-current opacity-30"></i>
             <span class="shrink-0">{{ t('第 {0} 章', { 0: p.pageNumber }) }}</span>
           </div>
-          <div class="epub-content md-reader-prose" :data-chapter-index="p.chapterIndex" @click="onContentLink" v-html="p.html"></div>
+          <div class="epub-content md-reader-prose select-text" :data-chapter-index="p.chapterIndex" @click="onContentLink" v-html="p.html"></div>
         </section>
       </div>
       <div class="shrink-0" style="height: calc(4.5rem + env(safe-area-inset-bottom));" aria-hidden="true"></div>

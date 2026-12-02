@@ -220,7 +220,7 @@ test('滑动与卷页将各自页码带进纸面，反向和取消时恢复固�
       const label = footer.firstElementChild;
       label.getBoundingClientRect = () => ({ left: 170, top: 745, width: 50, height: 14 });
       stage.getBoundingClientRect = () => ({ left: 10, top: 20 });
-      const format = number => showTotal ? `${number}/12页` : `${number}页`;
+      const format = number => showTotal ? `${number} / 12` : String(number);
       const outgoing = 5, incoming = forward ? 7 : 3;
       const controller = createPageTurn({ stage, outgoing: a, incoming: b, style, forward, side: -1, originY: 800, lowPower: true, pageNumbers: { label, outgoing: [{ pageNumber: outgoing, position: 'center' }], incoming: [{ pageNumber: incoming, position: 'center' }], total: 12, showTotal } });
       assert.equal(label.style.opacity, '0');
@@ -259,7 +259,7 @@ test('双页的两枚页码均进入翻页副本，保留 RTL 左右顺序和底
         : [{ pageNumber: 4, position: 'left' }, { pageNumber: 3, position: 'right' }];
       const controller = createPageTurn({ stage, outgoing: a, incoming: b, style, forward, side: -1, originY: 0, pageNumbers: { label, outgoing, incoming, total: 12, showTotal: false } });
       const read = paper => [...paper.querySelectorAll('.reader-turn-page-number [data-reader-folio]')].map(node => ({ position: node.dataset.readerFolio, text: node.textContent }));
-      const expected = numbers => numbers.map(number => ({ position: number.position, text: `${number.pageNumber}页` }));
+      const expected = numbers => numbers.map(number => ({ position: number.position, text: String(number.pageNumber) }));
       assert.deepEqual(read(a), expected(outgoing));
       assert.deepEqual(read(b), expected(incoming));
       const copy = style === 'curl' ? stage.querySelector('.reader-turn-copy') : forward ? a : b;

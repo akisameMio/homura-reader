@@ -106,8 +106,10 @@ export function useSheetSpring({ isCompact }: SheetSpringOptions) {
     panelEl.style.transition = 'none';
     panelEl.style.willChange = 'transform';
     const rect = panelEl.getBoundingClientRect();
+    const draggedOut = panelEl.style.transform === 'translate3d(100%, 0, 0)'
+      || panelEl.style.transform === 'translate3d(0, 100%, 0)';
     // 拖拽关闭已经把卡片推出屏幕时不再播第二遍离场
-    skipLeave = isCompact.value ? rect.top >= window.innerHeight - 2 : rect.left >= window.innerWidth - 2;
+    skipLeave = draggedOut || (isCompact.value ? rect.top >= window.innerHeight - 2 : rect.left >= window.innerWidth - 2);
   }
 
   function onLeave(_el: Element, done: () => void) {

@@ -70,7 +70,11 @@ export function waitForOpeningPaint(signal: AbortSignal) {
 
 export async function decodeVisibleReaderImages(content: HTMLElement, viewport: HTMLElement) {
   const bounds = viewport.getBoundingClientRect();
-  const visible = [...content.querySelectorAll('img')].filter(image => {
+  const candidates: HTMLImageElement[] = [...content.querySelectorAll('img')];
+  content.querySelectorAll<HTMLElement>('.epub-column-host').forEach(host => {
+    if (host.shadowRoot) candidates.push(...host.shadowRoot.querySelectorAll('img'));
+  });
+  const visible = candidates.filter(image => {
     const rect = image.getBoundingClientRect();
     return rect.bottom > bounds.top && rect.top < bounds.bottom
       && rect.right > bounds.left && rect.left < bounds.right;
@@ -82,8 +86,10 @@ export async function decodeVisibleReaderImages(content: HTMLElement, viewport: 
 }
 
 export function standaloneCover(flow: HTMLElement | null) {
-  if (!flow || flow.textContent?.trim() || flow.querySelector('svg, image, video, canvas, hr')) return null;
-  const images = flow.querySelectorAll('img');
+  if (!flow) return null;
+  const scope: ParentNode = flow.shadowRoot?.querySelector('.epub-doc') || flow;
+  if ((scope as Element).textContent?.trim() || scope.querySelector('svg, image, video, canvas, hr')) return null;
+  const images = scope.querySelectorAll('img');
   return images.length === 1 ? images[0] : null;
 }
 

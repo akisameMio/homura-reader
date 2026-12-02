@@ -19,16 +19,26 @@ window.matchMedia = () => ({ matches: true });
 const { createApp, defineComponent, h, nextTick, ref } = await import('vue');
 const { useSheetDrag } = await import('../src/composables/useSheetDrag.ts');
 
-async function mount() {
+async function mount({ compact = true } = {}) {
   let closed = 0;
-  const isCompact = ref(true);
+  let actionClicks = 0;
+  const progressLog = [];
+  const isCompact = ref(compact);
   const isOpen = ref(true);
   const canDrag = ref(true);
   const Host = defineComponent({
     setup() {
-      const { sheetRef } = useSheetDrag({ isCompact, canDrag, isOpen, onClose: () => { closed += 1; } });
+      const { sheetRef } = useSheetDrag({
+        isCompact,
+        canDrag,
+        isOpen,
+        onClose: () => { closed += 1; },
+        onDragProgress: value => { progressLog.push(value); }
+      });
       return () => h('div', { id: 'sheet', ref: sheetRef }, [
-        h('button', { id: 'action', type: 'button' }, '按钮'),
+        h('button', { id: 'action', type: 'button', onClick: () => { actionClicks += 1; } }, '按钮'),
+        h('input', { id: 'field', type: 'range' }),
+        h('div', { id: 'nodrag', 'data-sheet-no-drag': '' }, '禁拖'),
         h('div', { id: 'scroll', style: 'overflow-y: auto;' }, [h('p', { id: 'scrolled' }, '内容')]),
         h('div', { id: 'plain' }, '留白')
       ]);
@@ -49,13 +59,26 @@ async function mount() {
     get: () => parseFloat(sheet.style.height) || 500,
     configurable: true
   });
+  Object.defineProperty(sheet, 'offsetWidth', {
+    get: () => 372,
+    configurable: true
+  });
   return {
     sheet,
     scroller,
     canDrag,
+    progressLog,
+    get actionClicks() { return actionClicks; },
     get closed() { return closed; },
     cleanup() { app.unmount(); }
   };
+}
+
+function firePointer(target, type, x, y, { pointerId = 1, button = 0, pointerType = 'mouse' } = {}) {
+  const event = new window.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button });
+  Object.defineProperty(event, 'pointerId', { value: pointerId });
+  Object.defineProperty(event, 'pointerType', { value: pointerType });
+  target.dispatchEvent(event);
 }
 
 function fireTouch(target, type, x, y) {
@@ -212,6 +235,72 @@ test('忙碌态中断尚未释放的拖动，恢复面板位置并阻止关闭',
     await nextFrame();
     fireTouch(plain, 'touchend', 100, 400);
     assert.equal(context.sheet.style.transform, '');
+    assert.equal(context.closed, 0);
+  } finally { context.cleanup(); }
+});
+
+test('桌面侧边栏：鼠标从列表按钮或留白处向右拖动跟手右移，超阈值松手关闭并吞掉误点', async () => {
+  const context = await mount({ compact: false });
+  try {
+    const action = document.querySelector('#action');
+    firePointer(action, 'pointerdown', 100, 120);
+    firePointer(action, 'pointermove', 160, 122);
+    await nextFrame();
+    assert.match(context.sheet.style.transform, /translate3d\(60px, 0, 0\)/);
+    assert.ok(context.progressLog.some(value => typeof value === 'number' && value > 0.1 && value < 0.3));
+    firePointer(action, 'pointermove', 260, 124);
+    firePointer(action, 'pointerup', 260, 124);
+    action.click();
+    assert.equal(context.actionClicks, 0);
+    assert.equal(context.closed, 1);
+    assert.equal(context.sheet.style.transform, 'translate3d(100%, 0, 0)');
+  } finally { context.cleanup(); }
+});
+
+test('桌面侧边栏：小幅右拖松手回弹不关闭，且向左或纵向拖动不接管', async () => {
+  const context = await mount({ compact: false });
+  try {
+    const plain = document.querySelector('#plain');
+    firePointer(plain, 'pointerdown', 150, 120);
+    firePointer(plain, 'pointermove', 110, 120);
+    await nextFrame();
+    assert.equal(context.sheet.style.transform, '');
+    firePointer(plain, 'pointerup', 110, 120);
+
+    firePointer(plain, 'pointerdown', 150, 120);
+    firePointer(plain, 'pointermove', 152, 200);
+    await nextFrame();
+    assert.equal(context.sheet.style.transform, '');
+    firePointer(plain, 'pointerup', 152, 200);
+
+    firePointer(plain, 'pointerdown', 100, 120);
+    firePointer(plain, 'pointermove', 150, 122);
+    await nextFrame();
+    assert.match(context.sheet.style.transform, /translate3d\(50px, 0, 0\)/);
+    await new Promise(resolve => setTimeout(resolve, 110));
+    firePointer(plain, 'pointerup', 150, 122);
+    assert.equal(context.closed, 0);
+    assert.equal(context.sheet.style.transform, '');
+    assert.equal(context.progressLog.at(-1), null);
+  } finally { context.cleanup(); }
+});
+
+test('桌面侧边栏：滑条/输入框和显式禁拖区保留自身交互，不触发侧滑关闭', async () => {
+  const context = await mount({ compact: false });
+  try {
+    const field = document.querySelector('#field');
+    const nodrag = document.querySelector('#nodrag');
+    firePointer(field, 'pointerdown', 100, 120);
+    firePointer(field, 'pointermove', 260, 120);
+    await nextFrame();
+    assert.equal(context.sheet.style.transform, '');
+    firePointer(field, 'pointerup', 260, 120);
+
+    firePointer(nodrag, 'pointerdown', 100, 120);
+    firePointer(nodrag, 'pointermove', 260, 120);
+    await nextFrame();
+    assert.equal(context.sheet.style.transform, '');
+    firePointer(nodrag, 'pointerup', 260, 120);
     assert.equal(context.closed, 0);
   } finally { context.cleanup(); }
 });

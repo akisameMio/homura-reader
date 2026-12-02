@@ -38,6 +38,9 @@ export interface ManagedNovelChapter {
   content: string;
   contentKind: 'text' | 'html';
   sourcePath?: string;
+  shadowHtml?: string;
+  stylePaths?: string[];
+  inlineStyles?: string[];
 }
 
 export interface ManagedNovelAsset {
@@ -51,6 +54,7 @@ export interface ManagedNovelSourceInput {
   sourceFingerprint: string;
   title?: string;
   chapters: ManagedNovelChapter[];
+  epubStyleSheets?: Record<string, string>;
   assets?: ManagedNovelAsset[];
   createdAt?: number;
 }
@@ -63,6 +67,7 @@ export interface ManagedNovelSourcePayloadV1 {
   sourceFingerprint: string;
   title: string | null;
   chapters: ManagedNovelChapter[];
+  epubStyleSheets?: Record<string, string>;
   assets: ManagedNovelAsset[];
   bytes: number;
   createdAt: number;
@@ -218,17 +223,42 @@ function copyBytes(value: unknown): Uint8Array {
   return new Uint8Array(value);
 }
 
+function normalizedStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const list = value.filter((item): item is string => typeof item === 'string' && item.length > 0);
+  return list.length ? list : undefined;
+}
+
+function normalizedStyleSheets(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const result: Record<string, string> = Object.create(null);
+  let count = 0;
+  for (const [key, css] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof key === 'string' && key && typeof css === 'string' && css) {
+      result[key] = css;
+      count++;
+    }
+  }
+  return count > 0 ? result : undefined;
+}
+
 function normalizedChapter(chapter: ManagedNovelChapter): ManagedNovelChapter {
   if (!chapter || typeof chapter !== 'object') throw new Error('章节格式无效');
   if (chapter.contentKind !== 'text' && chapter.contentKind !== 'html') throw new Error('章节内容类型无效');
   if (typeof chapter.content !== 'string') throw new Error('章节内容必须是字符串');
   if (chapter.title !== undefined && typeof chapter.title !== 'string') throw new Error('章节标题必须是字符串');
   if (chapter.sourcePath !== undefined && typeof chapter.sourcePath !== 'string') throw new Error('章节来源路径必须是字符串');
+  if (chapter.shadowHtml !== undefined && typeof chapter.shadowHtml !== 'string') throw new Error('章节 Shadow HTML 必须是字符串');
+  const stylePaths = normalizedStringArray(chapter.stylePaths);
+  const inlineStyles = normalizedStringArray(chapter.inlineStyles);
   return {
     ...(chapter.title !== undefined ? { title: chapter.title } : {}),
     content: chapter.content,
     contentKind: chapter.contentKind,
-    ...(chapter.sourcePath !== undefined ? { sourcePath: chapter.sourcePath } : {})
+    ...(chapter.sourcePath !== undefined ? { sourcePath: chapter.sourcePath } : {}),
+    ...(chapter.shadowHtml !== undefined ? { shadowHtml: chapter.shadowHtml } : {}),
+    ...(stylePaths ? { stylePaths } : {}),
+    ...(inlineStyles ? { inlineStyles } : {})
   };
 }
 
@@ -255,10 +285,12 @@ export function serializeManagedNovelSource(input: ManagedNovelSourceInput, now 
   const sourceFingerprint = normalizeText(input.sourceFingerprint, '内容指纹');
   if (!Array.isArray(input.chapters) || input.chapters.length === 0) throw new Error('小说至少需要一个章节');
   const chapters = input.chapters.map(normalizedChapter);
+  const epubStyleSheets = normalizedStyleSheets(input.epubStyleSheets);
   const assets = (input.assets || []).map(normalizedAsset);
   const createdAt = input.createdAt ?? now;
   if (!validDuration(createdAt)) throw new Error('创建时间无效');
   const serializedChapters = JSON.stringify(chapters);
+  const styleBytes = epubStyleSheets ? utf8Bytes(JSON.stringify(epubStyleSheets)) : 0;
   const assetBytes = assets.reduce((sum, asset) => sum + asset.bytes.byteLength
     + utf8Bytes(JSON.stringify({ path: asset.path, mediaType: asset.mediaType })), 0);
   return {
@@ -269,8 +301,9 @@ export function serializeManagedNovelSource(input: ManagedNovelSourceInput, now 
     sourceFingerprint,
     title: typeof input.title === 'string' && input.title.trim() ? input.title : null,
     chapters,
+    ...(epubStyleSheets ? { epubStyleSheets } : {}),
     assets,
-    bytes: utf8Bytes(serializedChapters) + assetBytes,
+    bytes: utf8Bytes(serializedChapters) + styleBytes + assetBytes,
     createdAt
   };
 }
@@ -286,6 +319,7 @@ function assertManagedNovelSource(value: unknown): ManagedNovelSourcePayloadV1 {
   if (!Array.isArray(archive.chapters) || archive.chapters.length === 0) throw new Error('小说存档缺少章节');
   if (!Array.isArray(archive.assets)) throw new Error('小说存档资源列表无效');
   if (!validDuration(archive.bytes) || !validDuration(archive.createdAt)) throw new Error('小说存档元数据无效');
+  const epubStyleSheets = normalizedStyleSheets(archive.epubStyleSheets);
   return {
     kind: 'homura-managed-novel',
     schemaVersion: 1,
@@ -294,6 +328,7 @@ function assertManagedNovelSource(value: unknown): ManagedNovelSourcePayloadV1 {
     sourceFingerprint: archive.sourceFingerprint,
     title: typeof archive.title === 'string' && archive.title.trim() ? archive.title : null,
     chapters: archive.chapters.map(normalizedChapter),
+    ...(epubStyleSheets ? { epubStyleSheets } : {}),
     assets: archive.assets.map(normalizedAsset),
     bytes: archive.bytes,
     createdAt: archive.createdAt

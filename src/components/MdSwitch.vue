@@ -99,6 +99,7 @@ function toggle() {
   color: var(--md-on-surface);
   text-align: left;
   cursor: pointer;
+  -webkit-user-select: none;
   user-select: none;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;

@@ -102,3 +102,33 @@ test('readerImageAtPoint 命中有效插图并按宽度区分单击预览与边�
     window.close();
   }
 });
+
+test('readerImageAtPoint 穿透 Shadow DOM 命中可见栏插图并忽略屏外栏插图', () => {
+  const { window } = new JSDOM('<div id="stage"></div>');
+  try {
+    const stage = window.document.querySelector('#stage');
+    const host = window.document.createElement('div');
+    host.className = 'epub-column-host';
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<div class="epub-viewport"><div class="epub-columns"><div class="epub-doc"><img id="vis" src="blob:vis" /><img id="off" src="blob:off" /></div></div></div>';
+    stage.appendChild(host);
+
+    const viewport = shadow.querySelector('.epub-viewport');
+    viewport.getBoundingClientRect = () => ({ left: 0, right: 300, top: 0, bottom: 500, width: 300, height: 500 });
+
+    const vis = shadow.querySelector('#vis');
+    Object.defineProperty(vis, 'naturalWidth', { value: 400 });
+    Object.defineProperty(vis, 'naturalHeight', { value: 300 });
+    vis.getBoundingClientRect = () => ({ left: 20, top: 80, right: 220, bottom: 230, width: 200, height: 150 });
+
+    const off = shadow.querySelector('#off');
+    Object.defineProperty(off, 'naturalWidth', { value: 400 });
+    Object.defineProperty(off, 'naturalHeight', { value: 300 });
+    off.getBoundingClientRect = () => ({ left: 360, top: 80, right: 560, bottom: 230, width: 200, height: 150 });
+
+    assert.equal(readerImageAtPoint(stage, 100, 150)?.src, 'blob:vis');
+    assert.equal(readerImageAtPoint(stage, 420, 150), null);
+  } finally {
+    window.close();
+  }
+});

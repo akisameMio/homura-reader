@@ -12,6 +12,11 @@ import {
   parseEpubNativeArchive
 } from '../src/services/epubParser.ts';
 import { closeNativeArchive, isNativeArchiveSessionOpen } from '../src/services/nativeArchive.ts';
+import { buildEpubBaseCss, buildEpubUserOverrideCss, sanitizeEpubCss, sanitizeInlineStyle } from '../src/services/epubCss.ts';
+import { sanitizeEpubHtml, sanitizeShadowEpubHtml } from '../src/services/sanitize.ts';
+import { createEpubColumnPaginator, epubColumnTransform, resolveEpubColumnGeometry, shouldUseEpubColumns } from '../src/services/epubColumns.ts';
+import { createNovelPaginator, ensureChapterImagesResolved } from '../src/services/pagination.ts';
+import { findEpubLinkPage } from '../src/services/epubLinks.ts';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>');
 globalThis.window = dom.window;
@@ -1004,4 +1009,274 @@ test('补读正文引用的非 spine 脚注文档，并避免循环链接重复�
     assert.equal(book.chapters.length, 2);
     assert.equal(book.chapters[1].sourcePath, 'OEBPS/Notes/note.xhtml');
   } finally { releaseBookUrls(book); }
+});
+
+// ---- Phase 1：EPUB 样式提取、清洗与 Shadow HTML 管道测试 ----
+
+test('sanitizeEpubCss 保留版权页、目录页、译注精排规则并重映射 html/body/:root', () => {
+  const raw = `
+    /* 版权页与目录样式 */
+    :root { font-size: 16px; }
+    html, body { margin: 0; padding: 0; }
+    html body p { text-indent: 2em; }
+    .body-text { text-indent: 0; }
+    tbody tr { border-bottom: 1px solid #ccc; }
+    .copyright-title { text-align: center; border-bottom: 1px solid #000; font-weight: bold; }
+    .toc-title { text-align: center; border-bottom: 1px dotted #333; letter-spacing: 0.5em; }
+    .toc-item a { display: block; text-indent: 0; margin: 0.3em 0; }
+  `;
+  const out = sanitizeEpubCss(raw);
+  assert.match(out, /\.epub-doc\s*\{\s*font-size:\s*16px;\s*\}/);
+  assert.match(out, /\.epub-doc p\s*\{\s*text-indent:\s*2em;\s*\}/);
+  assert.match(out, /\.body-text\s*\{\s*text-indent:\s*0;\s*\}/);
+  assert.match(out, /tbody tr\s*\{\s*border-bottom:\s*1px solid #ccc;\s*\}/);
+  assert.match(out, /\.copyright-title\s*\{[^}]*border-bottom:\s*1px solid #000/);
+  assert.match(out, /\.toc-title\s*\{[^}]*border-bottom:\s*1px dotted #333/);
+  assert.match(out, /\.toc-item a\s*\{[^}]*display:\s*block/);
+});
+
+test('sanitizeEpubCss 剥离危险 @ 规则、外链 url()、固定定位、视口高度、!important 与 Shadow 逃逸选择器', () => {
+  const raw = `
+    @import url("https://example.invalid/track.css");
+    @font-face { font-family: "Custom"; src: url("https://example.invalid/a.woff2"); }
+    @keyframes spin { from { opacity: 0; } to { opacity: 1; } }
+    :host { background-color: red; }
+    ::slotted(div) { color: red; }
+    .overlay {
+      position: fixed;
+      z-index: 99999;
+      background-image: url("https://example.invalid/bg.png");
+      height: 100vh;
+      width: 100vw;
+      color: #111 !important;
+      text-align: center !important;
+    }
+    @media print { .print-only { display: block; } }
+    @media screen and (min-width: 400px) { .wide { margin-left: 1em; } }
+  `;
+  const out = sanitizeEpubCss(raw);
+  assert.doesNotMatch(out, /@import|@font-face|@keyframes|example\.invalid/i);
+  assert.doesNotMatch(out, /:host|::slotted/i);
+  assert.doesNotMatch(out, /position\s*:|z-index\s*:|100vh|100vw|!important|print-only/i);
+  assert.match(out, /\.overlay\s*\{\s*color:\s*#111;\s*text-align:\s*center;\s*\}/);
+  assert.match(out, /@media screen and \(min-width: 400px\)\s*\{\s*:where\(\.epub-doc\) \.wide\s*\{\s*margin-left:\s*1em;\s*\}\s*\}/);
+  assert.equal(sanitizeEpubCss(out), out);
+  assert.match(sanitizeEpubCss('* { margin: 1em; }'), /^:where\(\.epub-doc\) \*/);
+});
+
+test('sanitizeInlineStyle 与 sanitizeShadowEpubHtml 保留安全样式且不影响默认轻 DOM 净化', () => {
+  const cleanInline = sanitizeInlineStyle(
+    'text-align: center !important; border-bottom: 1px solid #000; position: fixed; z-index: 99; height: 100vh;'
+  );
+  assert.equal(cleanInline, 'text-align: center; border-bottom: 1px solid #000');
+
+  const html = '<div class="toc-list valid_1 bad!class" style="display: block; position: fixed; text-align: center;" onclick="noop()"><a class="toc-link" href="ch1.xhtml" style="color: #0066cc;">第一章</a></div>';
+  const shadowOut = sanitizeShadowEpubHtml(html);
+  assert.match(shadowOut, /class="toc-list valid_1"/);
+  assert.doesNotMatch(shadowOut, /bad!class/);
+  assert.match(shadowOut, /style="display: block; text-align: center"/);
+  assert.match(shadowOut, /class="toc-link"/);
+  assert.doesNotMatch(shadowOut, /position|onclick/i);
+
+  const lightOut = sanitizeEpubHtml(html);
+  assert.doesNotMatch(lightOut, /\bclass=|\bstyle=/i);
+});
+
+test('buildEpubBaseCss 与 buildEpubUserOverrideCss 生成有效基础与覆盖层样式', () => {
+  const base = buildEpubBaseCss();
+  assert.match(base, /:where\(\.epub-doc a,\s*\.epub-doc a:link,\s*\.epub-doc a:visited\)\s*\{[^}]*color:\s*var\(--reader-link-color,\s*var\(--md-primary,\s*currentColor\)\);[^}]*text-decoration:\s*none/);
+  assert.doesNotMatch(base, /#0066cc/i);
+  assert.match(base, /break-inside:\s*avoid/);
+
+  const lightOverride = buildEpubUserOverrideCss({
+    fontSize: 17,
+    lineHeight: 1.65,
+    fontFamily: '"PingFang SC", sans-serif',
+    inkColor: '#2e2418',
+    linkColor: '#7b4e9e',
+    writingMode: 'vertical-rl',
+    forceFontFamily: true
+  });
+  assert.match(lightOverride, /font-size:\s*17px/);
+  assert.match(lightOverride, /writing-mode:\s*vertical-rl/);
+  assert.match(lightOverride, /color:\s*#2e2418/);
+  assert.match(lightOverride, /--reader-link-color:\s*#7b4e9e/);
+  assert.match(lightOverride, /font-family:\s*"PingFang SC", sans-serif !important/);
+  assert.doesNotMatch(lightOverride, /\.epub-doc p\b[^}]*color:/);
+  assert.doesNotMatch(lightOverride, /\.epub-doc a\b/);
+
+  const darkOverride = buildEpubUserOverrideCss({
+    inkColor: '#e6e1e5',
+    linkColor: '#d0bcff',
+    darkSurface: true
+  });
+  assert.match(darkOverride, /\.epub-doc, \.epub-doc \*\s*\{[^}]*color:\s*#e6e1e5 !important/);
+  assert.match(darkOverride, /\.epub-doc a, \.epub-doc a \*\s*\{[^}]*color:\s*var\(--reader-link-color,\s*var\(--md-primary,\s*currentColor\)\) !important/);
+});
+
+test('parseEpubArchive 提取去重外部 CSS、章内 <style> 与 shadowHtml，同时保持 htmlContent 兼容', async () => {
+  const epub = await buildEpub({
+    title: '永远在上',
+    items: [
+      {
+        id: 'css',
+        href: 'Styles/main.css',
+        path: 'OEBPS/Styles/main.css',
+        spine: false,
+        mediaType: 'text/css',
+        content: '@import url("https://example.invalid/x.css"); body { margin: 0; } .toc-title { text-align: center; border-bottom: 1px dotted #000; } .toc-item { display: block; text-indent: 0; position: fixed; }'
+      },
+      {
+        id: 'toc',
+        href: 'Text/toc.xhtml',
+        path: 'OEBPS/Text/toc.xhtml',
+        spine: true,
+        mediaType: 'application/xhtml+xml',
+        content: '<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Contents</title><link rel="stylesheet" type="text/css" href="../Styles/main.css"/><style>.local-only { letter-spacing: 0.4em; }</style></head><body><h1 class="toc-title local-only">目录</h1><div class="toc-list"><a class="toc-item" href="note.xhtml#n1" style="margin-bottom: 6px; position: fixed;">译注一</a></div></body></html>'
+      },
+      {
+        id: 'note',
+        href: 'Text/note.xhtml',
+        path: 'OEBPS/Text/note.xhtml',
+        spine: true,
+        mediaType: 'application/xhtml+xml',
+        content: '<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>未知</title><link rel="stylesheet" type="text/css" href="../Styles/main.css"/></head><body><p id="n1" class="footnote" style="text-indent: 0;">[1] 旋风栅栏。</p></body></html>'
+      }
+    ]
+  });
+  const book = await parseEpubArchive(await createJsZipEpubArchive(epub.bytes), { id: 'epub-css-e2e' });
+  try {
+    assert.equal(book.type, 'epub');
+    assert.ok(book.epubStyleSheets && book.epubStyleSheets['OEBPS/Styles/main.css']);
+    const mainCss = book.epubStyleSheets['OEBPS/Styles/main.css'];
+    assert.match(mainCss, /\.epub-doc\s*\{\s*margin:\s*0;\s*\}/);
+    assert.match(mainCss, /\.toc-title\s*\{\s*text-align:\s*center;\s*border-bottom:\s*1px dotted #000;\s*\}/);
+    assert.match(mainCss, /\.toc-item\s*\{\s*display:\s*block;\s*text-indent:\s*0;\s*\}/);
+    assert.doesNotMatch(mainCss, /@import|example\.invalid|position/i);
+
+    assert.deepEqual(book.chapters[0].stylePaths, ['OEBPS/Styles/main.css']);
+    assert.deepEqual(book.chapters[1].stylePaths, ['OEBPS/Styles/main.css']);
+    assert.deepEqual(book.chapters[0].inlineStyles, [':where(.epub-doc) .local-only { letter-spacing: 0.4em; }']);
+    assert.equal(book.chapters[1].inlineStyles, undefined);
+
+    assert.match(book.chapters[0].shadowHtml, /class="toc-title local-only"/);
+    assert.match(book.chapters[0].shadowHtml, /style="margin-bottom: 6px"/);
+    assert.doesNotMatch(book.chapters[0].shadowHtml, /position:/);
+    assert.match(book.chapters[1].shadowHtml, /class="footnote"/);
+    assert.match(book.chapters[1].shadowHtml, /style="text-indent: 0"/);
+
+    assert.doesNotMatch(book.chapters[0].htmlContent, /\bclass=|\bstyle=/i);
+  } finally {
+    releaseBookUrls(book);
+  }
+});
+
+// ---- Phase 2：Shadow DOM + CSS Multi-column 分页与渲染引擎测试 ----
+
+test('shouldUseEpubColumns 仅对具备 shadowHtml 的流式翻页 EPUB 生效', () => {
+  const epubBook = { type: 'epub', format: 'epub', chapters: [{ shadowHtml: '<p>a</p>' }] };
+  const legacyMock = { type: 'epub', format: 'epub', chapters: [{ htmlContent: '<p>a</p>' }] };
+  const txtBook = { type: 'novel', format: 'txt', chapters: [{ htmlContent: '<p>a</p>' }] };
+  const mangaBook = { type: 'manga', format: 'epub', chapters: [{ shadowHtml: '<img/>' }] };
+
+  assert.equal(shouldUseEpubColumns(epubBook, { direction: 'ltr' }), true);
+  assert.equal(shouldUseEpubColumns(epubBook, { direction: 'rtl' }), true);
+  assert.equal(shouldUseEpubColumns(epubBook, { direction: 'vertical' }), false);
+  assert.equal(shouldUseEpubColumns({ ...epubBook, epubFixedLayout: true }, { direction: 'ltr' }), false);
+  assert.equal(shouldUseEpubColumns(legacyMock, { direction: 'ltr' }), false);
+  assert.equal(shouldUseEpubColumns(txtBook, { direction: 'ltr' }), false);
+  assert.equal(shouldUseEpubColumns(mangaBook, { direction: 'ltr' }), false);
+});
+
+test('resolveEpubColumnGeometry 与 epubColumnTransform 正确计算横排与竖排跨栏位移', () => {
+  const hGeo = resolveEpubColumnGeometry(500, 700, false, 40);
+  assert.equal(hGeo.stride, 540);
+  assert.equal(epubColumnTransform(0, hGeo), 'translate3d(0px, 0, 0)');
+  assert.equal(epubColumnTransform(2, hGeo), 'translate3d(-1080px, 0, 0)');
+
+  const vGeo = resolveEpubColumnGeometry(500, 700, true, 40);
+  assert.equal(vGeo.stride, 740);
+  assert.equal(epubColumnTransform(1, vGeo), 'translate3d(0, -740px, 0)');
+});
+
+test('createNovelPaginator 为流式 EPUB 自动分派多栏分页器，支持增量测页与 anchorIds 定位', async () => {
+  const epub = await buildEpub({
+    title: '多栏样本',
+    items: [
+      {
+        id: 'css',
+        href: 'Styles/main.css',
+        path: 'OEBPS/Styles/main.css',
+        spine: false,
+        mediaType: 'text/css',
+        content: '.toc-item { display: block; }'
+      },
+      {
+        id: 'c1',
+        href: 'Text/c1.xhtml',
+        path: 'OEBPS/Text/c1.xhtml',
+        spine: true,
+        mediaType: 'application/xhtml+xml',
+        content: '<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="../Styles/main.css"/></head><body><h1 id="top">目录</h1><a class="toc-item" href="c2.xhtml#note1">译注</a></body></html>'
+      },
+      {
+        id: 'c2',
+        href: 'Text/c2.xhtml',
+        path: 'OEBPS/Text/c2.xhtml',
+        spine: true,
+        mediaType: 'application/xhtml+xml',
+        content: '<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="../Styles/main.css"/></head><body><p id="note1">[1] 旋风栅栏。</p></body></html>'
+      }
+    ]
+  });
+  const book = await parseEpubArchive(await createJsZipEpubArchive(epub.bytes), { id: 'epub-col-paginator' });
+  const measurer = document.createElement('div');
+  document.body.appendChild(measurer);
+  try {
+    const paginator = createNovelPaginator(book, { direction: 'ltr', spread: 2, fontSize: 16 }, measurer);
+    assert.match(paginator.cacheKey, /^epub-col\|/);
+    paginator.paginateChapter(0);
+    const provisional = paginator.buildPages({ provisional: true });
+    assert.equal(provisional.length, 2);
+    assert.equal(provisional[0].type, 'epub-column');
+    assert.equal(provisional[0].columnIndex, 0);
+    assert.equal(provisional[1].provisional, true);
+
+    paginator.paginateChapter(1);
+    assert.equal(paginator.isComplete(), true);
+    const finalPages = paginator.commitCache();
+    assert.equal(finalPages.length, 2);
+    assert.equal(findEpubLinkPage(finalPages, 1, 'note1'), 1);
+
+    // 二次同配置创建直接命中缓存
+    const cached = createEpubColumnPaginator(book, { direction: 'ltr', spread: 2, fontSize: 16 }, measurer);
+    assert.equal(cached.complete, true);
+    assert.equal(cached.pages.length, 2);
+  } finally {
+    measurer.remove();
+    releaseBookUrls(book);
+  }
+});
+
+test('ensureChapterImagesResolved 同步解析 htmlContent 与 shadowHtml 的插图路径', async () => {
+  const longText = '这是一段足够长的正文，用于确保本书按小说 EPUB 解析而不是漫画。'.repeat(8);
+  const epub = await buildEpub({
+    title: '含图章节',
+    items: [
+      xhtmlItem('c1', 'Text/c1.xhtml', 'OEBPS/Text/c1.xhtml', `<p>${longText}</p><img class="hero" src="../Images/pic.jpg" alt="pic"/>`),
+      imageItem('i1', 'Images/pic.jpg', 'OEBPS/Images/pic.jpg')
+    ]
+  });
+  const book = await parseEpubArchive(await createJsZipEpubArchive(epub.bytes), { id: 'epub-shadow-img' });
+  try {
+    assert.match(book.chapters[0].shadowHtml, /data-zip-path="OEBPS\/Images\/pic\.jpg"/);
+    await ensureChapterImagesResolved(book.chapters[0], book);
+    assert.match(book.chapters[0].htmlContent, /src="blob:/);
+    assert.match(book.chapters[0].shadowHtml, /src="blob:/);
+    assert.match(book.chapters[0].shadowHtml, /class="hero"/);
+    assert.doesNotMatch(book.chapters[0].shadowHtml, /data-zip-path/);
+  } finally {
+    for (const url of book.resourceUrls || []) URL.revokeObjectURL(url);
+    releaseBookUrls(book);
+  }
 });

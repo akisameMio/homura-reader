@@ -42,3 +42,23 @@ test('透明手势层只命中链接实际行框，行间空隙不跳转', () =>
   assert.equal(epubLinkAtPoint(root, 20, 30), null);
   assert.equal(epubLinkAtPoint(root, 60, 40), null);
 });
+
+test('epubLinkAtPoint 穿透 Shadow DOM 命中可见栏链接，并过滤屏外栏链接', () => {
+  const root = document.createElement('div');
+  const host = document.createElement('div');
+  host.className = 'epub-column-host';
+  const shadow = host.attachShadow({ mode: 'open' });
+  shadow.innerHTML = '<div class="epub-viewport"><div class="epub-columns"><div class="epub-doc" data-chapter-index="2"><a id="vis" href="#a">可见</a><a id="off" href="#b">屏外</a></div></div></div>';
+  root.appendChild(host);
+
+  const viewport = shadow.querySelector('.epub-viewport');
+  viewport.getBoundingClientRect = () => ({ left: 0, right: 300, top: 0, bottom: 500, width: 300, height: 500 });
+
+  const vis = shadow.querySelector('#vis');
+  vis.getClientRects = () => [{ left: 20, right: 120, top: 40, bottom: 60 }];
+  const off = shadow.querySelector('#off');
+  off.getClientRects = () => [{ left: 360, right: 460, top: 40, bottom: 60 }];
+
+  assert.equal(epubLinkAtPoint(root, 50, 50), vis);
+  assert.equal(epubLinkAtPoint(root, 400, 50), null);
+});

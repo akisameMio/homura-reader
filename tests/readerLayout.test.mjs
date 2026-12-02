@@ -77,3 +77,46 @@ test('窄屏按单页几何，不给双页预留中缝', () => {
   assert.equal(compact.isDouble, false);
   assert.ok(compact.textWidth <= 640);
 });
+
+test('已安装字体值支持安全校验、名称解析与带中文回退的 CSS 字体栈', async () => {
+  const {
+    toInstalledFontValue,
+    extractInstalledFontName,
+    isValidFontValue,
+    resolveFontLabel
+  } = await import('../src/services/readerLayout.ts');
+  const value = toInstalledFontValue('Academy Engraved LET');
+  assert.equal(value, 'installed:Academy Engraved LET');
+  assert.equal(extractInstalledFontName(value), 'Academy Engraved LET');
+  assert.equal(isValidFontValue(value), true);
+  assert.equal(resolveFontValue(value), value);
+  assert.deepEqual(resolveFontLabel(value), { text: 'Academy Engraved LET', translate: false });
+  assert.deepEqual(resolveFontLabel('song'), { text: '宋体', translate: true });
+  assert.match(resolveFontStack(value), /^"Academy Engraved LET", "PingFang SC"/);
+
+  for (const bad of ['installed:.SF NS', 'installed:@SimSun', 'installed:url(https://x)', 'installed:Bad;Font', 'installed:']) {
+    assert.equal(isValidFontValue(bad), false, bad);
+    assert.equal(resolveFontValue(bad), 'song', bad);
+  }
+});
+
+test('中英文字体分离：英文字体排在中文字体栈之前，follow 时沿用中文字体栈', async () => {
+  const {
+    LATIN_FONT_FOLLOW,
+    isValidLatinFontValue,
+    resolveLatinFontValue,
+    resolveLatinFontLabel
+  } = await import('../src/services/readerLayout.ts');
+  assert.equal(isValidLatinFontValue(LATIN_FONT_FOLLOW), true);
+  assert.equal(isValidLatinFontValue('installed:Georgia'), true);
+  assert.equal(isValidLatinFontValue('song'), false);
+  assert.equal(resolveLatinFontValue('nope'), LATIN_FONT_FOLLOW);
+  assert.deepEqual(resolveLatinFontLabel(LATIN_FONT_FOLLOW), { text: '跟随中文字体', translate: true });
+  assert.deepEqual(resolveLatinFontLabel('installed:Georgia'), { text: 'Georgia', translate: false });
+  assert.equal(resolveFontStack('song', LATIN_FONT_FOLLOW), resolveFontStack('song'));
+  assert.equal(resolveFontStack('song', 'installed:Georgia'), `"Georgia", ${resolveFontStack('song')}`);
+  assert.equal(
+    resolveProseStyle({ fontSize: 18, fontFamily: 'kai', latinFontFamily: 'installed:Baskerville' })['--reader-font-family'],
+    `"Baskerville", ${resolveFontStack('kai')}`
+  );
+});

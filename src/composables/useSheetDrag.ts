@@ -1,20 +1,25 @@
 /* ============================================================================
-   HOMURA · 手机底部 Sheet 双档位拖动
+   HOMURA · Sheet 拖动交互（手机底部双档位 + 桌面侧边栏右滑收回）
    ----------------------------------------------------------------------------
-   顶部拖拽条和整个 Sheet 都能起手：向上拖升到状态栏下方的大档位，向下拖先
-   收缩回默认档位，继续下拉才关闭。位移与高度直接写 DOM，避免手势期间触发
-   响应式重渲染。只有非交互区域、滚动容器回到顶部时才接管，避免抢走按钮、
-   滑条与内容滚动。
+   - 手机（isCompact）：顶部拖拽条和整个 Sheet 都能起手，向上拖升到状态栏下方
+     的大档位，向下拖先收缩回默认档位，继续下拉才关闭。
+   - 桌面侧边栏（!isCompact）：从面板内任意非输入/滑条区域按住向右拖动，卡片与
+     遮罩同步跟手右移；松手后按距离与速度用物理弹簧回弹或滑出关闭。
+   位移、高度与遮罩进度直接写 DOM，避免手势期间触发响应式重渲染。
    ========================================================================== */
 
 import { onBeforeUnmount, shallowRef, watch } from 'vue';
+import { makeAxis, prefersReducedMotion, runSpring } from '../services/spring.ts';
 
 const SETTLE_MS = 200;
 const EASE = 'cubic-bezier(0.2, 0, 0, 1)';
+const SIDE_SPRING = { stiffness: 760, damping: 1, posEpsilon: 0.4, velEpsilon: 14 };
 const DRAG_INTENT_PX = 8;
 const FLICK_VELOCITY = 0.6;
+const SIDE_FLICK_CLOSE_VELOCITY = 0.5;
+const SIDE_FLICK_CANCEL_VELOCITY = -0.35;
 const EXPAND_VELOCITY = 0.35;
-// 这些元素自己消费触摸手势，不接管为 Sheet 拖动
+// 手机底部 Sheet：这些交互元素自己消费手势，不接管为整卡拖动
 const NO_DRAG_SELECTOR = [
   'button',
   'a',
@@ -29,27 +34,39 @@ const NO_DRAG_SELECTOR = [
   '[role="tab"]',
   '[data-sheet-no-drag]'
 ].join(', ');
-
-function prefersReducedMotion() {
-  return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-}
+// 桌面侧边栏：保留输入框文本选择、滑条拖动与显式禁拖区；按钮/列表项超过横向阈值后接管并吞掉 click
+const SIDE_NO_DRAG_SELECTOR = [
+  'input',
+  'textarea',
+  'select',
+  '[contenteditable="true"]',
+  '[role="slider"]',
+  '[data-sheet-no-drag]'
+].join(', ');
 
 interface DragState {
+  axis: 'x' | 'y';
   source: 'handle' | 'sheet';
   pointerId: number | null;
   touchId: number | null;
   captureTarget: HTMLElement | null;
+  startX: number;
   startY: number;
   startedAt: number;
   startHeight: number;
   currentHeight: number;
   baseHeight: number;
   maxHeight: number;
+  width: number;
   offset: number;
+  lastPos: number;
+  lastTime: number;
+  velocity: number;
   userSelect: string;
 }
 
 interface PendingGesture {
+  axis: 'x' | 'y';
   pointerId: number | null;
   touchId: number | null;
   startX: number;
@@ -58,21 +75,24 @@ interface PendingGesture {
   scrollParent: HTMLElement | null;
 }
 
-export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, onDragBegin }: {
+export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, onDragBegin, onDragProgress }: {
   isCompact: { value: boolean };
   canDrag?: { value: boolean };
   isOpen: { value: boolean };
   onClose: () => void;
   onDragBegin?: () => void;
+  onDragProgress?: (progress: number | null) => void;
 }) {
   const sheetRef = shallowRef<HTMLElement | null>(null);
   let drag: DragState | null = null;
   let dragFrame: number | null = null;
-  let dragY = 0;
+  let dragClientX = 0;
+  let dragClientY = 0;
   let pendingTouch: PendingGesture | null = null;
   let pendingMouse: PendingGesture | null = null;
   let motionTimer: ReturnType<typeof setTimeout> | null = null;
   let detachSettle: (() => void) | null = null;
+  let cancelSideSpring: (() => void) | null = null;
   let closeAfterDrag = false;
   let suppressClick = false;
   let suppressTimer: ReturnType<typeof setTimeout> | null = null;
@@ -86,6 +106,8 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     }
     detachSettle?.();
     detachSettle = null;
+    cancelSideSpring?.();
+    cancelSideSpring = null;
   }
 
   function releaseCapture(activeDrag: DragState) {
@@ -103,6 +125,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     if (activeDrag) releaseCapture(activeDrag);
     pendingTouch = null;
     pendingMouse = null;
+    onDragProgress?.(null);
     const el = sheetRef.value;
     if (!el) return;
     el.style.transition = '';
@@ -122,8 +145,20 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     return null;
   }
 
+  function findHorizontalScrollParent(target: Element | null, boundary: HTMLElement) {
+    let node: HTMLElement | null = target instanceof HTMLElement ? target : target?.parentElement ?? null;
+    while (node && node !== boundary) {
+      const overflowX = getComputedStyle(node).overflowX;
+      if ((overflowX === 'auto' || overflowX === 'scroll') && node.scrollWidth > node.clientWidth + 1) return node;
+      node = node.parentElement;
+    }
+    return null;
+  }
+
   function beginDrag(options: {
+    axis: 'x' | 'y';
     source: DragState['source'];
+    startX: number;
     startY: number;
     startedAt: number;
     offset: number;
@@ -136,28 +171,45 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     onDragBegin?.();
     clearMotionTimer();
     const startHeight = el.offsetHeight || baseHeight || 480;
+    const width = el.offsetWidth || 372;
     // 默认档没有内联高度；布局或视口变化后按当前实际高度刷新基层，避免回弹到旧尺寸。
-    if (!el.style.height) baseHeight = startHeight;
+    if (options.axis === 'y' && !el.style.height) baseHeight = startHeight;
     const maxHeight = readMaxHeight(el, startHeight);
+    const initialPos = options.axis === 'x' ? options.startX + options.offset : options.startY + options.offset;
     drag = {
+      axis: options.axis,
       source: options.source,
       pointerId: options.pointerId ?? null,
       touchId: options.touchId ?? null,
       captureTarget: options.captureTarget ?? null,
+      startX: options.startX,
       startY: options.startY,
       startedAt: options.startedAt,
       startHeight,
       currentHeight: startHeight,
       baseHeight: baseHeight || startHeight,
       maxHeight,
+      width,
       offset: 0,
+      lastPos: initialPos,
+      lastTime: performance.now(),
+      velocity: 0,
       userSelect: el.style.userSelect
     };
     el.style.transition = 'none';
     el.style.transform = 'translate3d(0, 0, 0)';
     el.style.willChange = 'transform';
     if (options.source === 'sheet') el.style.userSelect = 'none';
-    queueDrag(options.startY + options.offset);
+    if (options.axis === 'x') {
+      try {
+        const selection = window.getSelection?.();
+        if (selection && !selection.isCollapsed) selection.removeAllRanges();
+      } catch (e) {}
+    }
+    queueDrag(
+      options.axis === 'x' ? options.startX + options.offset : options.startX,
+      options.axis === 'y' ? options.startY + options.offset : options.startY
+    );
   }
 
   function readMaxHeight(el: HTMLElement, fallback: number) {
@@ -178,18 +230,38 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     dragFrame = null;
   }
 
-  function queueDrag(clientY: number) {
-    dragY = clientY;
+  function recordVelocity(activeDrag: DragState, pos: number) {
+    const now = performance.now();
+    const dt = now - activeDrag.lastTime;
+    if (dt >= 4) {
+      const instant = (pos - activeDrag.lastPos) / dt;
+      activeDrag.velocity = activeDrag.velocity * 0.4 + instant * 0.6;
+      activeDrag.lastPos = pos;
+      activeDrag.lastTime = now;
+    }
+  }
+
+  function queueDrag(clientX: number, clientY: number) {
+    dragClientX = clientX;
+    dragClientY = clientY;
+    if (drag) recordVelocity(drag, drag.axis === 'x' ? clientX : clientY);
     if (dragFrame !== null) return;
     dragFrame = requestAnimationFrame(() => {
       dragFrame = null;
-      updateDrag(dragY);
+      updateDrag(dragClientX, dragClientY);
     });
   }
 
-  function updateDrag(clientY: number) {
+  function updateDrag(clientX: number, clientY: number) {
     const el = sheetRef.value;
     if (!drag || !el) return;
+    if (drag.axis === 'x') {
+      const dx = Math.max(0, clientX - drag.startX);
+      drag.offset = dx;
+      el.style.transform = `translate3d(${dx}px, 0, 0)`;
+      onDragProgress?.(Math.min(1, dx / Math.max(1, drag.width)));
+      return;
+    }
     const dy = clientY - drag.startY;
     if (dy < 0) {
       drag.currentHeight = Math.min(drag.maxHeight, drag.startHeight - dy);
@@ -206,6 +278,49 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     el.style.transform = `translate3d(0, ${drag.offset}px, 0)`;
   }
 
+  function animateSideSettle(el: HTMLElement, fromOffset: number, width: number, velocityPxPerMs: number, shouldClose: boolean) {
+    const finish = () => {
+      cancelSideSpring = null;
+      el.style.userSelect = '';
+      if (shouldClose) {
+        closeAfterDrag = true;
+        el.style.transition = 'none';
+        el.style.transform = 'translate3d(100%, 0, 0)';
+        onDragProgress?.(1);
+        onClose();
+        return;
+      }
+      el.style.transition = '';
+      el.style.transform = '';
+      el.style.willChange = '';
+      onDragProgress?.(null);
+    };
+
+    if (prefersReducedMotion() || !width) {
+      finish();
+      return;
+    }
+
+    const target = shouldClose ? width : 0;
+    const axis = makeAxis(fromOffset, SIDE_SPRING.stiffness);
+    axis.target = target;
+    axis.vel = Math.max(-2400, Math.min(2400, velocityPxPerMs * 1000));
+    const apply = () => {
+      const pos = Math.max(0, axis.pos);
+      el.style.transform = `translate3d(${pos.toFixed(2)}px, 0, 0)`;
+      onDragProgress?.(Math.min(1, pos / Math.max(1, width)));
+    };
+    el.style.transition = 'none';
+    el.style.willChange = 'transform';
+    apply();
+    cancelSideSpring = runSpring(
+      [axis],
+      apply,
+      finish,
+      shouldClose ? { ...SIDE_SPRING, stopWhen: () => axis.pos >= width - 6 } : SIDE_SPRING
+    );
+  }
+
   function settleBack() {
     cancelDragFrame();
     const activeDrag = drag;
@@ -215,8 +330,12 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     pendingMouse = null;
     const el = sheetRef.value;
     if (!el) return;
-    const settleMs = prefersReducedMotion() ? 0 : SETTLE_MS;
     clearMotionTimer();
+    if (activeDrag?.axis === 'x') {
+      animateSideSettle(el, activeDrag.offset, activeDrag.width, 0, false);
+      return;
+    }
+    const settleMs = prefersReducedMotion() ? 0 : SETTLE_MS;
     const targetHeight = activeDrag?.startHeight ?? el.offsetHeight;
     el.style.transition = `height ${settleMs}ms ${EASE}, transform ${settleMs}ms ${EASE}`;
     el.style.height = `${Math.round(targetHeight)}px`;
@@ -235,9 +354,30 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     if (!activeDrag) return;
     if (dragFrame !== null) {
       cancelDragFrame();
-      updateDrag(dragY);
+      updateDrag(dragClientX, dragClientY);
     }
     const el = sheetRef.value;
+
+    if (activeDrag.axis === 'x') {
+      const idleMs = performance.now() - activeDrag.lastTime;
+      const velocity = idleMs > 90 ? 0 : activeDrag.velocity;
+      const closeThreshold = Math.min(120, activeDrag.width * 0.3);
+      const shouldClose = velocity >= SIDE_FLICK_CANCEL_VELOCITY
+        && (activeDrag.offset > closeThreshold || (activeDrag.offset > 24 && velocity > SIDE_FLICK_CLOSE_VELOCITY));
+
+      drag = null;
+      releaseCapture(activeDrag);
+
+      if (!el) {
+        if (shouldClose) onClose();
+        return;
+      }
+
+      clearMotionTimer();
+      animateSideSettle(el, activeDrag.offset, activeDrag.width, velocity, shouldClose);
+      return;
+    }
+
     const elapsed = Math.max(performance.now() - activeDrag.startedAt, 1);
     const velocity = activeDrag.offset / elapsed;
     const heightVelocity = (activeDrag.currentHeight - activeDrag.startHeight) / elapsed;
@@ -306,7 +446,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     motionTimer = setTimeout(finish, settleMs + 40);
   }
 
-  // 顶部拖拽条：走 pointer 事件，鼠标与触摸都能用
+  // 顶部拖拽条：走 pointer 事件，鼠标与触摸都能用（仅手机底部 Sheet）
   function onDragStart(event: PointerEvent) {
     if (!isCompact.value || !canDrag.value || !isOpen.value || (event.pointerType === 'mouse' && event.button !== 0)) return;
     if (drag) return;
@@ -315,7 +455,9 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
 
     const captureTarget = event.currentTarget as HTMLElement;
     beginDrag({
+      axis: 'y',
       source: 'handle',
+      startX: event.clientX,
       startY: event.clientY,
       startedAt: performance.now(),
       offset: 0,
@@ -330,7 +472,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
 
   function onDragMove(event: PointerEvent) {
     if (!drag || event.pointerId !== drag.pointerId) return;
-    queueDrag(event.clientY);
+    queueDrag(event.clientX, event.clientY);
     event.preventDefault();
   }
 
@@ -347,7 +489,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
 
   // 整张 Sheet：触摸手势用 touch 事件，才能在手势开始时拦住原生滚动
   function onSheetTouchStart(event: TouchEvent) {
-    if (!isCompact.value || !canDrag.value || !isOpen.value || drag) return;
+    if (!canDrag.value || !isOpen.value || drag) return;
     if (event.touches.length !== 1) {
       pendingTouch = null;
       return;
@@ -355,18 +497,21 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     const el = sheetRef.value;
     const target = event.target instanceof Element ? event.target : null;
     if (!el || !target) return;
-    if (target.closest('[data-sheet-drag-handle]') || target.closest(NO_DRAG_SELECTOR)) {
+    const compact = isCompact.value;
+    const noDrag = compact ? NO_DRAG_SELECTOR : SIDE_NO_DRAG_SELECTOR;
+    if (target.closest('[data-sheet-drag-handle]') || target.closest(noDrag)) {
       pendingTouch = null;
       return;
     }
     const touch = event.touches[0];
     pendingTouch = {
+      axis: compact ? 'y' : 'x',
       pointerId: null,
       touchId: touch.identifier,
       startX: touch.clientX,
       startY: touch.clientY,
       startedAt: performance.now(),
-      scrollParent: findScrollParent(target, el)
+      scrollParent: compact ? findScrollParent(target, el) : findHorizontalScrollParent(target, el)
     };
   }
 
@@ -376,7 +521,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
       const touch = Array.from(event.touches).find(item => item.identifier === touchId);
       if (!touch) return;
       if (event.cancelable) event.preventDefault();
-      queueDrag(touch.clientY);
+      queueDrag(touch.clientX, touch.clientY);
       return;
     }
     const pending = pendingTouch;
@@ -386,6 +531,34 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     const dx = touch.clientX - pending.startX;
     const dy = touch.clientY - pending.startY;
     if (Math.abs(dx) < DRAG_INTENT_PX && Math.abs(dy) < DRAG_INTENT_PX) return;
+
+    if (pending.axis === 'x') {
+      if (dx <= 0 || Math.abs(dy) >= Math.abs(dx)) {
+        pendingTouch = null;
+        return;
+      }
+      if (pending.scrollParent && pending.scrollParent.scrollLeft > 0) {
+        pendingTouch = null;
+        return;
+      }
+      if (!event.cancelable) {
+        pendingTouch = null;
+        return;
+      }
+      event.preventDefault();
+      pendingTouch = null;
+      beginDrag({
+        axis: 'x',
+        source: 'sheet',
+        startX: pending.startX,
+        startY: pending.startY,
+        startedAt: pending.startedAt,
+        offset: dx,
+        touchId: touch.identifier
+      });
+      return;
+    }
+
     // 横向手势交还给内容；滚动条不在顶部时上下拖动都交还给原生滚动
     if (Math.abs(dx) > Math.abs(dy)) {
       pendingTouch = null;
@@ -408,7 +581,9 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     event.preventDefault();
     pendingTouch = null;
     beginDrag({
+      axis: 'y',
       source: 'sheet',
+      startX: pending.startX,
       startY: pending.startY,
       startedAt: pending.startedAt,
       offset: dy,
@@ -428,22 +603,25 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
   // 整张 Sheet：鼠标拖拽走 pointer 事件，移动超过阈值后才接管
   function onSheetPointerDown(event: PointerEvent) {
     suppressClick = false;
-    if (event.pointerType === 'touch' || !isCompact.value || !canDrag.value || !isOpen.value || drag) return;
+    if (event.pointerType === 'touch' || !canDrag.value || !isOpen.value || drag) return;
     if (event.button !== 0) return;
     const el = sheetRef.value;
     const target = event.target instanceof Element ? event.target : null;
     if (!el || !target) return;
-    if (target.closest('[data-sheet-drag-handle]') || target.closest(NO_DRAG_SELECTOR)) {
+    const compact = isCompact.value;
+    const noDrag = compact ? NO_DRAG_SELECTOR : SIDE_NO_DRAG_SELECTOR;
+    if (target.closest('[data-sheet-drag-handle]') || target.closest(noDrag)) {
       pendingMouse = null;
       return;
     }
     pendingMouse = {
+      axis: compact ? 'y' : 'x',
       pointerId: event.pointerId,
       touchId: null,
       startX: event.clientX,
       startY: event.clientY,
       startedAt: performance.now(),
-      scrollParent: findScrollParent(target, el)
+      scrollParent: compact ? findScrollParent(target, el) : findHorizontalScrollParent(target, el)
     };
   }
 
@@ -452,7 +630,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     if (drag) {
       if (drag.source !== 'sheet' || drag.pointerId !== event.pointerId) return;
       event.preventDefault();
-      queueDrag(event.clientY);
+      queueDrag(event.clientX, event.clientY);
       return;
     }
     const pending = pendingMouse;
@@ -460,6 +638,41 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     const dx = event.clientX - pending.startX;
     const dy = event.clientY - pending.startY;
     if (Math.abs(dx) < DRAG_INTENT_PX && Math.abs(dy) < DRAG_INTENT_PX) return;
+
+    if (pending.axis === 'x') {
+      if (dx <= 0 || Math.abs(dy) >= Math.abs(dx)) {
+        pendingMouse = null;
+        return;
+      }
+      if (pending.scrollParent && pending.scrollParent.scrollLeft > 0) {
+        pendingMouse = null;
+        return;
+      }
+      pendingMouse = null;
+      const el = sheetRef.value;
+      if (!el) return;
+      event.preventDefault();
+      suppressClick = true;
+      clearTimeout(suppressTimer ?? undefined);
+      suppressTimer = setTimeout(() => {
+        suppressClick = false;
+      }, 350);
+      beginDrag({
+        axis: 'x',
+        source: 'sheet',
+        startX: pending.startX,
+        startY: pending.startY,
+        startedAt: pending.startedAt,
+        offset: dx,
+        pointerId: event.pointerId,
+        captureTarget: el
+      });
+      try {
+        el.setPointerCapture?.(event.pointerId);
+      } catch (e) {}
+      return;
+    }
+
     if (Math.abs(dx) > Math.abs(dy)) {
       pendingMouse = null;
       return;
@@ -480,7 +693,9 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
       suppressClick = false;
     }, 350);
     beginDrag({
+      axis: 'y',
       source: 'sheet',
+      startX: pending.startX,
       startY: pending.startY,
       startedAt: pending.startedAt,
       offset: dy,
@@ -509,6 +724,10 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     settleBack();
   }
 
+  function onSheetDragStart(event: DragEvent) {
+    if (drag || pendingMouse) event.preventDefault();
+  }
+
   function onClickCapture(event: MouseEvent) {
     if (!suppressClick) return;
     suppressClick = false;
@@ -532,6 +751,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     el.addEventListener('pointermove', onSheetPointerMove);
     el.addEventListener('pointerup', onSheetPointerUp);
     el.addEventListener('pointercancel', onSheetPointerCancel);
+    el.addEventListener('dragstart', onSheetDragStart);
     el.addEventListener('click', onClickCapture, true);
     detachSheet = () => {
       el.removeEventListener('touchstart', onSheetTouchStart);
@@ -542,18 +762,19 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
       el.removeEventListener('pointermove', onSheetPointerMove);
       el.removeEventListener('pointerup', onSheetPointerUp);
       el.removeEventListener('pointercancel', onSheetPointerCancel);
+      el.removeEventListener('dragstart', onSheetDragStart);
       el.removeEventListener('click', onClickCapture, true);
     };
   }
 
-  watch([sheetRef, isCompact], ([element, compact]) => bindSheet(compact ? element : null), { flush: 'post' });
+  watch(sheetRef, element => bindSheet(element), { flush: 'post' });
 
   watch([isOpen, isCompact, canDrag], ([open, compact, enabled], previous) => {
     const compactChanged = !!previous && previous[1] !== compact;
     if (open) {
       closeAfterDrag = false;
       // 桌面侧栏的入场位移由 useSheetSpring 接管，打开阶段不能在这里清空 transform。
-      if (compactChanged || (!enabled && (drag || motionTimer || pendingTouch || pendingMouse))) resetMotion();
+      if (compactChanged || (!enabled && (drag || motionTimer || cancelSideSpring || pendingTouch || pendingMouse))) resetMotion();
       return;
     }
     if (closeAfterDrag) closeAfterDrag = false;

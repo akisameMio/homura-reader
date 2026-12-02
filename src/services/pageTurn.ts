@@ -56,7 +56,7 @@ function placePageNumbers(options: PageTurnOptions) {
         holder.dataset.readerFolio = number.position;
         const label = document.createElement('span');
         label.className = 'md-reader-footer-page-label';
-        label.textContent = folio.showTotal ? `${number.pageNumber}/${folio.total}页` : `${number.pageNumber}页`;
+        label.textContent = folio.showTotal ? `${number.pageNumber} / ${folio.total}` : String(number.pageNumber);
         holder.appendChild(label);
         numberLayer.appendChild(holder);
       }
@@ -212,10 +212,29 @@ export function createPageTurn(options: PageTurnOptions): PageTurnController {
   contact.className = 'reader-turn-contact';
   root.appendChild(contact);
 
+  function cloneShadowRoots(source: HTMLElement, copy: HTMLElement) {
+    const sourceHosts = source.querySelectorAll<HTMLElement>('.epub-column-host');
+    if (!sourceHosts.length) return;
+    const copyHosts = copy.querySelectorAll<HTMLElement>('.epub-column-host');
+    for (let i = 0; i < sourceHosts.length; i++) {
+      const srcShadow = sourceHosts[i]?.shadowRoot;
+      const dstHost = copyHosts[i];
+      if (!srcShadow || !dstHost || typeof dstHost.attachShadow !== 'function') continue;
+      const dstShadow = dstHost.attachShadow({ mode: 'open' });
+      if (Array.isArray(srcShadow.adoptedStyleSheets) && 'adoptedStyleSheets' in dstShadow) {
+        dstShadow.adoptedStyleSheets = [...srcShadow.adoptedStyleSheets];
+      }
+      for (const child of Array.from(srcShadow.childNodes)) {
+        dstShadow.appendChild(child.cloneNode(true));
+      }
+    }
+  }
+
   function makePiece(): Piece {
     const element = document.createElement('div');
     element.className = 'reader-turn-piece';
     const copy = top.cloneNode(true) as HTMLElement;
+    cloneShadowRoots(top, copy);
     copy.removeAttribute('id');
     copy.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
     copy.classList.add('reader-turn-copy');

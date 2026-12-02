@@ -9,6 +9,8 @@ import { escapeHtml } from './utils.ts';
 import { resolveProseStyle, resolveReaderMetrics } from './readerLayout.ts';
 import { hasArchiveSource, readArchiveBlobByPath, readArchivePageBlob } from './archiveAccess.ts';
 import { ensureNativePageAsset } from './nativeArchive.ts';
+import { createEpubColumnPaginator, shouldUseEpubColumns } from './epubColumns.ts';
+import { isIgnorableInlineAnchor, isTocLinkNode, normalizeInlineLinkLists } from './sanitize.ts';
 import type { Book, ChapterItem, ReaderPage, ReaderLayoutConfig } from '../types.ts';
 
 // asset 协议不可用（旧包 / 配置缺失）时整本书回退 Blob，避免每页都试一次
@@ -301,61 +303,74 @@ function scheduleEpubImageDecode(book: Book & BookImageCache, url: string) {
 
 export async function ensureChapterImagesResolved(chap: ChapterItem | null | undefined, book: Book & BookImageCache, signal?: AbortSignal) {
   if (!chap || chap.imagesResolved || signal?.aborted || !hasArchiveSource(book)) return;
-  const wrapper = document.createElement('div');
-  wrapper.innerHTML = chap.htmlContent || '';
-  const pendingImgs = wrapper.querySelectorAll('[data-zip-path]');
   const urlCache = book.epubImageUrls instanceof Map ? book.epubImageUrls : (book.epubImageUrls = new Map());
-  const decodedImages: Array<{ img: Element; decodeTask: Promise<{ width: number; height: number } | null> | null }> = [];
-  for (const img of pendingImgs) {
-    if (signal?.aborted) return;
-    const zipPath = img.getAttribute('data-zip-path');
-    let cached = urlCache.get(zipPath);
-    if (!cached) {
-      // 并发章节可能引用同一张图，缓存 Promise 避免重复解包和生成 URL。
-      cached = (async () => {
-        const blob = await readArchiveBlobByPath(book, zipPath);
-        if (!blob || signal?.aborted) return null;
-        const url = URL.createObjectURL(blob);
-        if (!Array.isArray(book.resourceUrls)) book.resourceUrls = [];
-        book.resourceUrls.push(url);
-        return url;
-      })();
-      urlCache.set(zipPath, cached);
+
+  const resolveHtmlField = async (rawHtml: string) => {
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = rawHtml;
+    const pendingImgs = wrapper.querySelectorAll('[data-zip-path]');
+    if (pendingImgs.length === 0) return rawHtml;
+    const decodedImages: Array<{ img: Element; decodeTask: Promise<{ width: number; height: number } | null> | null }> = [];
+    for (const img of pendingImgs) {
+      if (signal?.aborted) return null;
+      const zipPath = img.getAttribute('data-zip-path');
+      let cached = urlCache.get(zipPath);
+      if (!cached) {
+        // 并发章节可能引用同一张图，缓存 Promise 避免重复解包和生成 URL。
+        cached = (async () => {
+          const blob = await readArchiveBlobByPath(book, zipPath);
+          if (!blob || signal?.aborted) return null;
+          const url = URL.createObjectURL(blob);
+          if (!Array.isArray(book.resourceUrls)) book.resourceUrls = [];
+          book.resourceUrls.push(url);
+          return url;
+        })();
+        urlCache.set(zipPath, cached);
+      }
+      let url;
+      try {
+        url = await cached;
+      } catch (err) {
+        urlCache.delete(zipPath);
+        throw err;
+      }
+      if (url) {
+        const decodeTask = scheduleEpubImageDecode(book, url);
+        if (img.tagName.toLowerCase() === 'image') {
+          img.setAttribute('href', url);
+          img.setAttribute('xlink:href', url);
+          if (decodeTask) decodedImages.push({ img, decodeTask });
+        } else {
+          img.setAttribute('src', url);
+          if (decodeTask) decodedImages.push({ img, decodeTask });
+        }
+        img.removeAttribute('data-zip-path');
+      }
     }
-    let url;
-    try {
-      url = await cached;
-    } catch (err) {
-      urlCache.delete(zipPath);
-      throw err;
-    }
-    if (url) {
-      const decodeTask = scheduleEpubImageDecode(book, url);
+    // 把天然尺寸写回 HTML，分页测量不再依赖图片是否仍留在浏览器缓存。
+    await Promise.all(decodedImages.map(async ({ img, decodeTask }) => {
+      const size = await decodeTask;
+      if (!size) return;
+      if (!img.hasAttribute('width')) img.setAttribute('width', String(size.width));
+      if (!img.hasAttribute('height')) img.setAttribute('height', String(size.height));
       if (img.tagName.toLowerCase() === 'image') {
-        img.setAttribute('href', url);
-        img.setAttribute('xlink:href', url);
-        if (decodeTask) decodedImages.push({ img, decodeTask });
-      } else {
-        img.setAttribute('src', url);
-        if (decodeTask) decodedImages.push({ img, decodeTask });
+        const svg = img.closest('svg');
+        if (svg && !svg.hasAttribute('viewBox') && !svg.hasAttribute('viewbox')) {
+          svg.setAttribute('viewBox', `0 0 ${size.width} ${size.height}`);
+        }
       }
-      img.removeAttribute('data-zip-path');
-    }
+    }));
+    return wrapper.innerHTML;
+  };
+
+  const resolvedContent = await resolveHtmlField(chap.htmlContent || '');
+  if (resolvedContent === null || signal?.aborted) return;
+  chap.htmlContent = resolvedContent;
+  if (typeof chap.shadowHtml === 'string' && chap.shadowHtml.includes('data-zip-path')) {
+    const resolvedShadow = await resolveHtmlField(chap.shadowHtml);
+    if (resolvedShadow === null || signal?.aborted) return;
+    chap.shadowHtml = resolvedShadow;
   }
-  // 把天然尺寸写回 HTML，分页测量不再依赖图片是否仍留在浏览器缓存。
-  await Promise.all(decodedImages.map(async ({ img, decodeTask }) => {
-    const size = await decodeTask;
-    if (!size) return;
-    if (!img.hasAttribute('width')) img.setAttribute('width', String(size.width));
-    if (!img.hasAttribute('height')) img.setAttribute('height', String(size.height));
-    if (img.tagName.toLowerCase() === 'image') {
-      const svg = img.closest('svg');
-      if (svg && !svg.hasAttribute('viewBox') && !svg.hasAttribute('viewbox')) {
-        svg.setAttribute('viewBox', `0 0 ${size.width} ${size.height}`);
-      }
-    }
-  }));
-  chap.htmlContent = wrapper.innerHTML;
   chap.imagesResolved = true;
 }
 
@@ -571,14 +586,14 @@ function* splitLongParagraphSteps(html: string, measurer: HTMLElement, maxHeight
   return parts;
 }
 
-const NOVEL_CONTAINER_TAGS = new Set(['body', 'main', 'section', 'article', 'div', 'header', 'footer', 'aside']);
+const NOVEL_CONTAINER_TAGS = new Set(['body', 'main', 'section', 'article', 'div', 'nav', 'header', 'footer', 'aside']);
 // 纯插图章节（封面 / 彩页 / 插圖）没有正文段落，章名多半来自 XHTML <title>，
 // 再注入章首页只会把图片挤到下一页，留下只有标题的空白页。
 const MEDIA_BLOCK_TAGS = new Set(['img', 'image', 'svg', 'figure', 'picture']);
 const HEADING_BLOCK_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr']);
 const PROSE_BLOCK_TAGS = new Set([
   'p', 'li', 'dd', 'dt', 'td', 'th', 'blockquote', 'pre', 'code',
-  'div', 'section', 'article', 'main', 'header', 'footer', 'aside',
+  'div', 'section', 'article', 'nav', 'main', 'header', 'footer', 'aside',
   'span', 'a', 'em', 'strong', 'b', 'i', 'u', 'small', 'sub', 'sup'
 ]);
 const NOVEL_PAGE_CACHE_LIMIT = 6;
@@ -611,7 +626,7 @@ function measureBlockExtent(measurer: HTMLElement) {
 }
 
 const BLOCK_CHILD_TAGS = new Set([
-  'body', 'main', 'section', 'article', 'div', 'header', 'footer', 'aside',
+  'body', 'main', 'section', 'article', 'div', 'nav', 'header', 'footer', 'aside',
   'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'ul', 'ol',
   'dl', 'table', 'hr'
 ]);
@@ -620,6 +635,7 @@ const BLOCK_CHILD_TAGS = new Set([
 export function collectNovelBlocks(html: string) {
   const wrapper = document.createElement('div');
   wrapper.innerHTML = html || '';
+  normalizeInlineLinkLists(wrapper);
   const blocks: Array<{ type: string; text?: string; html: string }> = [];
 
   function hasDirectText(node: Node) {
@@ -628,14 +644,40 @@ export function collectNovelBlocks(html: string) {
     ));
   }
 
-  function hasBlockChild(element: Element) {
-    return Array.from(element.children).some(child => BLOCK_CHILD_TAGS.has(child.tagName.toLowerCase()));
-  }
-
-  function pushChildrenWithInlineGrouping(parent: Node) {
+  function pushChildrenWithInlineGrouping(parent: Node, treatMediaAsBlock = false) {
     let inlineNodes: Node[] = [];
     const flushInline = () => {
       if (!inlineNodes.length) return;
+      let linkCount = 0;
+      let pureLinks = true;
+      for (const item of inlineNodes) {
+        if (isTocLinkNode(item)) linkCount++;
+        else if (!isIgnorableInlineAnchor(item)) pureLinks = false;
+      }
+      if (pureLinks && linkCount >= 1) {
+        let pendingAnchors: Node[] = [];
+        let lastDiv: HTMLDivElement | null = null;
+        for (const item of inlineNodes) {
+          if (isTocLinkNode(item)) {
+            const div = document.createElement('div');
+            for (const anchor of pendingAnchors) div.appendChild(anchor.cloneNode(true));
+            pendingAnchors = [];
+            div.appendChild(item.cloneNode(true));
+            lastDiv = div;
+            blocks.push({ type: 'div', text: (div.textContent || '').trim(), html: div.outerHTML });
+          } else if (item.nodeType === Node.ELEMENT_NODE) {
+            if (lastDiv && pendingAnchors.length === 0) {
+              lastDiv.appendChild(item.cloneNode(true));
+              blocks[blocks.length - 1].html = lastDiv.outerHTML;
+            } else {
+              pendingAnchors.push(item);
+            }
+          }
+        }
+        inlineNodes = [];
+        return;
+      }
+
       const p = document.createElement('p');
       for (const item of inlineNodes) p.appendChild(item.cloneNode(true));
       inlineNodes = [];
@@ -646,7 +688,9 @@ export function collectNovelBlocks(html: string) {
       }
     };
     for (const child of Array.from(parent.childNodes)) {
-      if (child.nodeType === Node.ELEMENT_NODE && BLOCK_CHILD_TAGS.has((child as Element).tagName.toLowerCase())) {
+      const childTag = child.nodeType === Node.ELEMENT_NODE ? (child as Element).tagName.toLowerCase() : '';
+      const isBlockBoundary = !!childTag && (BLOCK_CHILD_TAGS.has(childTag) || (treatMediaAsBlock && MEDIA_BLOCK_TAGS.has(childTag)));
+      if (isBlockBoundary) {
         flushInline();
         pushNode(child);
       } else {
@@ -654,6 +698,14 @@ export function collectNovelBlocks(html: string) {
       }
     }
     flushInline();
+  }
+
+  function hasBlockChild(element: Element) {
+    return Array.from(element.children).some(child => BLOCK_CHILD_TAGS.has(child.tagName.toLowerCase()));
+  }
+
+  function hasMediaChild(element: Element) {
+    return Array.from(element.children).some(child => MEDIA_BLOCK_TAGS.has(child.tagName.toLowerCase()));
   }
 
   function pushNode(node: Node) {
@@ -666,16 +718,14 @@ export function collectNovelBlocks(html: string) {
 
     const element = node as Element;
     const tag = element.tagName.toLowerCase();
+    // 只有包含块级子元素，或无直属文本但包含媒体子元素时才拆开；
+    // 像 <div><a>目录项</a></div> 这类纯行内叶容器必须保留块级语义，避免目录链接粘成一行。
     const shouldUnwrap = NOVEL_CONTAINER_TAGS.has(tag)
       && element.children.length > 0
-      && (!hasDirectText(node) || hasBlockChild(element));
+      && (hasBlockChild(element) || (!hasDirectText(node) && hasMediaChild(element)));
     if (shouldUnwrap) {
       const start = blocks.length;
-      if (hasDirectText(node)) {
-        pushChildrenWithInlineGrouping(node);
-      } else {
-        Array.from(node.childNodes).forEach(pushNode);
-      }
+      pushChildrenWithInlineGrouping(node, !hasDirectText(node));
       if (element.id && blocks[start]) {
         const first = document.createElement('div');
         first.innerHTML = blocks[start].html;
@@ -690,7 +740,7 @@ export function collectNovelBlocks(html: string) {
     blocks.push({ type: tag, text: (node.textContent || '').trim(), html: element.outerHTML });
   }
 
-  Array.from(wrapper.childNodes).forEach(pushNode);
+  pushChildrenWithInlineGrouping(wrapper, true);
   return blocks;
 }
 
@@ -715,6 +765,7 @@ function computeNovelMetrics(layoutConfig: ReaderLayoutConfig) {
     layoutConfig.fontSize,
     layoutConfig.spread,
     layoutConfig.fontFamily || 'song',
+    layoutConfig.latinFontFamily || 'follow',
     layoutConfig.lineHeight || 'normal',
     layoutConfig.pageMargin || 'normal',
     verticalText ? 'vertical-rl' : 'horizontal-tb'
@@ -847,6 +898,9 @@ function* paginateNovelChapter(chap: ChapterItem, chapterIndex: number, measurer
 // 增量分页器：先测当前章节，其余章节在后台按片补齐。
 // 未测章节用「整章一页」占位，保证补页期间目录、页码和阅读位置仍然有效。
 export function createNovelPaginator(book: Book, layoutConfig: ReaderLayoutConfig, measurer: HTMLElement): NovelPaginatorBase {
+  if (shouldUseEpubColumns(book, layoutConfig)) {
+    return createEpubColumnPaginator(book, layoutConfig, measurer) as unknown as NovelPaginatorBase;
+  }
   const sourceChapters = book.chapters;
   const chapters = sourceChapters || [];
   const metrics = computeNovelMetrics(layoutConfig);
@@ -993,13 +1047,21 @@ export function* buildActivePageSteps(book: Book, layoutConfig: ReaderLayoutConf
   }
   const pages = paginator.commitCache();
   measurer.innerHTML = '';
-  return pages.map((page) => ({
-    pageNumber: page.pageNumber,
-    type: 'novel',
-    title: page.title,
-    html: page.html,
-    htmlContent: page.html,
-    chapterIndex: page.chapterIndex,
-    index: page.pageNumber - 1
-  })) as ReaderPage[];
+  return pages.map((page) => {
+    if (page.type === 'epub-column') {
+      return {
+        ...page,
+        index: page.pageNumber - 1
+      };
+    }
+    return {
+      pageNumber: page.pageNumber,
+      type: 'novel',
+      title: page.title,
+      html: page.html,
+      htmlContent: page.html,
+      chapterIndex: page.chapterIndex,
+      index: page.pageNumber - 1
+    };
+  }) as ReaderPage[];
 }

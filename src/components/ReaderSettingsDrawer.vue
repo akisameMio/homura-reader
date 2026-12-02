@@ -37,7 +37,7 @@
         <section class="reader-settings-card reader-settings-preview" :style="{ paddingInline: previewPadX }" :aria-label="t('排版预览')">
           <div class="reader-settings-preview-head">
             <span><MdIcon name="auto_stories" :size="14" />{{ t('排版预览') }}</span>
-            <span>{{ config.fontSize }} px · {{ t(fontLabel) }}</span>
+            <span>{{ config.fontSize }} px · {{ previewFontSummary }}</span>
           </div>
           <p :style="previewTextStyle">{{ t('夜色漫上来，海风把纸页吹得沙沙作响。') }}</p>
         </section>
@@ -65,7 +65,20 @@
         </section>
 
         <section class="reader-settings-card reader-settings-selects" :aria-label="t('文字排版')">
-          <SettingsSelectRow :label="t('字体')" :model-value="config.fontFamily" :options="fontOptions" @update:model-value="value => reader.setFontFamily(String(value))" />
+          <button type="button" class="reader-settings-font-row" :aria-label="`${t('中文字体')}, ${fontDisplayName}`" aria-haspopup="dialog" aria-controls="reader-font-menu" @click="ui.openFontMenu('cjk')">
+            <span class="reader-settings-font-label">{{ t('中文字体') }}</span>
+            <span class="reader-settings-font-value">
+              <span>{{ fontDisplayName }}</span>
+              <MdIcon name="chevron_right" :size="18" />
+            </span>
+          </button>
+          <button type="button" class="reader-settings-font-row" :aria-label="`${t('英文字体')}, ${latinFontDisplayName}`" aria-haspopup="dialog" aria-controls="reader-font-menu" @click="ui.openFontMenu('latin')">
+            <span class="reader-settings-font-label">{{ t('英文字体') }}</span>
+            <span class="reader-settings-font-value">
+              <span>{{ latinFontDisplayName }}</span>
+              <MdIcon name="chevron_right" :size="18" />
+            </span>
+          </button>
           <SettingsSelectRow :label="t('行距')" :model-value="config.lineHeight" :options="lineHeightOptions" @update:model-value="value => reader.setLineHeight(String(value))" />
           <SettingsSelectRow v-if="!isVertical" :label="t('页边距')" :model-value="config.pageMargin" :options="pageMarginOptions" @update:model-value="value => reader.setPageMargin(String(value))" />
         </section>
@@ -160,14 +173,16 @@
 import { computed, ref, shallowRef, watch, useTemplateRef, onBeforeUnmount } from 'vue';
 import { useReaderStore, WEBTOON_FIT_LABELS, NOVEL_FONT_MIN, NOVEL_FONT_MAX, NOVEL_FONT_STEP } from '../stores/reader.ts';
 import {
-  READER_FONT_OPTIONS,
+  LATIN_FONT_FOLLOW,
   READER_LINE_HEIGHT_OPTIONS,
   READER_MARGIN_OPTIONS,
+  resolveFontLabel,
   resolveFontStack,
+  resolveLatinFontLabel,
   resolveLineHeight
 } from '../services/readerLayout.ts';
 import { isAndroid } from '../services/platform.ts';
-import { useSettingsStore } from '../stores/settings.ts';
+import { DEFAULT_READER_SETTINGS, useSettingsStore } from '../stores/settings.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { TRANSITION_OPTIONS } from '../stores/theme.ts';
 import { useUiStore } from '../stores/ui.ts';
@@ -221,9 +236,21 @@ const { isPhone, isCompact } = useViewport();
 const config = reader.layoutConfig;
 const lineHeightOptions = READER_LINE_HEIGHT_OPTIONS.map(option => ({ value: option.value, label: option.label }));
 const pageMarginOptions = READER_MARGIN_OPTIONS.map(option => ({ value: option.value, label: option.label }));
-const fontLabel = computed(() => (READER_FONT_OPTIONS.find(option => option.value === config.fontFamily) || READER_FONT_OPTIONS[0]).label);
+const fontDisplayName = computed(() => {
+  const info = resolveFontLabel(config.fontFamily);
+  return info.translate ? t(info.text) : info.text;
+});
+const latinFontDisplayName = computed(() => {
+  const info = resolveLatinFontLabel(config.latinFontFamily);
+  return info.translate ? t(info.text) : info.text;
+});
+const previewFontSummary = computed(() =>
+  config.latinFontFamily && config.latinFontFamily !== LATIN_FONT_FOLLOW
+    ? `${fontDisplayName.value} · ${latinFontDisplayName.value}`
+    : fontDisplayName.value
+);
 const previewTextStyle = computed(() => ({
-  fontFamily: resolveFontStack(config.fontFamily),
+  fontFamily: resolveFontStack(config.fontFamily, config.latinFontFamily),
   fontSize: `${config.fontSize}px`,
   lineHeight: String(resolveLineHeight(config.lineHeight))
 }));
@@ -308,8 +335,9 @@ function resetDefaults() {
   if (reader.layoutConfig.spread !== 2) reader.setSpreadCount(2);
   if (!reader.layoutConfig.coverOffset) reader.toggleCoverOffset();
   reader.setWebtoonFit('screen');
-  reader.setFontSize(18);
+  reader.setFontSize(DEFAULT_READER_SETTINGS.fontSize);
   reader.setFontFamily('song');
+  reader.setLatinFontFamily(LATIN_FONT_FOLLOW);
   reader.setLineHeight('normal');
   reader.setPageMargin('normal');
 }
@@ -324,7 +352,7 @@ const tabs: { value: SettingsTab; label: string }[] = [
   { value: 'layout', label: '排版' },
   { value: 'cover', label: '封面' }
 ];
-const fontOptions = READER_FONT_OPTIONS;
+
 const previewPadX = computed(() => (config.pageMargin === 'narrow' ? '16px' : config.pageMargin === 'wide' ? '28px' : '20px'));
 watch(settingsOpen, open => {
   if (open) activeTab.value = 'appearance';
@@ -418,10 +446,41 @@ function selectTab(tab: SettingsTab) {
 }
 .reader-font-step:disabled { opacity: 0.35; cursor: default; }
 .reader-settings-hint { margin-top: 8px; color: var(--md-on-surface-variant); font-size: 11px; line-height: 1.7; }
+.reader-settings-font-row {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-height: var(--md-space-700);
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: var(--md-space-150) 18px;
+  border: 0;
+  background: transparent;
+  color: var(--md-on-surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.reader-settings-font-row:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -4px; border-radius: 16px; }
+.reader-settings-font-label { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; }
+.reader-settings-font-value {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 62%;
+  align-items: center;
+  gap: 4px;
+  color: var(--md-on-surface-variant);
+  font-size: 12px;
+}
+.reader-settings-font-value > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reader-settings-font-value > svg { flex: none; }
 .reader-settings-selects :deep(.settings-select-row) { padding-inline: 18px; gap: 8px; }
 .reader-settings-selects :deep(.settings-select-label) { font-size: 13px; }
 .reader-settings-selects :deep(.settings-select-control) { font-size: 12px; }
 .reader-settings-selects :deep(.settings-select-row > svg) { width: 18px; height: 18px; }
+.reader-settings-font-row + .reader-settings-font-row::before,
+.reader-settings-selects :deep(.reader-settings-font-row + .settings-select-row)::before,
 .reader-settings-selects :deep(.settings-select-row + .settings-select-row)::before,
 .reader-settings-row + .reader-settings-row::before {
   position: absolute;

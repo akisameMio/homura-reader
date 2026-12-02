@@ -50,7 +50,7 @@
       opacity: 0.38;
       cursor: default;
     }
-    /* 阅读器书眉：通栏平铺在纸面上，浅渐变保护插画上的可读性 */
+    /* 阅读器书眉：悬浮在纸面顶部，左右工具组自带半透明胶囊，书眉底保持透明 */
     .md-reader-topbar {
       position: absolute;
       z-index: 30;
@@ -64,12 +64,9 @@
       min-height: 52px;
       padding: 6px 20px;
       color: var(--md-reader-ink);
-      background: linear-gradient(
-        to bottom,
-        color-mix(in oklab, var(--md-reader-paper) 88%, transparent) 0%,
-        color-mix(in oklab, var(--md-reader-paper) 52%, transparent) 70%,
-        transparent 100%
-      );
+      -webkit-user-select: none;
+      user-select: none;
+      background: transparent;
     }
     .md-reader-topbar-side {
       display: flex;
@@ -168,6 +165,7 @@
       color: var(--md-reader-ink);
       background: transparent;
       font-family: var(--font-sans, system-ui, sans-serif);
+      -webkit-user-select: none;
       user-select: none;
     }
     .md-reader-footer-row {
@@ -262,9 +260,10 @@
     }
     .md-reader-footer-page-label,
     .md-reader-footer-remaining {
-      color: var(--md-reader-ink-soft);
-      font-size: 11.5px;
+      color: var(--md-reader-ink-faint);
+      font-size: 11px;
       font-weight: 500;
+      font-variant-numeric: tabular-nums;
       letter-spacing: 0.02em;
       line-height: 1.2;
     }
@@ -487,7 +486,42 @@
       }
     }
 
-    /* 左右翻页箭头：鼠标落在纸面上时浮现，离开淡出；触屏保留手势，不占画面 */
+    /* 苹果图书风格顶部常驻淡色运行页眉：顶栏呼出时平滑淡出避让 */
+    .reader-running-header {
+      position: absolute;
+      z-index: 26;
+      top: max(14px, env(safe-area-inset-top, 0px));
+      left: 50%;
+      max-width: min(76vw, 840px);
+      transform: translateX(-50%);
+      color: var(--md-reader-ink-faint);
+      font-family: var(--font-sans, system-ui, sans-serif);
+      font-size: 11.5px;
+      font-weight: 500;
+      line-height: 1.3;
+      letter-spacing: 0.02em;
+      text-align: center;
+      pointer-events: none;
+      user-select: none;
+      -webkit-user-select: none;
+      transition: opacity 180ms var(--md-ease-emphasized);
+    }
+    .reader-running-header.is-hidden {
+      opacity: 0;
+    }
+    .reader-running-header-title {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    @media (max-width: 899px) {
+      .reader-running-header {
+        display: none;
+      }
+    }
+
+    /* 左右翻页箭头：静止阅读时完全隐藏，仅鼠标移至左右边缘命中区或键盘聚焦时浮现 */
     .reader-stage-shell {
       position: relative;
       width: 100%;
@@ -500,8 +534,8 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 34px;
-      height: 76px;
+      width: 44px;
+      height: 96px;
       padding: 0;
       border: 0;
       border-radius: 999px;
@@ -519,27 +553,22 @@
       cursor: pointer;
     }
     .reader-page-arrow.is-prev {
-      left: max(14px, env(safe-area-inset-left, 0px));
+      left: max(8px, env(safe-area-inset-left, 0px));
     }
     .reader-page-arrow.is-next {
-      right: max(14px, env(safe-area-inset-right, 0px));
+      right: max(8px, env(safe-area-inset-right, 0px));
     }
-    .reader-stage-shell:hover .reader-page-arrow,
+    .reader-page-arrow:hover,
     .reader-page-arrow:focus-visible {
       opacity: 1;
+      color: var(--md-reader-ink);
+      box-shadow: none;
       transform: translate3d(0, -50%, 0) scale(1);
     }
     .reader-stage-shell.is-obscured .reader-page-arrow {
       opacity: 0;
     }
-    /* 悬停才给一个无边框、无阴影的浅色胶囊；静止时只有箭头本身 */
-    .reader-page-arrow:hover {
-      color: var(--md-reader-ink);
-      box-shadow: none;
-      transform: translate3d(0, -50%, 0) scale(1);
-    }
-    /* 到头的方向压暗并让出点击，避免“按了没反应”；仍只在悬停纸面时出现 */
-    .reader-stage-shell:hover .reader-page-arrow.is-dim,
+    .reader-page-arrow.is-dim:hover,
     .reader-page-arrow.is-dim:focus-visible {
       opacity: 0.35;
       pointer-events: none;
@@ -637,6 +666,8 @@
       background: var(--md-surface-container);
       color: var(--md-on-surface);
       overscroll-behavior: contain;
+      -webkit-user-select: none;
+      user-select: none;
       box-shadow:
         0 2px 8px -3px color-mix(in oklab, var(--md-shadow-color-soft) 26%, transparent),
         0 24px 64px -34px color-mix(in oklab, var(--md-shadow-color-soft) 50%, transparent);

@@ -24,8 +24,11 @@
         leave-active-class="md-fade-leave-active"
         leave-from-class="opacity-100"
         leave-to-class="opacity-0"
+        @before-enter="clearScrimMotion"
+        @after-leave="clearScrimMotion"
+        @leave-cancelled="clearScrimMotion"
       >
-        <div v-if="visible" class="absolute inset-0 z-40 md-scrim" @click.stop="dismissBackdrop"></div>
+        <div v-if="visible" ref="scrimRef" class="absolute inset-0 z-40 md-scrim" @click.stop="dismissBackdrop"></div>
       </Transition>
       <Transition
         :css="false"
@@ -50,7 +53,7 @@
           :tabindex="-1"
         >
           <ReaderDrawerHeader
-            :is-compact="dragEnabled"
+            :is-compact="handleVisible"
             prominent
             :inline-tabs="inlineTabs"
             :title="title"
@@ -116,13 +119,38 @@ const props = defineProps({
 const emit = defineEmits(['close', 'back', 'cancel', 'opened', 'closed', 'panel-keydown']);
 const layerRef = shallowRef<HTMLElement | null>(null);
 const dialogRef = computed(() => props.reader ? null : layerRef.value as HTMLDialogElement | null);
+const scrimRef = shallowRef<HTMLElement | null>(null);
 const bodyRef = shallowRef<HTMLElement | null>(null);
 const visible = ref(false);
 const viewport = useViewport();
 const compact = computed(() => !(props.desktopSide || props.reader) || viewport.isCompact.value);
-const dragEnabled = computed(() => compact.value && props.draggable && !props.busy);
+const dragEnabled = computed(() => props.draggable && !props.busy);
+const handleVisible = computed(() => compact.value && dragEnabled.value);
 const isOpen = computed(() => props.open);
 const spring = useSheetSpring({ isCompact: compact });
+function clearScrimMotion(element?: Element) {
+  const scrim = element instanceof HTMLElement ? element : scrimRef.value;
+  if (!scrim) return;
+  scrim.style.transition = '';
+  scrim.style.opacity = '';
+}
+
+function onDragProgress(progress: number | null) {
+  const scrim = scrimRef.value;
+  if (scrim) {
+    if (progress === null) {
+      clearScrimMotion(scrim);
+    } else {
+      scrim.style.transition = 'none';
+      scrim.style.opacity = String(Math.max(0, Math.min(1, 1 - progress)));
+    }
+  }
+  const dialog = dialogRef.value;
+  if (dialog) {
+    if (progress === null) dialog.style.removeProperty('--md-sheet-scrim-alpha');
+    else dialog.style.setProperty('--md-sheet-scrim-alpha', String(Math.max(0, Math.min(1, 1 - progress))));
+  }
+}
 const { sheetRef, onDragStart, onDragMove, onDragEnd, onDragCancel, resetMotion } = useSheetDrag({
   isCompact: compact,
   canDrag: dragEnabled,
@@ -131,7 +159,8 @@ const { sheetRef, onDragStart, onDragMove, onDragEnd, onDragCancel, resetMotion 
   onDragBegin: () => {
     cancelResize();
     spring.cancel();
-  }
+  },
+  onDragProgress
 });
 const { cancelResize } = usePanelResizeTransition(sheetRef, () => props.open ? props.resizePage : undefined, () => {
   spring.cancel();
@@ -158,6 +187,7 @@ let backdropPointerDown = false;
 
 function onBeforeEnter(element: Element) {
   entered = true;
+  dialogRef.value?.style.removeProperty('--md-sheet-scrim-alpha');
   spring.onBeforeEnter(element);
 }
 
@@ -252,6 +282,7 @@ function onAfterLeave() {
   const restoreReaderFocus = props.reader && entered;
   entered = false;
   releaseDialog();
+  dialogRef.value?.style.removeProperty('--md-sheet-scrim-alpha');
   if (restoreReaderFocus && !document.querySelector('dialog[open], [data-reader-sheet-open]')) {
     const target = trigger?.isConnected && trigger !== document.body && !trigger.closest('.md-reader-sheet') ? trigger
       : props.reader && props.panelId ? [...document.querySelectorAll<HTMLElement>('[aria-controls]')]

@@ -15,6 +15,7 @@ mod native_import;
 mod native_reference;
 mod storage_stats;
 mod sync_webdav;
+mod system_fonts;
 mod text_decoder;
 mod update_downloader;
 mod webdav_books;
@@ -120,6 +121,8 @@ pub fn run() {
         .plugin(tauri_plugin_android_volume_keys::init())
         .invoke_handler(tauri::generate_handler![
             window_titlebar_inset,
+            system_fonts::list_system_fonts,
+            system_fonts::list_system_fonts_info,
             webdav_books::webdav_read,
             sync_webdav::sync_webdav_request,
             sync_webdav::sync_fingerprint_source,

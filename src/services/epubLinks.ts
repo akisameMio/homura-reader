@@ -31,6 +31,10 @@ export function findEpubLinkPage(pages: ReaderPage[], chapterIndex: number, frag
   for (let index = Math.max(0, first); index < pages.length; index++) {
     const page = pages[index];
     if (page.chapterIndex !== chapterIndex) continue;
+    if (Array.isArray(page.anchorIds)) {
+      if (page.anchorIds.includes(fragment)) return index;
+      continue;
+    }
     const wrapper = document.createElement('div');
     wrapper.innerHTML = page.html || page.htmlContent || '';
     if (Array.from(wrapper.querySelectorAll('[id]')).some(element => element.id === fragment)) return index;
@@ -38,10 +42,30 @@ export function findEpubLinkPage(pages: ReaderPage[], chapterIndex: number, frag
   return -1;
 }
 
+function pointInRect(rect: DOMRect, x: number, y: number) {
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
+
+function rectsOverlap(a: DOMRect, b: DOMRect) {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
 export function epubLinkAtPoint(root: HTMLElement | null | undefined, x: number, y: number) {
   if (!root) return null;
   for (const link of root.querySelectorAll<HTMLAnchorElement>('.epub-content a[href]')) {
-    if (Array.from(link.getClientRects()).some(rect => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)) return link;
+    if (Array.from(link.getClientRects()).some(rect => pointInRect(rect, x, y))) return link;
+  }
+  for (const host of root.querySelectorAll<HTMLElement>('.epub-column-host')) {
+    const shadow = host.shadowRoot;
+    if (!shadow) continue;
+    const clipEl = shadow.querySelector<HTMLElement>('.epub-viewport') || host;
+    const clipRect = clipEl.getBoundingClientRect();
+    if (!pointInRect(clipRect, x, y)) continue;
+    for (const link of shadow.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      if (Array.from(link.getClientRects()).some(rect => pointInRect(rect, x, y) && rectsOverlap(rect, clipRect))) {
+        return link;
+      }
+    }
   }
   return null;
 }
