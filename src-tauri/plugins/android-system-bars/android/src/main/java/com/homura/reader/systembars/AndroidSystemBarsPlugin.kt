@@ -1,8 +1,14 @@
 package com.homura.reader.systembars
 
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.view.PixelCopy
 import android.webkit.WebView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -11,17 +17,37 @@ import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 @InvokeArg
 class SystemBarsOptions {
   var dark: Boolean = false
 }
 
+@InvokeArg
+class SnapshotOptions {
+  var x: Double = 0.0
+  var y: Double = 0.0
+  var width: Double = 0.0
+  var height: Double = 0.0
+  var dpr: Double = 0.0
+  var maxDimension: Int = 1440
+}
+
 @TauriPlugin
 class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity) {
   private var attachedWebView: WebView? = null
   private var lastSafeBottomPx = 0
+  private val snapshotExecutor = ThreadPoolExecutor(0, 1, 10L, TimeUnit.SECONDS, LinkedBlockingQueue())
+  private val snapshotInFlight = AtomicBoolean(false)
 
   override fun load(webView: WebView) {
     attachedWebView = webView
@@ -118,6 +144,137 @@ class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity)
       }
     } catch (ex: Exception) {
       invoke.reject(ex.message ?: "Failed to update Android system bars")
+    }
+  }
+
+  @Command
+  fun captureSnapshot(invoke: Invoke) {
+    if (!snapshotInFlight.compareAndSet(false, true)) {
+      invoke.reject("Android WebView snapshot already in progress")
+      return
+    }
+    try {
+      val options = invoke.parseArgs(SnapshotOptions::class.java)
+      activity.runOnUiThread {
+        try {
+          if (activity.isFinishing || activity.isDestroyed) {
+            rejectSnapshot(invoke, "Android activity unavailable")
+            return@runOnUiThread
+          }
+          val window = activity.window
+          val webView = attachedWebView
+          if (window == null || webView == null || webView.width <= 0 || webView.height <= 0) {
+            rejectSnapshot(invoke, "Android WebView unavailable")
+            return@runOnUiThread
+          }
+
+          val loc = IntArray(2)
+          webView.getLocationInWindow(loc)
+          val winLeft = loc[0]
+          val winTop = loc[1]
+          val scale = if (options.dpr > 0.0 && options.dpr.isFinite()) {
+            options.dpr.coerceIn(0.25, 8.0)
+          } else {
+            webView.resources.displayMetrics.density.toDouble().coerceAtLeast(1.0)
+          }
+
+          if (
+            !options.x.isFinite() || !options.y.isFinite() ||
+            !options.width.isFinite() || !options.height.isFinite() ||
+            options.width <= 0.0 || options.height <= 0.0
+          ) {
+            rejectSnapshot(invoke, "Invalid Android WebView snapshot bounds")
+            return@runOnUiThread
+          }
+          fun pixel(value: Double, limit: Int) = (value * scale).coerceIn(0.0, limit.toDouble()).roundToInt()
+          val srcRect = Rect(
+            winLeft + pixel(options.x, webView.width),
+            winTop + pixel(options.y, webView.height),
+            winLeft + pixel(options.x + options.width, webView.width),
+            winTop + pixel(options.y + options.height, webView.height)
+          )
+          val srcW = srcRect.width()
+          val srcH = srcRect.height()
+          if (srcW < 4 || srcH < 4) {
+            rejectSnapshot(invoke, "Empty Android WebView snapshot bounds")
+            return@runOnUiThread
+          }
+
+          val maxDim = options.maxDimension.coerceIn(256, 2048)
+          val longest = max(srcW, srcH)
+          val (outW, outH) = if (longest <= maxDim) {
+            srcW to srcH
+          } else {
+            val ratio = maxDim.toDouble() / longest.toDouble()
+            (srcW * ratio).roundToInt().coerceAtLeast(1) to (srcH * ratio).roundToInt().coerceAtLeast(1)
+          }
+
+          val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+              PixelCopy.request(window, srcRect, bitmap, { result ->
+                if (result == PixelCopy.SUCCESS) encodeSnapshotBitmap(bitmap, invoke)
+                else drawWebViewFallback(webView, srcRect, winLeft, winTop, bitmap, invoke)
+              }, Handler(Looper.getMainLooper()))
+            } catch (ex: IllegalArgumentException) {
+              drawWebViewFallback(webView, srcRect, winLeft, winTop, bitmap, invoke)
+            }
+          } else {
+            drawWebViewFallback(webView, srcRect, winLeft, winTop, bitmap, invoke)
+          }
+        } catch (ex: Exception) {
+          rejectSnapshot(invoke, ex.message ?: "Failed to capture Android WebView snapshot")
+        }
+      }
+    } catch (ex: Exception) {
+      rejectSnapshot(invoke, ex.message ?: "Failed to capture Android WebView snapshot")
+    }
+  }
+
+  private fun drawWebViewFallback(
+    webView: WebView,
+    srcRect: Rect,
+    winLeft: Int,
+    winTop: Int,
+    bitmap: Bitmap,
+    invoke: Invoke
+  ) {
+    try {
+      val canvas = Canvas(bitmap)
+      canvas.scale(
+        bitmap.width.toFloat() / srcRect.width().toFloat(),
+        bitmap.height.toFloat() / srcRect.height().toFloat()
+      )
+      canvas.translate(-(srcRect.left - winLeft).toFloat(), -(srcRect.top - winTop).toFloat())
+      webView.draw(canvas)
+      encodeSnapshotBitmap(bitmap, invoke)
+    } catch (ex: Exception) {
+      if (!bitmap.isRecycled) bitmap.recycle()
+      rejectSnapshot(invoke, ex.message ?: "Failed to draw Android WebView snapshot")
+    }
+  }
+
+  private fun rejectSnapshot(invoke: Invoke, message: String) {
+    snapshotInFlight.set(false)
+    invoke.reject(message)
+  }
+
+  private fun encodeSnapshotBitmap(bitmap: Bitmap, invoke: Invoke) {
+    snapshotExecutor.execute {
+      try {
+        val out = ByteArrayOutputStream()
+        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 94, out)) {
+          throw IllegalStateException("Failed to compress snapshot")
+        }
+        invoke.resolve(JSObject().apply {
+          put("jpegBase64", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+        })
+      } catch (ex: Exception) {
+        invoke.reject(ex.message ?: "Failed to encode Android WebView snapshot")
+      } finally {
+        if (!bitmap.isRecycled) bitmap.recycle()
+        snapshotInFlight.set(false)
+      }
     }
   }
 }

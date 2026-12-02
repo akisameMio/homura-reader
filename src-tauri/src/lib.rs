@@ -13,6 +13,7 @@ mod metadata_store;
 mod mobi_parser;
 mod native_import;
 mod native_reference;
+mod page_snapshot;
 mod storage_stats;
 mod sync_webdav;
 mod system_fonts;
@@ -165,6 +166,7 @@ pub fn run() {
             desktop_archive::close,
             desktop_archive::clear_book,
             desktop_archive::clear_all,
+            page_snapshot::capture_page_snapshot,
         ])
         .setup(|app| {
             #[cfg(desktop)]

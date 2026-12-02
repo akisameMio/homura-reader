@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the captureSnapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-captureSnapshot",
+          "markdownDescription": "Enables the captureSnapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the captureSnapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-captureSnapshot",
+          "markdownDescription": "Denies the captureSnapshot command without any pre-configured scope."
+        },
+        {
           "description": "Enables the setAppearance command without any pre-configured scope.",
           "type": "string",
           "const": "allow-setAppearance",
@@ -307,10 +319,10 @@
           "markdownDescription": "Denies the setAppearance command without any pre-configured scope."
         },
         {
-          "description": "Allows HOMURA to match Android system bar icons with the reading surface.\n#### This default permission set includes:\n\n- `allow-setAppearance`",
+          "description": "Allows HOMURA to match Android system bar icons with the reading surface.\n#### This default permission set includes:\n\n- `allow-setAppearance`\n- `allow-captureSnapshot`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows HOMURA to match Android system bar icons with the reading surface.\n#### This default permission set includes:\n\n- `allow-setAppearance`"
+          "markdownDescription": "Allows HOMURA to match Android system bar icons with the reading surface.\n#### This default permission set includes:\n\n- `allow-setAppearance`\n- `allow-captureSnapshot`"
         }
       ]
     }

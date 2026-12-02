@@ -48,4 +48,5 @@ commands.allow = [
   "fetch_release_assets",
   "export_runtime_logs",
   "storage_stats",
+  "capture_page_snapshot",
 ]

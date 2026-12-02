@@ -1631,12 +1631,19 @@ name = "homura-reader"
 version = "2.3.6"
 dependencies = [
  "base64 0.22.1",
+ "block2",
+ "cairo-rs",
  "crc32fast",
  "encoding_rs",
  "flate2",
  "image",
  "libc",
+ "objc2",
  "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "objc2-web-kit",
  "reqwest",
  "rusqlite",
  "serde",
@@ -1654,7 +1661,10 @@ dependencies = [
  "tauri-plugin-fs",
  "tauri-plugin-opener",
  "tokio",
+ "webkit2gtk",
  "webpki-root-certs",
+ "webview2-com",
+ "windows",
  "windows-sys 0.52.0",
 ]
 
@@ -2498,6 +2508,7 @@ dependencies = [
  "block2",
  "objc2",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation",
  "objc2-quartz-core",
 ]

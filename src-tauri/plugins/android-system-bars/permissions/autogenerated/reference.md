@@ -5,6 +5,7 @@ Allows HOMURA to match Android system bar icons with the reading surface.
 #### This default permission set includes the following:
 
 - `allow-setAppearance`
+- `allow-captureSnapshot`
 
 ## Permission Table
 
@@ -14,6 +15,32 @@ Allows HOMURA to match Android system bar icons with the reading surface.
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`android-system-bars:allow-captureSnapshot`
+
+</td>
+<td>
+
+Enables the captureSnapshot command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`android-system-bars:deny-captureSnapshot`
+
+</td>
+<td>
+
+Denies the captureSnapshot command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>

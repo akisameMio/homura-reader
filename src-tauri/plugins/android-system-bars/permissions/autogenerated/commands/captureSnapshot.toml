@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-captureSnapshot"
+description = "Enables the captureSnapshot command without any pre-configured scope."
+commands.allow = ["captureSnapshot"]
+
+[[permission]]
+identifier = "deny-captureSnapshot"
+description = "Denies the captureSnapshot command without any pre-configured scope."
+commands.deny = ["captureSnapshot"]
