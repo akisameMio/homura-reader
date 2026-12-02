@@ -117,6 +117,7 @@ export async function prepareRemoteShelfBook(client: WebDavBooksClient, entry: D
       source,
       book: {
         id: parsed.id, type: parsed.type, format: parsed.format, title: parsed.title,
+        author: parsed.author,
         pageCount: parsed.pageCount, remote: true, remoteShelf: true, restored: true,
         coverBlob, cover: coverBlob ? URL.createObjectURL(coverBlob) : null
       }

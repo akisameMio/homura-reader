@@ -326,6 +326,7 @@ function createBookMeta(book: BookLike): BookMetadata {
     type: book.type,
     format: book.format || null,
     title: book.title,
+    author: book.author,
     favorite: !!book.favorite,
     pageCount: book.pageCount,
     addedAt: Date.now(),
@@ -456,6 +457,7 @@ export async function restoreLibrary(): Promise<BookMetadata[] | null> {
       type: meta.type,
       format: meta.format || null,
       title: meta.title,
+      author: meta.author,
       favorite: !!meta.favorite,
       pageCount: meta.pageCount,
       ...(typeof meta.hasCover === 'boolean' ? { hasCover: meta.hasCover, hasCustomCover: meta.hasCustomCover === true } : {}),
@@ -907,7 +909,12 @@ export async function readStoredBook(
     if (!parsed && source.nativePath && !source.nativeReference && /\.(mobi|prc|azw)$/i.test(source.name || '') && (source.size || 0) > NATIVE_MOBI_MAX_BYTES && canUseNativeStorage()) {
       try {
         const range = await openNativeStorageRangeSource(source.nativePath, source.size);
-        parsed = (await parseMobiRangeLazy(range, source.name || 'book.mobi')) as unknown as Book;
+        try {
+          parsed = (await parseMobiRangeLazy(range, source.name || 'book.mobi')) as unknown as Book | null;
+          if (parsed?.type === 'manga') parsed.sourceDispose = () => range.close?.();
+        } finally {
+          if (!parsed?.sourceDispose) await range.close?.();
+        }
       } catch (err) {
         if ((source.size || 0) > 128 * 1024 * 1024) {
           console.warn('[HOMURA] 大型原生 MOBI 分块打开失败，跳过整本回退', book.id, err);
@@ -958,10 +965,12 @@ export async function readStoredBook(
   }
   const previousMeta = {
     type: book.type,
+    author: book.author,
     format: book.format || null,
     pageCount: book.pageCount
   };
   book.type = parsed.type;
+  book.author = parsed.author ?? book.author;
   book.format = parsed.format;
   book.epubFixedLayout = parsed.epubFixedLayout;
   book.pageCount = parsed.pageCount;
@@ -969,6 +978,7 @@ export async function readStoredBook(
   book.readingDirection = (parsed.readingDirection || undefined) as string | undefined;
   book.zipContent = parsed.zipContent;
   book.resourceUrls = parsed.resourceUrls;
+  book.sourceDispose = parsed.sourceDispose;
   book.pdfDoc = parsed.pdfDoc;
   book.outline = parsed.outline || null;
   book.chapters = parsed.chapters;
@@ -991,12 +1001,14 @@ export async function readStoredBook(
   book.restored = false;
   // 旧版本可能把带彩插的轻小说存成漫画；重新解析后把更正写回书架元数据。
   const metaNeedsRefresh = previousMeta.type !== book.type
+    || previousMeta.author !== book.author
     || previousMeta.format !== (book.format || null)
     || previousMeta.pageCount !== book.pageCount;
   if (!signal?.aborted && metaNeedsRefresh) {
     try {
       await HomuraStore.updateBookMeta(book.id, {
         type: book.type,
+        author: book.author,
         format: (book.format || undefined) as string | undefined,
         pageCount: book.pageCount
       });

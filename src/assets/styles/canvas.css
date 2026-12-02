@@ -108,6 +108,22 @@
       opacity: 0;
     }
 
+    .stage-buffer-layer.is-cover-loading::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      z-index: 15;
+      width: 24px;
+      height: 24px;
+      margin: -12px 0 0 -12px;
+      border: 2.5px solid color-mix(in oklab, var(--md-primary) 26%, transparent);
+      border-top-color: var(--md-primary);
+      border-radius: 50%;
+      animation: md-reader-spin 720ms linear infinite;
+      pointer-events: none;
+    }
+
     /* 翻页副本只变形已排好的纸面，不进入 Vue 的高频响应式更新。 */
     .reader-paper-turn {
       position: absolute;

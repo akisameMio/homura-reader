@@ -1280,3 +1280,63 @@ test('ensureChapterImagesResolved 同步解析 htmlContent 与 shadowHtml 的插
     releaseBookUrls(book);
   }
 });
+
+test('带有 UTF-8 BOM 与前导空白的 container / OPF / 章节 / CSS 在严格 XML 解析器下可正常导入', async () => {
+  const withBom = (text) => new Uint8Array([0xef, 0xbb, 0xbf, ...encoder.encode(text)]);
+  const zip = new JSZip();
+  zip.file('mimetype', 'application/epub+zip');
+  zip.file('META-INF/container.xml', withBom(`<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`));
+  zip.file('OEBPS/content.opf', withBom(`  \n<?xml version="1.0" encoding="utf-8"?>
+<package version="2.0" unique-identifier="BookId" xmlns="http://www.idpf.org/2007/opf">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>BOM 测试书</dc:title>
+    <dc:creator> 测试作者 </dc:creator>
+  </metadata>
+  <manifest>
+    <item id="css" href="css/main.css" media-type="text/css"/>
+    <item id="c1" href="Text/c1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="c1"/>
+  </spine>
+</package>`));
+  const chapterBody = '这是带有 UTF-8 BOM 的正文段落，用来验证样式表和正文不会受前置字节影响。'.repeat(6);
+  zip.file('OEBPS/css/main.css', withBom('p { text-indent: 2em; color: #333; }'));
+  zip.file('OEBPS/Text/c1.xhtml', withBom(`<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" type="text/css" href="../css/main.css"/></head><body><h1>第一章</h1><p>${chapterBody}</p></body></html>`));
+
+  const epubBytes = await zip.generateAsync({ type: 'uint8array' });
+  const OriginalDOMParser = globalThis.DOMParser;
+  class StrictXmlDOMParser extends OriginalDOMParser {
+    parseFromString(str, type) {
+      if (type === 'text/xml' && /^[\uFEFF\s]/.test(str)) {
+        return super.parseFromString('<parsererror>XML declaration allowed only at the start of the document</parsererror>', 'text/xml');
+      }
+      return super.parseFromString(str, type);
+    }
+  }
+  globalThis.DOMParser = StrictXmlDOMParser;
+
+  let book = null;
+  try {
+    book = await parseEpubArchive(await createJsZipEpubArchive(epubBytes), { id: 'epub-bom-strict' });
+    assert.equal(book.title, 'BOM 测试书');
+    assert.equal(book.author, '测试作者');
+    const metadata = await parseEpubArchive(await createJsZipEpubArchive(epubBytes), { id: 'epub-bom-meta', metadataOnly: true });
+    assert.equal(metadata.author, '测试作者');
+    releaseBookUrls(metadata);
+    assert.equal(book.chapters.length, 1);
+    assert.ok(book.epubStyleSheets['OEBPS/css/main.css']);
+    assert.deepEqual(book.chapters[0].stylePaths, ['OEBPS/css/main.css']);
+    assert.equal(book.chapters[0].htmlContent.includes('\uFEFF'), false);
+    assert.equal(book.chapters[0].shadowHtml.includes('\uFEFF'), false);
+  } finally {
+    globalThis.DOMParser = OriginalDOMParser;
+    if (book) releaseBookUrls(book);
+  }
+});

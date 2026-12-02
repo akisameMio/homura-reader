@@ -568,10 +568,14 @@
     .reader-stage-shell.is-obscured .reader-page-arrow {
       opacity: 0;
     }
+    .reader-page-arrow.is-dim {
+      cursor: default;
+    }
     .reader-page-arrow.is-dim:hover,
     .reader-page-arrow.is-dim:focus-visible {
       opacity: 0.35;
-      pointer-events: none;
+      color: color-mix(in oklab, var(--md-reader-ink) 62%, transparent);
+      background: transparent;
     }
 
     /* 触屏没有悬停语义；窄窗口是手机布局，箭头会压到正文，也一并收起 */
@@ -989,7 +993,8 @@
       .md-text-button,
       .md-filled-button,
       .md-tonal-button,
-      .md-reader-spinner {
+      .md-reader-spinner,
+      .stage-buffer-layer.is-cover-loading::after {
         transition: none;
         animation: none;
       }

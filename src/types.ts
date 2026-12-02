@@ -36,7 +36,8 @@ export interface PdfOutlineEntry {
 
 /** PDF 页项：交给 PDF 渲染管道按页懒渲染 */
 export interface PdfPageItem {
-  render?: () => Promise<unknown>;
+  render?: (options?: { priority?: 'high' | 'low' }) => Promise<unknown>;
+  promoteRender?: () => void;
   signal?: AbortSignal;
   url?: string;
   imageWidth?: number;
@@ -92,6 +93,7 @@ export interface Book extends BookMetadata {
   pdfDoc?: unknown;
   pdfRange?: unknown;
   remoteDispose?: (() => void) | null;
+  sourceDispose?: (() => Promise<void> | void) | null;
   nativePath?: string;
   nativeArchiveId?: string;
   nativeArchivePath?: string | null;

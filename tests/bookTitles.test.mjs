@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareBookTitles, findSameTitleBook, normalizeBookTitle } from '../src/services/bookTitles.ts';
+import { compareBookTitles, findSameTitleBook, matchesBookQuery, normalizeBookTitle } from '../src/services/bookTitles.ts';
 
 const sortedTitles = titles => titles.map(title => ({ title })).sort(compareBookTitles).map(book => book.title);
 
@@ -46,4 +46,16 @@ test('同名检测覆盖当前批次已入架的书，排序兼容空书名', ()
   books.push(first);
   assert.equal(findSameTitleBook(books, '星降之夜'), first);
   assert.doesNotThrow(() => sortedTitles([undefined, '', '星降之夜', '1号']));
+});
+
+test('书架搜索支持书名、作者、全拼与拼音首字母匹配', () => {
+  const book = { title: '药师少女的独语 第八卷', author: '日向夏' };
+  assert.equal(matchesBookQuery(book, ''), true);
+  assert.equal(matchesBookQuery(book, '药'), true);
+  assert.equal(matchesBookQuery(book, '日向'), true);
+  assert.equal(matchesBookQuery(book, 'yao'), true);
+  assert.equal(matchesBookQuery(book, 'yaoshishaonv'), true);
+  assert.equal(matchesBookQuery(book, 'yssnddy'), true);
+  assert.equal(matchesBookQuery(book, 'rxx'), true);
+  assert.equal(matchesBookQuery(book, 'mofa'), false);
 });

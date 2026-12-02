@@ -199,7 +199,7 @@ import {
   shouldFallbackNativeImport
 } from './services/nativeImport.ts';
 import { resolveBookFormat, scrollAppToTop } from './services/utils.ts';
-import { sortShelfBooks } from './services/bookTitles.ts';
+import { matchesBookQuery, sortShelfBooks } from './services/bookTitles.ts';
 import { bookShelfCategory, shelfFormatFilters } from './services/shelfSections.ts';
 import { installProgressFlushHooks } from './services/progress.ts';
 import { useSyncStore } from './stores/sync.ts';
@@ -635,9 +635,9 @@ const visibleBooks = computed(() => {
   } else if (['manga', 'novel', 'other'].includes(typeFilter.value)) {
     list = list.filter(book => bookShelfCategory(book) === typeFilter.value);
   }
-  const keyword = query.value.trim().toLowerCase();
+  const keyword = query.value.trim();
   if (keyword) {
-    list = list.filter(book => (book.title || '').toLowerCase().includes(keyword));
+    list = list.filter(book => matchesBookQuery(book, keyword));
   }
   return sortShelfBooks(list, sortKey.value, shelf.progressMap);
 });
@@ -776,6 +776,14 @@ function onRailNav(key) {
 // 切换后的窗口焦点由 Rust 端监听窗口事件恢复，见 src-tauri/src/lib.rs
 function onFullscreenKeydown(e) {
   if (document.querySelector('dialog[open]')) return;
+  // 书架页支持 Cmd/Ctrl + F 一键呼出搜索框
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f') {
+    if (!reader.currentBook && !readerOpening.value && !bookDetailOpen.value && !bookShelfRef.value?.selecting && activeNav.value !== 'settings') {
+      e.preventDefault();
+      libraryHeaderRef.value?.openSearch?.();
+    }
+    return;
+  }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key.toLowerCase() !== 'f') return;
   if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;

@@ -18,7 +18,7 @@ use tauri::{AppHandle, Manager, State};
 
 const DB_DIR: &str = "homura-metadata";
 const DB_FILE: &str = "homura.sqlite3";
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 const MAX_BOOKS: usize = 50_000;
 const MAX_COLLECTIONS: usize = 5_000;
 const MAX_PROGRESS_RECORDS: usize = 50_000;
@@ -41,6 +41,8 @@ pub struct BookRecord {
     #[serde(default)]
     pub format: Option<String>,
     pub title: String,
+    #[serde(default)]
+    pub author: Option<String>,
     #[serde(default)]
     pub favorite: bool,
     #[serde(default)]
@@ -80,6 +82,7 @@ pub struct BookSummary {
     pub book_type: String,
     pub format: Option<String>,
     pub title: String,
+    pub author: Option<String>,
     pub favorite: bool,
     pub page_count: i64,
     pub added_at: i64,
@@ -248,22 +251,29 @@ fn initialize_schema(connection: &mut Connection) -> Result<(), String> {
             ",
         )
         .map_err(|error| db_error("创建 SQLite 元数据表失败", error))?;
-    if version < 2 {
+    if version < SCHEMA_VERSION {
         let transaction = connection
             .transaction()
-            .map_err(|error| db_error("开始 SQLite 书库迁移失败", error))?;
-        transaction
-            .execute_batch(
-                "ALTER TABLE collections ADD COLUMN parent_id TEXT;
+            .map_err(|error| db_error("开始 SQLite 元数据迁移失败", error))?;
+        if version < 2 {
+            transaction
+                .execute_batch(
+                    "ALTER TABLE collections ADD COLUMN parent_id TEXT;
                  ALTER TABLE collections ADD COLUMN import_folder_key TEXT;",
-            )
-            .map_err(|error| db_error("迁移 SQLite 书库层级失败", error))?;
+                )
+                .map_err(|error| db_error("迁移 SQLite 书库层级失败", error))?;
+        }
+        if version < 3 {
+            transaction
+                .execute_batch("ALTER TABLE books ADD COLUMN author TEXT;")
+                .map_err(|error| db_error("迁移 SQLite 作者字段失败", error))?;
+        }
         transaction
             .pragma_update(None, "user_version", SCHEMA_VERSION)
             .map_err(|error| db_error("写入 SQLite 版本失败", error))?;
         transaction
             .commit()
-            .map_err(|error| db_error("提交 SQLite 书库迁移失败", error))?;
+            .map_err(|error| db_error("提交 SQLite 元数据迁移失败", error))?;
     }
     Ok(())
 }
@@ -324,6 +334,9 @@ fn validate_book(book: &BookRecord) -> Result<(), String> {
 
 fn upsert_book(connection: &Connection, book: &BookRecord) -> Result<(), String> {
     validate_book(book)?;
+    if let Some(author) = &book.author {
+        validate_text(author, MAX_TITLE_CHARS, "作者")?;
+    }
     let (cover, cover_mime) = decode_cover(&book.cover_base64, &book.cover_mime, "封面")?;
     let (custom_cover, custom_cover_mime) = decode_cover(
         &book.custom_cover_base64,
@@ -335,8 +348,8 @@ fn upsert_book(connection: &Connection, book: &BookRecord) -> Result<(), String>
             "
             INSERT INTO books (
                 id, book_type, format, title, favorite, page_count, added_at,
-                cover, cover_mime, custom_cover, custom_cover_mime
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                cover, cover_mime, custom_cover, custom_cover_mime, author
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
             ON CONFLICT(id) DO UPDATE SET
                 book_type = excluded.book_type,
                 format = excluded.format,
@@ -347,7 +360,8 @@ fn upsert_book(connection: &Connection, book: &BookRecord) -> Result<(), String>
                 cover = excluded.cover,
                 cover_mime = excluded.cover_mime,
                 custom_cover = excluded.custom_cover,
-                custom_cover_mime = excluded.custom_cover_mime
+                custom_cover_mime = excluded.custom_cover_mime,
+                author = excluded.author
             ",
             params![
                 book.id,
@@ -360,7 +374,8 @@ fn upsert_book(connection: &Connection, book: &BookRecord) -> Result<(), String>
                 cover,
                 cover_mime,
                 custom_cover,
-                custom_cover_mime
+                custom_cover_mime,
+                book.author
             ],
         )
         .map_err(|error| db_error("写入书目失败", error))?;
@@ -578,7 +593,8 @@ fn load_all(connection: &Connection) -> Result<MetadataSnapshot, String> {
             "
             SELECT id, book_type, format, title, favorite, page_count, added_at,
                    COALESCE(length(cover), 0) > 0,
-                   COALESCE(length(custom_cover), 0) > 0
+                   COALESCE(length(custom_cover), 0) > 0,
+                   author
             FROM books
             ORDER BY added_at DESC, id ASC
             ",
@@ -596,6 +612,7 @@ fn load_all(connection: &Connection) -> Result<MetadataSnapshot, String> {
                 added_at: row.get(6)?,
                 has_cover: row.get(7)?,
                 has_custom_cover: row.get(8)?,
+                author: row.get(9)?,
             })
         })
         .map_err(|error| db_error("读取书目失败", error))?;
@@ -898,6 +915,7 @@ mod tests {
             book_type: "manga".to_string(),
             format: Some("pdf".to_string()),
             title: format!("测试书 {id}"),
+            author: Some("测试作者".to_string()),
             favorite: true,
             page_count: 42,
             added_at,
@@ -958,6 +976,7 @@ mod tests {
         assert_eq!(loaded.revision.as_deref(), Some("initial"));
         assert_eq!(loaded.books.len(), 1);
         assert_eq!(loaded.books[0].id, "book-1");
+        assert_eq!(loaded.books[0].author.as_deref(), Some("测试作者"));
         assert!(loaded.books[0].has_cover);
         assert!(loaded.books[0].has_custom_cover);
         let summary = serde_json::to_value(&loaded.books[0]).unwrap();

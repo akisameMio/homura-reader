@@ -271,12 +271,12 @@ export const useShelfStore = defineStore('shelf', () => {
     library.value = next;
   }
 
-  function updateReadMetadata({ id, type, format, pageCount, coverBlob }: BookMetadata) {
+  function updateReadMetadata({ id, type, format, pageCount, coverBlob, author }: BookMetadata) {
     const book = library.value.find(item => item.id === id);
     if (!book) return;
     if (coverBlob && !coverFor(book) && !hasStoredBookCover(book)) replaceBookCover(id, coverBlob, true);
-    if (type !== book.type || format !== book.format || pageCount !== book.pageCount) {
-      touchBook({ ...book, type, format, pageCount });
+    if (type !== book.type || format !== book.format || pageCount !== book.pageCount || (author && author !== book.author)) {
+      touchBook({ ...book, type, format, pageCount, author: author ?? book.author });
     }
   }
 

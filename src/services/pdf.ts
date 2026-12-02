@@ -8,22 +8,24 @@
    ========================================================================== */
 
 import type { PdfPageItem } from '../types.ts';
+import { isAndroid } from './platform.ts';
+import { createPriorityQueue, type PriorityQueue, type TaskPriority } from './priorityQueue.ts';
 import PdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
-// 正文页按 1600px 宽渲染：桌面全屏显示足够清晰，缩放阅读也不糊
-const RENDER_TARGET_WIDTH = 1600;
+// 正文页桌面按 1600px 宽渲染；Android WebView 画布与显存更紧，收窄到 1120px 降低 OOM 风险
+const RENDER_TARGET_WIDTH = isAndroid ? 1120 : 1600;
 // 封面只用于书架卡片，小一点，避免存档里多塞一张大图
 const COVER_TARGET_WIDTH = 900;
 // 超小页面（如单格漫画）不无限放大，2.5 倍足够
 const MAX_UPSCALE = 2.5;
 // 超大/超长页面限制画布边长与总像素，避免触发浏览器 Canvas 上限导致 toBlob 返回 null
-const MAX_CANVAS_EDGE = 4096;
-const MAX_CANVAS_PIXELS = 16 * 1024 * 1024;
+const MAX_CANVAS_EDGE = isAndroid ? 3072 : 4096;
+const MAX_CANVAS_PIXELS = isAndroid ? 8 * 1024 * 1024 : 16 * 1024 * 1024;
 // 超过该体积的本地 File / Blob 改用 Range 分块读取，避免整本读入 ArrayBuffer 触发 OOM
 const LOCAL_RANGE_THRESHOLD_BYTES = 4 * 1024 * 1024;
 const LOCAL_RANGE_CHUNK_SIZE = 256 * 1024;
-// 缓存上限按页数算，约等于 20~50MB 位图，够翻几个来回了
-const MAX_CACHED_PAGES = 24;
+// 缓存上限按页数算：桌面 24 页，Android 端控制在 12 页避免 WebView 位图堆积
+const MAX_CACHED_PAGES = isAndroid ? 12 : 24;
 
 /** pdf.js 文档的最小结构 */
 export interface PdfDocLike {
@@ -94,31 +96,52 @@ export function clampPdfRenderScale(baseWidth: number, baseHeight: number, targe
   return Math.max(0.05, Math.min(scale, edgeLimit, pixelLimit));
 }
 
-async function renderPageBlob(pdfDoc: PdfDocLike, pageIndex: number, targetWidth: number): Promise<Blob> {
-  const page = await pdfDoc.getPage(pageIndex + 1);
-  const canvas = document.createElement('canvas');
-  try {
-    const baseViewport = page.getViewport({ scale: 1 });
-    const scale = clampPdfRenderScale(baseViewport.width, baseViewport.height, targetWidth);
-    const viewport = page.getViewport({ scale });
+const pdfRenderQueues = new WeakMap<PdfDocLike, PriorityQueue>();
 
-    canvas.width = Math.max(1, Math.floor(viewport.width));
-    canvas.height = Math.max(1, Math.floor(viewport.height));
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('无法创建页面渲染上下文');
-    // 深色主题下 PDF 也保持纸面白底，与真实版面一致
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    await page.render({ canvasContext: ctx, viewport }).promise;
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
-    if (!blob) throw new Error('页面位图生成失败');
-    return blob;
-  } finally {
-    page.cleanup();
-    canvas.width = 0;
-    canvas.height = 0;
+function getPdfRenderQueue(pdfDoc: PdfDocLike): PriorityQueue {
+  let queue = pdfRenderQueues.get(pdfDoc);
+  if (!queue) {
+    queue = createPriorityQueue();
+    pdfRenderQueues.set(pdfDoc, queue);
   }
+  return queue;
+}
+
+async function renderPageBlob(
+  pdfDoc: PdfDocLike,
+  pageIndex: number,
+  targetWidth: number,
+  priority: TaskPriority = 'high'
+): Promise<Blob> {
+  const renderImpl = async () => {
+    const page = await pdfDoc.getPage(pageIndex + 1);
+    const canvas = document.createElement('canvas');
+    try {
+      const baseViewport = page.getViewport({ scale: 1 });
+      const scale = clampPdfRenderScale(baseViewport.width, baseViewport.height, targetWidth);
+      const viewport = page.getViewport({ scale });
+
+      canvas.width = Math.max(1, Math.floor(viewport.width));
+      canvas.height = Math.max(1, Math.floor(viewport.height));
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) throw new Error('无法创建页面渲染上下文');
+      // 深色主题下 PDF 也保持纸面白底，与真实版面一致
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+      if (!blob) throw new Error('页面位图生成失败');
+      return blob;
+    } finally {
+      page.cleanup();
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  };
+  return isAndroid
+    ? getPdfRenderQueue(pdfDoc).enqueue(renderImpl, priority, pageIndex)
+    : renderImpl();
 }
 
 // ---- 对外接口 ----
@@ -212,32 +235,61 @@ export async function openPdfDocument(file: PdfFileLike, signal?: AbortSignal): 
 
 // Range 传输由 WebDAV 客户端或本地分块读取器提供；禁用自动取全书和后台连续下载。
 export async function openRemotePdfDocument(source: import('./webdavBooks.ts').RangeSource, chunkSize = 128 * 1024, signal?: AbortSignal) {
-  const pdfjs = await loadPdfjs();
-  const assetBase = new URL('pdfjs/', document.baseURI).href;
-  let task: ReturnType<typeof pdfjs.getDocument>;
+  let task: ReturnType<typeof import('pdfjs-dist/legacy/build/pdf.mjs')['getDocument']> | undefined;
   let destruction: Promise<void> | undefined;
-  const destroy = () => destruction ??= task.destroy();
-  class RemoteTransport extends pdfjs.PDFDataRangeTransport {
-    requestDataRange(begin: number, end: number) {
-      const safeStart = Math.max(0, Math.floor(begin));
-      const safeEnd = Math.min(source.size, Math.floor(end));
-      if (safeStart >= safeEnd) {
-        this.onDataRange(safeStart, new Uint8Array(0));
-        return;
-      }
-      void source.read(safeStart, safeEnd).then(bytes => this.onDataRange(safeStart, bytes)).catch(() => {
-        void destroy().catch(() => {});
-      });
+  const destroy = () => destruction ??= Promise.resolve().then(async () => {
+    try {
+      await task?.destroy();
+    } finally {
+      await source.close?.();
     }
+  });
+  let rejectRangeFailure!: (reason: unknown) => void;
+  const rangeFailure = new Promise<never>((_, reject) => { rejectRangeFailure = reject; });
+  const stopped = () => signal?.aborted || source.closed || Boolean(destruction);
+  const readRangeWithRetry = async (start: number, end: number): Promise<Uint8Array> => {
+    const read = async () => {
+      const bytes = await source.read(start, end);
+      if (bytes.byteLength !== end - start) throw new Error('PDF 分块读取不完整');
+      return bytes;
+    };
+    try {
+      return await read();
+    } catch (err) {
+      if (stopped()) throw err;
+      await new Promise(resolve => setTimeout(resolve, 60));
+      if (stopped()) throw err;
+      return await read();
+    }
+  };
+  try {
+    const pdfjs = await loadPdfjs();
+    const assetBase = new URL('pdfjs/', document.baseURI).href;
+    class RemoteTransport extends pdfjs.PDFDataRangeTransport {
+      requestDataRange(begin: number, end: number) {
+        if (signal?.aborted || destruction) return;
+        const safeEnd = Math.min(source.size, end);
+        void readRangeWithRetry(begin, safeEnd).then(bytes => {
+          if (!signal?.aborted && !destruction) this.onDataRange(begin, bytes);
+        }).catch(err => {
+          if (signal?.aborted || destruction) return;
+          rejectRangeFailure(err);
+          void destroy().catch(() => {});
+        });
+      }
+    }
+    const transport = new RemoteTransport(source.size, new Uint8Array(), false);
+    task = pdfjs.getDocument({
+      range: transport, rangeChunkSize: chunkSize,
+      disableAutoFetch: true, disableStream: true, isEvalSupported: false,
+      cMapUrl: assetBase + 'cmaps/', cMapPacked: true,
+      standardFontDataUrl: assetBase + 'standard_fonts/', wasmUrl: assetBase + 'wasm/', iccUrl: assetBase + 'iccs/'
+    } as Parameters<typeof pdfjs.getDocument>[0]);
+    return await openPdfTask({ promise: Promise.race([task.promise, rangeFailure]), destroy }, signal);
+  } catch (err) {
+    await destroy().catch(() => {});
+    throw err;
   }
-  const transport = new RemoteTransport(source.size, new Uint8Array(), false);
-  task = pdfjs.getDocument({
-    range: transport, rangeChunkSize: chunkSize,
-    disableAutoFetch: true, disableStream: true, isEvalSupported: false,
-    cMapUrl: assetBase + 'cmaps/', cMapPacked: true,
-    standardFontDataUrl: assetBase + 'standard_fonts/', wasmUrl: assetBase + 'wasm/', iccUrl: assetBase + 'iccs/'
-  } as Parameters<typeof pdfjs.getDocument>[0]);
-  return await openPdfTask({ promise: task.promise, destroy }, signal);
 }
 
 // 生成漫画管道可用的 pageItems：每项自带 render()，首次显示时才真正渲染
@@ -245,10 +297,13 @@ export function createPdfPageItems(pdfDoc: PdfDocLike, pageCount: number): PdfPa
   const items: PdfPageItem[] = [];
   for (let pageIndex = 0; pageIndex < pageCount; pageIndex++) {
     const item: PdfPageItem = { render: async () => '', pdfPageIndex: pageIndex };
-    item.render = async () => {
+    item.promoteRender = () => {
+      if (isAndroid) pdfRenderQueues.get(pdfDoc)?.promote(pageIndex);
+    };
+    item.render = async (options?: { priority?: TaskPriority }) => {
       if (item.signal?.aborted) return '';
       try {
-        const blob = await renderPageBlob(pdfDoc, pageIndex, RENDER_TARGET_WIDTH);
+        const blob = await renderPageBlob(pdfDoc, pageIndex, RENDER_TARGET_WIDTH, options?.priority ?? 'high');
         if (item.signal?.aborted) return '';
         const url = URL.createObjectURL(blob as Blob);
         rememberRenderedUrl(pdfDoc, item, url);

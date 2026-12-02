@@ -12,6 +12,8 @@ function closeRemoteTransport(book: Book) {
 }
 
 export async function releaseReadingResources(book: Book, borrowedCover?: string | null) {
+  const disposeSource = book.sourceDispose;
+  book.sourceDispose = null;
   const urls = new Set([book.cover, ...((book.resourceUrls as string[] | undefined) ?? [])]);
   for (const item of book.pageItems ?? []) {
     urls.add(item.url);
@@ -22,6 +24,7 @@ export async function releaseReadingResources(book: Book, borrowedCover?: string
   }
   await Promise.allSettled([
     Promise.resolve().then(() => closeRemoteTransport(book)),
+    Promise.resolve().then(disposeSource ?? undefined),
     releaseNativeArchiveSession(book as ArchiveSessionBook),
     destroyPdfDocument(book.pdfDoc)
   ]);

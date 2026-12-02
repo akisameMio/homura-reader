@@ -11,10 +11,42 @@ const titleCollator = new Intl.Collator('en', {
   ignorePunctuation: true
 });
 interface SortKey { title: string; phonetic: string; group: number }
+interface SearchKey { title: string; author: string; pinyinFull: string; pinyinInitials: string }
 const sortKeys = new WeakMap<object, SortKey>();
+const searchKeys = new WeakMap<object, SearchKey>();
 
 export function normalizeBookTitle(title: unknown) {
   return String(title || '').normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
+}
+
+function bookSearchKey(book: { title?: unknown; author?: unknown }) {
+  const title = normalizeBookTitle(book.title);
+  const author = normalizeBookTitle(book.author);
+  const cached = searchKeys.get(book);
+  if (cached && cached.title === title && cached.author === author) return cached;
+  const combined = author ? `${title} ${author}` : title;
+  const pinyinFull = pinyin(combined, { toneType: 'none', type: 'array', nonZh: 'consecutive', v: true })
+    .join('')
+    .replace(/\s+/gu, '')
+    .toLowerCase();
+  const pinyinInitials = pinyin(combined, { pattern: 'first', toneType: 'none', type: 'array', nonZh: 'consecutive', v: true })
+    .join('')
+    .replace(/\s+/gu, '')
+    .toLowerCase();
+  const key = { title, author, pinyinFull, pinyinInitials };
+  searchKeys.set(book, key);
+  return key;
+}
+
+/** 书架搜索匹配：支持书名、作者、全拼与拼音首字母（如 yao / yssn 命中《药师少女的独语》）。 */
+export function matchesBookQuery(book: { title?: unknown; author?: unknown }, query: unknown): boolean {
+  const keyword = normalizeBookTitle(query);
+  if (!keyword) return true;
+  const key = bookSearchKey(book);
+  if (key.title.includes(keyword) || (key.author && key.author.includes(keyword))) return true;
+  const compact = keyword.replace(/\s+/gu, '');
+  if (!compact || !/^[a-z0-9]+$/i.test(compact)) return false;
+  return key.pinyinFull.includes(compact) || key.pinyinInitials.includes(compact);
 }
 
 function titleSortKey(book: { title?: unknown }) {

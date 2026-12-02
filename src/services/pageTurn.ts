@@ -40,6 +40,7 @@ function placePageNumbers(options: PageTurnOptions) {
   // 页码属于各自纸面；预览和纸背都使用冻结的槽位页码，底栏继续负责交互。
   const { stage, outgoing, incoming, pageNumbers: folio } = options;
   const originalLabelOpacity = folio?.label.style.opacity ?? '';
+  const originalLabelTransition = folio?.label.style.transition ?? '';
   const pageNumbers: HTMLElement[] = [];
   const bounds = folio?.label.getBoundingClientRect();
   if (folio && bounds?.width && bounds.height) {
@@ -63,12 +64,19 @@ function placePageNumbers(options: PageTurnOptions) {
       paper.appendChild(numberLayer);
       pageNumbers.push(numberLayer);
     }
+    // 禁用 opacity 过渡，确保纸面冻结页码与底栏真实页码在起止帧 0ms 无缝交接，不重影也不闪空。
+    folio.label.style.transition = 'none';
     folio.label.style.opacity = '0';
   }
 
   return () => {
     pageNumbers.forEach(label => label.remove());
-    if (folio) folio.label.style.opacity = originalLabelOpacity;
+    if (folio) {
+      folio.label.style.transition = 'none';
+      folio.label.style.opacity = originalLabelOpacity;
+      void folio.label.offsetWidth;
+      folio.label.style.transition = originalLabelTransition;
+    }
   };
 }
 

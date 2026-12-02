@@ -24,7 +24,8 @@ export interface MangaPageItem {
   nativeArchiveId?: string | null;
   nativeIndex?: number;
   zipEntry?: unknown;
-  render?: () => Promise<unknown>;
+  render?: (options?: { priority?: 'high' | 'low' }) => Promise<unknown>;
+  promoteRender?: () => void;
   imageWidth?: number;
   imageHeight?: number;
   urlIsAsset?: boolean;
@@ -82,7 +83,10 @@ function canUseNativeAsset() {
 
 // ---- 页面资源：漫画图 / EPUB 内嵌图按需生成 URL 并解码 ----
 
-export async function ensurePageUrlLoaded(pageObj: MangaPageItem | null | undefined) {
+export async function ensurePageUrlLoaded(
+  pageObj: MangaPageItem | null | undefined,
+  options?: { priority?: 'high' | 'low' }
+) {
   if (!pageObj || pageObj.signal?.aborted) return '';
   if (pageObj.url) return pageObj.url;
   if (pageObj.file) {
@@ -141,9 +145,14 @@ export async function ensurePageUrlLoaded(pageObj: MangaPageItem | null | undefi
     }
     return await pageObj.archiveTask;
   }
-  // PDF 等需要现场渲染的页面：同一页并发请求共用一次渲染任务
+  // PDF 等需要现场渲染的页面：同一页并发请求共用一次渲染任务；前台高优请求命中后台排队任务时即时提权
   if (pageObj.render) {
-    if (!pageObj.renderTask) pageObj.renderTask = pageObj.render();
+    const priority = options?.priority ?? 'high';
+    if (!pageObj.renderTask) {
+      pageObj.renderTask = pageObj.render({ priority });
+    } else if (priority === 'high') {
+      pageObj.promoteRender?.();
+    }
     try {
       const url = (await pageObj.renderTask) as string | undefined;
       if (pageObj.signal?.aborted) {
@@ -248,11 +257,16 @@ export async function decodeImgIntoElement(imgEl: HTMLImageElement, url: string,
 }
 
 // 统一入口：asset 失败时自动回退到 Blob 通道，调用方不用关心平台差异
-export async function decodePageImage(imgEl: HTMLImageElement, pageObj: MangaPageItem, options: Record<string, unknown> = {}) {
-  const url = await ensurePageUrlLoaded(pageObj);
+export async function decodePageImage(
+  imgEl: HTMLImageElement,
+  pageObj: MangaPageItem,
+  options: { preserveSrcOnEmpty?: boolean; requireDecode?: boolean; priority?: 'high' | 'low'; [key: string]: unknown } = {}
+) {
+  const loadOpts = options.priority ? { priority: options.priority } : undefined;
+  const url = await ensurePageUrlLoaded(pageObj, loadOpts);
   if (!url) return false;
   if (await decodeImgIntoElement(imgEl, url, pageObj, options)) return true;
-  const fallback = await ensurePageUrlLoaded(pageObj);
+  const fallback = await ensurePageUrlLoaded(pageObj, loadOpts);
   if (!fallback || fallback === url) return false;
   return decodeImgIntoElement(imgEl, fallback, pageObj, options);
 }

@@ -336,7 +336,7 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
           totalBytes += bytes.size
           texts.put(JSObject().apply {
             put("path", path)
-            put("text", bytes.toString(Charsets.UTF_8))
+            put("text", bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF"))
             put("size", bytes.size)
           })
         }

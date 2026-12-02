@@ -91,7 +91,7 @@
                 :aria-expanded="searchOpen"
                 @click="openSearch"
               >
-                <MdIcon name="search" :size="22" />
+                <MdIcon name="search" :size="20" :class="{ 'is-search-morph-hidden': searchMorphActive }" />
               </MdIconButton>
             </ShelfToolTooltip>
           </div>
@@ -105,11 +105,13 @@
             @focusout="onSearchFocusOut"
             @keydown="onSearchKeydown"
           >
-            <MdIcon name="search" :size="17" class="library-search-icon" />
+            <MdIcon name="search" :size="20" class="library-search-icon" :class="{ 'is-search-morph-hidden': searchMorphActive }" />
             <input
               ref="searchInputRef"
-              :value="query"
-              @input="emit('update:query', ($event.target as HTMLInputElement).value)"
+              :value="draftQuery"
+              @compositionstart="onSearchCompositionStart"
+              @compositionend="onSearchCompositionEnd"
+              @input="onSearchInput"
               type="search"
               inputmode="search"
               enterkeyhint="search"
@@ -117,10 +119,10 @@
               autocapitalize="off"
               spellcheck="false"
               :aria-label="t('搜索书名、作者')"
-              :placeholder="t('搜索')"
+              :placeholder="t('搜索书名、作者')"
               class="library-search-input"
             />
-            <ShelfToolTooltip v-if="query" :label="t('清空搜索')" align-end>
+            <ShelfToolTooltip v-if="draftQuery || query" :label="t('清空搜索')" align-end>
               <MdIconButton
                 preserve-user-activation
                 hover-layer
@@ -140,6 +142,13 @@
             :class="{ 'is-active-field': expandedField === 'selection' }"
             :inert="!selecting"
           ></div>
+          <span
+            class="library-search-morph-icon"
+            :class="{ 'is-active': searchMorphActive }"
+            aria-hidden="true"
+          >
+            <MdIcon name="search" :size="20" />
+          </span>
         </div>
       </div>
     </div>
@@ -254,10 +263,15 @@ const showFullscreen = computed(() => !isCompact.value && settings.showFullscree
 const fullscreenLabel = computed(() => ui.fullscreen ? t('退出全屏 (F)') : t('全屏 (F)'));
 
 const searchOpen = ref(false);
+const draftQuery = ref(props.query);
+const isComposing = ref(false);
+const hasActiveQuery = computed(() => Boolean(draftQuery.value.trim() || props.query.trim()));
 const pillMode = computed(() => props.selecting ? 'selection' : searchOpen.value ? 'search' : 'tools');
 const pillExpanded = computed(() => pillMode.value !== 'tools');
 const expandedField = ref<'search' | 'selection'>('search');
 const pillMorphing = ref(false);
+// 仅在 工具栏 ↔ 搜索框 过渡或搜索展开态启用共享放大镜滑行，批量选择态正常淡出。
+const searchMorphActive = computed(() => expandedField.value === 'search' && (pillMode.value === 'search' || pillMorphing.value));
 const scrollHidden = ref(false);
 const toolbarRef = shallowRef<HTMLElement | null>(null);
 const pillTrackRef = shallowRef<HTMLElement | null>(null);
@@ -273,7 +287,14 @@ let hoveredTooltip: HTMLElement | null = null;
 let pointerX: number | undefined;
 let pointerY: number | undefined;
 
-defineExpose({ selectionFieldRef });
+defineExpose({ selectionFieldRef, openSearch });
+
+watch(() => props.query, value => {
+  if (!isComposing.value) draftQuery.value = value;
+  if (!value.trim() && searchOpen.value && !searchFieldRef.value?.contains(document.activeElement)) {
+    searchOpen.value = false;
+  }
+});
 
 const keepToolsVisible = computed(() => pillExpanded.value || props.filterOpen || props.importOpen);
 watch(keepToolsVisible, visible => {
@@ -476,7 +497,11 @@ function onToolPointerMove(event: PointerEvent) {
 watch(searchOpen, (open, _, onCleanup) => {
   if (!open) return;
   function dismissOutside(event: PointerEvent) {
-    if (event.target instanceof Node && !pillTrackRef.value?.contains(event.target)) void closeSearch();
+    if (event.target instanceof Node && !pillTrackRef.value?.contains(event.target)) {
+      // 有搜索词时保持展开以便随时看到筛选条件与一键清空，仅失焦；空词时自动收回胶囊。
+      if (hasActiveQuery.value) searchInputRef.value?.blur();
+      else void closeSearch();
+    }
   }
   document.addEventListener('pointerdown', dismissOutside, true);
   onCleanup(() => document.removeEventListener('pointerdown', dismissOutside, true));
@@ -511,20 +536,57 @@ async function closeSearch(restoreFocus = false) {
   }
 }
 
+function onSearchCompositionStart() {
+  isComposing.value = true;
+}
+
+function onSearchCompositionEnd(event: CompositionEvent) {
+  isComposing.value = false;
+  const value = (event.target as HTMLInputElement).value;
+  draftQuery.value = value;
+  emit('update:query', value);
+}
+
+function onSearchInput(event: Event) {
+  const value = (event.target as HTMLInputElement).value;
+  draftQuery.value = value;
+  // IME 组词未上屏期间暂缓触发过滤，避免中文拼音输入时书架瞬间闪空。
+  if (isComposing.value || (event as InputEvent).isComposing) return;
+  emit('update:query', value);
+}
+
 function onSearchFocusOut(event: FocusEvent) {
   const field = event.currentTarget as HTMLElement;
-  if (!(event.relatedTarget instanceof Node) || !field.contains(event.relatedTarget)) closeSearch();
+  if (!(event.relatedTarget instanceof Node) || !field.contains(event.relatedTarget)) {
+    if (!hasActiveQuery.value) void closeSearch();
+  }
 }
 
 function onSearchKeydown(event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229) return;
-  if (event.key !== 'Escape' && (event.key !== 'Enter' || event.target !== searchInputRef.value)) return;
-  event.preventDefault();
-  event.stopPropagation();
-  void closeSearch(true);
+  if (isComposing.value || event.isComposing || event.keyCode === 229) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    // 两段式 Esc：有词先清空并保留焦点，空词再收起搜索框。
+    if (draftQuery.value || props.query) {
+      clearSearch();
+    } else {
+      void closeSearch(true);
+    }
+    return;
+  }
+  if (event.key === 'Enter' && event.target === searchInputRef.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (hasActiveQuery.value) searchInputRef.value?.blur();
+    else void closeSearch(true);
+  }
 }
 
 function clearSearch() {
+  hideToolTooltip();
+  isComposing.value = false;
+  draftQuery.value = '';
   emit('update:query', '');
   searchInputRef.value?.focus({ preventScroll: true });
 }
@@ -669,6 +731,7 @@ button.library-title-text {
   width: calc(var(--library-pill-rest) + (100% - var(--library-pill-rest)) * var(--library-pill-progress));
 }
 .library-pill-content {
+  container-type: inline-size;
   --library-pill-clip-start: calc((100% - var(--library-pill-rest)) * (1 - var(--library-pill-progress)));
   position: absolute;
   inset: 0;
@@ -699,6 +762,8 @@ button.library-title-text {
 }
 .library-pill-buttons {
   opacity: var(--library-tools-opacity);
+}
+.library-pill-track.is-morphing .library-pill-buttons {
   filter: blur(calc((1 - var(--library-tools-opacity)) * 5px));
 }
 .library-pill-track:is(.is-morphing, .is-scroll-hidden) :deep(.shelf-tool-tooltip-label) {
@@ -709,6 +774,8 @@ button.library-title-text {
 .library-selection-field {
   inset-inline: var(--library-pill-clip-start) 0;
   opacity: 0;
+}
+.library-pill-track.is-morphing :is(.library-search-field, .library-selection-field) {
   filter: blur(calc((1 - var(--library-field-opacity)) * 5px));
 }
 .is-active-field {
@@ -716,7 +783,33 @@ button.library-title-text {
 }
 .library-search-field {
   gap: 8px;
-  padding-inline-start: 15px;
+  padding-inline-start: 16px;
+}
+.is-search-morph-hidden {
+  opacity: 0;
+}
+/* 共享搜索图标：跟随胶囊弹簧进度从最右按钮中心（right: 16px）滑行到搜索框左侧（left: 16px） */
+.library-search-morph-icon {
+  position: absolute;
+  top: 50%;
+  left: 16px;
+  z-index: 2;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  color: color-mix(
+    in oklab,
+    var(--md-on-surface) calc((1 - var(--library-pill-progress)) * 100%),
+    var(--md-on-surface-variant)
+  );
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(calc((100cqi - 52px) * (1 - var(--library-pill-progress))), -50%, 0);
+  will-change: transform;
+}
+.library-search-morph-icon.is-active {
+  opacity: 1;
 }
 .library-search-icon {
   flex: none;
@@ -732,9 +825,18 @@ button.library-title-text {
   font-weight: 500;
   caret-color: var(--md-primary);
 }
+/* 胶囊弹簧变形期间隐藏原生文本光标，避免 WKWebView 在位移+模糊层里拖出紫色光标残影 */
+.library-pill-track.is-morphing .library-search-input {
+  caret-color: transparent;
+}
+.library-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
 .library-search-input::placeholder {
   color: var(--md-on-surface-variant);
 }
+.library-search-input:focus,
 .library-search-input:focus-visible {
   outline: none;
 }

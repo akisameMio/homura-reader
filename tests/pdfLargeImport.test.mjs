@@ -43,7 +43,7 @@ registerHooks({
           export function getDocument(params) {
             globalThis.__pdfMockOnGetDocument?.(params);
             const task = {
-              promise: Promise.resolve({ numPages: 3 }),
+              promise: globalThis.__pdfMockPromise ?? Promise.resolve({ numPages: 3 }),
               destroy: async () => {
                 globalThis.__pdfMockOnDestroy?.();
               }
@@ -146,6 +146,58 @@ test('openRemotePdfDocument 会截断超出文件长度的末尾 Range 请求', 
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.deepEqual(reads, [[4096, 5000]]);
   await opened.destroy();
+});
+
+test('openRemotePdfDocument 在单次分块读取瞬态失败时会自动重试且不销毁整本 PDF', async () => {
+  taskDestroyed = 0;
+  let attempts = 0;
+  const opened = await openRemotePdfDocument({
+    size: 5000,
+    async read(start, end) {
+      attempts += 1;
+      if (attempts === 1) throw new Error('transient read error');
+      return new Uint8Array(end - start);
+    }
+  });
+  lastTransport.requestDataRange(0, 1024);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(attempts, 2);
+  assert.equal(taskDestroyed, 0, '单次分块读取失败不应销毁 pdfDoc');
+  assert.deepEqual(lastTransport.received, [{ begin: 0, length: 1024 }]);
+  await opened.destroy();
+});
+
+test('PDF 打开期间分块连续失败会拒绝打开并关闭源文件', async () => {
+  taskDestroyed = 0;
+  let sourceClosed = 0;
+  let attempts = 0;
+  const onGetDocument = globalThis.__pdfMockOnGetDocument;
+  const transportReady = Promise.withResolvers();
+  globalThis.__pdfMockOnGetDocument = params => {
+    onGetDocument(params);
+    transportReady.resolve(lastTransport);
+  };
+  globalThis.__pdfMockPromise = new Promise(() => {});
+  try {
+    const pending = openRemotePdfDocument({
+      size: 5000,
+      async read() {
+        attempts++;
+        throw new Error('文件暂不可读');
+      },
+      close() { sourceClosed++; }
+    });
+    const transport = await transportReady.promise;
+    transport.requestDataRange(0, 1024);
+    await assert.rejects(pending, /文件暂不可读/);
+    assert.equal(attempts, 2);
+    assert.deepEqual(transport.received, []);
+    assert.equal(taskDestroyed, 1);
+    assert.equal(sourceClosed, 1);
+  } finally {
+    delete globalThis.__pdfMockPromise;
+    globalThis.__pdfMockOnGetDocument = onGetDocument;
+  }
 });
 
 test('discardParsedBook 在只有 pdfDoc.destroy() 而无 loadingTask 时也能正确释放', async () => {

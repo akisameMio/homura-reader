@@ -530,7 +530,7 @@ export function sanitizeElement(root: Element, options: SanitizeOptions = {}) {
 
 export function sanitizeEpubHtml(html: string, options: SanitizeOptions = {}) {
   if (!html) return '';
-  const doc = new DOMParser().parseFromString(String(html), 'text/html');
+  const doc = new DOMParser().parseFromString(String(html).replace(/^\uFEFF/, ''), 'text/html');
   if (!doc.body) return '';
 
   sanitizeElement(doc.body, options);

@@ -44,15 +44,16 @@
               :opening="opening"
               @first-frame="onFirstFrame"
             />
-            <!-- 左右翻页箭头：跟手翻页之外给鼠标用户一个落点，悬停纸面时浮现 -->
+            <!-- 左右翻页箭头：跟手翻页之外给鼠标用户一个落点，悬停边缘时浮现；RTL 下同步对调边界态与提示 -->
             <button
               v-if="!opening"
               type="button"
               class="reader-page-arrow is-prev"
-              :class="{ 'is-dim': reader.atFirstPage && !reader.currentCollection }"
-              :title="t('上一页 (←)')"
-              :aria-label="t('上一页')"
-              @click="reader.onLeftButtonClick()"
+              :class="{ 'is-dim': leftArrowDim }"
+              :aria-disabled="leftArrowDim"
+              :title="leftArrowInverted ? t('下一页 (←)') : t('上一页 (←)')"
+              :aria-label="leftArrowInverted ? t('下一页') : t('上一页')"
+              @click="!leftArrowDim && reader.onLeftButtonClick()"
             >
               <MdIcon name="chevron_left" />
             </button>
@@ -60,10 +61,11 @@
               v-if="!opening"
               type="button"
               class="reader-page-arrow is-next"
-              :class="{ 'is-dim': reader.atLastPage && !reader.currentCollection }"
-              :title="t('下一页 (→)')"
-              :aria-label="t('下一页')"
-              @click="reader.onRightButtonClick()"
+              :class="{ 'is-dim': rightArrowDim }"
+              :aria-disabled="rightArrowDim"
+              :title="leftArrowInverted ? t('上一页 (→)') : t('下一页 (→)')"
+              :aria-label="leftArrowInverted ? t('上一页') : t('下一页')"
+              @click="!rightArrowDim && reader.onRightButtonClick()"
             >
               <MdIcon name="chevron_right" />
             </button>
@@ -123,7 +125,7 @@
    设置与目录改为左右抽屉，不再占用顶栏。
    ========================================================================== */
 
-import { shallowRef, watch, onBeforeUnmount } from 'vue';
+import { computed, shallowRef, watch, onBeforeUnmount } from 'vue';
 import { classifyReaderGesture } from '../services/readerGestures.ts';
 import { useReaderStore } from '../stores/reader.ts';
 import { useUiStore } from '../stores/ui.ts';
@@ -166,6 +168,9 @@ const theme = useThemeStore();
 const { isCompact } = useViewport();
 const viewportRef = shallowRef<HTMLElement | null>(null);
 const coverSlide = () => theme.transitionStyle === 'slide' && reader.layoutConfig.direction !== 'vertical';
+const leftArrowInverted = computed(() => reader.isNavigationInverted());
+const leftArrowDim = computed(() => !reader.currentCollection && (leftArrowInverted.value ? reader.atLastPage : reader.atFirstPage));
+const rightArrowDim = computed(() => !reader.currentCollection && (leftArrowInverted.value ? reader.atFirstPage : reader.atLastPage));
 
 const {
   onPointerDown: onBackPointerDown,

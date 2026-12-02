@@ -19,6 +19,7 @@ export interface RangeSource {
   size: number;
   readonly closed?: boolean;
   read(start: number, end: number): Promise<Uint8Array>;
+  close?(): Promise<void> | void;
 }
 const MAX_RESPONSE = 8 * 1024 * 1024;
 const PROPFIND = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/></d:prop></d:propfind>';
@@ -43,7 +44,7 @@ export function scopedDavUrl(root: string, href: string, base = root): string {
 
 export function parseDavDirectory(xml: string, root: string, directory: string): DavEntry[] {
   if (new TextEncoder().encode(xml).length > MAX_RESPONSE || /<!DOCTYPE|<!ENTITY/i.test(xml)) throw invalid();
-  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const doc = new DOMParser().parseFromString(xml.replace(/^[\uFEFF\s]+/, ''), 'application/xml');
   if (doc.querySelector('parsererror') || doc.documentElement.namespaceURI !== 'DAV:' || doc.documentElement.localName !== 'multistatus') throw invalid();
   const children = (el: Element, name: string) => Array.from(el.children).filter(child => child.namespaceURI === 'DAV:' && child.localName === name);
   const text = (el: Element, name: string) => children(el, name)[0]?.textContent?.trim() || '';

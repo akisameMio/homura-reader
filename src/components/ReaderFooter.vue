@@ -34,20 +34,7 @@
           :class="`is-${folio.position}`"
           :data-reader-folio="folio.position"
         >
-          <Transition
-            mode="out-in"
-            enter-active-class="md-fade-enter-active"
-            enter-from-class="opacity-0"
-            enter-to-class="opacity-100"
-            leave-active-class="md-fade-leave-active"
-            leave-from-class="opacity-100"
-            leave-to-class="opacity-0"
-          >
-            <span
-              :key="folioLabelKey(folio.pageNumber)"
-              class="md-reader-footer-page-label"
-            >{{ folioLabelText(folio.pageNumber) }}</span>
-          </Transition>
+          <span class="md-reader-footer-page-label">{{ folioLabelText(folio.pageNumber) }}</span>
         </div>
       </div>
 
@@ -218,11 +205,6 @@ const visibleFolios = computed(() => {
     startIndex: Math.max(0, reader.activePages.indexOf(visiblePages.value[0]!))
   });
 });
-
-function folioLabelKey(pageNumber: number) {
-  if (isNovelPaginating.value && stableNovelProgress.value !== null) return `pct-${pageNumber}`;
-  return `${pageCountVisible.value ? 'total' : 'current'}-${pageNumber}`;
-}
 
 function folioLabelText(pageNumber: number) {
   if (isNovelPaginating.value && stableNovelProgress.value !== null) return `${pageNumber}%`;

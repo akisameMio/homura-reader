@@ -1061,6 +1061,11 @@ pub fn extract(
     })
 }
 
+fn decode_archive_text(bytes: &[u8]) -> String {
+    let text_bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    String::from_utf8_lossy(text_bytes).into_owned()
+}
+
 #[tauri::command(async, rename = "readTextBatch")]
 pub fn read_text_batch(
     state: State<'_, DesktopArchiveState>,
@@ -1104,7 +1109,7 @@ pub fn read_text_batch(
                 total_bytes = total_bytes.saturating_add(size);
                 texts.push(TextEntry {
                     path,
-                    text: String::from_utf8_lossy(&bytes).into_owned(),
+                    text: decode_archive_text(&bytes),
                     size: bytes.len(),
                 });
             }
@@ -1538,5 +1543,45 @@ mod tests {
 
         let _ = fs::remove_dir_all(data_root);
         let _ = fs::remove_file(external);
+    }
+
+    #[test]
+    fn strips_utf8_bom_when_decoding_archive_text_entries() {
+        let with_bom = b"\xEF\xBB\xBF<?xml version=\"1.0\" encoding=\"utf-8\"?><package/>";
+        let plain = b"<?xml version=\"1.0\" encoding=\"utf-8\"?><container/>";
+        let path = temp_zip(&build_zip(&[
+            ("OPS/content.opf", with_bom.as_slice(), true),
+            ("META-INF/container.xml", plain.as_slice(), true),
+        ]));
+        let archive = read_zip_archive(&path).unwrap();
+
+        let opf_entry = archive
+            .entries
+            .iter()
+            .find(|entry| entry.name == "OPS/content.opf")
+            .unwrap();
+        let container_entry = archive
+            .entries
+            .iter()
+            .find(|entry| entry.name == "META-INF/container.xml")
+            .unwrap();
+
+        let mut opf_bytes = Vec::new();
+        copy_entry_to(&path, opf_entry, 1024, &mut opf_bytes).unwrap();
+        let opf_text = decode_archive_text(&opf_bytes);
+        assert_eq!(
+            opf_text,
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?><package/>"
+        );
+        assert!(!opf_text.starts_with('\u{feff}'));
+
+        let mut container_bytes = Vec::new();
+        copy_entry_to(&path, container_entry, 1024, &mut container_bytes).unwrap();
+        assert_eq!(
+            decode_archive_text(&container_bytes),
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?><container/>"
+        );
+
+        let _ = fs::remove_file(path);
     }
 }

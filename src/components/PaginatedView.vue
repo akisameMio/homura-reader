@@ -86,6 +86,7 @@ import { useThemeStore } from '../stores/theme.ts';
 import { useUiStore } from '../stores/ui.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import { isAndroid } from '../services/platform.ts';
+import { createPriorityQueue, type TaskPriority } from '../services/priorityQueue.ts';
 import { ensurePageUrlLoaded, decodePageImage, releaseDistantPageUrls, type MangaPageItem } from '../services/pagination.ts';
 import { resolveProseStyle, resolveReaderMetrics, resolveReaderFolios, type ReaderFolio } from '../services/readerLayout.ts';
 import { epubLinkAtPoint } from '../services/epubLinks.ts';
@@ -163,7 +164,7 @@ let pendingRender = 0;
 let previewGeneration = 0;
 let activePaperTurn: PageTurnController | null = null;
 let finishBufferFade: (() => void) | null = null;
-let bufferQueue: Promise<unknown> = Promise.resolve();
+const bufferQueue = createPriorityQueue();
 let turnOriginY: number | null = null;
 // 覆盖滑动依次处理已接收的落点，卷页仍合并到最后一次请求。
 let renderRunId = 0;
@@ -255,11 +256,17 @@ function isSlotReadyForPair(slotIndex: number, pair: ReaderPage[]) {
 }
 
 // Populate a target buffer slot (0 or 1) and decode its images BEFORE starting the transition
-async function populateBufferSlot(slotIndex: number, pair: ReaderPage[], total: number, valid: () => boolean) {
+async function populateBufferSlot(
+  slotIndex: number,
+  pair: ReaderPage[],
+  total: number,
+  valid: () => boolean,
+  priority: TaskPriority = 'high'
+) {
   if (!props.opening && isSlotReadyForPair(slotIndex, pair)) return true;
   if (isManga.value) {
     for (const p of pair) {
-      await ensurePageUrlLoaded(p.itemRef as MangaPageItem);
+      await ensurePageUrlLoaded(p.itemRef as MangaPageItem, { priority });
     }
   }
   if (!valid()) return false;
@@ -275,7 +282,15 @@ async function populateBufferSlot(slotIndex: number, pair: ReaderPage[], total: 
   if (!isManga.value) return true;
   const images = imgEls[slotIndex];
   const decode = async (image: HTMLImageElement, page: ReaderPage) => {
-    const decoded = await decodePageImage(image, page.itemRef as MangaPageItem, { requireDecode: props.opening });
+    let decoded = await decodePageImage(image, page.itemRef as MangaPageItem, { requireDecode: props.opening, priority });
+    if ((!decoded || image.naturalWidth <= 0) && valid()) {
+      const item = page.itemRef as MangaPageItem;
+      if (!item.url && item.render) {
+        await ensurePageUrlLoaded(item, { priority });
+        if (!valid()) return false;
+        decoded = await decodePageImage(image, item, { requireDecode: props.opening, priority });
+      }
+    }
     return decoded && image.naturalWidth > 0;
   };
   if (vm.mode === 'single') return decode(images.single!, vm.single!);
@@ -283,15 +298,20 @@ async function populateBufferSlot(slotIndex: number, pair: ReaderPage[], total: 
   return decoded.every(Boolean);
 }
 
-// 解码与 Vue patch 串行进入同一备用槽，旧请求不能在新请求完成后改写 img.src。
-function prepareSlot(slot: number, pair: ReaderPage[], total: number, valid: () => boolean, requireImages = false) {
-  const task = bufferQueue.then(async () => {
+// 解码与 Vue patch 按优先级串行进入备用槽：用户翻页（high）始终插队在后台预热（low）之前。
+function prepareSlot(
+  slot: number,
+  pair: ReaderPage[],
+  total: number,
+  valid: () => boolean,
+  requireImages = false,
+  priority: TaskPriority = 'high'
+) {
+  return bufferQueue.enqueue(async () => {
     if (!valid()) return false;
-    const decoded = await populateBufferSlot(slot, pair, total, valid);
+    const decoded = await populateBufferSlot(slot, pair, total, valid, priority);
     return valid() && (!requireImages || decoded);
-  });
-  bufferQueue = task.catch(() => {});
-  return task;
+  }, priority);
 }
 
 function showSlot(slot: number) {
@@ -448,7 +468,10 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
         ? await Promise.all([finished, pendingPreviewReady])
         : [await finished, true];
       if (!completed || !valid()) return;
-      if (!previewReady && !await prepareSlot(nextSlot, pair, total, valid)) return;
+      if (!previewReady && !await prepareSlot(nextSlot, pair, total, valid, Boolean(isManga.value))) {
+        stopPaperTurn();
+        return;
+      }
       if (!valid()) return;
       if (pendingPreviewReady) commitSlot();
       finishPaperTurn(controller, nextSlot);
@@ -572,8 +595,11 @@ function prepareGestureTurn() {
     preview.ready = Promise.resolve(true);
     return true;
   }
-  preview.ready = prepareSlot(nextSlot, pair, reader.activePages.length, valid).then(ready => {
-    if (!ready) return false;
+  preview.ready = prepareSlot(nextSlot, pair, reader.activePages.length, valid, Boolean(isManga.value)).then(ready => {
+    if (!ready) {
+      if (style === 'slide' && valid()) stageEls[nextSlot]?.classList.remove('is-cover-loading');
+      return false;
+    }
     if (style === 'slide') stageEls[nextSlot]?.classList.remove('is-cover-loading');
     else createController(false);
     return true;
@@ -639,8 +665,9 @@ function scheduleIdlePreload() {
 
   const generation = preloadGeneration;
   const startIndex = reader.currentIndex;
-  const pagesAhead = isAndroid ? 3 : 4;
-  const delay = isAndroid ? 100 : 120;
+  const isAndroidPdf = isAndroid && reader.currentBook.format === 'pdf';
+  const pagesAhead = isAndroidPdf ? 1 : isAndroid ? 3 : 4;
+  const delay = isAndroidPdf ? 180 : isAndroid ? 100 : 120;
   const stillIdle = () => generation === preloadGeneration
     && document.visibilityState !== 'hidden'
     && reader.currentIndex === startIndex
@@ -654,12 +681,12 @@ function scheduleIdlePreload() {
     const nextTarget = pageTurnTarget(startIndex, total, nextStep, true);
     const prevTarget = pageTurnTarget(startIndex, total, prevStep, false);
     const warmTarget = nextTarget ?? prevTarget;
-    // 优先把下一页预填进隐藏备用槽位，起手跟手滑第一帧就能直接露出成图，不闪白屏。
+    // 优先把下一页预填进隐藏备用槽位（低优先级，随时让位于用户主动翻页）
     if (warmTarget !== null && stillIdle()) {
       const spareSlot = 1 - reader.activeBufferSlot;
       const warmPair = reader.getSpreadPair(warmTarget);
       if (!isSlotReadyForPair(spareSlot, warmPair)) {
-        await prepareSlot(spareSlot, warmPair, total, stillIdle);
+        await prepareSlot(spareSlot, warmPair, total, stillIdle, false, 'low');
       }
     }
     const targets: number[] = [];
@@ -673,7 +700,7 @@ function scheduleIdlePreload() {
       const page = reader.activePages[idx];
       const itemRef = page?.itemRef as MangaPageItem | undefined;
       if (!itemRef) continue;
-      const url = itemRef.url || await ensurePageUrlLoaded(itemRef);
+      const url = itemRef.url || await ensurePageUrlLoaded(itemRef, { priority: 'low' });
       if (!stillIdle()) return;
       if (url) await predecodeImageUrl(url);
     }

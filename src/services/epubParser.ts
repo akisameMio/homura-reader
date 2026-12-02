@@ -51,6 +51,7 @@ interface EpubPackage {
   manifest: Record<string, { id: string | null; href: string | null; mediaType: string; properties: string; path?: string }>;
   spine: Array<{ id: string | null; href: string | null; path: string }>;
   bookTitle: string;
+  bookAuthor?: string;
 }
 
 /** 原生 ZIP 条目 */
@@ -135,7 +136,7 @@ async function readNativeTexts(archiveId: string, paths: string[], entryIndexByP
     if (batch.length === 0) return;
     const entries = await readNativeTextBatch(archiveId, batch);
     for (const entry of entries) {
-      if (entry?.path) textByPath.set(entry.path, entry.text);
+      if (entry?.path) textByPath.set(entry.path, stripUtf8Bom(entry.text));
     }
     const missing = batch.filter((path) => !textByPath.has(path));
     // Kotlin 单次最多返回 32MB 文本；被总量截断时递归拆批补读，
@@ -190,7 +191,7 @@ export async function createJsZipEpubArchive(file: Blob): Promise<EpubArchive> {
           continue;
         }
         try {
-          texts.push(await entry.async('text'));
+          texts.push(stripUtf8Bom(await entry.async('text')));
         } catch (err) {
           texts.push(null);
         }
@@ -339,12 +340,17 @@ function elementsByLocalName(root: Document | Element | null | undefined, localN
 // <div class="spacer"/>、<span/>），日轻 EPUB3 / KEPUB 中大量存在此类标签，直接解析会导致后续正文被吞进该标签内。
 const NON_VOID_SELF_CLOSING_RE = /<(a|abbr|address|article|aside|b|blockquote|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|i|ins|kbd|li|main|mark|nav|ol|p|pre|q|rb|rp|rt|rtc|ruby|s|samp|section|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|u|ul|var)\b((?:[^<>"']|"[^"]*"|'[^']*')*?)\/\s*>/gi;
 
+function stripUtf8Bom(text: string): string {
+  return text.replace(/^\uFEFF/, '');
+}
+
 function expandNonVoidSelfClosingTags(rawHtml: string) {
-  return rawHtml.replace(NON_VOID_SELF_CLOSING_RE, '<$1$2></$1>');
+  return stripUtf8Bom(rawHtml).replace(NON_VOID_SELF_CLOSING_RE, '<$1$2></$1>');
 }
 
 function parseEpubPackage(parser: DOMParser, xml: string, label: string): Document {
-  const doc = parser.parseFromString(xml, 'text/xml');
+  const normalized = xml.replace(/^[\uFEFF\s]+/, '');
+  const doc = parser.parseFromString(normalized, 'text/xml');
   if (doc.querySelector('parsererror')) throw new Error(`${label}格式无效`);
   return doc;
 }
@@ -378,6 +384,11 @@ async function readEpubPackage(archive: EpubArchive, fallbackTitle: string): Pro
     || opfDoc.getElementsByTagName('dc:title')[0]
     || elementsByLocalName(opfDoc, 'title')[0];
   const parsedTitle = titleEl?.textContent?.trim();
+  const metadata = elementsByLocalName(opfDoc, 'metadata')[0];
+  const creators = [...new Set(elementsByLocalName(metadata, 'creator')
+    .map(node => node.textContent?.trim())
+    .filter(Boolean))].join('、');
+  const bookAuthor = Array.from(creators).slice(0, 500).join('') || undefined;
 
   const manifest: EpubPackage['manifest'] = {};
   const manifestEl = elementsByLocalName(opfDoc, 'manifest')[0] || opfDoc;
@@ -413,7 +424,8 @@ async function readEpubPackage(archive: EpubArchive, fallbackTitle: string): Pro
     opfDir,
     manifest,
     spine,
-    bookTitle: parsedTitle || fallbackTitle
+    bookTitle: parsedTitle || fallbackTitle,
+    bookAuthor
   };
 }
 
@@ -605,6 +617,7 @@ async function parseEpubMetadata(archive: EpubArchive, pkg: EpubPackage, id: str
     return {
       id,
       title: pkg.bookTitle,
+      author: pkg.bookAuthor,
       metadataOnly: true,
       needsFullParse: true
     };
@@ -658,6 +671,7 @@ async function parseEpubMetadata(archive: EpubArchive, pkg: EpubPackage, id: str
     type: isManga ? 'manga' : 'epub',
     format: 'epub',
     title: pkg.bookTitle,
+    author: pkg.bookAuthor,
     ...coverFields,
     chapters: null,
     pageItems: null,
@@ -822,6 +836,7 @@ async function parseEpubFull(archive: EpubArchive, pkg: EpubPackage, id: string)
       type: 'manga',
       format: 'epub',
       title: pkg.bookTitle,
+      author: pkg.bookAuthor,
       cover,
       coverBlob,
       coverNative,
@@ -871,6 +886,7 @@ async function parseEpubFull(archive: EpubArchive, pkg: EpubPackage, id: string)
       (node.getAttribute('property') === 'rendition:layout' && node.textContent?.trim() === 'pre-paginated')
         || (node.getAttribute('properties') || '').split(/\s+/).includes('rendition:layout-pre-paginated')),
     title: pkg.bookTitle,
+    author: pkg.bookAuthor,
     ...coverFields,
     chapters,
     epubStyleSheets,
@@ -975,7 +991,8 @@ export async function parseEpubFile(file: Blob & { name?: string }, options: Epu
           const texts: (string | null)[] = [];
           for (const path of paths) {
             const entry = zip.file(path);
-            texts.push(entry ? await entry.async('text').catch(() => null) : null);
+            const raw = entry ? await entry.async('text').catch(() => null) : null;
+            texts.push(raw === null ? null : stripUtf8Bom(raw));
           }
           return texts;
         },
