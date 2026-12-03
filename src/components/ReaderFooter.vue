@@ -6,6 +6,7 @@
     :aria-label="t('阅读进度')"
     :style="{ '--reader-footer-progress': `${progress}%` }"
     @pointerdown.stop
+    @touchstart.stop
     @click.stop
   >
     <div class="md-reader-footer-row" :class="{ 'is-scrubbing': scrubbing }">
@@ -45,7 +46,7 @@
 
     <div
       class="md-reader-footer-track"
-      :class="{ 'is-scrubbing': scrubbing, 'is-dragging': dragging, 'is-hidden': !trackVisible }"
+      :class="{ 'is-scrubbing': scrubbing, 'is-dragging': dragging, 'is-snapped': touchSnapTickIndex !== null, 'is-hidden': !trackVisible }"
       @pointerenter="onTrackPointerEnter"
       @pointermove="onTrackPointerMove"
       @pointerleave="onTrackPointerLeave"
@@ -63,7 +64,10 @@
         :aria-valuetext="rangeValueText"
         @input="onInput"
         @change="onRangeChange"
+        @touchstart="onRangeTouchStart"
+        @contextmenu.prevent
         @pointerdown="onPointerDown"
+        @lostpointercapture="onRangeLostPointerCapture"
         @focus="onFocus"
         @blur="onBlur"
         @keydown="onKeydown"
@@ -74,7 +78,7 @@
         v-for="tick in chapterTicks"
         :key="tick.pageIndex"
         class="md-reader-footer-tick"
-        :class="{ 'is-snap-target': !dragging && hoveredTickIndex === tick.pageIndex }"
+        :class="{ 'is-snap-target': (!dragging && hoveredTickIndex === tick.pageIndex) || touchSnapTickIndex === tick.pageIndex }"
         :style="{ left: `${tick.percent}%` }"
         aria-hidden="true"
       ></span>
@@ -109,7 +113,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { useReaderStore } from '../stores/reader.ts';
 import { useUiStore } from '../stores/ui.ts';
 import { isAndroid } from '../services/platform.ts';
-import { findChapterTickAtX, resolveReaderFolios, type ReaderChapterTick } from '../services/readerLayout.ts';
+import { findChapterTickAtX, resolveReaderFolios, resolveTouchChapterSnap, type ReaderChapterTick } from '../services/readerLayout.ts';
 import MdIcon from './MdIcon.vue';
 import type { ReaderPage } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
@@ -126,6 +130,8 @@ const trackHovered = ref(false);
 const pageCountVisible = ref(false);
 const keyboardFocus = ref(false);
 const hoveredTickIndex = ref<number | null>(null);
+const touchSnapTickIndex = ref<number | null>(null);
+const touchWeightedProgress = ref<number | null>(null);
 const seeking = computed(() => scrubbing.value || keyboardFocus.value);
 const pointerActive = ref(false);
 watch(pointerActive, active => { reader.progressPointerActive = active; }, { flush: 'sync' });
@@ -166,6 +172,17 @@ const chapterCharPrefix = computed(() => {
   return prefix;
 });
 
+const chapterPageRanges = computed(() => {
+  const ranges = new Map<number, { start: number; end: number }>();
+  reader.activePages.forEach(({ chapterIndex }, index) => {
+    if (chapterIndex === undefined) return;
+    const range = ranges.get(chapterIndex);
+    if (range) range.end = index;
+    else ranges.set(chapterIndex, { start: index, end: index });
+  });
+  return ranges;
+});
+
 function estimateNovelProgress(pageIndex: number): number | null {
   if (!isNovelPaginating.value) return null;
   const prefix = chapterCharPrefix.value;
@@ -176,12 +193,9 @@ function estimateNovelProgress(pageIndex: number): number | null {
   const idx = Math.min(pageIndex, pages.length - 1);
   const chapter = pages[idx]?.chapterIndex;
   if (typeof chapter !== 'number' || chapter < 0 || chapter >= prefix.length - 1) return null;
-  let start = idx;
-  let end = idx;
-  while (start > 0 && pages[start - 1]?.chapterIndex === chapter) start--;
-  while (end + 1 < pages.length && pages[end + 1]?.chapterIndex === chapter) end++;
-  const chapterPages = end - start + 1;
-  const inChapter = chapterPages > 1 ? (idx - start) / chapterPages : 0;
+  const range = chapterPageRanges.value.get(chapter);
+  if (!range) return null;
+  const inChapter = (idx - range.start) / (range.end - range.start + 1);
   const weight = prefix[chapter] + inChapter * (prefix[chapter + 1] - prefix[chapter]);
   return Math.min(100, Math.max(0, (weight / totalWeight) * 100));
 }
@@ -247,6 +261,7 @@ const previousPageNumber = computed<number | null>(() => {
 });
 
 const progress = computed(() => {
+  if (touchWeightedProgress.value !== null) return touchWeightedProgress.value;
   if (!seeking.value && stableNovelProgress.value !== null) return stableNovelProgress.value;
   if (!maxIndex.value) return 0;
   return Math.min(100, Math.max(0, (sliderValue.value / maxIndex.value) * 100));
@@ -254,22 +269,15 @@ const progress = computed(() => {
 
 const chapterTicks = computed<ReaderChapterTick[]>(() => {
   const pages = reader.activePages;
-  // 拖动和键盘定位按当前页索引操作，刻度随滑块采用同一比例。
-  if (!seeking.value && isNovelPaginating.value && chapterCharPrefix.value) {
+  // 触屏拖动沿用长按前的字符权重刻度，避免手指下方的章节在起拖时移位。
+  if ((!seeking.value || touchWeightedProgress.value !== null) && isNovelPaginating.value && chapterCharPrefix.value) {
     const prefix = chapterCharPrefix.value;
     const totalWeight = prefix[prefix.length - 1];
     if (!totalWeight || prefix.length < 4) return [];
-    const chapterStartPages = new Map<number, number>();
-    for (let idx = 0; idx < pages.length; idx++) {
-      const chapter = pages[idx]?.chapterIndex;
-      if (typeof chapter === 'number' && !chapterStartPages.has(chapter)) {
-        chapterStartPages.set(chapter, idx);
-      }
-    }
     const ticks: ReaderChapterTick[] = [];
     let lastPercent = -10;
     for (let i = 1; i < prefix.length - 1; i++) {
-      const pageIndex = chapterStartPages.get(i);
+      const pageIndex = chapterPageRanges.value.get(i)?.start;
       if (pageIndex === undefined) continue;
       const pct = (prefix[i] / totalWeight) * 100;
       if (pct < 1.5 || pct > 98.5 || pct - lastPercent < 2.2) continue;
@@ -341,6 +349,7 @@ watch(maxIndex, value => {
 });
 
 watch(() => reader.currentBook?.id, () => {
+  abortPointer();
   scrubbing.value = false;
   dragging.value = false;
   trackVisible.value = true;
@@ -350,15 +359,7 @@ watch(() => reader.currentBook?.id, () => {
     clearTimeout(pageCountTimer);
     pageCountTimer = null;
   }
-  pointerActive.value = false;
-  activePointerId = null;
-  mouseSnapTarget = null;
   hoveredTickIndex.value = null;
-  if (touchHoldTimer) clearTimeout(touchHoldTimer);
-  touchHoldTimer = null;
-  touchPointerActive = false;
-  touchHoldPending = false;
-  touchScrubActive = false;
   sliderValue.value = Math.min(reader.currentIndex, maxIndex.value);
 });
 
@@ -398,10 +399,34 @@ function onInput(event: Event) {
   triggerPageHaptic();
 }
 
+function vibrateAndroid(ms: number) {
+  if (!isAndroid) return;
+  try { navigator.vibrate?.(ms); } catch (err) {}
+}
+
 function triggerPageHaptic() {
   if (!pointerActive.value || !isAndroid || previewIndex.value === lastHapticIndex) return;
   lastHapticIndex = previewIndex.value;
-  try { navigator.vibrate?.(8); } catch (err) {}
+  vibrateAndroid(8);
+}
+
+function triggerChapterSnapHaptic() {
+  lastHapticIndex = previewIndex.value;
+  vibrateAndroid(18);
+}
+
+function releaseTouchPointerCapture(pointerId: number | null) {
+  if (pointerId === null) return;
+  try {
+    if (rangeEl.value?.hasPointerCapture?.(pointerId)) {
+      rangeEl.value.releasePointerCapture(pointerId);
+    }
+  } catch (err) {}
+}
+
+function onRangeTouchStart(event: TouchEvent) {
+  // 阻止安卓 WebView 把原生 range 长按当成文本选择或滑块拦截并触发 pointercancel。
+  if (event.touches.length === 1) event.preventDefault();
 }
 
 // 松手 / 键盘 change 只提交一次；重复调用时 currentIndex 已相等，直接跳过。
@@ -423,6 +448,8 @@ function updateHoveredTick(clientX: number) {
 
 function onPointerDown(event: PointerEvent) {
   if (event.pointerType === 'mouse' && event.button !== 0) return;
+  if (event.pointerType !== 'mouse' && event.isPrimary === false) return;
+  if (pointerActive.value && activePointerId !== null && event.pointerId !== activePointerId) return;
   if (event.pointerType !== 'mouse' && !trackVisible.value) {
     trackVisible.value = true;
     ignoreRevealChange = true;
@@ -443,7 +470,9 @@ function onPointerDown(event: PointerEvent) {
   if (event.pointerType !== 'mouse') {
     mouseSnapTarget = null;
     hoveredTickIndex.value = null;
+    touchSnapTickIndex.value = null;
     event.preventDefault();
+    try { rangeEl.value?.setPointerCapture?.(event.pointerId); } catch (err) {}
     touchPointerActive = true;
     touchHoldPending = true;
     touchScrubActive = false;
@@ -453,9 +482,10 @@ function onPointerDown(event: PointerEvent) {
       if (!pointerActive.value || !touchHoldPending) return;
       touchHoldPending = false;
       touchScrubActive = true;
+      if (isNovelPaginating.value && chapterCharPrefix.value) touchWeightedProgress.value = progress.value;
       scrubbing.value = true;
       ui.pinChrome();
-      setSliderFromPointer(pointerStartX);
+      applyTouchSliderAt(pointerStartX, true);
     }, 350);
     return;
   }
@@ -507,19 +537,16 @@ function canHoverTrack() {
 function onPointerMove(event: PointerEvent) {
   if (touchPointerActive && event.pointerId === activePointerId) {
     if (touchHoldPending) {
-      if (Math.hypot(event.clientX - pointerStartX, event.clientY - pointerStartY) >= 8) {
-        if (touchHoldTimer) clearTimeout(touchHoldTimer);
-        touchHoldTimer = null;
-        touchHoldPending = false;
-        pointerActive.value = false;
-        activePointerId = null;
-        touchPointerActive = false;
+      if (Math.hypot(event.clientX - pointerStartX, event.clientY - pointerStartY) >= 12) {
+        endPointer(false);
       }
       return;
     }
     if (touchScrubActive) {
-      dragging.value = Math.abs(event.clientX - pointerStartX) >= 3;
-      setSliderFromPointer(event.clientX);
+      if (!dragging.value && Math.abs(event.clientX - pointerStartX) >= 3) {
+        dragging.value = true;
+      }
+      applyTouchSliderAt(event.clientX);
     }
     return;
   }
@@ -534,6 +561,44 @@ function onPointerMove(event: PointerEvent) {
   }
 }
 
+function pageValueFromWeightedProgress(ratio: number) {
+  const prefix = chapterCharPrefix.value;
+  if (!prefix || ratio >= 1) return ratio * maxIndex.value;
+  const weight = ratio * prefix[prefix.length - 1];
+  const end = prefix.findIndex(chapterEnd => chapterEnd > weight);
+  const range = chapterPageRanges.value.get(end - 1);
+  if (!range) return ratio * maxIndex.value;
+  const inChapter = (weight - prefix[end - 1]) / (prefix[end] - prefix[end - 1]);
+  return Math.min(range.end, range.start + inChapter * (range.end - range.start + 1));
+}
+
+function applyTouchSliderAt(clientX: number, isActivation = false) {
+  const bounds = rangeEl.value?.getBoundingClientRect();
+  if (!bounds || !bounds.width) return;
+  const snap = resolveTouchChapterSnap(chapterTicks.value, clientX, bounds.left, bounds.width, touchSnapTickIndex.value);
+  if (snap.snappedTick) {
+    touchSnapTickIndex.value = snap.snappedTick.pageIndex;
+    sliderValue.value = clampSliderValue(snap.snappedTick.pageIndex);
+    if (touchWeightedProgress.value !== null) touchWeightedProgress.value = snap.snappedTick.percent;
+    if (snap.newlySnapped) triggerChapterSnapHaptic();
+    return;
+  }
+  touchSnapTickIndex.value = null;
+  const ratio = Math.min(1, Math.max(0, (clientX - bounds.left) / bounds.width));
+  if (touchWeightedProgress.value !== null) {
+    touchWeightedProgress.value = ratio * 100;
+    sliderValue.value = clampSliderValue(pageValueFromWeightedProgress(ratio));
+  } else {
+    sliderValue.value = clampSliderValue(ratio * maxIndex.value);
+  }
+  if (isActivation) {
+    lastHapticIndex = previewIndex.value;
+    vibrateAndroid(12);
+  } else {
+    triggerPageHaptic();
+  }
+}
+
 function setSliderFromPointer(clientX: number) {
   const bounds = rangeEl.value?.getBoundingClientRect();
   if (!bounds || !bounds.width) return;
@@ -545,14 +610,19 @@ function endPointer(commitValue: boolean) {
   if (!pointerActive.value) return;
   const shouldCommit = commitValue && (!touchPointerActive || touchScrubActive);
   const wasScrubbing = scrubbing.value;
+  const pid = activePointerId;
+  const wasTouch = touchPointerActive;
   if (touchHoldTimer) clearTimeout(touchHoldTimer);
   touchHoldTimer = null;
   pointerActive.value = false;
   activePointerId = null;
   mouseSnapTarget = null;
+  touchSnapTickIndex.value = null;
+  touchWeightedProgress.value = null;
   touchPointerActive = false;
   touchHoldPending = false;
   touchScrubActive = false;
+  if (wasTouch) releaseTouchPointerCapture(pid);
   scrubbing.value = false;
   dragging.value = false;
   if (shouldCommit) commit();
@@ -570,6 +640,10 @@ function onWindowPointerUp(event: PointerEvent) {
 function onWindowPointerCancel(event: PointerEvent) {
   if (activePointerId !== null && event.pointerId !== activePointerId) return;
   endPointer(false);
+}
+
+function onRangeLostPointerCapture(event: PointerEvent) {
+  if (touchPointerActive && event.pointerId === activePointerId) endPointer(false);
 }
 
 // 指针在滑条外松开时 window 上的 pointerup 负责收尾；个别 WebKit 版本只给 change，这里兜底一次

@@ -142,3 +142,38 @@ test('章节刻度命中检测在半径内吸附最近章节，超出半径或�
   assert.equal(findChapterTickAtX(ticks, 300, 100, 0), null);
   assert.equal(findChapterTickAtX([], 300, 100, 1000), null);
 });
+
+test('触屏长按拖动章节刻度磁吸带滞回，继续拖动超出释放半径后取消吸附', async () => {
+  const {
+    TOUCH_CHAPTER_SNAP_CAPTURE_PX,
+    TOUCH_CHAPTER_SNAP_RELEASE_PX,
+    resolveTouchChapterSnap
+  } = await import('../src/services/readerLayout.ts');
+  const ticks = [
+    { percent: 25, pageIndex: 25 },
+    { percent: 26.8, pageIndex: 27 },
+    { percent: 60, pageIndex: 60 }
+  ];
+  // trackLeft=100, trackWidth=1000 => 25% at 350px, 26.8% at 368px, 60% at 700px
+  assert.deepEqual(
+    resolveTouchChapterSnap(ticks, 350 + TOUCH_CHAPTER_SNAP_CAPTURE_PX, 100, 1000, null),
+    { snappedTick: ticks[0], newlySnapped: true }
+  );
+  // 滞回区间内（8px < 12px <= 14px）保持吸附且不再重复触发 newlySnapped
+  assert.deepEqual(
+    resolveTouchChapterSnap(ticks, 350 - (TOUCH_CHAPTER_SNAP_RELEASE_PX - 2), 100, 1000, 25),
+    { snappedTick: ticks[0], newlySnapped: false }
+  );
+  // 离开释放半径后脱离吸附
+  assert.deepEqual(
+    resolveTouchChapterSnap(ticks, 350 - (TOUCH_CHAPTER_SNAP_RELEASE_PX + 1), 100, 1000, 25),
+    { snappedTick: null, newlySnapped: false }
+  );
+  // 从 350px 直接滑向更近的相邻刻度 368px（距 368px 为 7px < 距 350px 的 11px）时切换到相邻刻度
+  assert.deepEqual(
+    resolveTouchChapterSnap(ticks, 361, 100, 1000, 25),
+    { snappedTick: ticks[1], newlySnapped: true }
+  );
+  assert.deepEqual(resolveTouchChapterSnap([], 350, 100, 1000, null), { snappedTick: null, newlySnapped: false });
+  assert.deepEqual(resolveTouchChapterSnap(ticks, 350, 100, 0, null), { snappedTick: null, newlySnapped: false });
+});

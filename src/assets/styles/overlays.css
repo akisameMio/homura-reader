@@ -160,7 +160,7 @@
       right: 0;
       bottom: 0;
       left: 0;
-      padding: 6px 24px calc(8px + env(safe-area-inset-bottom, 0px));
+      padding: 6px 24px calc(8px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
       color: var(--md-reader-ink);
       background: transparent;
       font-family: var(--font-sans, system-ui, sans-serif);
@@ -387,6 +387,13 @@
       height: 7px;
       background: color-mix(in oklab, var(--md-reader-paper) 65%, var(--md-reader-ink));
     }
+    .md-reader-footer-track.is-snapped .md-reader-footer-thumb {
+      transform: translate(-50%, -50%) scale(1.14);
+    }
+    .md-reader-footer-track.is-snapped .md-reader-footer-tick.is-snap-target {
+      height: 9px;
+      background: color-mix(in oklab, var(--md-reader-ink) 72%, transparent);
+    }
     .md-reader-footer-track.is-scrubbing .md-reader-footer-track-fill {
       background: color-mix(in oklab, var(--md-reader-ink) 46%, transparent);
       transition:
@@ -452,7 +459,7 @@
       .md-reader-footer {
         --reader-footer-inline-pad: 16px;
         bottom: 10px;
-        padding: 5px 16px calc(7px + env(safe-area-inset-bottom, 0px));
+        padding: 5px 16px calc(7px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
       }
       .md-reader-footer-row {
         gap: 10px;

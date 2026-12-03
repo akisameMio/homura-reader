@@ -263,3 +263,46 @@ export function findChapterTickAtX(
   }
   return closest;
 }
+
+export const TOUCH_CHAPTER_SNAP_CAPTURE_PX = 8;
+export const TOUCH_CHAPTER_SNAP_RELEASE_PX = 14;
+
+export interface TouchChapterSnapResult {
+  snappedTick: ReaderChapterTick | null;
+  newlySnapped: boolean;
+}
+
+/** 触屏长按拖动带滞回的章节刻度磁吸判定：进入吸附半径锁定，超出释放半径自动脱离。 */
+export function resolveTouchChapterSnap(
+  ticks: readonly ReaderChapterTick[],
+  clientX: number,
+  trackLeft: number,
+  trackWidth: number,
+  currentSnapPageIndex: number | null,
+  captureRadiusPx = TOUCH_CHAPTER_SNAP_CAPTURE_PX,
+  releaseRadiusPx = TOUCH_CHAPTER_SNAP_RELEASE_PX
+): TouchChapterSnapResult {
+  if (!ticks.length || !Number.isFinite(clientX) || !Number.isFinite(trackLeft) || trackWidth <= 0 || captureRadiusPx <= 0) {
+    return { snappedTick: null, newlySnapped: false };
+  }
+  const effectiveReleasePx = Math.max(captureRadiusPx, releaseRadiusPx);
+  if (currentSnapPageIndex !== null) {
+    const currentTick = ticks.find(tick => tick.pageIndex === currentSnapPageIndex) ?? null;
+    if (currentTick) {
+      const currentDist = Math.abs(clientX - (trackLeft + (currentTick.percent / 100) * trackWidth));
+      const nearest = findChapterTickAtX(ticks, clientX, trackLeft, trackWidth, captureRadiusPx);
+      if (nearest && nearest.pageIndex !== currentTick.pageIndex) {
+        const nearestDist = Math.abs(clientX - (trackLeft + (nearest.percent / 100) * trackWidth));
+        if (nearestDist < currentDist) {
+          return { snappedTick: nearest, newlySnapped: true };
+        }
+      }
+      if (currentDist <= effectiveReleasePx) {
+        return { snappedTick: currentTick, newlySnapped: false };
+      }
+      return { snappedTick: null, newlySnapped: false };
+    }
+  }
+  const matched = findChapterTickAtX(ticks, clientX, trackLeft, trackWidth, captureRadiusPx);
+  return { snappedTick: matched, newlySnapped: matched !== null };
+}
