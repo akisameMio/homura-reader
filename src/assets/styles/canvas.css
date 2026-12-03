@@ -73,7 +73,11 @@
       backface-visibility: hidden;
       transform: translate3d(0, 0, 0);
       overflow: hidden;
+      contain: layout style paint;
       background: var(--md-reader-paper, var(--md-surface));
+    }
+    .reader-turn-page-number {
+      contain: layout style paint;
     }
 
     .reader-cover-dimmer {

@@ -27,8 +27,7 @@
       <div
         ref="pillTrackRef"
         class="library-pill-track"
-        :class="{ 'is-scroll-hidden': scrollHidden, 'is-morphing': pillMorphing }"
-        :inert="scrollHidden"
+        :class="{ 'is-morphing': pillMorphing }"
         @pointermove="onToolPointerMove"
         @pointerleave="hideToolTooltip"
         @pointerdown="onToolPointerDown"
@@ -55,7 +54,6 @@
               <MdIconButton
                 hover-layer
                 class="library-tool"
-                :class="{ 'is-tonal': filterOpen || type !== 'all' }"
                 :aria-label="t('筛选与排序')"
                 :aria-expanded="filterOpen"
                 aria-haspopup="dialog"
@@ -166,9 +164,9 @@
   >
     <template #status>
       <MdIconButton
-        v-if="hasCustomFilterOrSort"
         type="button"
         class="md-icon-button shelf-filter-reset"
+        :disabled="!hasCustomFilterOrSort"
         :title="t('重置')"
         :aria-label="t('重置')"
         @click="resetFilterAndSort"
@@ -224,7 +222,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch, shallowRef, onBeforeUnmount, type PropType } from 'vue';
+import { computed, nextTick, ref, watch, shallowRef, onBeforeUnmount } from 'vue';
 import { useSettingsStore } from '../stores/settings.ts';
 import { useUiStore } from '../stores/ui.ts';
 import { useViewport } from '../composables/useViewport.ts';
@@ -241,9 +239,6 @@ const { t } = useI18n();
 
 const props = defineProps({
   title: { type: String, default: '书架' },
-  scrollRoot: { type: Object as PropType<HTMLElement | null>, default: null },
-  containedScroll: { type: Boolean, default: false },
-  importOpen: { type: Boolean, default: false },
   filterOpen: { type: Boolean, default: false },
   query: { type: String, default: '' },
   type: { type: String, default: 'all' },
@@ -272,7 +267,6 @@ const expandedField = ref<'search' | 'selection'>('search');
 const pillMorphing = ref(false);
 // 仅在 工具栏 ↔ 搜索框 过渡或搜索展开态启用共享放大镜滑行，批量选择态正常淡出。
 const searchMorphActive = computed(() => expandedField.value === 'search' && (pillMode.value === 'search' || pillMorphing.value));
-const scrollHidden = ref(false);
 const toolbarRef = shallowRef<HTMLElement | null>(null);
 const pillTrackRef = shallowRef<HTMLElement | null>(null);
 const searchFieldRef = shallowRef<HTMLElement | null>(null);
@@ -280,7 +274,6 @@ const searchInputRef = shallowRef<HTMLInputElement | null>(null);
 const searchButtonRef = shallowRef<InstanceType<typeof MdIconButton> | null>(null);
 const selectionFieldRef = shallowRef<HTMLElement | null>(null);
 const selectionButtonRef = shallowRef<InstanceType<typeof MdIconButton> | null>(null);
-const scrollSpring = makeAxis(0, 620);
 const pillSpring = makeAxis(0, 740);
 let cancelPillSpring: (() => void) | null = null;
 let hoveredTooltip: HTMLElement | null = null;
@@ -294,150 +287,6 @@ watch(() => props.query, value => {
   if (!value.trim() && searchOpen.value && !searchFieldRef.value?.contains(document.activeElement)) {
     searchOpen.value = false;
   }
-});
-
-const keepToolsVisible = computed(() => pillExpanded.value || props.filterOpen || props.importOpen);
-watch(keepToolsVisible, visible => {
-  if (visible) scrollHidden.value = false;
-});
-
-const SCROLL_IDLE_DELAY = 160;
-
-watch([() => props.scrollRoot, () => props.containedScroll, () => props.title], ([root, containedScroll], _, onCleanup) => {
-  scrollHidden.value = false;
-  const column = root?.parentElement;
-  if (!root || !column) return;
-  const scroller = containedScroll ? root : (document.scrollingElement ?? document.documentElement);
-  const scrollEventTarget = containedScroll ? root : document;
-
-  let wheelDistance = 0;
-  let lastWheelTime = -Infinity;
-  let previousScrollTop = readScrollTop();
-  let scrollIdleTimer: number | undefined;
-  let touch: { id: number; startX: number; startY: number; turningY: number; vertical: boolean } | null = null;
-
-  function readScrollTop() {
-    const maxScrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    return Math.max(0, Math.min(maxScrollTop, scroller.scrollTop));
-  }
-
-  function onScroll() {
-    const scrollTop = readScrollTop();
-    if (scrollHidden.value && scrollTop < previousScrollTop) {
-      wheelDistance = 0;
-      scrollHidden.value = false;
-    }
-    previousScrollTop = scrollTop;
-    scheduleToolsRestore();
-  }
-
-  function scheduleToolsRestore() {
-    window.clearTimeout(scrollIdleTimer);
-    if (!scrollHidden.value || touch?.vertical) return;
-    scrollIdleTimer = window.setTimeout(() => {
-      wheelDistance = 0;
-      scrollHidden.value = false;
-    }, SCROLL_IDLE_DELAY);
-  }
-
-  function resetIfNoScrollRange() {
-    if (scroller.scrollHeight > scroller.clientHeight + 1) return false;
-    window.clearTimeout(scrollIdleTimer);
-    scrollHidden.value = false;
-    wheelDistance = 0;
-    touch = null;
-    return true;
-  }
-
-  function updateTools(distance: number) {
-    if (keepToolsVisible.value || pillTrackRef.value?.querySelector(':focus-visible')) {
-      scrollHidden.value = false;
-    } else if (distance >= 12) {
-      scrollHidden.value = true;
-    } else if (distance <= -8) {
-      scrollHidden.value = false;
-    }
-    scheduleToolsRestore();
-  }
-
-  const onWheel = (event: WheelEvent) => {
-    if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-    if (resetIfNoScrollRange()) return;
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? column.clientHeight : 1;
-    const distance = event.deltaY * unit;
-    if (event.timeStamp - lastWheelTime > 150 || wheelDistance * distance < 0) wheelDistance = 0;
-    lastWheelTime = event.timeStamp;
-    wheelDistance += distance;
-    updateTools(wheelDistance);
-    if (wheelDistance >= 12 || wheelDistance <= -8) wheelDistance = 0;
-  };
-
-  function onTouchStart(event: TouchEvent) {
-    if (resetIfNoScrollRange()) return;
-    const point = event.touches.length === 1 ? event.touches[0] : null;
-    touch = point ? { id: point.identifier, startX: point.clientX, startY: point.clientY, turningY: point.clientY, vertical: false } : null;
-  }
-
-  function onTouchMove(event: TouchEvent) {
-    if (!touch) return;
-    const point = event.touches[0];
-    if (event.touches.length !== 1 || point.identifier !== touch.id || document.body.classList.contains('md-touch-dragging')) {
-      onTouchEnd();
-      return;
-    }
-    if (!touch.vertical) {
-      const horizontal = Math.abs(point.clientX - touch.startX);
-      const vertical = Math.abs(point.clientY - touch.startY);
-      if (horizontal >= 8 && horizontal >= vertical) touch = null;
-      if (!touch || vertical < 8 || vertical <= horizontal * 1.15) return;
-      touch.vertical = true;
-    }
-    if (resetIfNoScrollRange()) return;
-    // 用手指最近的转向点判断反向，长滑时也能立即把胶囊带回来。
-    const wasHidden = scrollHidden.value;
-    touch.turningY = wasHidden ? Math.min(touch.turningY, point.clientY) : Math.max(touch.turningY, point.clientY);
-    updateTools(touch.turningY - point.clientY);
-    if (scrollHidden.value !== wasHidden || keepToolsVisible.value) touch.turningY = point.clientY;
-  }
-
-  function onTouchEnd() {
-    touch = null;
-    scheduleToolsRestore();
-  }
-
-  column.addEventListener('wheel', onWheel, { passive: true });
-  scrollEventTarget.addEventListener('scroll', onScroll, { passive: true });
-  root.addEventListener('touchstart', onTouchStart, { passive: true });
-  root.addEventListener('touchmove', onTouchMove, { passive: true });
-  root.addEventListener('touchend', onTouchEnd, { passive: true });
-  root.addEventListener('touchcancel', onTouchEnd, { passive: true });
-  window.addEventListener('resize', resetIfNoScrollRange);
-  onCleanup(() => {
-    window.clearTimeout(scrollIdleTimer);
-    column.removeEventListener('wheel', onWheel);
-    scrollEventTarget.removeEventListener('scroll', onScroll);
-    root.removeEventListener('touchstart', onTouchStart);
-    root.removeEventListener('touchmove', onTouchMove);
-    root.removeEventListener('touchend', onTouchEnd);
-    root.removeEventListener('touchcancel', onTouchEnd);
-    window.removeEventListener('resize', resetIfNoScrollRange);
-  });
-}, { immediate: true, flush: 'post' });
-
-watch(scrollHidden, (hidden, _, onCleanup) => {
-  hideToolTooltip();
-  const track = pillTrackRef.value;
-  if (!track) return;
-  const property = '--library-tools-spring-progress';
-  scrollSpring.target = hidden ? 1 : 0;
-  if (prefersReducedMotion()) {
-    snapAxes([scrollSpring]);
-    track.style.removeProperty(property);
-    return;
-  }
-  const paint = () => track.style.setProperty(property, String(Math.min(1, Math.max(0, scrollSpring.pos))));
-  paint();
-  onCleanup(runSpring([scrollSpring], paint, () => track.style.removeProperty(property), { damping: 0.9 }));
 });
 
 watch(pillMode, mode => {
@@ -486,7 +335,7 @@ function onToolPointerMove(event: PointerEvent) {
     || (event.clientX === pointerX && event.clientY === pointerY)) return;
   pointerX = event.clientX;
   pointerY = event.clientY;
-  if (pillMorphing.value || scrollHidden.value) return;
+  if (pillMorphing.value) return;
   const tooltip = (event.target as Element).closest<HTMLElement>('.shelf-tool-tooltip');
   if (tooltip === hoveredTooltip) return;
   hideToolTooltip();
@@ -630,6 +479,7 @@ const sortOptions = [
   top: 0;
   flex: none;
   height: var(--library-topbar-height);
+  padding-block-start: var(--homura-safe-top);
   pointer-events: none;
 }
 .has-contained-shelf-scroll .library-header-bar {
@@ -706,23 +556,12 @@ button.library-title-text {
   opacity: 0.45;
 }
 .library-pill-track {
-  --library-tools-target: 0;
-  --library-tools-progress: var(--library-tools-target);
   position: absolute;
   z-index: 1;
   inset-inline-end: var(--library-toolbar-inset);
   width: var(--library-pill-expanded-width);
   height: var(--library-action-size);
   pointer-events: none;
-  transform: translateY(calc(-1 * var(--library-topbar-height) * var(--library-tools-progress)));
-}
-.library-pill-track.is-scroll-hidden {
-  --library-tools-target: 1;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .library-pill-track {
-    --library-tools-progress: var(--library-tools-spring-progress, var(--library-tools-target));
-  }
 }
 .library-pill-surface {
   position: absolute;
@@ -766,7 +605,7 @@ button.library-title-text {
 .library-pill-track.is-morphing .library-pill-buttons {
   filter: blur(calc((1 - var(--library-tools-opacity)) * 5px));
 }
-.library-pill-track:is(.is-morphing, .is-scroll-hidden) :deep(.shelf-tool-tooltip-label) {
+.library-pill-track.is-morphing :deep(.shelf-tool-tooltip-label) {
   visibility: hidden;
   transition: none;
 }
@@ -848,7 +687,6 @@ button.library-title-text {
 @media (max-width: 899px) {
   .library-header-bar {
     position: relative;
-    padding-block-start: env(safe-area-inset-top);
   }
   .library-toolbar {
     --library-toolbar-inset: 16px;

@@ -40,6 +40,7 @@ import { scheduleSmartStorage } from '../services/smartStorageRuntime.ts';
 import { readSmartStorageConfig } from '../services/smartStorageSettings.ts';
 import { SMART_STORAGE_DEFAULTS } from '../services/smartStorage.ts';
 import { canStoreManagedNovel } from '../services/managedBook.ts';
+import { hasEpubShadowContent } from '../services/epubColumns.ts';
 import type { Book, ReaderPage } from '../types.ts';
 
 /** 长篇小说增量分页任务对象（内部仅 reader store 使用） */
@@ -62,6 +63,7 @@ interface ReaderLayout {
   direction: string;
   pagedDirection: string;
   verticalText: boolean;
+  followBookLayout: boolean;
   spread: number;
   coverOffset: boolean;
   fontSize: number;
@@ -390,6 +392,7 @@ export const useReaderStore = defineStore('reader', () => {
 
     if (LAYOUT_DIRECTIONS.includes(saved.direction)) next.direction = saved.direction;
     if (typeof saved.verticalText === 'boolean') next.verticalText = saved.verticalText;
+    if (typeof saved.followBookLayout === 'boolean') next.followBookLayout = saved.followBookLayout;
     if (saved.spread === 1 || saved.spread === 2) next.spread = saved.spread;
     if (typeof saved.coverOffset === 'boolean') next.coverOffset = saved.coverOffset;
     if (Number.isFinite(saved.fontSize)) next.fontSize = clampNovelFontSize(saved.fontSize);
@@ -1076,6 +1079,12 @@ export const useReaderStore = defineStore('reader', () => {
     touchProgress();
   }
 
+  function setFollowBookLayout(value: boolean) {
+    if (!currentBook.value || !hasEpubShadowContent(currentBook.value)) return;
+    updateNovelTypography({ followBookLayout: !!value });
+    touchProgress();
+  }
+
   async function setCustomCover(file: File | null) {
     const id = currentBook.value?.id;
     if (!id) return;
@@ -1311,6 +1320,7 @@ export const useReaderStore = defineStore('reader', () => {
     setLineHeight,
     setPageMargin,
     setVerticalText,
+    setFollowBookLayout,
     setCustomCover,
     goNextPage,
     goPrevPage,

@@ -208,6 +208,65 @@ test('竖排默认值只给未保存该选项的作品，已有横排记录不�
   assert.equal(reader.layoutConfig.verticalText, false);
 }));
 
+test('跟随原书排版默认开启、按书保存并可在精排与统一排版间切换，非流式 EPUB 忽略该开关', () => fixture(async ({ reader, settings, shelf, records }) => {
+  setSampleBooks(shelf, [{
+    id: 'shadow-epub', type: 'novel', format: 'epub',
+    chapters: Array.from({ length: 3 }, (_, index) => ({
+      title: `章节 ${index}`,
+      htmlContent: `<p>${`第${index}章正文。`.repeat(80)}</p>`,
+      shadowHtml: `<p class="book-p">${`第${index}章原书正文。`.repeat(80)}</p>`
+    }))
+  }, {
+    id: 'plain-txt', type: 'novel', format: 'txt',
+    chapters: [{ title: '第一章', htmlContent: '<p>纯文本正文。</p>' }]
+  }]);
+
+  assert.equal(settings.readerDefaults.followBookLayout, true);
+  assert.equal(await reader.openBook('shadow-epub'), true);
+  assert.equal(reader.layoutConfig.followBookLayout, true);
+  assert.equal(reader.activePages[0].type, 'epub-column');
+
+  reader.currentIndex = reader.activePages.findIndex(page => page.chapterIndex === 1);
+  reader.setFollowBookLayout(false);
+  assert.equal(reader.layoutConfig.followBookLayout, false);
+  assert.equal(reader.activePages[reader.currentIndex].chapterIndex, 1);
+  assert.notEqual(reader.activePages[0].type, 'epub-column');
+
+  reader.closeReader();
+  assert.equal(records.at(-1).layout.followBookLayout, false);
+  assert.equal(await reader.openBook('shadow-epub'), true);
+  assert.equal(reader.layoutConfig.followBookLayout, false);
+  assert.notEqual(reader.activePages[0].type, 'epub-column');
+
+  reader.setFollowBookLayout(true);
+  assert.equal(reader.layoutConfig.followBookLayout, true);
+  assert.equal(reader.activePages[0].type, 'epub-column');
+
+  assert.equal(await reader.openBook('plain-txt'), true);
+  assert.equal(reader.layoutConfig.followBookLayout, true);
+  reader.setFollowBookLayout(false);
+  assert.equal(reader.layoutConfig.followBookLayout, true);
+}));
+
+test('跟随原书排版默认值只作用于无排版记录的新书，已有记录不被覆盖', () => fixture(async ({ reader, settings, shelf }) => {
+  settings.setReaderDefault('followBookLayout', false);
+  assert.equal(JSON.parse(localStorage.getItem('homura_reader_defaults')).followBookLayout, false);
+  const epub = id => ({
+    id, type: 'novel', format: 'epub',
+    chapters: [{ title: '第一章', htmlContent: '<p>正文。</p>', shadowHtml: '<p>原书。</p>' }]
+  });
+  setSampleBooks(shelf, [epub('new-epub'), epub('saved-epub')]);
+  shelf.progressMap = { 'saved-epub': { id: 'saved-epub', ratio: 0, layout: { followBookLayout: true } } };
+
+  assert.equal(await reader.openBook('new-epub'), true);
+  assert.equal(reader.layoutConfig.followBookLayout, false);
+  assert.notEqual(reader.activePages[0].type, 'epub-column');
+
+  assert.equal(await reader.openBook('saved-epub'), true);
+  assert.equal(reader.layoutConfig.followBookLayout, true);
+  assert.equal(reader.activePages[0].type, 'epub-column');
+}));
+
 test('小说实际单双页与分页测量共用断点，899px 不会把两页挤入单页宽度', () => fixture(async ({ reader, shelf }) => {
   setSampleBooks(shelf, [{ id: 'geometry', type: 'novel', format: 'txt', chapters: [{ title: '第一章', htmlContent: '<p>正文。</p>' }] }]);
   assert.equal(await reader.openBook('geometry'), true);

@@ -47,9 +47,12 @@ export interface EpubColumnPaginator {
 }
 
 const EPUB_COLUMN_CACHE_LIMIT = 6;
+const USER_SHEET_CACHE_LIMIT = 8;
 const epubColumnPageCache = new WeakMap<Book, { chapters: Book['chapters']; layouts: Map<string, EpubColumnPageEntry[]> }>();
 const bookSheetCache = new WeakMap<Book, Map<string, CSSStyleSheet>>();
+const userSheetCache = new Map<string, CSSStyleSheet>();
 let cachedBaseSheet: CSSStyleSheet | null = null;
+let cachedScrollLayoutSheet: CSSStyleSheet | null = null;
 
 function supportsAdoptedStyleSheets(): boolean {
   return typeof CSSStyleSheet !== 'undefined'
@@ -65,6 +68,33 @@ function getBaseStyleSheet(): CSSStyleSheet | null {
     cachedBaseSheet.replaceSync(buildEpubBaseCss());
   }
   return cachedBaseSheet;
+}
+
+function getScrollLayoutStyleSheet(): CSSStyleSheet | null {
+  if (!supportsAdoptedStyleSheets()) return null;
+  if (!cachedScrollLayoutSheet) {
+    cachedScrollLayoutSheet = new CSSStyleSheet();
+    cachedScrollLayoutSheet.replaceSync(buildEpubScrollLayoutCss());
+  }
+  return cachedScrollLayoutSheet;
+}
+
+function getUserStyleSheet(cssText: string): CSSStyleSheet | null {
+  if (!supportsAdoptedStyleSheets()) return null;
+  let sheet = userSheetCache.get(cssText);
+  if (sheet) {
+    userSheetCache.delete(cssText);
+    userSheetCache.set(cssText, sheet);
+    return sheet;
+  }
+  sheet = new CSSStyleSheet();
+  sheet.replaceSync(cssText);
+  userSheetCache.set(cssText, sheet);
+  while (userSheetCache.size > USER_SHEET_CACHE_LIMIT) {
+    const oldest = userSheetCache.keys().next().value;
+    if (oldest !== undefined) userSheetCache.delete(oldest);
+  }
+  return sheet;
 }
 
 function getBookStyleSheet(book: Book, key: string, cssText: string): CSSStyleSheet | null {
@@ -83,12 +113,23 @@ function getBookStyleSheet(book: Book, key: string, cssText: string): CSSStyleSh
   return sheet;
 }
 
-/** 仅对具备 Shadow HTML 的流式 EPUB 翻页模式启用多栏引擎；TXT / MOBI / 漫画继续走既有路径。 */
-export function shouldUseEpubColumns(book: Book | null | undefined, layoutConfig: ReaderLayoutConfig): boolean {
+/** 判断书籍是否为具备 Shadow HTML 的流式 EPUB（翻页与纵向滚动共用前置条件）。 */
+export function hasEpubShadowContent(book: Book | null | undefined): boolean {
   if (!book || book.type === 'manga' || book.format !== 'epub' || book.epubFixedLayout) return false;
-  if (layoutConfig.direction === 'vertical') return false;
   const chapters = book.chapters;
   return Array.isArray(chapters) && chapters.some(chap => typeof chap?.shadowHtml === 'string');
+}
+
+/** 仅当具备 Shadow HTML 的流式 EPUB 且用户未关闭「跟随原书排版」时启用 Shadow DOM。 */
+export function shouldUseEpubShadow(book: Book | null | undefined, layoutConfig?: ReaderLayoutConfig): boolean {
+  if (layoutConfig?.followBookLayout === false) return false;
+  return hasEpubShadowContent(book);
+}
+
+/** 仅对具备 Shadow HTML 的流式 EPUB 翻页模式启用多栏引擎；TXT / MOBI / 漫画继续走既有路径。 */
+export function shouldUseEpubColumns(book: Book | null | undefined, layoutConfig: ReaderLayoutConfig): boolean {
+  if (layoutConfig.direction === 'vertical') return false;
+  return shouldUseEpubShadow(book, layoutConfig);
 }
 
 export function resolveEpubColumnGeometry(
@@ -122,8 +163,17 @@ export function buildEpubColumnLayoutCss(geometry: EpubColumnGeometry): string {
   const columnWidth = geometry.vertical ? geometry.height : geometry.width;
   return [
     `.epub-viewport { position: relative; width: ${geometry.width}px; height: ${geometry.height}px; overflow: hidden; contain: layout style paint; }`,
-    `.epub-columns { width: ${geometry.width}px; height: ${geometry.height}px; column-width: ${columnWidth}px; column-gap: ${geometry.gap}px; column-fill: auto; -webkit-column-width: ${columnWidth}px; -webkit-column-gap: ${geometry.gap}px; will-change: transform; }`,
+    `.epub-columns { width: ${geometry.width}px; height: ${geometry.height}px; column-width: ${columnWidth}px; column-gap: ${geometry.gap}px; column-fill: auto; -webkit-column-width: ${columnWidth}px; -webkit-column-gap: ${geometry.gap}px; }`,
     '.epub-end-sentinel { display: inline-block; width: 0; height: 0; overflow: hidden; visibility: hidden; }'
+  ].join('\n');
+}
+
+/** 构建纵向滚动视图专用的 Shadow DOM 布局 CSS。 */
+export function buildEpubScrollLayoutCss(): string {
+  return [
+    ':host { display: block; width: 100%; user-select: text; -webkit-user-select: text; }',
+    '.epub-doc { width: 100%; height: auto; }',
+    '.epub-doc img, .epub-doc svg { max-height: 85vh; max-height: 85dvh; }'
   ].join('\n');
 }
 
@@ -145,35 +195,27 @@ export function collectChapterCssTexts(book: Book, chapter: ChapterItem): Array<
   return result;
 }
 
-/** 将三层样式表（Base + Layout + Book CSS + User Override）应用到指定 ShadowRoot。 */
-export function applyEpubShadowStyles(
+function applyShadowLayerStyles(
   shadowRoot: ShadowRoot,
   book: Book,
   chapter: ChapterItem,
-  geometry: EpubColumnGeometry,
-  userOptions: EpubUserOverrideOptions
+  layoutCss: string,
+  layoutSheet: CSSStyleSheet | null,
+  userCss: string
 ) {
-  const layoutCss = buildEpubColumnLayoutCss(geometry);
-  const userCss = buildEpubUserOverrideCss({
-    ...userOptions,
-    writingMode: geometry.vertical ? 'vertical-rl' : 'horizontal-tb'
-  });
   const chapterCssList = collectChapterCssTexts(book, chapter);
 
   if (supportsAdoptedStyleSheets()) {
     const sheets: CSSStyleSheet[] = [];
     const base = getBaseStyleSheet();
     if (base) sheets.push(base);
-    const layoutSheet = new CSSStyleSheet();
-    layoutSheet.replaceSync(layoutCss);
-    sheets.push(layoutSheet);
+    if (layoutSheet) sheets.push(layoutSheet);
     for (const entry of chapterCssList) {
       const sheet = getBookStyleSheet(book, entry.key, entry.css);
       if (sheet) sheets.push(sheet);
     }
-    const userSheet = new CSSStyleSheet();
-    userSheet.replaceSync(userCss);
-    sheets.push(userSheet);
+    const userSheet = getUserStyleSheet(userCss);
+    if (userSheet) sheets.push(userSheet);
     shadowRoot.adoptedStyleSheets = sheets;
     return;
   }
@@ -194,6 +236,61 @@ export function applyEpubShadowStyles(
   }
   appendStyle('layout', layoutCss);
   appendStyle('base', buildEpubBaseCss());
+}
+
+/** 将三层样式表（Base + Layout + Book CSS + User Override）应用到指定 ShadowRoot。 */
+export function applyEpubShadowStyles(
+  shadowRoot: ShadowRoot,
+  book: Book,
+  chapter: ChapterItem,
+  geometry: EpubColumnGeometry,
+  userOptions: EpubUserOverrideOptions
+) {
+  const layoutCss = buildEpubColumnLayoutCss(geometry);
+  const userCss = buildEpubUserOverrideCss({
+    ...userOptions,
+    writingMode: geometry.vertical ? 'vertical-rl' : 'horizontal-tb'
+  });
+  let layoutSheet: CSSStyleSheet | null = null;
+  if (supportsAdoptedStyleSheets()) {
+    layoutSheet = new CSSStyleSheet();
+    layoutSheet.replaceSync(layoutCss);
+  }
+  applyShadowLayerStyles(shadowRoot, book, chapter, layoutCss, layoutSheet, userCss);
+}
+
+/** 将纵向滚动三层样式表（Base + Scroll Layout + Book CSS + User Override）应用到指定 ShadowRoot。 */
+export function applyEpubScrollShadowStyles(
+  shadowRoot: ShadowRoot,
+  book: Book,
+  chapter: ChapterItem,
+  userOptions: EpubUserOverrideOptions
+) {
+  const layoutCss = buildEpubScrollLayoutCss();
+  const userCss = buildEpubUserOverrideCss({
+    ...userOptions,
+    writingMode: 'horizontal-tb'
+  });
+  applyShadowLayerStyles(shadowRoot, book, chapter, layoutCss, getScrollLayoutStyleSheet(), userCss);
+}
+
+/** 在纵向滚动 ShadowRoot 内挂载（或复用）.epub-doc 正文容器。 */
+export function mountEpubScrollChapterDom(
+  shadowRoot: ShadowRoot,
+  shadowHtml: string,
+  chapterIndex: number
+): HTMLDivElement {
+  const owner = shadowRoot.ownerDocument;
+  let doc = shadowRoot.querySelector<HTMLDivElement>('.epub-doc');
+  if (!doc) {
+    shadowRoot.querySelectorAll('.epub-viewport, .epub-doc').forEach(node => node.remove());
+    doc = owner.createElement('div');
+    doc.className = 'epub-doc';
+    shadowRoot.appendChild(doc);
+  }
+  doc.setAttribute('data-chapter-index', String(chapterIndex));
+  doc.innerHTML = shadowHtml || '<p>（本章无正文内容）</p>';
+  return doc;
 }
 
 /** 在指定 ShadowRoot 内挂载（或复用）视口、列流与 .epub-doc 正文容器。 */

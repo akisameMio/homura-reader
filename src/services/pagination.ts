@@ -782,7 +782,8 @@ function computeNovelMetrics(layoutConfig: ReaderLayoutConfig) {
     layoutConfig.latinFontFamily || 'follow',
     layoutConfig.lineHeight || 'normal',
     layoutConfig.pageMargin || 'normal',
-    verticalText ? 'vertical-rl' : 'horizontal-tb'
+    verticalText ? 'vertical-rl' : 'horizontal-tb',
+    layoutConfig.followBookLayout === false ? 'uniform' : 'book'
   ].join('|');
   return { contentWidth, availableTextHeight, availableBlockExtent: verticalText ? contentWidth : availableTextHeight, verticalText, cacheKey, metrics };
 }
@@ -1050,6 +1051,7 @@ export function* buildActivePageSteps(book: Book, layoutConfig: ReaderLayoutConf
       pageNumber: idx + 1,
       title: chap.title || `第 ${idx + 1} 节`,
       html: chap.htmlContent,
+      ...(typeof chap.shadowHtml === 'string' ? { shadowHtml: chap.shadowHtml } : {}),
       chapterIndex: idx
     }));
   }

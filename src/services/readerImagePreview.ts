@@ -106,7 +106,7 @@ export function readerImageAtPoint(
   const direct = findImageInContainer(root, x, y);
   if (direct) return direct;
 
-  for (const host of root.querySelectorAll<HTMLElement>('.epub-column-host')) {
+  for (const host of root.querySelectorAll<HTMLElement>('.epub-shadow-host, .epub-column-host')) {
     const shadow = host.shadowRoot;
     if (!shadow) continue;
     const clipEl = shadow.querySelector<HTMLElement>('.epub-viewport') || host;

@@ -58,6 +58,8 @@ async function fixture(run) {
     layoutConfig: reactive({ direction: 'ltr', spread: 1 }),
     effectiveDouble: false, touchProgress() {}, handleViewportChange() {},
     isNavigationInverted() { return this.layoutConfig.direction === 'rtl'; },
+    getStepSizeForNext() { return 1; },
+    getStepSizeForPrev() { return 1; },
     getSpreadPair(index) { return [this.activePages[index]]; }
   });
   const theme = reactive({ transitionStyle: 'fade' });
@@ -162,6 +164,7 @@ test('覆盖滑动在首帧之前逐一接收后续翻页，按下时同步提�
   globalThis.cancelAnimationFrame = id => frames.delete(id);
   try {
     await fixture(async ({ reader, theme, slots, turn }) => {
+      delete window.HTMLElement.prototype.animate;
       theme.transitionStyle = 'slide';
       await flush();
       await turn(1);

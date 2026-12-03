@@ -1,8 +1,8 @@
 <template>
   <!-- Reader Fullscreen Modal · 沉浸式：工具栏浮在画布上，默认自动隐藏 -->
   <div
-    v-show="!!reader.currentBook"
     class="reader-dismiss-layer reader-surface fixed inset-0 bg-[var(--md-reader-paper)] z-50 flex flex-col transition-colors duration-200"
+    :style="reader.currentBook ? undefined : { display: 'none' }"
     :data-reader-mode="theme.readerSurfaceMode"
     :inert="opening"
   >
@@ -25,6 +25,10 @@
       @pointerup="onTouchEnd"
       @pointercancel="cancelVerticalGesture"
       @lostpointercapture="cancelVerticalGesture"
+      @touchstart.passive="onWebtoonTouchStart"
+      @touchmove.passive="onWebtoonTouchMove"
+      @touchend.passive="resetWebtoonTouch"
+      @touchcancel.passive="resetWebtoonTouch"
     >
       <template v-if="reader.currentBook">
         <div
@@ -194,6 +198,20 @@ function onMouseMove(e: PointerEvent) {
 const tapInfo = { active: false, pointerId: null as number | null, x: 0, y: 0, lastX: 0, lastY: 0, t: 0, maxDistance: 0, scrollTop: 0 };
 let lastWebtoonImgTap: { t: number; x: number; y: number; target: ReaderImagePreviewTarget } | null = null;
 
+const INTERACTIVE_SELECTOR = 'button, input, a, select, textarea, [role="dialog"]';
+
+function hasInteractiveTarget(event: Event): boolean {
+  if (typeof event.composedPath === 'function') {
+    for (const node of event.composedPath()) {
+      const el = node as Element | null;
+      if (el && typeof el.matches === 'function' && el.matches(INTERACTIVE_SELECTOR)) {
+        return true;
+      }
+    }
+  }
+  return Boolean((event.target as HTMLElement | null)?.closest?.(INTERACTIVE_SELECTOR));
+}
+
 function onTouchStart(e: PointerEvent) {
   if (reader.layoutConfig.direction !== 'vertical') return;
   if (ui.readerDrawerOpen || props.opening || reader.openingBook) return;
@@ -215,7 +233,7 @@ function onTouchStart(e: PointerEvent) {
     return;
   }
   if (e.pointerType === 'mouse' && e.button !== 0) return;
-  if ((e.target as HTMLElement | null)?.closest?.('button, input, a, select, textarea, [role="dialog"]')) return;
+  if (hasInteractiveTarget(e)) return;
   tapInfo.active = true;
   tapInfo.pointerId = e.pointerId;
   tapInfo.x = tapInfo.lastX = e.clientX;
@@ -225,6 +243,33 @@ function onTouchStart(e: PointerEvent) {
   tapInfo.scrollTop = viewportRef.value!.querySelector('[data-reader-scroll]')?.scrollTop || 0;
 }
 
+// 安卓条漫/长卷滚动由原生 touch-pan-y 接管后会触发 pointercancel，这里补一层 passive touch 监听确保滑动必收起工具栏。
+const webtoonTouch = { active: false, x: 0, y: 0 };
+
+function onWebtoonTouchStart(e: TouchEvent) {
+  if (!isAndroid || reader.layoutConfig.direction !== 'vertical') return;
+  if (!ui.readerChromeVisible || ui.readerDrawerOpen || props.opening || reader.openingBook) return;
+  if (e.touches.length !== 1) { webtoonTouch.active = false; return; }
+  const target = e.target as HTMLElement | null;
+  if (!target?.closest?.('[data-reader-scroll]') || hasInteractiveTarget(e)) return;
+  webtoonTouch.active = true;
+  webtoonTouch.x = e.touches[0]!.clientX;
+  webtoonTouch.y = e.touches[0]!.clientY;
+}
+
+function onWebtoonTouchMove(e: TouchEvent) {
+  if (!webtoonTouch.active || e.touches.length !== 1) return;
+  if (!ui.readerChromeVisible || ui.readerDrawerOpen) { webtoonTouch.active = false; return; }
+  const dx = e.touches[0]!.clientX - webtoonTouch.x;
+  const dy = e.touches[0]!.clientY - webtoonTouch.y;
+  if (Math.hypot(dx, dy) >= 8) {
+    webtoonTouch.active = false;
+    ui.hideChrome();
+  }
+}
+
+function resetWebtoonTouch() { webtoonTouch.active = false; }
+
 function onViewportPointerMove(e: PointerEvent) {
   onMouseMove(e);
   if (!tapInfo.active || tapInfo.pointerId !== e.pointerId) return;
@@ -233,6 +278,9 @@ function onViewportPointerMove(e: PointerEvent) {
   const dx = e.clientX - tapInfo.x;
   const dy = e.clientY - tapInfo.y;
   tapInfo.maxDistance = Math.max(tapInfo.maxDistance, Math.abs(dx), Math.abs(dy));
+  if (isAndroid && ui.readerChromeVisible && tapInfo.maxDistance >= 8) {
+    ui.hideChrome();
+  }
   if (e.pointerType === 'mouse' && Math.abs(dy) >= 8 && Math.abs(dy) > Math.abs(dx)) {
     const root = viewportRef.value!.querySelector('[data-reader-scroll]');
     if (root) root.scrollTop = tapInfo.scrollTop - dy;
@@ -266,9 +314,15 @@ function onTouchEnd(e: PointerEvent) {
       lastWebtoonImgTap = { t: now, x: e.clientX, y: e.clientY, target };
     }
   }
-  if (result.zone === 'left') reader.onLeftButtonClick();
-  else if (result.zone === 'right') reader.onRightButtonClick();
-  else ui.toggleChrome();
+  if (result.zone === 'left') {
+    if (isAndroid && ui.readerChromeVisible) ui.hideChrome();
+    reader.onLeftButtonClick();
+  } else if (result.zone === 'right') {
+    if (isAndroid && ui.readerChromeVisible) ui.hideChrome();
+    reader.onRightButtonClick();
+  } else {
+    ui.toggleChrome();
+  }
 }
 
 function cancelVerticalGesture() { tapInfo.active = false; }

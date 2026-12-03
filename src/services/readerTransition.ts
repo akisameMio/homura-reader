@@ -71,7 +71,7 @@ export function waitForOpeningPaint(signal: AbortSignal) {
 export async function decodeVisibleReaderImages(content: HTMLElement, viewport: HTMLElement) {
   const bounds = viewport.getBoundingClientRect();
   const candidates: HTMLImageElement[] = [...content.querySelectorAll('img')];
-  content.querySelectorAll<HTMLElement>('.epub-column-host').forEach(host => {
+  content.querySelectorAll<HTMLElement>('.epub-shadow-host, .epub-column-host').forEach(host => {
     if (host.shadowRoot) candidates.push(...host.shadowRoot.querySelectorAll('img'));
   });
   const visible = candidates.filter(image => {

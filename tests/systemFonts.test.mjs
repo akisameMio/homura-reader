@@ -224,6 +224,10 @@ test('ReaderFontDrawer 支持中英分页筛选、置顶与点选立即生效且
       "import MdSegmentedControl from './MdSegmentedControl.vue';",
       "const MdSegmentedControl = { props: ['modelValue', 'options'], emits: ['update:modelValue'], setup(p, { emit }) { return () => h('div', { class: 'tabs' }, p.options.map(opt => h('button', { 'data-tab': opt.value, onClick: () => emit('update:modelValue', opt.value) }, opt.label))); } };"
     );
+    compiled = compiled.replace(
+      "import MdSwitch from './MdSwitch.vue';",
+      "const MdSwitch = { setup(_, { slots }) { return () => h('button', { role: 'switch' }, [h('span', slots.default?.())]); } };"
+    );
     compiled = `import { h } from '${vueHref}';\n${compiled}`;
     for (const file of [
       'stores/settings.ts',

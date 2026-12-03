@@ -23,10 +23,12 @@ let compiled = compileScript(descriptor, { id: 'webtoon-initial-position-test', 
 compiled = compiled.replace(/import .* from ['"]([^'"]+)['"];?/g, (line, specifier) => {
   if (specifier === 'vue') return line.replace(specifier, pathToFileURL(require.resolve('vue')).href);
   if (specifier.endsWith('/reader.ts')) return 'const useReaderStore = () => globalThis.webtoonTestReader;';
+  if (specifier.endsWith('/theme.ts')) return "const useThemeStore = () => ({ readerSurfaceMode: 'settings', effectiveSurfaceMode: 'light' });";
   if (specifier.endsWith('/pagination.ts')) return 'const decodePageImage = async () => true; const releaseDistantPageUrls = () => {};';
   if (specifier.endsWith('/runtimeLogs.ts')) return 'const logRuntimeOperation = () => {};';
   if (specifier.endsWith('/useI18n.ts')) return 'const useI18n = () => ({ t: value => value });';
   if (specifier.endsWith('/ReaderFooter.vue')) return 'const ReaderFooter = { render: () => null };';
+  if (specifier.endsWith('/EpubScrollChapter.vue')) return 'const EpubScrollChapter = { render: () => null };';
   if (specifier.startsWith('../')) return line.replace(specifier, new URL('../src/components/' + specifier, import.meta.url).href);
   return line;
 });
@@ -57,6 +59,7 @@ test('滚动视图首次绘制前恢复目标章节，后续帧不再从卷首�
     app.mount('#app');
     try {
       const root = document.querySelector('[data-reader-scroll]');
+      assert.equal(root.style.overflowY, 'auto', '挂载时滚动容器已可用');
       assert.equal(root.scrollTop, index * 1000, '挂载返回时已恢复章节');
       assert.equal(globalThis.webtoonTestReader.currentIndex, index);
       await nextTick();

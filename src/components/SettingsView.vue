@@ -582,6 +582,15 @@
                       <b>{{ t('竖排文字') }}</b>
                     </span>
                   </MdSwitch>
+                  <MdSwitch
+                    class="settings-list-row"
+                    :model-value="readerDefaults.followBookLayout"
+                    @update:model-value="value => settings.setReaderDefault('followBookLayout', value)"
+                  >
+                    <span class="settings-value-copy">
+                      <b>{{ t('跟随原书排版') }}</b>
+                    </span>
+                  </MdSwitch>
                 </div>
               </section>
               <section class="settings-detail-group" aria-labelledby="settings-text-heading">
@@ -2210,6 +2219,7 @@ onBeforeUnmount(() => {
   min-height: 20px;
   margin-bottom: 12px;
   font-size: 12px;
+  font-weight: 500;
 }
 
 .settings-head b {

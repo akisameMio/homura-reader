@@ -14,7 +14,16 @@ import {
 import { closeNativeArchive, isNativeArchiveSessionOpen } from '../src/services/nativeArchive.ts';
 import { buildEpubBaseCss, buildEpubUserOverrideCss, sanitizeEpubCss, sanitizeInlineStyle } from '../src/services/epubCss.ts';
 import { sanitizeEpubHtml, sanitizeShadowEpubHtml } from '../src/services/sanitize.ts';
-import { createEpubColumnPaginator, epubColumnTransform, resolveEpubColumnGeometry, shouldUseEpubColumns } from '../src/services/epubColumns.ts';
+import {
+  applyEpubScrollShadowStyles,
+  createEpubColumnPaginator,
+  epubColumnTransform,
+  hasEpubShadowContent,
+  mountEpubScrollChapterDom,
+  resolveEpubColumnGeometry,
+  shouldUseEpubColumns,
+  shouldUseEpubShadow
+} from '../src/services/epubColumns.ts';
 import { createNovelPaginator, ensureChapterImagesResolved } from '../src/services/pagination.ts';
 import { findEpubLinkPage } from '../src/services/epubLinks.ts';
 
@@ -1181,6 +1190,9 @@ test('shouldUseEpubColumns 仅对具备 shadowHtml 的流式翻页 EPUB 生效',
 
   assert.equal(shouldUseEpubColumns(epubBook, { direction: 'ltr' }), true);
   assert.equal(shouldUseEpubColumns(epubBook, { direction: 'rtl' }), true);
+  assert.equal(shouldUseEpubColumns(epubBook, { direction: 'ltr', followBookLayout: false }), false);
+  assert.equal(shouldUseEpubShadow(epubBook, { direction: 'vertical', followBookLayout: true }), true);
+  assert.equal(shouldUseEpubShadow(epubBook, { direction: 'vertical', followBookLayout: false }), false);
   assert.equal(shouldUseEpubColumns(epubBook, { direction: 'vertical' }), false);
   assert.equal(shouldUseEpubColumns({ ...epubBook, epubFixedLayout: true }, { direction: 'ltr' }), false);
   assert.equal(shouldUseEpubColumns(legacyMock, { direction: 'ltr' }), false);
@@ -1339,4 +1351,34 @@ test('带有 UTF-8 BOM 与前导空白的 container / OPF / 章节 / CSS 在严�
     globalThis.DOMParser = OriginalDOMParser;
     if (book) releaseBookUrls(book);
   }
+});
+
+test('hasEpubShadowContent 与纵向滚动 Shadow DOM 样式挂载在无 viewport 下注入三层 CSS', () => {
+  const epubBook = {
+    type: 'novel',
+    format: 'epub',
+    epubStyleSheets: { 'Styles/main.css': '.epub-doc .poem { font-style: italic; }' },
+    chapters: [{ title: '第一章', stylePaths: ['Styles/main.css'], shadowHtml: '<p class="poem">诗行</p>' }]
+  };
+  assert.equal(hasEpubShadowContent(epubBook), true);
+  assert.equal(hasEpubShadowContent({ ...epubBook, epubFixedLayout: true }), false);
+  assert.equal(hasEpubShadowContent({ type: 'manga', format: 'epub', chapters: [{ shadowHtml: '<img/>' }] }), false);
+  assert.equal(hasEpubShadowContent({ type: 'novel', format: 'txt', chapters: [{ htmlContent: '<p>a</p>' }] }), false);
+
+  const host = document.createElement('div');
+  const shadow = host.attachShadow({ mode: 'open' });
+  const docEl = mountEpubScrollChapterDom(shadow, epubBook.chapters[0].shadowHtml, 0);
+  assert.equal(docEl.getAttribute('data-chapter-index'), '0');
+  assert.equal(shadow.querySelector('.epub-viewport'), null);
+  applyEpubScrollShadowStyles(shadow, epubBook, epubBook.chapters[0], {
+    fontSize: 18,
+    lineHeight: 1.7,
+    writingMode: 'vertical-rl'
+  });
+
+  const layers = Array.from(shadow.querySelectorAll('style[data-epub-layer]'));
+  assert.deepEqual(layers.map(node => node.getAttribute('data-epub-layer')), ['base', 'layout', 'book-0', 'user']);
+  assert.match(layers[1].textContent, /max-height:\s*85dvh/);
+  assert.match(layers[2].textContent, /\.poem/);
+  assert.match(layers[3].textContent, /writing-mode:\s*horizontal-tb/);
 });

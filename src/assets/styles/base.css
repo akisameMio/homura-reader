@@ -110,8 +110,10 @@
     }
 
     :root {
-      --library-topbar-height: 104px;
+      --library-toolbar-height: 104px;
+      --library-topbar-height: calc(var(--library-toolbar-height) + var(--homura-safe-top));
       --homura-window-titlebar-inset: var(--homura-native-titlebar-height, 0px);
+      --homura-safe-top: max(env(safe-area-inset-top, 0px), var(--homura-android-safe-top, 0px));
       --homura-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--homura-android-safe-bottom, 0px));
       --homura-z-mobile-nav: 40;
       --homura-z-settings-detail: 49;
@@ -198,7 +200,7 @@
        顶栏 / 底栏 / FAB 都留在不滚动的外壳里，避开安卓 WebView 固定层的滚动抖动。 */
     @media (max-width: 899px) {
       :root {
-        --library-topbar-height: calc(88px + env(safe-area-inset-top));
+        --library-toolbar-height: 88px;
       }
 
       html,

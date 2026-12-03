@@ -37,9 +37,6 @@
         <LibraryHeader
           ref="libraryHeaderRef"
           :title="headerTitle"
-          :scroll-root="activeNav === 'shelf' ? libraryScrollRef : null"
-          :contained-scroll="isCompact || containedShelfScroll"
-          :import-open="importMenuOpen"
           :renamable="!!activeCollection"
           :selection-visible="!!bookShelfRef"
           :selectable="bookShelfRef?.canSelect"
@@ -515,7 +512,10 @@ const desktopIslandVisible = computed(() => (
 const bookDetailBlocked = computed(() => readerOpening.value || !!reader.currentBook
   || !!pendingDuplicate.value || updates.changelogOpen || updates.updateDialogOpen);
 const SPLASH_MIN_DURATION = 720;
+const STARTUP_UPDATE_DELAY = 450;
 let uninstallProgressFlushHooks;
+let startupUpdateTimer;
+let appUnmounted = false;
 
 const nativePredictiveBackSupported = useAndroidBackExit(reader, () => {
   // 加载页期间按返回 → 取消加载、退回书架（此时阅读器还没接管返回）
@@ -816,18 +816,47 @@ async function dismissStartupSplash(onRemoved) {
   splash.classList.add('is-leaving');
   splash.setAttribute('aria-hidden', 'true');
 
-  let removed = false;
-  const removeSplash = () => {
-    if (removed) return;
-    removed = true;
-    splash.remove();
-    onRemoved();
-  };
-  splash.addEventListener('transitionend', event => {
-    if (event.target === splash && event.propertyName === 'opacity') removeSplash();
+  await new Promise(resolve => {
+    let removed = false;
+    let timer;
+    const removeSplash = () => {
+      if (removed) return;
+      removed = true;
+      window.clearTimeout(timer);
+      splash.remove();
+      onRemoved();
+      resolve();
+    };
+    splash.addEventListener('transitionend', event => {
+      if (event.target === splash && event.propertyName === 'opacity') removeSplash();
+    });
+    // prefers-reduced-motion 下没有 transitionend，用定时器兜底
+    timer = window.setTimeout(removeSplash, 240);
   });
-  // prefers-reduced-motion 下没有 transitionend，用定时器兜底
-  window.setTimeout(removeSplash, 240);
+}
+
+function canPresentStartupUpdate() {
+  return !readerOpening.value
+    && !reader.currentBook
+    && activeNav.value !== 'settings'
+    && !bookDetailOpen.value
+    && !shelfFilterOpen.value
+    && !importMenuOpen.value
+    && !pendingDuplicate.value
+    && !pendingShelfDialog.value
+    && !updates.changelogOpen
+    && !importProgress.isRunning
+    && !document.querySelector('dialog[open]');
+}
+
+function scheduleStartupUpdateCheck() {
+  if (appUnmounted || settings.blockStartupUpdateCheck) return;
+  window.clearTimeout(startupUpdateTimer);
+  startupUpdateTimer = window.setTimeout(() => {
+    startupUpdateTimer = undefined;
+    if (appUnmounted || settings.blockStartupUpdateCheck) return;
+    void updates.checkForUpdates({ startup: true, canPresent: canPresentStartupUpdate });
+  }, STARTUP_UPDATE_DELAY);
 }
 
 function restoreSettingsFromHistory(event) {
@@ -850,9 +879,6 @@ onMounted(async () => {
   window.addEventListener('keydown', onFullscreenKeydown);
   // 关窗 / 切后台时兜底刷写进度，防止防抖窗口内的最后一次翻页丢失
   uninstallProgressFlushHooks = installProgressFlushHooks(reader, shelf);
-  if (!settings.blockStartupUpdateCheck) {
-    updates.checkForUpdates({ startup: true });
-  }
 
   try {
     // 书架上一次导入的作品会从 IndexedDB 里恢复；第一次使用才放示例书
@@ -860,10 +886,14 @@ onMounted(async () => {
   } finally {
     await dismissStartupSplash(shelf.scheduleCoverOptimization);
   }
+  // 等启动页彻底退场、书架首帧稳定呈现后再检查并弹出更新，避免压在启动页和空白书架上。
+  scheduleStartupUpdateCheck();
   void useSyncStore().initialize().catch(() => {});
 });
 
 onBeforeUnmount(() => {
+  appUnmounted = true;
+  window.clearTimeout(startupUpdateTimer);
   readerOpenController?.abort();
   forgetBookCovers();
   uninstallProgressFlushHooks?.();

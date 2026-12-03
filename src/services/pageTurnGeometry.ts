@@ -26,7 +26,7 @@ export function turnPhase(progress: number, forward: boolean) {
 
 export const COVER_SLIDE = {
   desktop: { duration: 380, shade: 0.065, parallax: 0.018, scale: 1 },
-  mobile: { duration: 400, shade: 0.085, parallax: 0, scale: 0.975 }
+  mobile: { duration: 360, shade: 0.085, parallax: 0.025, scale: 1 }
 } as const;
 export const COVER_SLIDE_OVERSCAN = 40;
 

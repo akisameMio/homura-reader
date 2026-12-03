@@ -32,13 +32,14 @@ export interface PageTurnOptions {
   pageNumbers?: { label: HTMLElement; outgoing: ReaderFolio[]; incoming: ReaderFolio[]; total: number; showTotal: boolean; };
 }
 
+const labelBaselines = new WeakMap<HTMLElement, { opacity: string; transition: string; token: number }>();
+
 function placePageNumbers(options: PageTurnOptions, onlyPaper?: HTMLElement) {
   // 页码属于各自纸面；预览和纸背都使用冻结的槽位页码，底栏继续负责交互。
   const { stage, outgoing, incoming, pageNumbers: folio } = options;
-  const originalLabelOpacity = folio?.label.style.opacity ?? '';
-  const originalLabelTransition = folio?.label.style.transition ?? '';
   const pageNumbers: HTMLElement[] = [];
   const bounds = folio?.label.getBoundingClientRect();
+  let hideToken = 0;
   if (folio && bounds?.width && bounds.height) {
     const stageBounds = stage.getBoundingClientRect();
     const fontFamily = document.defaultView?.getComputedStyle(folio.label).fontFamily ?? '';
@@ -64,17 +65,36 @@ function placePageNumbers(options: PageTurnOptions, onlyPaper?: HTMLElement) {
       pageNumbers.push(numberLayer);
     }
     // 禁用 opacity 过渡，确保纸面冻结页码与底栏真实页码在起止帧 0ms 无缝交接，不重影也不闪空。
+    const prev = labelBaselines.get(folio.label);
+    hideToken = (prev?.token ?? 0) + 1;
+    labelBaselines.set(folio.label, {
+      opacity: prev ? prev.opacity : (folio.label.style.opacity ?? ''),
+      transition: prev ? prev.transition : (folio.label.style.transition ?? ''),
+      token: hideToken
+    });
     folio.label.style.transition = 'none';
     folio.label.style.opacity = '0';
   }
 
   return () => {
     pageNumbers.forEach(label => label.remove());
-    if (folio) {
+    if (folio && hideToken) {
+      const baseline = labelBaselines.get(folio.label);
+      if (!baseline || baseline.token !== hideToken) return;
       folio.label.style.transition = 'none';
-      folio.label.style.opacity = originalLabelOpacity;
-      void folio.label.offsetWidth;
-      folio.label.style.transition = originalLabelTransition;
+      folio.label.style.opacity = baseline.opacity;
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          const current = labelBaselines.get(folio.label);
+          if (current?.token === hideToken) {
+            folio.label.style.transition = current.transition;
+            labelBaselines.delete(folio.label);
+          }
+        });
+      } else {
+        folio.label.style.transition = baseline.transition;
+        labelBaselines.delete(folio.label);
+      }
     }
   };
 }
@@ -103,21 +123,52 @@ function createCoverSlide(options: PageTurnOptions): PageTurnController {
   let destroyed = false;
   let progress = 0;
   let raf = 0;
+  let activeAnims: Animation[] = [];
   let resolveAnimation: ((completed: boolean) => void) | null = null;
+  let lastEdgeOpacity = '';
+  let lastDimmerOpacity = '';
+  let lastBottomTransform = '';
+
+  function formatBottomTransform(frame: ReturnType<typeof slideGeometry>) {
+    return frame.bottomScale === 1
+      ? `translate3d(${frame.bottomX}px,0,0)`
+      : `translate3d(${frame.bottomX}px,0,0) scale(${frame.bottomScale})`;
+  }
 
   function draw() {
     const frame = slideGeometry(width, progress, forward, side, config);
     const transform = `translate3d(${frame.x}px,0,0)`;
     top.style.transform = transform;
     edge.style.transform = transform;
-    edge.style.opacity = String(frame.edge);
-    dimmer.style.opacity = String(frame.shade);
-    bottom.style.transform = `translate3d(${frame.bottomX}px,0,0) scale(${frame.bottomScale})`;
+    const nextEdge = String(frame.edge);
+    if (nextEdge !== lastEdgeOpacity) {
+      lastEdgeOpacity = nextEdge;
+      edge.style.opacity = nextEdge;
+    }
+    const nextDimmer = String(frame.shade);
+    if (nextDimmer !== lastDimmerOpacity) {
+      lastDimmerOpacity = nextDimmer;
+      dimmer.style.opacity = nextDimmer;
+    }
+    const nextBottom = formatBottomTransform(frame);
+    if (nextBottom !== lastBottomTransform) {
+      lastBottomTransform = nextBottom;
+      bottom.style.transform = nextBottom;
+    }
   }
 
   function cancelAnimation() {
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
+    if (activeAnims.length) {
+      const running = activeAnims;
+      activeAnims = [];
+      for (const anim of running) {
+        anim.onfinish = null;
+        anim.oncancel = null;
+        try { anim.cancel(); } catch {}
+      }
+    }
     resolveAnimation?.(false);
     resolveAnimation = null;
   }
@@ -150,6 +201,65 @@ function createCoverSlide(options: PageTurnOptions): PageTurnController {
       const speed = motion * velocity * (commit ? 1 : -1);
       const duration = Math.max(95, baseDuration / (1 + Math.max(0, speed) * 0.15));
       const slope = Math.max(1.8, Math.min(2.55, speed > 0 ? speed * duration / distance : 2.1));
+
+      if (typeof top.animate === 'function') {
+        const ease = (t: number) => t * (slope + t * (3 - 2 * slope + t * (slope - 2)));
+        const easing = `cubic-bezier(0.3333, ${(slope / 3).toFixed(4)}, 0.6667, 1)`;
+        const startFrame = slideGeometry(width, start, forward, side, config);
+        const endFrame = slideGeometry(width, target, forward, side, config);
+        const startTransform = `translate3d(${startFrame.x}px,0,0)`;
+        const endTransform = `translate3d(${endFrame.x}px,0,0)`;
+
+        const steps = 12;
+        const edgeFrames: Keyframe[] = [];
+        const dimmerFrames: Keyframe[] = [];
+        const bottomFrames: Keyframe[] = [];
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const p = start + (target - start) * ease(t);
+          const f = slideGeometry(width, p, forward, side, config);
+          edgeFrames.push({ offset: t, opacity: f.edge });
+          dimmerFrames.push({ offset: t, opacity: f.shade });
+          bottomFrames.push({ offset: t, transform: formatBottomTransform(f) });
+        }
+
+        const primary = top.animate([{ transform: startTransform }, { transform: endTransform }], { duration, easing, fill: 'forwards' });
+        const anims: Animation[] = [
+          primary,
+          edge.animate([{ transform: startTransform }, { transform: endTransform }], { duration, easing, fill: 'forwards' }),
+          edge.animate(edgeFrames, { duration, easing: 'linear', fill: 'forwards' }),
+          dimmer.animate(dimmerFrames, { duration, easing: 'linear', fill: 'forwards' })
+        ];
+        if (bottomFrames.some(frame => frame.transform !== bottomFrames[0]?.transform)) {
+          anims.push(bottom.animate(bottomFrames, { duration, easing: 'linear', fill: 'forwards' }));
+        }
+        activeAnims = anims;
+
+        return new Promise<boolean>(resolve => {
+          resolveAnimation = resolve;
+          const onFinish = () => {
+            if (resolveAnimation !== resolve) return;
+            const running = activeAnims;
+            activeAnims = [];
+            resolveAnimation = null;
+            progress = target;
+            draw();
+            for (const anim of running) {
+              anim.onfinish = null;
+              anim.oncancel = null;
+              try { anim.cancel(); } catch {}
+            }
+            resolve(true);
+          };
+          const onCancel = () => {
+            if (resolveAnimation !== resolve) return;
+            cancelAnimation();
+          };
+          primary.onfinish = onFinish;
+          primary.oncancel = onCancel;
+        });
+      }
+
       let startedAt = performance.now();
       let firstTick = true;
       return new Promise<boolean>(resolve => {

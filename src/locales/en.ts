@@ -325,6 +325,7 @@ export default {
   '当前屏幕按单页显示，窗口变宽后可选择双页。': 'Single page on this screen. Widen the window to use two pages.',
   '文字从上往下，各列从右往左排列': 'Text flows top to bottom, with columns from right to left',
   '竖排文字': 'Vertical text',
+  '跟随原书排版': 'Follow book layout',
   '双页模式下首页单独显示，确保后续跨页大图对齐': 'Show the first page alone to keep spreads aligned',
   '首页单排': 'First page alone',
   '翻页控制': 'Page controls',

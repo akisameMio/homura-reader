@@ -127,7 +127,11 @@ export const useUpdateStore = defineStore('updates', () => {
     }
   }
 
-  async function checkForUpdates({ startup = false } = {}) {
+  async function checkForUpdates({
+    startup = false,
+    canPresent
+  }: { startup?: boolean; canPresent?: () => boolean } = {}) {
+    if (startup && (updateStatus.value !== 'idle' || updateDialogOpen.value || changelogOpen.value)) return false;
     const requestId = ++updateRequestId;
     changelogOpen.value = false;
     downloadError.value = null;
@@ -155,12 +159,18 @@ export const useUpdateStore = defineStore('updates', () => {
         return false;
       }
 
+      const shouldPresent = !startup || !canPresent || canPresent();
       // 已经下载过同一版本时直接恢复到完成卡片，避免启动提示诱导重复下载。
       if (downloadedUpdate.value?.version === latestRelease.value?.version) {
-        openDownloadedUpdate();
+        if (shouldPresent) {
+          openDownloadedUpdate();
+        } else {
+          fillDownloadState(downloadedUpdate.value);
+          updateStatus.value = 'downloaded';
+        }
       } else {
         updateStatus.value = 'available';
-        updateDialogOpen.value = true;
+        if (shouldPresent) updateDialogOpen.value = true;
       }
       return true;
     } catch (error) {

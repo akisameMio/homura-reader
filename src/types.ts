@@ -15,6 +15,7 @@ export interface ReaderPage {
   url?: string;
   html?: string;
   htmlContent?: string;
+  shadowHtml?: string;
   chapterIndex?: number;
   chapterTitle?: string;
   columnIndex?: number;
@@ -154,6 +155,7 @@ export interface ReaderLayoutConfig {
   direction?: 'horizontal' | 'vertical' | string;
   pagedDirection?: string;
   verticalText?: boolean;
+  followBookLayout?: boolean;
   spread?: number | string;
   fontSize?: number | string;
   fontFamily?: string;

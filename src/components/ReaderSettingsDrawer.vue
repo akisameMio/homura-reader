@@ -11,6 +11,7 @@
     body-class="reader-settings-panels"
     @close="ui.closeSettings()"
     @cancel="ui.closeSettings()"
+    @opened="restoreFontEntry"
   >
     <template #status>
       <MdSegmentedControl
@@ -26,6 +27,7 @@
 
     <div
       id="reader-settings-panel-layout"
+      ref="layoutPanel"
       class="md-drawer-body reader-settings-scroll"
       :class="{ 'is-active': activeTab === 'layout' }"
       :inert="activeTab !== 'layout'"
@@ -37,7 +39,7 @@
         <section class="reader-settings-card reader-settings-preview" :style="{ paddingInline: previewPadX }" :aria-label="t('排版预览')">
           <div class="reader-settings-preview-head">
             <span><MdIcon name="auto_stories" :size="14" />{{ t('排版预览') }}</span>
-            <span>{{ config.fontSize }} px · {{ previewFontSummary }}</span>
+            <span>{{ config.fontSize }} px · {{ fontSummary }}</span>
           </div>
           <p :style="previewTextStyle">{{ t('夜色漫上来，海风把纸页吹得沙沙作响。') }}</p>
         </section>
@@ -65,17 +67,14 @@
         </section>
 
         <section class="reader-settings-card reader-settings-selects" :aria-label="t('文字排版')">
-          <button type="button" class="reader-settings-font-row" :aria-label="`${t('中文字体')}, ${fontDisplayName}`" aria-haspopup="dialog" aria-controls="reader-font-menu" @click="ui.openFontMenu('cjk')">
-            <span class="reader-settings-font-label">{{ t('中文字体') }}</span>
-            <span class="reader-settings-font-value">
-              <span>{{ fontDisplayName }}</span>
-              <MdIcon name="chevron_right" :size="18" />
-            </span>
-          </button>
-          <button type="button" class="reader-settings-font-row" :aria-label="`${t('英文字体')}, ${latinFontDisplayName}`" aria-haspopup="dialog" aria-controls="reader-font-menu" @click="ui.openFontMenu('latin')">
-            <span class="reader-settings-font-label">{{ t('英文字体') }}</span>
-            <span class="reader-settings-font-value">
-              <span>{{ latinFontDisplayName }}</span>
+          <button ref="fontEntry" type="button" class="reader-settings-font-row" aria-haspopup="dialog" aria-controls="reader-font-menu" @click="openFontSettings">
+            <span class="reader-settings-font-label">{{ t('字体') }}</span>
+            <span class="reader-settings-font-value" :title="fontSummary">
+              <span class="reader-settings-font-name">{{ fontDisplayName }}</span>
+              <template v-if="latinFontDisplayName">
+                <span aria-hidden="true">·</span>
+                <span class="reader-settings-font-name">{{ latinFontDisplayName }}</span>
+              </template>
               <MdIcon name="chevron_right" :size="18" />
             </span>
           </button>
@@ -100,6 +99,9 @@
             <MdSwitch :model-value="config.verticalText" :title="t('文字从上往下，各列从右往左排列')" @update:model-value="reader.setVerticalText">{{ t('竖排文字') }}</MdSwitch>
           </div>
         </Transition>
+        <div v-if="canFollowBookLayout" class="reader-settings-row reader-settings-switch">
+          <MdSwitch :model-value="config.followBookLayout" @update:model-value="reader.setFollowBookLayout">{{ t('跟随原书排版') }}</MdSwitch>
+        </div>
         <div v-if="isVertical && isManga" class="reader-settings-row">
           <MdSegmentedControl class="reader-settings-segment" :model-value="config.webtoonFit" :options="webtoonFits" :aria-label="t('滚动尺寸')" @update:model-value="reader.setWebtoonFit" />
         </div>
@@ -176,9 +178,9 @@ import {
   LATIN_FONT_FOLLOW,
   READER_LINE_HEIGHT_OPTIONS,
   READER_MARGIN_OPTIONS,
+  extractInstalledFontName,
   resolveFontLabel,
   resolveFontStack,
-  resolveLatinFontLabel,
   resolveLineHeight
 } from '../services/readerLayout.ts';
 import { isAndroid } from '../services/platform.ts';
@@ -198,6 +200,7 @@ import MdIcon from './MdIcon.vue';
 import MdInfoHint from './MdInfoHint.vue';
 import { useI18n } from '../composables/useI18n.ts';
 import { hasCustomBookCover, requestBookCover } from '../services/bookCover.ts';
+import { hasEpubShadowContent } from '../services/epubColumns.ts';
 
 const { t } = useI18n();
 
@@ -240,12 +243,9 @@ const fontDisplayName = computed(() => {
   const info = resolveFontLabel(config.fontFamily);
   return info.translate ? t(info.text) : info.text;
 });
-const latinFontDisplayName = computed(() => {
-  const info = resolveLatinFontLabel(config.latinFontFamily);
-  return info.translate ? t(info.text) : info.text;
-});
-const previewFontSummary = computed(() =>
-  config.latinFontFamily && config.latinFontFamily !== LATIN_FONT_FOLLOW
+const latinFontDisplayName = computed(() => extractInstalledFontName(config.latinFontFamily));
+const fontSummary = computed(() =>
+  latinFontDisplayName.value
     ? `${fontDisplayName.value} · ${latinFontDisplayName.value}`
     : fontDisplayName.value
 );
@@ -256,6 +256,9 @@ const previewTextStyle = computed(() => ({
 }));
 const settingsOpen = computed(() => ui.settingsOpen);
 const sheet = useTemplateRef<InstanceType<typeof MobileBottomSheet>>('sheet');
+const layoutPanel = useTemplateRef<HTMLElement>('layoutPanel');
+const fontEntry = useTemplateRef<HTMLButtonElement>('fontEntry');
+let layoutScrollBeforeFont = 0;
 const expand = useSpringExpand();
 // 条件行共用同一套物理弹簧：进出场直接写 DOM 高度，不引入外层包裹节点。
 const expandMotion = {
@@ -270,6 +273,7 @@ const expandMotion = {
 
 const isVertical = computed(() => config.direction === 'vertical');
 const isManga = computed(() => reader.currentBook?.type === 'manga' || reader.currentBook?.format === 'pdf');
+const canFollowBookLayout = computed(() => hasEpubShadowContent(reader.currentBook));
 const allowSpreadChoice = computed(() => isManga.value ? !isPhone.value : !isCompact.value);
 const canOffsetCover = computed(() => !isVertical.value && allowSpreadChoice.value && config.spread === 2);
 const pendingTransitionStyle = ref<string | null>(null);
@@ -332,6 +336,7 @@ const novelScrollWidths = [
 function resetDefaults() {
   reader.setDirection('ltr');
   reader.setVerticalText(false);
+  reader.setFollowBookLayout(DEFAULT_READER_SETTINGS.followBookLayout);
   if (reader.layoutConfig.spread !== 2) reader.setSpreadCount(2);
   if (!reader.layoutConfig.coverOffset) reader.toggleCoverOffset();
   reader.setWebtoonFit('screen');
@@ -355,8 +360,20 @@ const tabs: { value: SettingsTab; label: string }[] = [
 
 const previewPadX = computed(() => (config.pageMargin === 'narrow' ? '16px' : config.pageMargin === 'wide' ? '28px' : '20px'));
 watch(settingsOpen, open => {
-  if (open) activeTab.value = 'appearance';
+  if (open) activeTab.value = ui.fontMenuFromSettings ? 'layout' : 'appearance';
 });
+
+function openFontSettings() {
+  layoutScrollBeforeFont = layoutPanel.value?.scrollTop ?? 0;
+  ui.openFontMenuFromSettings();
+}
+
+function restoreFontEntry() {
+  const panel = layoutPanel.value;
+  if (!ui.fontMenuFromSettings || !panel) return;
+  panel.scrollTop = layoutScrollBeforeFont;
+  fontEntry.value?.focus({ preventScroll: true });
+}
 
 function selectTab(tab: SettingsTab) {
   if (tab === activeTab.value) return;
@@ -473,13 +490,12 @@ function selectTab(tab: SettingsTab) {
   color: var(--md-on-surface-variant);
   font-size: 12px;
 }
-.reader-settings-font-value > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reader-settings-font-value > svg { flex: none; }
+.reader-settings-font-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reader-settings-font-value > [aria-hidden="true"] { flex: none; }
 .reader-settings-selects :deep(.settings-select-row) { padding-inline: 18px; gap: 8px; }
 .reader-settings-selects :deep(.settings-select-label) { font-size: 13px; }
 .reader-settings-selects :deep(.settings-select-control) { font-size: 12px; }
 .reader-settings-selects :deep(.settings-select-row > svg) { width: 18px; height: 18px; }
-.reader-settings-font-row + .reader-settings-font-row::before,
 .reader-settings-selects :deep(.reader-settings-font-row + .settings-select-row)::before,
 .reader-settings-selects :deep(.settings-select-row + .settings-select-row)::before,
 .reader-settings-row + .reader-settings-row::before {

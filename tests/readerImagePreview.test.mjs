@@ -132,3 +132,26 @@ test('readerImageAtPoint 穿透 Shadow DOM 命中可见栏插图并忽略屏外�
     window.close();
   }
 });
+
+test('readerImageAtPoint 穿透纵向滚动 .epub-shadow-host（无 .epub-viewport）命中插图', () => {
+  const { window } = new JSDOM('<div id="scroll-stage"></div>');
+  try {
+    const stage = window.document.querySelector('#scroll-stage');
+    const host = window.document.createElement('div');
+    host.className = 'epub-shadow-host epub-scroll-host';
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<div class="epub-doc"><img id="illus" src="blob:scroll-illus" /></div>';
+    stage.appendChild(host);
+
+    host.getBoundingClientRect = () => ({ left: 0, right: 360, top: 0, bottom: 800, width: 360, height: 800 });
+    const illus = shadow.querySelector('#illus');
+    Object.defineProperty(illus, 'naturalWidth', { value: 600 });
+    Object.defineProperty(illus, 'naturalHeight', { value: 400 });
+    illus.getBoundingClientRect = () => ({ left: 30, top: 120, right: 330, bottom: 320, width: 300, height: 200 });
+
+    assert.equal(readerImageAtPoint(stage, 150, 200)?.src, 'blob:scroll-illus');
+    assert.equal(readerImageAtPoint(stage, 150, 500), null);
+  } finally {
+    window.close();
+  }
+});

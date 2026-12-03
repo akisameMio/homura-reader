@@ -244,8 +244,8 @@ test('覆盖滑动使用双端景深配置，移动端仅接受足够位移或�
   const mobile = slideGeometry(390, 0, true, 1, COVER_SLIDE.mobile);
   assert.equal(desktop.bottomScale, 1);
   assert.ok(desktop.bottomX > 0 && desktop.bottomX <= 1440 * 0.03);
-  assert.equal(mobile.bottomScale, 0.975);
-  assert.equal(mobile.bottomX, 0);
+  assert.equal(mobile.bottomScale, 1);
+  assert.ok(mobile.bottomX > 0 && mobile.bottomX <= 390 * 0.03);
   assert.equal(shouldCommitCoverSlide(-117, 0, 390), false);
   assert.equal(shouldCommitCoverSlide(-118, 0, 390), true);
   assert.equal(shouldCommitCoverSlide(-25, -0.36, 390), true);
@@ -473,4 +473,78 @@ test('原生截屏超时会恢复浮层，且未结束的请求不会并行叠�
     pendingNative.resolve(null);
     await new Promise(resolve => setTimeout(resolve, 0));
   }
+}));
+
+test('覆盖滑动收尾在支持 WAAPI 时走合成器线程，完成与打断均清理动画', () => fixture(async ({ stage, a, b }) => {
+  const animations = [];
+  window.Element.prototype.animate = function (keyframes, options) {
+    const anim = {
+      target: this,
+      keyframes,
+      options,
+      cancelled: false,
+      onfinish: null,
+      oncancel: null,
+      cancel() { this.cancelled = true; }
+    };
+    animations.push(anim);
+    return anim;
+  };
+
+  const controller = createPageTurn({ stage, outgoing: a, incoming: b, style: 'slide', forward: true, side: 1, originY: 400, lowPower: true });
+  controller.move(-80, 0);
+  const finishing = controller.finish(true, -0.5);
+  assert.equal(animations.length, 5);
+  assert.match(animations[0].options.easing, /^cubic-bezier\(0\.3333, \d\.\d{4}, 0\.6667, 1\)$/);
+  assert.equal(animations[0].options.fill, 'forwards');
+  assert.equal(animations[3].options.easing, 'linear');
+  assert.equal(animations[3].keyframes.length, 13);
+
+  animations[0].onfinish();
+  assert.equal(await finishing, true);
+  assert.ok(animations.every(anim => anim.cancelled));
+  assert.equal(a.style.transform, 'translate3d(-430px,0,0)');
+  controller.destroy();
+
+  animations.length = 0;
+  const controller2 = createPageTurn({ stage, outgoing: a, incoming: b, style: 'slide', forward: true, side: 1, originY: 400, lowPower: true });
+  controller2.move(-100, 0);
+  const interrupted = controller2.finish(true, 0);
+  assert.equal(animations.length, 5);
+  controller2.destroy();
+  assert.equal(await interrupted, false);
+  assert.ok(animations.every(anim => anim.cancelled));
+}));
+
+test('连续翻页时旧 rAF 不会提前恢复底栏页码过渡', () => fixture(async ({ stage, a, b, flush }) => {
+  const label = document.createElement('div');
+  label.className = 'md-reader-footer-pages';
+  label.style.opacity = '0.9';
+  label.style.transition = 'opacity 200ms ease';
+  stage.appendChild(label);
+  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 390, height: 800 });
+  label.getBoundingClientRect = () => ({ left: 170, top: 745, width: 50, height: 14 });
+
+  const pageNumbers = {
+    label,
+    outgoing: [{ pageNumber: 1, position: 'center' }],
+    incoming: [{ pageNumber: 2, position: 'center' }],
+    total: 10,
+    showTotal: false
+  };
+  const c1 = createPageTurn({ stage, outgoing: a, incoming: b, style: 'slide', forward: true, side: 1, originY: 400, pageNumbers });
+  assert.equal(label.style.transition, 'none');
+  c1.destroy();
+  assert.equal(label.style.opacity, '0.9');
+  assert.equal(label.style.transition, 'none');
+
+  const c2 = createPageTurn({ stage, outgoing: b, incoming: a, style: 'slide', forward: true, side: 1, originY: 400, pageNumbers });
+  flush();
+  assert.equal(label.style.transition, 'none');
+  assert.equal(label.style.opacity, '0');
+
+  c2.destroy();
+  flush();
+  assert.equal(label.style.opacity, '0.9');
+  assert.equal(label.style.transition, 'opacity 200ms ease');
 }));

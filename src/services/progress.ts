@@ -9,7 +9,7 @@
 import { HomuraStore } from './storage.ts';
 import type { Book, ReaderPage, ReadingProgress } from '../types.ts';
 
-const SAVE_DEBOUNCE_MS = 350;
+const SAVE_DEBOUNCE_MS = 600;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** 进度记录追加的排版字段（webtoonFit 不在基础 ReadingProgress 里）。 */
@@ -17,6 +17,7 @@ interface ProgressLayout {
   direction?: string;
   pagedDirection?: string;
   verticalText?: boolean;
+  followBookLayout?: boolean;
   spread?: number;
   coverOffset?: boolean;
   fontSize?: number;
@@ -81,6 +82,7 @@ function makeRecord(reader: ReaderLike) {
       direction: reader.layoutConfig.direction,
       pagedDirection: reader.layoutConfig.pagedDirection,
       verticalText: reader.layoutConfig.verticalText,
+      followBookLayout: reader.layoutConfig.followBookLayout,
       spread: reader.layoutConfig.spread,
       coverOffset: reader.layoutConfig.coverOffset,
       fontSize: reader.layoutConfig.fontSize,

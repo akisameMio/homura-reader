@@ -35,6 +35,7 @@ export const DEFAULT_READER_SETTINGS = Object.freeze({
   direction: 'ltr',
   pagedDirection: 'ltr',
   verticalText: false,
+  followBookLayout: true,
   spread: 2,
   coverOffset: true,
   fontSize: 16,
@@ -60,6 +61,9 @@ function normalizeReaderDefaults(value: unknown) {
       ? source.direction
       : source.pagedDirection === 'rtl' ? 'rtl' : 'ltr',
     verticalText: source.verticalText === true,
+    followBookLayout: typeof source.followBookLayout === 'boolean'
+      ? source.followBookLayout
+      : DEFAULT_READER_SETTINGS.followBookLayout,
     spread: source.spread === 1 ? 1 : 2,
     coverOffset: typeof source.coverOffset === 'boolean'
       ? source.coverOffset

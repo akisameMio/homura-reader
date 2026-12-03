@@ -8,8 +8,10 @@
     title-id="reader-font-title"
     :title="t('字体')"
     :close-label="t('关闭字体卡片')"
+    :back-label="ui.fontMenuFromSettings ? '返回设置' : ''"
     body-class="reader-font-body"
     footer-class="reader-font-search-wrap"
+    @back="ui.returnToSettingsFromFontMenu()"
     @close="closeFontMenu"
     @cancel="closeFontMenu"
     @opened="focusSelectedFont"
@@ -93,16 +95,14 @@
         </template>
     </div>
     <div id="reader-font-panel-latin" role="tabpanel" aria-labelledby="reader-font-tab-latin" :hidden="activeTab !== 'latin'">
-        <button
-          v-if="showFollowLatinFont"
-          type="button"
-          :aria-pressed="reader.layoutConfig.latinFontFamily === LATIN_FONT_FOLLOW"
-          class="reader-font-default reader-font-option"
-          @click="pickLatinFont(LATIN_FONT_FOLLOW)"
+        <MdSwitch
+          class="reader-font-default reader-font-follow"
+          :model-value="followsCjkFont"
+          :disabled="followsCjkFont && !independentLatinFont"
+          @update:model-value="setFollowCjkFont"
         >
-          <span>{{ t('跟随中文字体') }}</span>
-          <MdIcon v-if="reader.layoutConfig.latinFontFamily === LATIN_FONT_FOLLOW" name="check" />
-        </button>
+          {{ t('跟随中文字体') }}
+        </MdSwitch>
 
         <template v-if="filteredLatinInstalledFonts.length">
           <h3 class="reader-font-group-title">{{ t('已安装字体') }}</h3>
@@ -168,6 +168,7 @@ import MobileBottomSheet from './MobileBottomSheet.vue';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
+import MdSwitch from './MdSwitch.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
 type FontTab = 'cjk' | 'latin';
@@ -258,6 +259,11 @@ const latinInstalledEntries = computed<FontEntry[]>(() =>
     value => `"${value.slice('installed:'.length)}", system-ui, sans-serif`
   )
 );
+const followsCjkFont = computed(() => reader.layoutConfig.latinFontFamily === LATIN_FONT_FOLLOW);
+const previousLatinFont = ref<string | null>(null);
+const independentLatinFont = computed(() => previousLatinFont.value ?? latinInstalledEntries.value[0]?.value);
+
+watch(() => reader.currentBook?.id, () => { previousLatinFont.value = null; });
 
 const filteredPresetFonts = computed(() =>
   presetFontEntries.value.filter(entry => !normalizedFontQuery.value || entry.searchKey.includes(normalizedFontQuery.value))
@@ -275,14 +281,10 @@ const showDefaultFont = computed(() =>
   !normalizedFontQuery.value || `${t('默认')} ${t('原始')} 默认 原始 system default`.toLocaleLowerCase().includes(normalizedFontQuery.value)
 );
 
-const showFollowLatinFont = computed(() =>
-  !normalizedFontQuery.value || `${t('跟随中文字体')} 跟随中文字体 跟随 follow default`.toLocaleLowerCase().includes(normalizedFontQuery.value)
-);
-
 const hasAnyResult = computed(() =>
   activeTab.value === 'cjk'
     ? showDefaultFont.value || filteredPresetFonts.value.length > 0 || filteredCjkInstalledFonts.value.length > 0
-    : showFollowLatinFont.value || filteredLatinInstalledFonts.value.length > 0
+    : !normalizedFontQuery.value || filteredLatinInstalledFonts.value.length > 0
 );
 
 function refreshInstalledFonts() {
@@ -312,7 +314,9 @@ function activeFontPanel() {
 
 function focusSelectedFont() {
   const body = sheet.value?.body;
-  const selected = activeFontPanel()?.querySelector<HTMLElement>('.reader-font-option[aria-pressed="true"]');
+  const panel = activeFontPanel();
+  const selected = panel?.querySelector<HTMLElement>('.reader-font-option[aria-pressed="true"]')
+    ?? panel?.querySelector<HTMLElement>('.reader-font-follow:not(:disabled)');
   if (!body || !selected) return;
   selected.focus({ preventScroll: true });
   const bodyRect = body.getBoundingClientRect();
@@ -333,6 +337,15 @@ function pickCjkFont(value: string) {
 
 function pickLatinFont(value: string) {
   reader.setLatinFontFamily(value);
+}
+
+function setFollowCjkFont(follow: boolean) {
+  if (follow) {
+    previousLatinFont.value = reader.layoutConfig.latinFontFamily;
+    reader.setLatinFontFamily(LATIN_FONT_FOLLOW);
+  } else if (independentLatinFont.value) {
+    reader.setLatinFontFamily(independentLatinFont.value);
+  }
 }
 
 function clearFontSearch() {
@@ -412,6 +425,7 @@ function onFontMenuKeydown(event: KeyboardEvent) {
   opacity: 1;
 }
 .reader-font-default { width: 100%; font-size: 17px; }
+.reader-font-follow { min-height: 60px; padding: 12px 18px; }
 .reader-font-name { min-width: 0; font-size: 19px; line-height: 1.5; overflow-wrap: anywhere; }
 .reader-font-group-title { margin: 24px 16px 12px; color: var(--md-on-surface-variant); font-size: 13px; font-weight: 600; text-align: left; }
 :global(.md-mobile-sheet-footer.reader-font-search-wrap) { padding: 14px 14px max(16px, env(safe-area-inset-bottom)); }
@@ -426,7 +440,7 @@ function onFontMenuKeydown(event: KeyboardEvent) {
 .reader-font-clear:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -3px; }
 .reader-font-empty { padding: 24px 16px; border-radius: 24px; background: var(--md-surface); color: var(--md-on-surface-variant); font-size: 13px; line-height: 1.7; text-align: center; }
 @media (hover: hover) and (pointer: fine) {
-  .reader-font-default:hover,
+  .reader-font-default:hover:not(:disabled),
   .reader-font-item:hover { background: color-mix(in oklab, var(--md-surface) 92%, var(--md-on-surface)); }
   .reader-font-item:hover .reader-font-pin { opacity: 0.9; }
   .reader-font-pin:hover { background: color-mix(in oklab, var(--md-on-surface) 8%, transparent); opacity: 1; }

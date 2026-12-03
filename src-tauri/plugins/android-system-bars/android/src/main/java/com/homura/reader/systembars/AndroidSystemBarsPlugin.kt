@@ -10,6 +10,7 @@ import android.os.Looper
 import android.util.Base64
 import android.view.PixelCopy
 import android.webkit.WebView
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -45,7 +46,7 @@ class SnapshotOptions {
 @TauriPlugin
 class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity) {
   private var attachedWebView: WebView? = null
-  private var lastSafeBottomPx = 0
+  private var lastSafeInsets = Insets.NONE
   private val snapshotExecutor = ThreadPoolExecutor(0, 1, 10L, TimeUnit.SECONDS, LinkedBlockingQueue())
   private val snapshotInFlight = AtomicBoolean(false)
 
@@ -57,10 +58,10 @@ class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity)
     webView.settings.displayZoomControls = false
     var lastVisibleHeight = 0
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
-      val navBottom = safeBottomFromInsets(insets)
-      if (navBottom != lastSafeBottomPx) {
-        lastSafeBottomPx = navBottom
-        pushSafeBottomInset(webView, navBottom)
+      val safeInsets = safeInsetsFrom(insets)
+      if (safeInsets != lastSafeInsets) {
+        lastSafeInsets = safeInsets
+        pushSafeInsets(webView, safeInsets)
       }
       val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
       val visibleHeight = if (imeBottom > 0) visibleHeightAboveIme(webView, imeBottom) else 0
@@ -76,25 +77,27 @@ class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity)
       ViewCompat.onApplyWindowInsets(view, insets)
     }
     ViewCompat.getRootWindowInsets(webView)?.let { insets ->
-      lastSafeBottomPx = safeBottomFromInsets(insets)
-      pushSafeBottomInset(webView, lastSafeBottomPx)
+      lastSafeInsets = safeInsetsFrom(insets)
+      pushSafeInsets(webView, lastSafeInsets)
     }
     ViewCompat.requestApplyInsets(webView)
   }
 
-  private fun safeBottomFromInsets(insets: WindowInsetsCompat): Int {
+  private fun safeInsetsFrom(insets: WindowInsetsCompat): Insets {
     return insets.getInsets(
-      WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
-    ).bottom.coerceAtLeast(0)
+      WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+    )
   }
 
-  private fun pushSafeBottomInset(webView: WebView, bottomPx: Int) {
-    val clamped = bottomPx.coerceAtLeast(0)
-    // 部分 Android WebView 在三大金刚键导航下不会把 navigationBars 写入 CSS env(safe-area-inset-bottom)，
-    // 由原生 WindowInsets 同步真实底部安全区高度，避免悬浮底栏被导航栏遮挡。
+  private fun pushSafeInsets(webView: WebView, insets: Insets) {
+    // 部分 WebView 不会把系统栏遮挡写入 CSS env()，由原生同步实际的上下安全区。
     webView.evaluateJavascript("""
-      document.documentElement.style.setProperty('--homura-android-safe-bottom',
-        $clamped ? ($clamped / (window.devicePixelRatio || 1)) + 'px' : '0px');
+      (() => {
+        const style = document.documentElement.style;
+        const dpr = window.devicePixelRatio || 1;
+        style.setProperty('--homura-android-safe-top', (${insets.top} / dpr) + 'px');
+        style.setProperty('--homura-android-safe-bottom', (${insets.bottom} / dpr) + 'px');
+      })();
     """.trimIndent(), null)
   }
 
@@ -131,11 +134,10 @@ class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity)
           controller.isAppearanceLightStatusBars = !options.dark
           controller.isAppearanceLightNavigationBars = !options.dark
           attachedWebView?.let { webView ->
-            val currentBottom = ViewCompat.getRootWindowInsets(webView)
-              ?.let(::safeBottomFromInsets)
-              ?: lastSafeBottomPx
-            lastSafeBottomPx = currentBottom
-            pushSafeBottomInset(webView, currentBottom)
+            lastSafeInsets = ViewCompat.getRootWindowInsets(webView)
+              ?.let(::safeInsetsFrom)
+              ?: lastSafeInsets
+            pushSafeInsets(webView, lastSafeInsets)
           }
           invoke.resolve()
         } catch (ex: Exception) {

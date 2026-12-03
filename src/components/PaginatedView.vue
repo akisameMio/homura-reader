@@ -407,6 +407,7 @@ function snapshotKey(index: number) {
     cfg.latinFontFamily,
     cfg.lineHeight,
     cfg.verticalText ? 'v' : 'h',
+    cfg.followBookLayout === false ? 'u' : 'b',
     theme.themeColor,
     theme.readerSurfaceMode,
     theme.surfaceMode,
@@ -846,6 +847,21 @@ function cancelIdlePreload() {
   reader.preloadTimer = null;
 }
 
+async function warmSpareSlot(startIndex: number, stillIdle: () => boolean) {
+  const total = reader.activePages.length;
+  const nextTarget = pageTurnTarget(startIndex, total, reader.getStepSizeForNext(), true);
+  const prevTarget = pageTurnTarget(startIndex, total, reader.getStepSizeForPrev(), false);
+  const warmTarget = nextTarget ?? prevTarget;
+  if (warmTarget !== null && stillIdle()) {
+    const spareSlot = 1 - reader.activeBufferSlot;
+    const warmPair = reader.getSpreadPair(warmTarget);
+    if (!isSlotReadyForPair(spareSlot, warmPair)) {
+      await prepareSlot(spareSlot, warmPair, total, stillIdle, false, 'low');
+    }
+  }
+  return { total, prevTarget, warmTarget };
+}
+
 function scheduleIdlePreload() {
   cancelIdlePreload();
   if (props.opening || !reader.currentBook) return;
@@ -859,22 +875,26 @@ function scheduleIdlePreload() {
     && !drag.active && !renderBusy && !activePaperTurn && !gesturePreview;
 
   if (reader.currentBook.type !== 'manga') {
-    if (theme.transitionStyle !== 'curl' || prefersReducedMotion()) return;
     reader.preloadTimer = window.setTimeout(async () => {
-      if (!stillIdle() || ui.readerChromeVisible || ui.readerDrawerOpen || reader.openingBook || document.querySelector('dialog[open]')) return;
-      const stage = pageStage.value;
-      if (!stage) return;
-      const key = snapshotKey(startIndex);
-      if (snapshotCache.has(key)) return;
-      const snap = await captureNativeStageSnapshot(stage, {
-        valid: () => stillIdle() && snapshotGeneration === snapGen
-      });
-      if (snap && stillIdle() && snapshotGeneration === snapGen) {
-        snapshotCache.set(key, snap);
-      } else {
-        snap?.release?.();
-      }
-    }, 180);
+      if (!stillIdle() || reader.openingBook) return;
+      await warmSpareSlot(startIndex, stillIdle);
+      if (!stillIdle() || theme.transitionStyle !== 'curl' || prefersReducedMotion()) return;
+      reader.preloadTimer = window.setTimeout(async () => {
+        if (!stillIdle() || ui.readerChromeVisible || ui.readerDrawerOpen || reader.openingBook || document.querySelector('dialog[open]')) return;
+        const stage = pageStage.value;
+        if (!stage) return;
+        const key = snapshotKey(startIndex);
+        if (snapshotCache.has(key)) return;
+        const snap = await captureNativeStageSnapshot(stage, {
+          valid: () => stillIdle() && snapshotGeneration === snapGen
+        });
+        if (snap && stillIdle() && snapshotGeneration === snapGen) {
+          snapshotCache.set(key, snap);
+        } else {
+          snap?.release?.();
+        }
+      }, 100);
+    }, 80);
     return;
   }
 
@@ -884,20 +904,8 @@ function scheduleIdlePreload() {
 
   reader.preloadTimer = window.setTimeout(async () => {
     if (!stillIdle()) return;
-    const total = reader.activePages.length;
-    const nextStep = reader.getStepSizeForNext();
-    const prevStep = reader.getStepSizeForPrev();
-    const nextTarget = pageTurnTarget(startIndex, total, nextStep, true);
-    const prevTarget = pageTurnTarget(startIndex, total, prevStep, false);
-    const warmTarget = nextTarget ?? prevTarget;
     // 优先把下一页预填进隐藏备用槽位（低优先级，随时让位于用户主动翻页）
-    if (warmTarget !== null && stillIdle()) {
-      const spareSlot = 1 - reader.activeBufferSlot;
-      const warmPair = reader.getSpreadPair(warmTarget);
-      if (!isSlotReadyForPair(spareSlot, warmPair)) {
-        await prepareSlot(spareSlot, warmPair, total, stillIdle, false, 'low');
-      }
-    }
+    const { total, prevTarget, warmTarget } = await warmSpareSlot(startIndex, stillIdle);
     const targets: number[] = [];
     if (prevTarget !== null && prevTarget !== warmTarget) targets.push(prevTarget);
     for (let i = 1; i <= pagesAhead; i++) {
@@ -1118,6 +1126,10 @@ function onPointerMove(e: PointerEvent) {
   if (drag.axis === 'y' && absX > 16 && absX > absY * 1.4) {
     drag.axis = 'x';
   }
+  // 安卓端不按时间自动隐藏：检测到正文滑动即收起顶栏和底栏
+  if (isAndroid && ui.readerChromeVisible && (drag.axis !== null || drag.maxDistance >= 8)) {
+    ui.hideChrome();
+  }
   if (drag.axis === 'x') {
     if (isBoundaryDrag()) {
       if (gesturePreview) stopPaperTurn();
@@ -1172,9 +1184,13 @@ function onPointerUp(e: PointerEvent) {
       return;
     }
     if (e.pointerType === 'mouse') suppressMouseClick = true;
-    if (result.type === 'tap' && activateLink(e.clientX, e.clientY)) return;
+    if (result.type === 'tap' && activateLink(e.clientX, e.clientY)) {
+      if (isAndroid && ui.readerChromeVisible) ui.hideChrome();
+      return;
+    }
     if (result.type === 'tap' && tryOpenAndroidImagePreview(e.clientX, e.clientY, bounds)) return;
     if (result.zone === 'left' || result.zone === 'right') {
+      if (isAndroid && ui.readerChromeVisible) ui.hideChrome();
       turnFromCanvas(result.zone, drag.startY - bounds.top);
     } else {
       turnOriginY = null;
@@ -1288,6 +1304,7 @@ onMounted(() => {
       reader.layoutConfig.latinFontFamily,
       reader.layoutConfig.lineHeight,
       reader.layoutConfig.verticalText,
+      reader.layoutConfig.followBookLayout,
       isCompact.value
     ],
     () => {

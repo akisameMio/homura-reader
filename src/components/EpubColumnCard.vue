@@ -1,7 +1,7 @@
 <template>
   <div
     ref="hostRef"
-    class="reader-page-flow epub-column-host"
+    class="reader-page-flow epub-shadow-host epub-column-host"
     :data-chapter-index="page.chapterIndex"
     :data-column-index="page.columnIndex ?? 0"
   ></div>
@@ -42,6 +42,7 @@ let mountedBookId = '';
 let mountedChapterIndex = -1;
 let mountedShadowHtml = '';
 let resizeObserver: ResizeObserver | null = null;
+let cachedGeometry: EpubColumnGeometry | null = null;
 
 function readCurrentGeometry(host: HTMLElement): EpubColumnGeometry {
   const stage = host.closest<HTMLElement>('[data-reader-stage]');
@@ -73,7 +74,10 @@ function syncView(forceStyleUpdate = false) {
   if (!chapter) return;
 
   const shadowHtml = chapter.shadowHtml || chapter.htmlContent || '';
-  const geometry = readCurrentGeometry(host);
+  if (forceStyleUpdate || !cachedGeometry) {
+    cachedGeometry = readCurrentGeometry(host);
+  }
+  const geometry = cachedGeometry;
   const chapterChanged = mountedBookId !== book.id
     || mountedChapterIndex !== chapterIndex
     || mountedShadowHtml !== shadowHtml;
@@ -117,6 +121,7 @@ onBeforeUnmount(() => {
   resizeObserver = null;
   columnsEl = null;
   shadowRoot = null;
+  cachedGeometry = null;
 });
 
 watch(() => props.page, () => syncView(false));

@@ -36,7 +36,7 @@ export function findEpubLinkPage(pages: ReaderPage[], chapterIndex: number, frag
       continue;
     }
     const wrapper = document.createElement('div');
-    wrapper.innerHTML = page.html || page.htmlContent || '';
+    wrapper.innerHTML = page.shadowHtml || page.html || page.htmlContent || '';
     if (Array.from(wrapper.querySelectorAll('[id]')).some(element => element.id === fragment)) return index;
   }
   return -1;
@@ -55,7 +55,7 @@ export function epubLinkAtPoint(root: HTMLElement | null | undefined, x: number,
   for (const link of root.querySelectorAll<HTMLAnchorElement>('.epub-content a[href]')) {
     if (Array.from(link.getClientRects()).some(rect => pointInRect(rect, x, y))) return link;
   }
-  for (const host of root.querySelectorAll<HTMLElement>('.epub-column-host')) {
+  for (const host of root.querySelectorAll<HTMLElement>('.epub-shadow-host, .epub-column-host')) {
     const shadow = host.shadowRoot;
     if (!shadow) continue;
     const clipEl = shadow.querySelector<HTMLElement>('.epub-viewport') || host;

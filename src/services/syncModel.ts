@@ -63,6 +63,7 @@ function layoutValue(input: unknown) {
     direction: ['ltr', 'rtl', 'vertical'],
     pagedDirection: ['ltr', 'rtl'],
     verticalText: [true, false],
+    followBookLayout: [true, false],
     spread: [1, 2],
     coverOffset: [true, false],
     fontSize: [14, 16, 18, 20, 22, 24, 26, 28],

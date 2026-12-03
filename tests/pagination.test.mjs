@@ -254,6 +254,7 @@ test('排版变更会改变分页缓存键', () => {
   assert.notEqual(key({ ...base, pageMargin: 'wide' }), key(base));
   assert.notEqual(key({ ...base, fontSize: 20 }), key(base));
   assert.notEqual(key({ ...base, verticalText: true }), key(base));
+  assert.notEqual(key({ ...base, followBookLayout: false }), key(base));
   assert.equal(key({ ...base }), key({ ...base }));
 });
 

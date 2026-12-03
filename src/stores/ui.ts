@@ -6,6 +6,7 @@
 
 import { defineStore } from 'pinia';
 import { ref, shallowRef, computed } from 'vue';
+import { isAndroid } from '../services/platform.ts';
 import type { ReaderImagePreviewTarget } from '../services/readerImagePreview.ts';
 
 const AUTO_HIDE_DELAY = 2200;
@@ -17,6 +18,7 @@ export const useUiStore = defineStore('ui', () => {
   const tocOpen = ref(false);
   // 字体浮层：贴顶栏的小菜单，打开期间等同抽屉，钉住工具栏并收起箭头
   const fontMenuOpen = ref(false);
+  const fontMenuFromSettings = ref(false);
   const fontMenuTab = ref<'cjk' | 'latin'>('cjk');
   const imagePreview = shallowRef<ReaderImagePreviewTarget | null>(null);
   const imagePreviewClosing = ref(false);
@@ -34,12 +36,12 @@ export const useUiStore = defineStore('ui', () => {
     }
   }
 
-  // 唤出工具栏：立即显示，并重新计时
+  // 唤出工具栏：桌面端 2.2 秒无操作自动淡出；安卓端不按时间自动隐藏，仅由点击或滑动手势收起。
   function showChrome() {
     readerChromeEngaged.value = true;
     readerChromeVisible.value = true;
     clearHideTimer();
-    if (!readerDrawerOpen.value && !chromePinned.value) {
+    if (!isAndroid && !readerDrawerOpen.value && !chromePinned.value) {
       hideTimer = setTimeout(() => {
         readerChromeVisible.value = false;
         hideTimer = null;
@@ -69,7 +71,8 @@ export const useUiStore = defineStore('ui', () => {
     else showChrome();
   }
 
-  function openSettings() {
+  function openSettings(returningFromFontMenu = false) {
+    fontMenuFromSettings.value = returningFromFontMenu;
     fontMenuOpen.value = false;
     settingsOpen.value = true;
     tocOpen.value = false;
@@ -98,6 +101,7 @@ export const useUiStore = defineStore('ui', () => {
   // 字体抽屉与其他阅读抽屉互斥，打开时钉住工具栏。
   function openFontMenu(tab?: 'cjk' | 'latin') {
     if (tab) fontMenuTab.value = tab;
+    fontMenuFromSettings.value = false;
     settingsOpen.value = false;
     tocOpen.value = false;
     fontMenuOpen.value = true;
@@ -105,8 +109,22 @@ export const useUiStore = defineStore('ui', () => {
     readerChromeVisible.value = true;
   }
 
+  function openFontMenuFromSettings() {
+    openFontMenu();
+    fontMenuFromSettings.value = true;
+  }
+
+  function returnToSettingsFromFontMenu() {
+    if (fontMenuOpen.value && fontMenuFromSettings.value) openSettings(true);
+  }
+
   function closeFontMenu() {
+    if (fontMenuOpen.value && fontMenuFromSettings.value) {
+      returnToSettingsFromFontMenu();
+      return;
+    }
     fontMenuOpen.value = false;
+    fontMenuFromSettings.value = false;
     showChrome();
   }
 
@@ -138,6 +156,7 @@ export const useUiStore = defineStore('ui', () => {
   function resetReaderUi() {
     clearImagePreview();
     fontMenuOpen.value = false;
+    fontMenuFromSettings.value = false;
     chromePinned.value = false;
     clearHideTimer();
     settingsOpen.value = false;
@@ -184,8 +203,11 @@ export const useUiStore = defineStore('ui', () => {
     tocOpen,
     readerDrawerOpen,
     fontMenuOpen,
+    fontMenuFromSettings,
     fontMenuTab,
     openFontMenu,
+    openFontMenuFromSettings,
+    returnToSettingsFromFontMenu,
     closeFontMenu,
     toggleFontMenu,
     imagePreview,
