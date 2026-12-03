@@ -22,6 +22,7 @@
           class="manga-page-img bg-[var(--bg-card)] shadow-[0_1px_3px_color-mix(in_oklab,var(--md-shadow-color-soft)_24%,transparent)] rounded-sm select-none"
           :class="webtoonImageClass(p)"
           :alt="t('第 {0} 页', { 0: p.pageNumber })"
+          crossorigin="anonymous"
           decoding="async"
           draggable="false"
         />

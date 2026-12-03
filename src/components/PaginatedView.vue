@@ -1,5 +1,5 @@
 <template>
-  <!-- 鼠标 / 触屏手势层：左右各 30% 翻页，中间 40% 切换工具栏
+  <!-- 鼠标 / 触屏手势层：左右窄边（最多 20% 且不超过 180px）翻页，中间区域切换工具栏
        z-30 必须高于翻页舞台激活层的 z-20，否则指针事件会被图片层吃掉 -->
   <div
     ref="gestureEl"
@@ -116,7 +116,10 @@ interface SlotVM {
 }
 
 const props = defineProps({ opening: Boolean });
-const emit = defineEmits<{ 'first-frame': [book: Book, ready: boolean, cover?: HTMLImageElement | null] }>();
+const emit = defineEmits<{
+  'first-frame': [book: Book, ready: boolean, cover?: HTMLImageElement | null];
+  'page-shown': [slot: HTMLElement | null];
+}>();
 const reader = useReaderStore();
 const theme = useThemeStore();
 const ui = useUiStore();
@@ -319,7 +322,7 @@ function prepareSlot(
   }, priority);
 }
 
-function showSlot(slot: number) {
+function showSlot(slot: number, settled = true) {
   stageEls.forEach((element, index) => {
     if (!element) return;
     element.classList.remove('is-cover-loading');
@@ -328,6 +331,7 @@ function showSlot(slot: number) {
     element.style.zIndex = index === slot ? '20' : '10';
     element.classList.toggle('pointer-events-none', index !== slot);
   });
+  if (settled && isManga.value) emit('page-shown', stageEls[slot]);
 }
 
 function cancelBufferAnimations() {
@@ -602,8 +606,9 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
       if (pendingPreviewReady) commitSlot();
       finishPaperTurn(controller, nextSlot);
     } else {
-      showSlot(nextSlot);
-      if (style !== 'none' && transitionDir !== 'none' && !prefersReducedMotion() && typeof inEl.animate === 'function') {
+      const fade = style !== 'none' && transitionDir !== 'none' && !prefersReducedMotion() && typeof inEl.animate === 'function';
+      showSlot(nextSlot, !fade);
+      if (fade) {
         await fadeBuffer(outEl, inEl, nextSlot);
         if (!valid()) return;
       }

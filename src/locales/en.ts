@@ -972,4 +972,7 @@ export default {
   '从书架删除': 'Delete from shelf',
   '书本操作失败，请重试': 'Could not update the book. Please try again.',
   '书库还是空的，可长按主页封面后移入书库': 'This collection is empty. Press and hold a cover on the main shelf to move it here.',
+  '底部导航栏': 'Bottom navigation bar',
+  '悬浮胶囊': 'Floating capsule',
+  '标准底栏': 'Standard bar',
 } satisfies Readonly<Record<string, string>>;

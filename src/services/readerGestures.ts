@@ -4,10 +4,13 @@
 
 export const TAP_MAX_DURATION = 300;
 export const TAP_MAX_DISTANCE = 8;
+export const TAP_EDGE_RATIO = 0.2;
+export const TAP_EDGE_MAX_PX = 180;
 
 export function readerTapZone(x: number, width: number) {
-  const ratio = x / Math.max(1, width);
-  return ratio < 0.3 ? 'left' : ratio >= 0.7 ? 'right' : 'center';
+  const safeWidth = Math.max(1, width);
+  const edge = Math.min(safeWidth * TAP_EDGE_RATIO, TAP_EDGE_MAX_PX);
+  return x < edge ? 'left' : x >= safeWidth - edge ? 'right' : 'center';
 }
 
 export function classifyReaderGesture({ dx, dy, duration, maxDistance, width, x }: { dx: number; dy: number; duration: number; maxDistance?: number; width: number; x: number }) {

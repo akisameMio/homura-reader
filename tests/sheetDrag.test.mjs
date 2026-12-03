@@ -304,3 +304,27 @@ test('桌面侧边栏：滑条/输入框和显式禁拖区保留自身交互，�
     assert.equal(context.closed, 0);
   } finally { context.cleanup(); }
 });
+
+test('短内容未溢出时不触发上拉大档位，但仍可正常下拉关闭', async () => {
+  const context = await mount();
+  try {
+    Object.defineProperties(context.scroller, {
+      scrollHeight: { get: () => 200, configurable: true },
+      clientHeight: { get: () => 200, configurable: true }
+    });
+    const plain = document.querySelector('#plain');
+    fireTouch(plain, 'touchstart', 100, 400);
+    fireTouch(plain, 'touchmove', 100, 100);
+    fireTouch(plain, 'touchend', 100, 100);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(context.sheet.style.height, '');
+    assert.equal(context.sheet.classList.contains('is-sheet-expanded'), false);
+    assert.equal(context.closed, 0);
+
+    fireTouch(plain, 'touchstart', 100, 100);
+    fireTouch(plain, 'touchmove', 100, 260);
+    fireTouch(plain, 'touchend', 100, 260);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(context.closed, 1);
+  } finally { context.cleanup(); }
+});

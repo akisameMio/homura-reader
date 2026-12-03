@@ -2,6 +2,7 @@
   <MobileBottomSheet
     ref="sheet"
     reader
+    tall
     inline-tabs
     :open="fontMenuOpen"
     panel-id="reader-font-menu"

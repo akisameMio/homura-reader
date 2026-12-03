@@ -120,3 +120,25 @@ test('中英文字体分离：英文字体排在中文字体栈之前，follow �
     `"Baskerville", ${resolveFontStack('kai')}`
   );
 });
+
+test('章节刻度命中检测在半径内吸附最近章节，超出半径或无效轨道返回 null', async () => {
+  const {
+    CHAPTER_TICK_SNAP_RADIUS_PX,
+    findChapterTickAtX
+  } = await import('../src/services/readerLayout.ts');
+  const ticks = [
+    { percent: 20, pageIndex: 20 },
+    { percent: 25, pageIndex: 25 },
+    { percent: 60, pageIndex: 60 },
+    { percent: 61.5, pageIndex: 62 }
+  ];
+  // trackLeft=100, trackWidth=1000 => 20% at 300px, 25% at 350px, 60% at 700px, 61.5% at 715px
+  assert.deepEqual(findChapterTickAtX(ticks, 300, 100, 1000), ticks[0]);
+  assert.deepEqual(findChapterTickAtX(ticks, 300 + CHAPTER_TICK_SNAP_RADIUS_PX, 100, 1000), ticks[0]);
+  assert.deepEqual(findChapterTickAtX(ticks, 300 - CHAPTER_TICK_SNAP_RADIUS_PX, 100, 1000), ticks[0]);
+  assert.deepEqual(findChapterTickAtX(ticks, 708, 100, 1000), ticks[3]);
+  assert.equal(findChapterTickAtX(ticks, 300 + CHAPTER_TICK_SNAP_RADIUS_PX + 1, 100, 1000), null);
+  assert.equal(findChapterTickAtX(ticks, 500, 100, 1000), null);
+  assert.equal(findChapterTickAtX(ticks, 300, 100, 0), null);
+  assert.equal(findChapterTickAtX([], 300, 100, 1000), null);
+});

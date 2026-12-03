@@ -222,6 +222,7 @@ async function loadReaderModal(vue) {
     if (specifier.endsWith('/useShortcuts.ts')) return 'const useShortcuts = () => {};';
     if (specifier.endsWith('/useAndroidBackExit.ts')) return 'const useAndroidBackExit = () => false;';
     if (specifier.endsWith('/useReaderBackDismiss.ts')) return `import { ref as _vRef2 } from '${vueUrl}'; const useReaderBackDismiss = () => ({ onPointerDown() {}, onPointerMove() {}, onPointerUp() {}, onPointerCancel() {}, onPointerLostCapture() {}, dismissWithPredictiveBack() {}, readerDismissing: _vRef2(false) });`;
+    if (specifier.endsWith('/useReaderChromeContrast.ts')) return 'const useReaderChromeContrast = () => ({ setContrastPage() {}, updateChromeContrast() {} });';
     if (specifier.endsWith('/useVolumeKeys.ts')) return 'const useVolumeKeys = () => {};';
     if (specifier.endsWith('/useI18n.ts')) return 'const useI18n = () => ({ t: value => value });';
     if (specifier.endsWith('/readerGestures.ts')) return 'const classifyReaderGesture = () => ({ type: "cancel" });';

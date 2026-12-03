@@ -1,7 +1,7 @@
 <template>
   <div
     class="settings-interface-preview"
-    :class="{ 'is-thumbnail': thumbnail, 'is-auto': mode === 'auto' }"
+    :class="{ 'is-thumbnail': thumbnail, 'is-nav-thumbnail': navThumbnail, 'is-auto': mode === 'auto' }"
     :data-mode="mode === 'auto' ? 'light' : mode || undefined"
     :data-theme="mode ? theme.themeColor : undefined"
     :data-black="black || (mode === 'dark' && theme.pureBlackMode ? 'pure' : mode ? 'standard' : undefined)"
@@ -33,11 +33,11 @@
       <i></i>
       <i></i>
     </div>
-    <div class="preview-nav">
-      <i></i>
-      <i></i>
-      <i></i>
-      <i></i>
+    <div class="preview-nav" :class="{ 'is-docked': navStyle === 'docked' }">
+      <span class="preview-nav-slot"><i></i></span>
+      <span class="preview-nav-slot"><i></i></span>
+      <span class="preview-nav-slot"><i></i></span>
+      <span class="preview-nav-slot"><i></i></span>
     </div>
   </div>
 </template>
@@ -49,6 +49,8 @@ const theme = useThemeStore();
 defineProps({
   mode: { type: String, default: '' },
   thumbnail: { type: Boolean, default: false },
+  navThumbnail: { type: Boolean, default: false },
+  navStyle: { type: String, default: '' },
   black: { type: String, default: '' }
 });
 </script>
@@ -178,20 +180,55 @@ defineProps({
   align-items: center;
   justify-content: space-around;
   height: 29px;
+  padding: 0 3px;
   border-radius: 20px;
   background: var(--md-surface);
   box-shadow: 0 4px 10px color-mix(in oklab, var(--md-shadow-color-soft) 10%, transparent);
 }
 
-.preview-nav i {
+.preview-nav-slot {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  max-width: 32px;
+  height: 22px;
+  border-radius: 999px;
+}
+
+.preview-nav-slot i {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--md-on-surface-variant);
 }
 
-.preview-nav i:first-child {
+.preview-nav-slot:first-child {
+  background: var(--md-secondary-container);
+}
+
+.preview-nav-slot:first-child i {
   background: var(--md-primary);
+}
+
+.preview-nav.is-docked {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 32px;
+  padding: 0 6px;
+  border-radius: 10px 10px 0 0;
+  box-shadow: 0 -1px 0 color-mix(in oklab, var(--md-outline-variant) 45%, transparent);
+}
+
+.preview-nav.is-docked .preview-nav-slot {
+  max-width: 24px;
+  height: 12px;
+}
+
+.preview-nav.is-docked .preview-nav-slot i {
+  width: 6px;
+  height: 6px;
 }
 
 .is-thumbnail {
@@ -250,5 +287,64 @@ defineProps({
 
 .is-thumbnail .preview-settings, .is-thumbnail .preview-nav {
   display: none;
+}
+
+.is-nav-thumbnail {
+  width: 66px;
+  height: 66px;
+  padding: 7px 7px 0;
+  border-radius: 14px;
+  box-shadow: none;
+}
+
+.is-nav-thumbnail .preview-top,
+.is-nav-thumbnail .preview-feature,
+.is-nav-thumbnail .preview-settings {
+  display: none;
+}
+
+.is-nav-thumbnail .preview-books {
+  height: 24px;
+  margin-top: 0;
+  padding: 4px;
+  border-radius: 7px;
+  gap: 4px;
+}
+
+.is-nav-thumbnail .preview-books i {
+  border-radius: 3px;
+}
+
+.is-nav-thumbnail .preview-nav {
+  bottom: 6px;
+  left: 5px;
+  right: 5px;
+  height: 18px;
+  padding: 0 2px;
+  border-radius: 999px;
+}
+
+.is-nav-thumbnail .preview-nav-slot {
+  max-width: 14px;
+  height: 12px;
+}
+
+.is-nav-thumbnail .preview-nav-slot i {
+  width: 4px;
+  height: 4px;
+}
+
+.is-nav-thumbnail .preview-nav.is-docked {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 22px;
+  padding: 0 3px;
+  border-radius: 7px 7px 0 0;
+}
+
+.is-nav-thumbnail .preview-nav.is-docked .preview-nav-slot {
+  max-width: 13px;
+  height: 8px;
 }
 </style>

@@ -163,3 +163,23 @@ test('恢复独立阅读纸面后系统深浅色变化不覆盖标题栏，退�
   systemDark(false);
   assert.deepEqual(chrome.at(-1), ['canvas', '#F8FAFC']);
 }, { saved: { homura_reader_surface_mode: 'green' } }));
+
+test('底部导航栏样式默认悬浮胶囊，无效值忽略，合法切换持久化并在新建 Store 时恢复', async () => {
+  await fixture(({ theme }) => {
+    assert.equal(theme.mobileNavStyle, 'floating');
+    theme.setMobileNavStyle('invalid');
+    assert.equal(theme.mobileNavStyle, 'floating');
+    assert.equal(localStorage.getItem('homura_mobile_nav_style'), null);
+    theme.setMobileNavStyle('docked');
+    assert.equal(theme.mobileNavStyle, 'docked');
+    assert.equal(localStorage.getItem('homura_mobile_nav_style'), 'docked');
+  });
+
+  await fixture(({ theme }) => {
+    assert.equal(theme.mobileNavStyle, 'floating');
+  }, { saved: { homura_mobile_nav_style: 'unknown' } });
+
+  await fixture(({ theme }) => {
+    assert.equal(theme.mobileNavStyle, 'docked');
+  }, { saved: { homura_mobile_nav_style: 'docked' } });
+});

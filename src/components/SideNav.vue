@@ -73,16 +73,18 @@
     </Teleport>
   </aside>
 
-  <!-- 手机：悬浮胶囊底栏 -->
+  <!-- 手机：悬浮胶囊 / 标准底栏 -->
   <Teleport v-else to="#homura-mobile-nav-root">
     <nav
       ref="mobileNavRef"
       class="mobile-nav"
+      :class="{ 'is-docked': isDocked }"
       :aria-label="t('主导航')"
       @pointerdown="onMobilePointerDown"
       @lostpointercapture="onMobilePointerUp"
     >
       <span
+        v-if="!isDocked"
         ref="mobileIndicatorRef"
         class="mobile-nav-indicator"
         :class="{ 'is-ready': mobileReady, 'is-pressed': indicatorPressed, 'is-dragging': indicatorDragging }"
@@ -98,8 +100,10 @@
         :aria-current="active === item.key ? 'page' : undefined"
         @click="onMobileItemClick($event, item.key)"
       >
-        <MdIcon :name="item.icon" :filled="mobileHighlightKey === item.key" />
-        <span>{{ t(item.label) }}</span>
+        <span class="mobile-nav-icon">
+          <MdIcon :name="item.icon" :filled="mobileHighlightKey === item.key" />
+        </span>
+        <span class="mobile-nav-label">{{ t(item.label) }}</span>
       </button>
     </nav>
   </Teleport>
@@ -109,6 +113,7 @@
 import { computed, ref, shallowRef, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { useViewport } from '../composables/useViewport.ts';
 import { makeAxis, prefersReducedMotion, runSpring, snapAxes } from '../services/spring.ts';
+import { useThemeStore } from '../stores/theme.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import { useI18n } from '../composables/useI18n.ts';
@@ -118,6 +123,8 @@ const { t } = useI18n();
 const SIDEBAR_STORAGE_KEY = 'homura_sidenav_collapsed';
 
 const { isCompact } = useViewport();
+const theme = useThemeStore();
+const isDocked = computed(() => theme.mobileNavStyle === 'docked');
 const props = defineProps({
   active: { type: String, default: 'shelf' }
 });
@@ -254,6 +261,7 @@ let springLastT = 0;
 let suppressNextMobileClick = false;
 
 function measureMobileMetrics() {
+  if (isDocked.value) return;
   const nav = mobileNavRef.value;
   if (!nav) return;
   const items = Array.from(nav.querySelectorAll<HTMLElement>('.mobile-nav-item'));
@@ -392,7 +400,7 @@ function activateHoldGlass() {
 }
 
 function onMobilePointerDown(e: PointerEvent) {
-  if (mobileDrag.down || e.isPrimary === false) return;
+  if (isDocked.value || mobileDrag.down || e.isPrimary === false) return;
   if (e.button !== undefined && e.button !== 0) return;
   suppressNextMobileClick = false;
   measureMobileMetrics();
@@ -489,6 +497,11 @@ function onMobilePointerUp(e: PointerEvent) {
 }
 
 function onMobileItemClick(event: MouseEvent, key: string) {
+  if (isDocked.value) {
+    if (key !== props.active) vibrateMobile(10);
+    select(key);
+    return;
+  }
   if (event.detail > 0 && suppressNextMobileClick) {
     suppressNextMobileClick = false;
     return;
@@ -496,7 +509,28 @@ function onMobileItemClick(event: MouseEvent, key: string) {
   select(key);
 }
 
+function resetMobileFloatingState() {
+  cancelAnimationFrame(springRaf);
+  springRaf = 0;
+  if (holdGlassTimer) { clearTimeout(holdGlassTimer); holdGlassTimer = null; }
+  if (interactingReleaseTimer) { clearTimeout(interactingReleaseTimer); interactingReleaseTimer = null; }
+  window.removeEventListener('pointermove', onMobilePointerMove);
+  window.removeEventListener('pointerup', onMobilePointerUp);
+  window.removeEventListener('pointercancel', onMobilePointerUp);
+  mobileDrag.down = false;
+  mobileDrag.dragging = false;
+  mobileDrag.pid = -1;
+  mobileDrag.vx = 0;
+  indicatorDragging.value = false;
+  indicatorPressed.value = false;
+  mobilePreviewIndex.value = null;
+  mobileReady.value = false;
+  suppressNextMobileClick = false;
+  mobileNavRef.value?.classList.remove('is-interacting');
+}
+
 function measureMobileIndicator() {
+  if (isDocked.value) return;
   // 手机：量槽位并让指示器弹簧对准当前激活项
   measureMobileMetrics();
   if (metrics.tabCenters.length) {
@@ -535,6 +569,10 @@ function select(key: string) {
 
 watch(() => props.active, () => nextTick(measureMobileIndicator));
 watch(isCompact, () => nextTick(scheduleMeasure));
+watch(isDocked, (docked) => {
+  resetMobileFloatingState();
+  if (!docked) nextTick(scheduleMeasure);
+});
 
 onMounted(() => {
   measureMobileIndicator();
@@ -557,13 +595,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('blur', hideDesktopTooltip);
   window.removeEventListener('keydown', onDesktopTooltipKeydown);
   cancelAnimationFrame(measureFrame);
-  cancelAnimationFrame(springRaf);
-  springRaf = 0;
-  if (holdGlassTimer) clearTimeout(holdGlassTimer);
-  if (interactingReleaseTimer) clearTimeout(interactingReleaseTimer);
-  window.removeEventListener('pointermove', onMobilePointerMove);
-  window.removeEventListener('pointerup', onMobilePointerUp);
-  window.removeEventListener('pointercancel', onMobilePointerUp);
+  resetMobileFloatingState();
 });
 </script>
 
@@ -921,6 +953,12 @@ onBeforeUnmount(() => {
       transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
+  .mobile-nav-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
   .mobile-nav-item svg {
     width: 24px;
     height: 24px;
@@ -932,11 +970,119 @@ onBeforeUnmount(() => {
     transform: translateY(-1px) scale(1.03);
   }
 
+  /* ---------------- 手机：标准贴底 MD3 导航栏 ---------------- */
+  .mobile-nav.is-docked {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-width: none;
+    height: auto;
+    padding: 10px 8px calc(var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)) + 8px);
+    justify-content: center;
+    border-radius: 20px 20px 0 0;
+    background: var(--md-surface);
+    box-shadow:
+      0 -1px 0 color-mix(in oklab, var(--md-outline-variant) 45%, transparent),
+      0 -10px 26px -18px color-mix(in oklab, var(--md-shadow-color-soft) 30%, transparent);
+    touch-action: manipulation;
+    overflow: hidden;
+  }
+
+  :global([data-mode="dark"]) .mobile-nav.is-docked {
+    background: var(--md-surface-container);
+    box-shadow: 0 -1px 0 color-mix(in oklab, var(--md-outline-variant) 36%, transparent);
+  }
+
+  .mobile-nav.is-docked .mobile-nav-item {
+    max-width: 140px;
+    height: auto;
+    min-height: 52px;
+    padding: 0;
+    border-radius: 16px;
+    gap: 4px;
+    font-size: 11px;
+    line-height: 16px;
+    font-weight: 500;
+    touch-action: manipulation;
+    transition: color 200ms var(--md-ease-emphasized);
+  }
+
+  .mobile-nav.is-docked .mobile-nav-item.is-active {
+    transform: none;
+    color: var(--md-on-surface);
+    font-weight: 650;
+  }
+
+  .mobile-nav.is-docked .mobile-nav-icon {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: min(64px, calc(100% - 12px));
+    height: 32px;
+    border-radius: 999px;
+    color: var(--md-on-surface-variant);
+    isolation: isolate;
+    overflow: hidden;
+    transition: color 200ms var(--md-ease-emphasized);
+  }
+
+  .mobile-nav.is-docked .mobile-nav-icon svg {
+    width: 22px;
+    height: 22px;
+    transition: transform 180ms var(--md-ease-emphasized);
+  }
+
+  .mobile-nav.is-docked .mobile-nav-icon::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--md-secondary-container);
+    opacity: 0;
+    transform: scaleX(0.32);
+    transition:
+      transform 260ms var(--md-ease-emphasized),
+      opacity 160ms var(--md-ease-emphasized);
+  }
+
+  .mobile-nav.is-docked .mobile-nav-icon::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: currentColor;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 140ms var(--md-ease-emphasized);
+  }
+
+  .mobile-nav.is-docked .mobile-nav-item.is-active .mobile-nav-icon {
+    color: var(--md-primary);
+  }
+
+  .mobile-nav.is-docked .mobile-nav-item.is-active .mobile-nav-icon::before {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+
+  .mobile-nav.is-docked .mobile-nav-item:active .mobile-nav-icon::after {
+    opacity: 0.1;
+  }
+
+  .mobile-nav.is-docked .mobile-nav-item:active .mobile-nav-icon svg {
+    transform: scale(0.94);
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .mobile-nav,
     .mobile-nav-indicator,
     .mobile-nav-indicator::after,
-    .mobile-nav-item {
+    .mobile-nav-item,
+    .mobile-nav.is-docked .mobile-nav-icon,
+    .mobile-nav.is-docked .mobile-nav-icon::before,
+    .mobile-nav.is-docked .mobile-nav-icon::after,
+    .mobile-nav.is-docked .mobile-nav-icon svg {
       transition: none;
     }
   }

@@ -54,14 +54,13 @@
     .md-reader-topbar {
       position: absolute;
       z-index: 30;
-      top: max(env(safe-area-inset-top, 0px), var(--homura-window-titlebar-inset));
+      top: max(var(--homura-safe-top), var(--homura-window-titlebar-inset));
       right: 0;
       left: 0;
       display: grid;
       grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
       align-items: center;
       gap: 12px;
-      min-height: 52px;
       padding: 6px 20px;
       color: var(--md-reader-ink);
       -webkit-user-select: none;
@@ -75,13 +74,19 @@
       align-items: center;
       gap: 5px;
     }
-    /* 书眉在窄屏会隐藏，显式定位两端，别让剩下的两栏被自动排进中间 */
     .md-reader-topbar-side.is-end {
       grid-column: 3;
       justify-content: flex-end;
     }
-    .reader-page-arrow:hover {
+    .reader-page-arrow,
+    .md-reader-topbar-group {
       background: color-mix(in oklab, var(--md-reader-ink) 6%, transparent);
+    }
+    [data-reader-contrast="black"] {
+      --reader-chrome-ink: black;
+    }
+    [data-reader-contrast="white"] {
+      --reader-chrome-ink: white;
     }
     .md-reader-topbar-group {
       display: flex;
@@ -90,18 +95,12 @@
       margin-left: 0;
       padding: 3px;
       border-radius: 999px;
-      background: color-mix(in oklab, var(--md-reader-paper) 84%, var(--md-reader-ink) 5%);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      box-shadow:
-        inset 0 0 0 1px color-mix(in oklab, var(--md-reader-ink) 8%, transparent),
-        0 2px 10px -6px color-mix(in oklab, var(--md-shadow-color-soft) 28%, transparent);
     }
     /* 顶栏图标收轻一档，给正文第一行留出更舒展的呼吸感 */
     .md-reader-topbar .md-icon-button {
       width: 36px;
       height: 36px;
-      color: var(--md-reader-ink);
+      color: var(--reader-chrome-ink, var(--md-reader-ink));
     }
     .md-reader-topbar .md-icon-button svg {
       width: 19px;
@@ -127,7 +126,7 @@
       line-height: 1.3;
       letter-spacing: 0.06em;
       text-indent: 0.06em;
-      color: var(--md-reader-ink);
+      color: var(--reader-chrome-ink, var(--md-reader-ink));
       text-align: center;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -136,7 +135,7 @@
       min-width: 0;
       margin: 1px 0 0;
       overflow: hidden;
-      color: var(--md-reader-ink-soft);
+      color: var(--reader-chrome-ink, var(--md-reader-ink-soft));
       font-size: 11px;
       font-weight: 500;
       line-height: 1.3;
@@ -150,7 +149,7 @@
     }
     .md-reader-topbar .md-reader-type-button.is-active,
     .md-reader-topbar .md-icon-button.is-active {
-      color: var(--md-primary);
+      color: var(--reader-chrome-ink, var(--md-primary));
     }
 
     /* 阅读器底栏：页脚直接浮在纸面上，不铺底、不描边，避免和正文分成两块 */
@@ -370,6 +369,10 @@
       .md-reader-footer-track:hover .md-reader-footer-track-fill {
         background: color-mix(in oklab, var(--md-reader-ink) 42%, transparent);
       }
+      .md-reader-footer-track:not(.is-dragging) .md-reader-footer-tick.is-snap-target {
+        height: 9px;
+        background: color-mix(in oklab, var(--md-reader-ink) 68%, transparent);
+      }
     }
     .md-reader-footer-track.is-scrubbing .md-reader-footer-thumb {
       width: 14px;
@@ -481,6 +484,7 @@
       .md-reader-footer-history,
       .md-reader-footer-history-icon,
       .md-reader-footer-track-fill,
+      .md-reader-footer-tick,
       .md-reader-footer-thumb {
         transition: none;
       }
@@ -521,7 +525,7 @@
       }
     }
 
-    /* 左右翻页箭头：静止阅读时完全隐藏，仅鼠标移至左右边缘命中区或键盘聚焦时浮现 */
+    /* 左右翻页箭头随阅读器顶栏显隐 */
     .reader-stage-shell {
       position: relative;
       width: 100%;
@@ -540,16 +544,16 @@
       border: 0;
       border-radius: 999px;
       font-size: 20px;
-      color: color-mix(in oklab, var(--md-reader-ink) 62%, transparent);
-      background: transparent;
-      box-shadow: none;
+      color: var(--reader-chrome-ink, var(--md-reader-ink));
       opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
       transform: translate3d(0, -50%, 0) scale(0.92);
       transition:
-        opacity 180ms var(--md-ease-emphasized),
-        transform 180ms var(--md-ease-emphasized),
-        background-color 180ms var(--md-ease-emphasized),
-        color 180ms var(--md-ease-emphasized);
+        opacity var(--md-duration-short) var(--md-ease-emphasized),
+        transform var(--md-duration-short) var(--md-ease-emphasized),
+        color var(--md-duration-short) var(--md-ease-emphasized),
+        visibility 0s linear var(--md-duration-short);
       cursor: pointer;
     }
     .reader-page-arrow.is-prev {
@@ -558,24 +562,16 @@
     .reader-page-arrow.is-next {
       right: max(8px, env(safe-area-inset-right, 0px));
     }
-    .reader-page-arrow:hover,
-    .reader-page-arrow:focus-visible {
-      opacity: 1;
-      color: var(--md-reader-ink);
-      box-shadow: none;
+    .reader-stage-shell.is-chrome-visible:not(.is-obscured) .reader-page-arrow {
+      opacity: var(--reader-arrow-opacity, 1);
+      visibility: visible;
+      pointer-events: auto;
       transform: translate3d(0, -50%, 0) scale(1);
-    }
-    .reader-stage-shell.is-obscured .reader-page-arrow {
-      opacity: 0;
+      transition-delay: 0s;
     }
     .reader-page-arrow.is-dim {
+      --reader-arrow-opacity: 0.35;
       cursor: default;
-    }
-    .reader-page-arrow.is-dim:hover,
-    .reader-page-arrow.is-dim:focus-visible {
-      opacity: 0.35;
-      color: color-mix(in oklab, var(--md-reader-ink) 62%, transparent);
-      background: transparent;
     }
 
     /* 触屏没有悬停语义；窄窗口是手机布局，箭头会压到正文，也一并收起 */
@@ -592,10 +588,6 @@
 
     @media (max-width: 899px) {
       .md-reader-topbar {
-        top: max(env(safe-area-inset-top, 0px), var(--homura-window-titlebar-inset));
-        right: 0;
-        left: 0;
-        min-height: 50px;
         gap: 8px;
         padding: 6px 12px;
       }
@@ -628,12 +620,6 @@
       .md-reader-topbar .md-icon-button svg {
         width: 18px;
         height: 18px;
-      }
-      /* 手机侧栏位已经被 Aa / 设置 / 收藏占满，书眉再挤只会被按钮压住 */
-      @media (max-width: 479px) {
-        .md-reader-topbar-heading {
-          display: none;
-        }
       }
     }
 

@@ -43,7 +43,7 @@
           v-if="visible"
           :id="panelId || undefined"
           ref="sheetRef"
-          :class="reader && !compact ? ['md-drawer', 'md-reader-sheet'] : ['md-mobile-sheet', { 'md-reader-sheet': reader, 'is-auto-height': autoHeight }]"
+          :class="reader && !compact ? ['md-drawer', 'md-reader-sheet'] : ['md-mobile-sheet', { 'md-reader-sheet': reader, 'is-auto-height': autoHeight, 'is-tall-detent': tall }]"
           :role="reader ? 'dialog' : undefined"
           :aria-modal="reader ? 'true' : undefined"
           :aria-labelledby="reader ? titleId : undefined"
@@ -114,6 +114,7 @@ const props = defineProps({
   inlineTabs: { type: Boolean, default: false },
   keyboardAnchored: { type: Boolean, default: false },
   autoHeight: { type: Boolean, default: false },
+  tall: { type: Boolean, default: false },
   resizePage: { type: String, default: undefined }
 });
 const emit = defineEmits(['close', 'back', 'cancel', 'opened', 'closed', 'panel-keydown']);
@@ -162,6 +163,10 @@ const { sheetRef, onDragStart, onDragMove, onDragEnd, onDragCancel, resetMotion 
   },
   onDragProgress
 });
+watch([() => props.keyboardAnchored, () => props.resizePage, visible, compact], () => {
+  if (!props.open || !visible.value) return;
+  updateAnchoredHeight();
+}, { flush: 'post' });
 const { cancelResize } = usePanelResizeTransition(sheetRef, () => props.open ? props.resizePage : undefined, () => {
   spring.cancel();
   resetMotion();
@@ -295,6 +300,35 @@ function onAfterLeave() {
   emit('closed');
 }
 
+function measureAnchoredNaturalHeight(sheet: HTMLElement | null) {
+  if (!sheet) return 0;
+  const header = sheet.querySelector<HTMLElement>('.md-drawer-header');
+  const body = bodyRef.value;
+  const footer = sheet.querySelector<HTMLElement>('.md-mobile-sheet-footer');
+  if (!header || !body) return 0;
+  // 测量内容本身，避免把键盘预留的弹性空间重复计入高度。
+  const previousFlex = body.style.flex;
+  body.style.flex = 'none';
+  const bodyHeight = body.scrollHeight;
+  body.style.flex = previousFlex;
+  const footerHeight = footer?.offsetHeight || 0;
+  return header.offsetHeight + bodyHeight + footerHeight;
+}
+
+function updateAnchoredHeight() {
+  const dialog = layerRef.value;
+  if (!dialog || !compact.value || !props.keyboardAnchored || !anchoredViewportHeight) return;
+  const maxAnchored = Math.round(anchoredViewportHeight * 0.78);
+  const naturalHeight = measureAnchoredNaturalHeight(sheetRef.value);
+  if (naturalHeight <= 0) {
+    dialog.style.setProperty('--md-sheet-anchored-height', `${maxAnchored}px`);
+    return;
+  }
+  const reservedKeyboard = Math.round(anchoredViewportHeight * 0.36);
+  const targetHeight = Math.min(maxAnchored, naturalHeight + reservedKeyboard);
+  dialog.style.setProperty('--md-sheet-anchored-height', `${Math.round(targetHeight)}px`);
+}
+
 function syncViewport() {
   const dialog = layerRef.value;
   const viewport = window.visualViewport;
@@ -318,7 +352,7 @@ function syncViewport() {
       dialog.style.height = `${anchoredViewportHeight}px`;
       dialog.style.top = `${anchoredViewportTop}px`;
       dialog.style.setProperty('--md-sheet-anchored-layout-height', `${anchoredViewportHeight}px`);
-      dialog.style.setProperty('--md-sheet-anchored-height', `${Math.round(anchoredViewportHeight * 0.78)}px`);
+      updateAnchoredHeight();
     }
     const overlap = Math.max(0, anchoredViewportTop + anchoredViewportHeight - top - visibleHeight);
     dialog.style.setProperty('--md-sheet-keyboard-overlap', `${Math.round(overlap)}px`);

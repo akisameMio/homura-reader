@@ -58,6 +58,7 @@ async function fixture(run) {
     layoutConfig: reactive({ direction: 'ltr', spread: 1 }),
     effectiveDouble: false, touchProgress() {}, handleViewportChange() {},
     isNavigationInverted() { return this.layoutConfig.direction === 'rtl'; },
+    isAtPagedBoundary(forward) { return forward ? this.currentIndex >= this.activePages.length - 1 : this.currentIndex <= 0; },
     getStepSizeForNext() { return 1; },
     getStepSizeForPrev() { return 1; },
     getSpreadPair(index) { return [this.activePages[index]]; }

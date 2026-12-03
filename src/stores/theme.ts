@@ -12,6 +12,13 @@ import { applyAndroidSystemBars } from '../services/androidSystemBars.ts';
 // 原生窗口 / 浏览器地址栏底色，与 homura.css 的 --md-surface 保持一致
 const SURFACE_CANVAS = { light: '#F8FAFC', dark: '#0F1115', black: '#000000' };
 const PURE_BLACK_KEY = 'homura_pure_black';
+const MOBILE_NAV_STYLE_KEY = 'homura_mobile_nav_style';
+const MOBILE_NAV_STYLE_ORDER = ['floating', 'docked'] as const;
+export type MobileNavStyle = (typeof MOBILE_NAV_STYLE_ORDER)[number];
+export const MOBILE_NAV_STYLE_OPTIONS = Object.freeze([
+  { value: 'floating' as MobileNavStyle, label: '悬浮胶囊' },
+  { value: 'docked' as MobileNavStyle, label: '标准底栏' }
+]);
 const SURFACE_MODE_ORDER = ['light', 'dark', 'auto'];
 const READER_SURFACE_MODE_ORDER = ['parchment', 'green', 'settings'];
 const LEGACY_SURFACE_MODES: Record<string, string> = { warm: 'light' };
@@ -78,6 +85,17 @@ function readPureBlackMode() {
   try { return localStorage.getItem(PURE_BLACK_KEY) === 'true'; } catch (err) { return false; }
 }
 
+function readMobileNavStyle(): MobileNavStyle {
+  try {
+    const saved = localStorage.getItem(MOBILE_NAV_STYLE_KEY);
+    return saved !== null && (MOBILE_NAV_STYLE_ORDER as readonly string[]).includes(saved)
+      ? saved as MobileNavStyle
+      : 'floating';
+  } catch (err) {
+    return 'floating';
+  }
+}
+
 function surfaceCanvas(modeName: EffectiveSurfaceMode, pureBlack: boolean) {
   return modeName === 'dark' && pureBlack ? SURFACE_CANVAS.black : SURFACE_CANVAS[modeName];
 }
@@ -121,6 +139,7 @@ export const useThemeStore = defineStore('theme', () => {
   const surfaceMode = ref<SurfaceMode>('light');
   const readerSurfaceMode = ref<ReaderSurfaceMode>(readReaderSurfaceMode());
   const pureBlackMode = ref(readPureBlackMode());
+  const mobileNavStyle = ref<MobileNavStyle>(readMobileNavStyle());
   const systemDark = ref(systemPrefersDark());
   const transitionStyle = ref(readTransitionStyle());
   const effectiveSurfaceMode = computed<EffectiveSurfaceMode>(() => (
@@ -279,6 +298,12 @@ export const useThemeStore = defineStore('theme', () => {
     setSurfaceMode(surfaceMode.value, false, origin);
   }
 
+  function setMobileNavStyle(style: unknown) {
+    if (typeof style !== 'string' || !(MOBILE_NAV_STYLE_ORDER as readonly string[]).includes(style)) return;
+    mobileNavStyle.value = style as MobileNavStyle;
+    try { localStorage.setItem(MOBILE_NAV_STYLE_KEY, style); } catch (err) {}
+  }
+
   function setTransitionStyle(style: string | null) {
     if (style === null || !TRANSITION_ORDER.includes(style)) return;
     transitionStyle.value = style;
@@ -310,6 +335,7 @@ export const useThemeStore = defineStore('theme', () => {
     surfaceMode,
     readerSurfaceMode,
     pureBlackMode,
+    mobileNavStyle,
     effectiveSurfaceMode,
     transitionStyle,
     setThemeColor,
@@ -318,6 +344,7 @@ export const useThemeStore = defineStore('theme', () => {
     setReaderActive,
     setReaderLoadingActive,
     setPureBlackMode,
+    setMobileNavStyle,
     setTransitionStyle,
     toggleTransitionStyle
   };

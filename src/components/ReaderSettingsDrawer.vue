@@ -2,6 +2,7 @@
   <MobileBottomSheet
     ref="sheet"
     reader
+    tall
     inline-tabs
     :open="settingsOpen"
     panel-id="reader-settings-drawer"

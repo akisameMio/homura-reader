@@ -166,9 +166,9 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 - macOS Tauri 的书架使用内容区内部滚动（`.has-contained-shelf-scroll`）：侧栏、顶栏和背景装饰留在外壳，只有 `main.library-scroll` 滚动；`LibraryHeader` 的 `contained-scroll`、滚轮转发与回到顶部都要跟这层判定同步，其他桌面平台继续使用窗口滚动。
 - 侧栏展开/折叠使用 `280ms` 宽度与内部位置过渡；`prefers-reduced-motion: reduce` 时直接切换。
 - 展开侧栏在 `900–1079px` 时，书架顶栏搜索框独占一行；`>=1080px` 才嵌入顶栏中段，避免压住标题和右侧按钮。
-- 手机底部导航是悬浮胶囊（`SideNav.vue` 的 `.mobile-nav`）：`left/right 14px`、`height 76px`、`border-radius 38px`、`max-width 560px`、`bottom: calc(14px + env(safe-area-inset-bottom))`；内容区必须挂 `.md-bottom-nav-space`（`6.5rem + safe-area`）。
+- 手机底部导航由 `SideNav.vue` 管理。默认使用可横向拖动的悬浮胶囊，可在外观设置中切换到标准贴底导航栏。两种样式都要为内容区保留 `.md-bottom-nav-space`（`6.5rem + safe-area`）。
 - 网格建议只用 `.md-shelf-grid`，跨列用 `.md-featured-cell`；FAB 与桌面灵动胶囊都用 `.md-fab-pos`，尽量避免在组件里另写 `grid-cols-*`。
-- 抽屉：桌面右侧 `w-[372px]`；手机底部默认 `78dvh`，可整卡上拖到状态栏下方（`100dvh - safe-area-top - 8px`）的展开档位，`rounded-t-[28px]` + 拖拽条 + 安全区 padding。向上拖吸附展开、向下拖先回默认档、继续下拉才关闭。阅读器遮罩用 `.md-scrim`；通用手机面板用 `MobileBottomSheet.vue` 的原生 dialog / backdrop。进出场统一 `useSheetSpring()`，拖动统一 `useSheetDrag()`，不再新增 `md-sheet-enter-active`。**新增 bottom sheet 必须遵守 [references/bottom-sheet-spec.md](references/bottom-sheet-spec.md)**：手机底部抽屉统一复用 `MobileBottomSheet.vue`；阅读器传 `reader`，沿用阅读器内的遮罩层级和桌面侧栏。阅读目录、字体选择、更新日志按用户要求保留当前设计，不因新增规范重新设计。
+- 抽屉：桌面右侧 `w-[372px]`。手机底部基础档按内容定高，上限 `78dvh`，阅读器目录、设置和字体面板使用固定基础档。内容溢出时可整卡上拖到状态栏下方（`100dvh - safe-area-top - 8px`），向下拖先回基础档，再下拉关闭。顶部采用 `rounded-t-[28px]`、拖拽条和安全区留白。阅读器遮罩用 `.md-scrim`，通用手机面板用 `MobileBottomSheet.vue` 的原生 dialog / backdrop。进出场统一 `useSheetSpring()`，拖动统一 `useSheetDrag()`，不再新增 `md-sheet-enter-active`。**新增 bottom sheet 必须遵守 [references/bottom-sheet-spec.md](references/bottom-sheet-spec.md)**，并复用 `MobileBottomSheet.vue`。阅读器传 `reader`，沿用阅读器内的遮罩层级和桌面侧栏。阅读目录、字体选择和更新日志保留当前设计。
 - **z-index 阶梯**（新增层先沿用现有层级，别随手写大数）：
 
   | 层 | z-index | 位置 |
@@ -208,7 +208,7 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 3. **标题栏跟内容一起换色**：模式切换时，原生窗口 `setTheme` / `setBackgroundColor` 必须在动画**开始时**调用，不能等动画结束。逻辑在 `stores/theme.ts` 的 `setSurfaceMode`。
 4. **模式切换动画**：从被点击的「白昼 / 护眼 / 夜间」按钮中心圆形展开新配色。`stores/theme.ts` 用旧表面色遮罩与透明遮罩孔实现，`SURFACE_REVEAL_DURATION = 720`；按钮坐标由 `MdSegmentedControl` 通过 `update:modelValue` 的第二个参数传入。WebKit 下 View Transitions API 不可靠，不要换回去。切换期间 `html.surface-switching` 会抑制全局过渡，别加冲突的全局 transition。
 5. **顶部工具栏自动隐藏 2.2 秒**：`stores/ui.ts` 的 `AUTO_HIDE_DELAY = 2200`；点击阅读画布 / 轻点可唤出。抽屉打开时不自动隐藏。底部页脚常驻纸面，不跟随顶栏隐藏。
-6. **移动端手势**：横向滑动跟手翻页，带阻尼与回弹；轻点左 30% 上一页、右 30% 下一页、中间切换工具栏（`readerGestures.ts`：`ratio < 0.3 → left`、`>= 0.7 → right`，轻点判定 `TAP_MAX_DURATION = 300` / `TAP_MAX_DISTANCE = 8`）。手势层 z-index 必须高于阅读舞台，否则会被图片层拦截。
+6. **移动端手势**：横向滑动跟手翻页，带阻尼与回弹。轻点画布左右两侧各 20%（每侧最多 180px）触发对应方向的翻页，中间切换工具栏。轻点阈值为 300ms / 8px，由 `readerGestures.ts` 维护。手势层 z-index 必须高于阅读舞台，否则会被图片层拦截。
 7. **窄屏强制单页**：`DOUBLE_SPREAD_MIN_WIDTH = 768`，`<768` 即使设置里选了双页也只按单页渲染。
 8. **存储降级**：Tauri 平台（含桌面）优先把原文件写入应用私有 AppData（`homura-native-sources`），容量只受磁盘剩余空间限制；桌面普通文件若有 FileSystemFileHandle 仍保留零拷贝句柄，无句柄或原生写入失败再回退 OPFS（`homura-sources`）与 IndexedDB Blob。EPUB 解析前会先 staging 到 AppData。读取时逐层回退，不能因为前一层失效就判定整本书丢失。导入后检查配额，已用 ≥85% 或剩余 <200MB 时提示。不要删掉这套备份方案。
 9. **全屏走 Tauri 原生窗口 API**：Windows WebView2 不接管 F11，`stores/ui.ts` 的 `toggleFullscreen` 已处理；浏览器调试环境才回退 Fullscreen API。快捷键 `f`。

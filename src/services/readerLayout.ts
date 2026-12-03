@@ -232,3 +232,34 @@ export function resolveProseStyle(layout: ReaderLayoutPrefs = {}, _metrics: Reco
     '--reader-writing-mode': layout.verticalText && layout.direction !== 'vertical' ? 'vertical-rl' : 'horizontal-tb'
   };
 }
+
+export interface ReaderChapterTick {
+  percent: number;
+  pageIndex: number;
+}
+
+export const CHAPTER_TICK_SNAP_RADIUS_PX = 8;
+
+/** 查找横坐标命中的最近章节分隔刻度，供鼠标点击吸附使用。 */
+export function findChapterTickAtX(
+  ticks: readonly ReaderChapterTick[],
+  clientX: number,
+  trackLeft: number,
+  trackWidth: number,
+  snapRadiusPx = CHAPTER_TICK_SNAP_RADIUS_PX
+): ReaderChapterTick | null {
+  if (!ticks.length || !Number.isFinite(clientX) || !Number.isFinite(trackLeft) || trackWidth <= 0 || snapRadiusPx <= 0) {
+    return null;
+  }
+  let closest: ReaderChapterTick | null = null;
+  let minDistance = snapRadiusPx;
+  for (const tick of ticks) {
+    const tickX = trackLeft + (tick.percent / 100) * trackWidth;
+    const distance = Math.abs(clientX - tickX);
+    if (distance <= snapRadiusPx && (!closest || distance < minDistance)) {
+      closest = tick;
+      minDistance = distance;
+    }
+  }
+  return closest;
+}

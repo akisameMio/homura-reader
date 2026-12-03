@@ -33,7 +33,7 @@
       <template v-if="reader.currentBook">
         <div
           class="reader-stage-shell"
-          :class="{ 'is-obscured': ui.readerDrawerOpen }"
+          :class="{ 'is-chrome-visible': readerChromeVisible, 'is-obscured': ui.readerDrawerOpen }"
           :inert="ui.readerDrawerOpen"
         >
           <WebtoonView
@@ -47,13 +47,15 @@
               :key="'paginated-' + reader.currentBook?.type + '-' + reader.currentBook?.id"
               :opening="opening"
               @first-frame="onFirstFrame"
+              @page-shown="setContrastPage"
             />
-            <!-- 左右翻页箭头：跟手翻页之外给鼠标用户一个落点，悬停边缘时浮现；RTL 下同步对调边界态与提示 -->
+            <!-- 翻页箭头随顶栏显隐；RTL 下同步对调边界态与提示 -->
             <button
               v-if="!opening"
               type="button"
               class="reader-page-arrow is-prev"
               :class="{ 'is-dim': leftArrowDim }"
+              :inert="!readerChromeVisible"
               :aria-disabled="leftArrowDim"
               :title="leftArrowInverted ? t('下一页 (←)') : t('上一页 (←)')"
               :aria-label="leftArrowInverted ? t('下一页') : t('上一页')"
@@ -66,6 +68,7 @@
               type="button"
               class="reader-page-arrow is-next"
               :class="{ 'is-dim': rightArrowDim }"
+              :inert="!readerChromeVisible"
               :aria-disabled="rightArrowDim"
               :title="leftArrowInverted ? t('上一页 (→)') : t('下一页 (→)')"
               :aria-label="leftArrowInverted ? t('上一页') : t('下一页')"
@@ -85,9 +88,10 @@
         leave-active-class="md-reader-bar-leave-active"
         leave-from-class="translate-y-0 opacity-100"
         leave-to-class="-translate-y-2 opacity-0"
+        @after-enter="updateChromeContrast"
       >
         <ReaderTopBar
-          v-if="reader.currentBook && !opening && ui.readerChromeVisible"
+          v-if="readerChromeVisible"
           @back="dismissWithPredictiveBack"
         />
       </Transition>
@@ -137,6 +141,7 @@ import { useThemeStore } from '../stores/theme.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import { useShortcuts } from '../composables/useShortcuts.ts';
 import { useReaderBackDismiss } from '../composables/useReaderBackDismiss.ts';
+import { useReaderChromeContrast } from '../composables/useReaderChromeContrast.ts';
 import { useVolumeKeys } from '../composables/useVolumeKeys.ts';
 import type { Book } from '../types.ts';
 import MdIcon from './MdIcon.vue';
@@ -171,6 +176,8 @@ const ui = useUiStore();
 const theme = useThemeStore();
 const { isCompact } = useViewport();
 const viewportRef = shallowRef<HTMLElement | null>(null);
+const { setContrastPage, updateChromeContrast } = useReaderChromeContrast(viewportRef, isOpening);
+const readerChromeVisible = computed(() => Boolean(reader.currentBook) && !props.opening && ui.readerChromeVisible);
 const coverSlide = () => theme.transitionStyle === 'slide' && reader.layoutConfig.direction !== 'vertical';
 const leftArrowInverted = computed(() => reader.isNavigationInverted());
 const leftArrowDim = computed(() => !reader.currentCollection && (leftArrowInverted.value ? reader.atLastPage : reader.atFirstPage));

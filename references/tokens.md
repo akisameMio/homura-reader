@@ -123,7 +123,7 @@ Bottom sheet 的选型和完整契约见 [bottom-sheet-spec.md](./bottom-sheet-s
 | `.md-filter-chip` | 筛选 chip：32px 视觉高度、48px 命中区，选中态 secondary-container |
 | `.md-menu` / `.md-menu-item` | 菜单容器与 48px 条目，surface-container + shadow-color |
 | `.md-drawer` | 统一抽屉外壳：桌面右侧 372px / 手机底部默认 78dvh、可上拖展开、28px 圆角 |
-| `.md-mobile-sheet-dialog` / `.md-mobile-sheet` | 原生模态 top layer / 手机面板；78dvh、顶部 28px 圆角，外壳由 `MobileBottomSheet.vue` 管理 |
+| `.md-mobile-sheet-dialog` / `.md-mobile-sheet` | 原生模态 top layer / 手机面板。基础档高度随内容变化，上限 78dvh，顶部 28px 圆角，外壳由 `MobileBottomSheet.vue` 管理 |
 | `.md-mobile-sheet-body` / `.md-mobile-sheet-footer` | 独立滚动内容 / 固定操作区；水平留白 18px，安全区由外壳处理 |
 | `.md-mobile-sheet-card` / `.is-padded` | surface 分组卡片，26px 圆角、间距 18px；`is-padded` 是该卡片的内边距修饰类 |
 | `.md-mobile-sheet-label` / `.md-mobile-sheet-row` | 12px / 600 分组标签；最小 64px 列表行 |

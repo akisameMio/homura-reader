@@ -132,7 +132,10 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     el.style.transform = '';
     el.style.willChange = '';
     el.style.userSelect = '';
-    if (!keepHeight) el.style.height = '';
+    if (!keepHeight) {
+      el.style.height = '';
+      el.classList.remove('is-sheet-expanded');
+    }
   }
 
   function findScrollParent(target: Element | null, boundary: HTMLElement) {
@@ -174,7 +177,10 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     const width = el.offsetWidth || 372;
     // 默认档没有内联高度；布局或视口变化后按当前实际高度刷新基层，避免回弹到旧尺寸。
     if (options.axis === 'y' && !el.style.height) baseHeight = startHeight;
-    const maxHeight = readMaxHeight(el, startHeight);
+    const maxHeight = options.axis === 'y' ? readMaxHeight(el, startHeight) : startHeight;
+    if (options.axis === 'y' && maxHeight > (baseHeight || startHeight) + 1) {
+      el.classList.add('is-sheet-expanded');
+    }
     const initialPos = options.axis === 'x' ? options.startX + options.offset : options.startY + options.offset;
     drag = {
       axis: options.axis,
@@ -212,8 +218,24 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     );
   }
 
+  function hasScrollableOverflow(el: HTMLElement) {
+    const body = el.querySelector<HTMLElement>('.md-mobile-sheet-body');
+    if (body && body.scrollHeight > body.clientHeight + 1) return true;
+    for (const node of el.querySelectorAll<HTMLElement>('*')) {
+      const overflowY = getComputedStyle(node).overflowY;
+      if ((overflowY === 'auto' || overflowY === 'scroll') && node.scrollHeight > node.clientHeight + 1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function readMaxHeight(el: HTMLElement, fallback: number) {
+    const expanded = el.classList.contains('is-sheet-expanded');
+    if (!expanded && !hasScrollableOverflow(el)) return fallback;
+    if (!expanded) el.classList.add('is-sheet-expanded');
     const value = parseFloat(getComputedStyle(el).maxHeight);
+    if (!expanded) el.classList.remove('is-sheet-expanded');
     if (Number.isFinite(value) && value > 0) return value;
     return window.innerHeight || fallback;
   }
@@ -345,7 +367,10 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
       el.style.transform = '';
       el.style.willChange = '';
       el.style.userSelect = '';
-      if (targetHeight <= (activeDrag?.baseHeight ?? 0) + 1) el.style.height = '';
+      if (targetHeight <= (activeDrag?.baseHeight ?? 0) + 1) {
+        el.style.height = '';
+        el.classList.remove('is-sheet-expanded');
+      }
     }, settleMs + 40);
   }
 
@@ -421,7 +446,8 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
       el.style.transition = '';
       el.style.transform = '';
       el.style.willChange = '';
-      // 扩展档位保留内联高度，默认档位交还给 CSS 的 78dvh
+      // 扩展档位保留内联高度与上限类名，默认档位交还给 CSS 按内容自适应
+      el.classList.toggle('is-sheet-expanded', snapToExpanded);
       el.style.height = snapToExpanded ? `${Math.round(activeDrag.maxHeight)}px` : '';
     };
     const onTransitionEnd = (transitionEvent: TransitionEvent) => {

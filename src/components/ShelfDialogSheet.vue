@@ -1,7 +1,7 @@
 <template>
   <MobileBottomSheet :open="open" panel-id="mobile-shelf-dialog"
     :title="displayRequest?.title || t('添加内容')" title-id="mobile-shelf-dialog-title"
-    :keyboard-anchored="!!addContentPage || displayRequest?.kind === 'name'"
+    :keyboard-anchored="displayRequest?.kind === 'name'"
     :resize-page="addContentPage"
     :back-label="displayRequest?.returnToImportMenu ? '返回添加内容' : ''"
     :backdrop-dismissible="displayRequest?.kind !== 'name'"

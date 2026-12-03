@@ -47,6 +47,7 @@
       class="md-reader-footer-track"
       :class="{ 'is-scrubbing': scrubbing, 'is-dragging': dragging, 'is-hidden': !trackVisible }"
       @pointerenter="onTrackPointerEnter"
+      @pointermove="onTrackPointerMove"
       @pointerleave="onTrackPointerLeave"
     >
       <input
@@ -71,9 +72,10 @@
       <span class="md-reader-footer-track-fill" aria-hidden="true"></span>
       <span
         v-for="tick in chapterTicks"
-        :key="tick"
+        :key="tick.pageIndex"
         class="md-reader-footer-tick"
-        :style="{ left: `${tick}%` }"
+        :class="{ 'is-snap-target': !dragging && hoveredTickIndex === tick.pageIndex }"
+        :style="{ left: `${tick.percent}%` }"
         aria-hidden="true"
       ></span>
       <span class="md-reader-footer-thumb" aria-hidden="true"></span>
@@ -107,7 +109,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { useReaderStore } from '../stores/reader.ts';
 import { useUiStore } from '../stores/ui.ts';
 import { isAndroid } from '../services/platform.ts';
-import { resolveReaderFolios } from '../services/readerLayout.ts';
+import { findChapterTickAtX, resolveReaderFolios, type ReaderChapterTick } from '../services/readerLayout.ts';
 import MdIcon from './MdIcon.vue';
 import type { ReaderPage } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
@@ -123,12 +125,14 @@ const trackVisible = ref(true);
 const trackHovered = ref(false);
 const pageCountVisible = ref(false);
 const keyboardFocus = ref(false);
+const hoveredTickIndex = ref<number | null>(null);
 const seeking = computed(() => scrubbing.value || keyboardFocus.value);
 const pointerActive = ref(false);
 watch(pointerActive, active => { reader.progressPointerActive = active; }, { flush: 'sync' });
 let activePointerId: number | null = null;
 let pointerStartX = 0;
 let pointerStartY = 0;
+let mouseSnapTarget: number | null = null;
 let lastHapticIndex = -1;
 let touchPointerActive = false;
 let touchHoldPending = false;
@@ -248,26 +252,35 @@ const progress = computed(() => {
   return Math.min(100, Math.max(0, (sliderValue.value / maxIndex.value) * 100));
 });
 
-const chapterTicks = computed<number[]>(() => {
+const chapterTicks = computed<ReaderChapterTick[]>(() => {
+  const pages = reader.activePages;
   // 拖动和键盘定位按当前页索引操作，刻度随滑块采用同一比例。
   if (!seeking.value && isNovelPaginating.value && chapterCharPrefix.value) {
     const prefix = chapterCharPrefix.value;
     const totalWeight = prefix[prefix.length - 1];
     if (!totalWeight || prefix.length < 4) return [];
-    const ticks: number[] = [];
+    const chapterStartPages = new Map<number, number>();
+    for (let idx = 0; idx < pages.length; idx++) {
+      const chapter = pages[idx]?.chapterIndex;
+      if (typeof chapter === 'number' && !chapterStartPages.has(chapter)) {
+        chapterStartPages.set(chapter, idx);
+      }
+    }
+    const ticks: ReaderChapterTick[] = [];
     let lastPercent = -10;
     for (let i = 1; i < prefix.length - 1; i++) {
+      const pageIndex = chapterStartPages.get(i);
+      if (pageIndex === undefined) continue;
       const pct = (prefix[i] / totalWeight) * 100;
       if (pct < 1.5 || pct > 98.5 || pct - lastPercent < 2.2) continue;
-      ticks.push(Math.round(pct * 10) / 10);
+      ticks.push({ percent: Math.round(pct * 10) / 10, pageIndex });
       lastPercent = pct;
     }
     return ticks;
   }
-  const pages = reader.activePages;
   const max = maxIndex.value;
   if (max <= 0 || pages.length < 3 || reader.currentBook?.type === 'manga') return [];
-  const ticks: number[] = [];
+  const ticks: ReaderChapterTick[] = [];
   let prevChapter = pages[0]?.chapterIndex;
   let lastPercent = -10;
   for (let i = 1; i < pages.length; i++) {
@@ -276,7 +289,7 @@ const chapterTicks = computed<number[]>(() => {
     prevChapter = chapter;
     const pct = (i / max) * 100;
     if (pct < 1.5 || pct > 98.5 || pct - lastPercent < 2.2) continue;
-    ticks.push(Math.round(pct * 10) / 10);
+    ticks.push({ percent: Math.round(pct * 10) / 10, pageIndex: i });
     lastPercent = pct;
   }
   return ticks;
@@ -339,6 +352,8 @@ watch(() => reader.currentBook?.id, () => {
   }
   pointerActive.value = false;
   activePointerId = null;
+  mouseSnapTarget = null;
+  hoveredTickIndex.value = null;
   if (touchHoldTimer) clearTimeout(touchHoldTimer);
   touchHoldTimer = null;
   touchPointerActive = false;
@@ -375,6 +390,10 @@ function onInput(event: Event) {
     sliderValue.value = reader.currentIndex;
     return;
   }
+  if (mouseSnapTarget !== null && !dragging.value) {
+    sliderValue.value = mouseSnapTarget;
+    return;
+  }
   sliderValue.value = clampSliderValue(Number((event.target as HTMLInputElement).value));
   triggerPageHaptic();
 }
@@ -392,7 +411,18 @@ function commit() {
   sliderValue.value = reader.currentIndex;
 }
 
+function findChapterTickAtClientX(clientX: number) {
+  const bounds = rangeEl.value?.getBoundingClientRect();
+  if (!bounds || !bounds.width) return null;
+  return findChapterTickAtX(chapterTicks.value, clientX, bounds.left, bounds.width);
+}
+
+function updateHoveredTick(clientX: number) {
+  hoveredTickIndex.value = findChapterTickAtClientX(clientX)?.pageIndex ?? null;
+}
+
 function onPointerDown(event: PointerEvent) {
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
   if (event.pointerType !== 'mouse' && !trackVisible.value) {
     trackVisible.value = true;
     ignoreRevealChange = true;
@@ -411,6 +441,8 @@ function onPointerDown(event: PointerEvent) {
   lastHapticIndex = previewIndex.value;
   pointerActive.value = true;
   if (event.pointerType !== 'mouse') {
+    mouseSnapTarget = null;
+    hoveredTickIndex.value = null;
     event.preventDefault();
     touchPointerActive = true;
     touchHoldPending = true;
@@ -427,6 +459,13 @@ function onPointerDown(event: PointerEvent) {
     }, 350);
     return;
   }
+  // 先用当前显示的刻度做命中判定，避免开启 scrubbing 后增量分页切换刻度坐标系。
+  const snappedTick = findChapterTickAtClientX(event.clientX);
+  mouseSnapTarget = snappedTick ? snappedTick.pageIndex : null;
+  hoveredTickIndex.value = mouseSnapTarget;
+  if (mouseSnapTarget !== null) {
+    sliderValue.value = mouseSnapTarget;
+  }
   scrubbing.value = true;
   dragging.value = false;
   ui.pinChrome();
@@ -438,12 +477,23 @@ function onTrackPointerEnter(event: PointerEvent) {
   if (event.pointerType === 'mouse' && canHoverTrack()) {
     trackHovered.value = true;
     trackVisible.value = true;
+    if (!pointerActive.value) updateHoveredTick(event.clientX);
   }
+}
+
+function onTrackPointerMove(event: PointerEvent) {
+  if (event.pointerType !== 'mouse' || !canHoverTrack()) return;
+  if (pointerActive.value) {
+    if (dragging.value) hoveredTickIndex.value = null;
+    return;
+  }
+  updateHoveredTick(event.clientX);
 }
 
 function onTrackPointerLeave(event: PointerEvent) {
   if (event.pointerType === 'mouse' && canHoverTrack()) {
     trackHovered.value = false;
+    hoveredTickIndex.value = null;
     if (!pointerActive.value && !keyboardFocus.value && !ui.readerChromeVisible) {
       trackVisible.value = false;
     }
@@ -476,6 +526,11 @@ function onPointerMove(event: PointerEvent) {
   if (!pointerActive.value || event.pointerId !== activePointerId || dragging.value) return;
   if (Math.hypot(event.clientX - pointerStartX, event.clientY - pointerStartY) >= 3) {
     dragging.value = true;
+    hoveredTickIndex.value = null;
+    if (mouseSnapTarget !== null) {
+      mouseSnapTarget = null;
+      setSliderFromPointer(event.clientX);
+    }
   }
 }
 
@@ -494,6 +549,7 @@ function endPointer(commitValue: boolean) {
   touchHoldTimer = null;
   pointerActive.value = false;
   activePointerId = null;
+  mouseSnapTarget = null;
   touchPointerActive = false;
   touchHoldPending = false;
   touchScrubActive = false;
@@ -501,6 +557,7 @@ function endPointer(commitValue: boolean) {
   dragging.value = false;
   if (shouldCommit) commit();
   else sliderValue.value = reader.currentIndex;
+  if (rangeEl.value) rangeEl.value.value = String(sliderValue.value);
   rangeEl.value?.blur();
   if (wasScrubbing) ui.unpinChrome();
 }

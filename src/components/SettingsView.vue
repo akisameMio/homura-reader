@@ -446,7 +446,7 @@
             <template v-if="activeSection === 'appearance'">
               <div class="settings-detail-hero settings-surface-hero">
                 <div class="settings-surface-hero-preview">
-                  <SettingsInterfacePreview />
+                  <SettingsInterfacePreview :nav-style="isCompact ? theme.mobileNavStyle : 'floating'" />
                 </div>
                 <div class="settings-hero-copy">
                   <span class="settings-badge">{{ t('排版预览') }}</span>
@@ -507,6 +507,28 @@
                 </h2>
                 <div class="settings-list settings-color-strip">
                   <ThemeSwatchGrid strip />
+                </div>
+              </section>
+              <section v-if="isCompact" class="settings-detail-group" aria-labelledby="settings-mobile-nav-heading">
+                <h2 id="settings-mobile-nav-heading">
+                  <MdIcon name="dock_to_bottom" />
+                  {{ t('底部导航栏') }}
+                </h2>
+                <div class="settings-list" role="group" :aria-label="t('底部导航栏')">
+                  <button
+                    v-for="option in mobileNavStyleOptions"
+                    :key="option.value"
+                    type="button"
+                    class="settings-list-row settings-surface-row"
+                    :aria-pressed="theme.mobileNavStyle === option.value"
+                    @click="theme.setMobileNavStyle(option.value)"
+                  >
+                    <SettingsInterfacePreview :nav-style="option.value" nav-thumbnail />
+                    <span class="settings-value-copy">
+                      <b>{{ t(option.label) }}</b>
+                    </span>
+                    <MdIcon v-if="theme.mobileNavStyle === option.value" name="check" class="settings-row-check" />
+                  </button>
                 </div>
               </section>
             </template>
@@ -1176,6 +1198,7 @@ import { useReaderStore } from '../stores/reader.ts';
 import { useSettingsStore } from '../stores/settings.ts';
 import { useRuntimeLogStore } from '../stores/runtimeLogs.ts';
 import {
+  MOBILE_NAV_STYLE_OPTIONS,
   SURFACE_MODE_OPTIONS,
   THEME_OPTIONS,
   TRANSITION_OPTIONS,
@@ -1288,6 +1311,7 @@ const pureBlackOptions = [
   { value: false, label: '标准', black: 'standard' },
   { value: true, label: '纯黑', black: 'pure' }
 ];
+const mobileNavStyleOptions = MOBILE_NAV_STYLE_OPTIONS;
 const surfaceOptions = SURFACE_MODE_OPTIONS.map(option => ({
   ...option,
   label: option.value === 'auto' ? '跟随系统' : option.label

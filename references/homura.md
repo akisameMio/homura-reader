@@ -50,6 +50,7 @@ desktopSide?: boolean        // 非阅读器流程在桌面（>=900px）渲染�
 reader?: boolean             // 阅读器模式：不 Teleport 到 body，留在阅读器容器内并由共享组件圈定焦点
 inlineTabs?: boolean         // 头部同行页签模式（标题 20px、关闭按钮 44px，页签放 #status）
 keyboardAnchored?: boolean   // 表单/命名流程冻结打开时视口高度，IME 弹起时不顶动面板
+tall?: boolean               // 阅读器目录、设置和字体面板使用固定的 78dvh 基础档
 resizePage?: string          // 多级子视图切换键，配合 usePanelResizeTransition 平滑过渡高度
 bodyClass?: string           // 内容区附加样式
 footerClass?: string         // 固定底栏附加样式
@@ -71,8 +72,8 @@ footerClass?: string         // 固定底栏附加样式
 ### 3.1 手机端母体：`MobileBottomSheet.vue`（`< 900px`）
 
 - **双档位物理抽屉**
-  - 默认高度 `78dvh`，顶部圆角 `28px 28px 0 0`，最大高度 `calc(var(--md-sheet-viewport-height, 100dvh) - env(safe-area-inset-top, 0px) - 8px)`，严禁顶到状态栏图标。
-  - 允许拖动时支持整卡上拖展开至状态栏下方；向下拖动先回默认档，继续下拉才触发关闭。禁止拖动的流程通过 `draggable="false"` 显式关闭。
+  - 基础档按内容定高，上限 `78dvh`，阅读器目录、设置和字体面板使用 `tall` 保持固定基础档。顶部圆角为 `28px 28px 0 0`，展开档上限为 `calc(var(--md-sheet-viewport-height, 100dvh) - env(safe-area-inset-top, 0px) - 8px)`。
+  - 内容溢出且允许拖动时，整卡可上拖展开至状态栏下方。向下拖动先回基础档，继续下拉才触发关闭。禁止拖动的流程通过 `draggable="false"` 显式关闭。
 - **统一头部（`ReaderDrawerHeader.vue`）**
   - 仅 `< 900px` 渲染顶部 `32 × 4px` 拖拽条（颜色 `outline-variant`，挂 `data-sheet-drag-handle`）。
   - 统一使用 `prominent` 头部：左侧圆形关闭按钮（48px；`inline-tabs` 为 44px）或子视图返回按钮（`backLabel`），右侧紧跟 `22px / 600` 大标题（`inline-tabs` 为 `20px`）与可选 `#status`。
@@ -147,7 +148,7 @@ footerClass?: string         // 固定底栏附加样式
 
 - [ ] 手机端是否复用 `MobileBottomSheet.vue`（保持挂载、未用 `v-if="open"`），桌面端是否按场景复用 `DesktopIsland.vue` 或 `desktop-side` / `reader` 侧栏，未私造居中 Modal？
 - [ ] 共享业务内容是否只写一份，桌面主行动是否由 `DesktopIsland` 胶囊承载且无重复按钮，手机端是否通过 `#footer` 合理布局并适配安全区？
-- [ ] 手机端默认 `78dvh` 双档位拖动、`useSheetSpring()` / `useSheetDrag()`、软键盘避让（及 `keyboard-anchored`）与 Android 返回行为是否正常？
+- [ ] 手机端基础档高度、溢出时的双档位拖动、`useSheetSpring()` / `useSheetDrag()`、软键盘避让（及 `keyboard-anchored`）与 Android 返回行为是否正常？
 - [ ] payload 清理与状态重置是否放在 `@closed` 之后，进出场无首帧爆闪、无空壳退场、无焦点丢失与滚动锁泄漏？
 - [ ] 文案是否走 `t()`、无双卡复读与冗余解释说明、无新增全局 Toast / `alert`、动态数字均带 `tabular-nums`？
 - [ ] 是否在 `390px / 899px / 900px / 1440px` 与白昼 / 护眼 / 夜间三种表面下无溢出与夜间泛光，且通过 `npm run check:dark-glow`、`npm run typecheck`、`npm test` 与 `npm run build:vite`？
