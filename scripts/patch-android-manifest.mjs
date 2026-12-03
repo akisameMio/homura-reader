@@ -10,28 +10,58 @@ import { resolve } from 'node:path';
 
 const MANIFEST = resolve('src-tauri/gen/android/app/src/main/AndroidManifest.xml');
 const PERMISSION = '<uses-permission android:name="android.permission.VIBRATE" />';
+// 补齐导航栏模式、字号、DPI、布局方向变更，避免切换全面屏手势/三大金刚等配置变更时
+// 同进程重建 MainActivity，进而引发 Tauri 插件旧 Activity 引用问题。
+const REQUIRED_CONFIG_CHANGES = ['density', 'fontScale', 'layoutDirection', 'navigation'];
 
 if (!existsSync(MANIFEST)) {
-  console.log('[android-manifest] 未检测到 Android 工程，跳过 VIBRATE 权限补写');
+  console.log('[android-manifest] 未检测到 Android 工程，跳过 Manifest 补写');
   process.exit(0);
 }
 
 const source = readFileSync(MANIFEST, 'utf8');
-if (source.includes('android.permission.VIBRATE')) {
+let patched = source;
+let changed = false;
+
+if (!patched.includes('android.permission.VIBRATE')) {
+  const next = patched.replace(
+    /(<manifest\b[^>]*>\s*\n)/,
+    `$1    ${PERMISSION}\n`
+  );
+  if (next === patched) {
+    // 工程存在却补写失败必须让构建失败：否则会静默产出没有震动权限的 APK
+    console.error('[android-manifest] 未匹配到 <manifest> 开头，VIBRATE 权限补写失败');
+    process.exit(1);
+  }
+  patched = next;
+  changed = true;
+  console.log('[android-manifest] 已补写 VIBRATE 权限');
+} else {
   console.log('[android-manifest] VIBRATE 权限已存在');
-  process.exit(0);
 }
 
-const patched = source.replace(
-  /(<manifest\b[^>]*>\s*\n)/,
-  `$1    ${PERMISSION}\n`
-);
-
-if (patched === source) {
-  // 工程存在却补写失败必须让构建失败：否则会静默产出没有震动权限的 APK
-  console.error('[android-manifest] 未匹配到 <manifest> 开头，VIBRATE 权限补写失败');
+const mainActivity = /<activity\b(?=[^>]*\bandroid:name\s*=\s*(['"])(?:[\w.]*\.)?MainActivity\1)[^>]*>/;
+const activityTag = patched.match(mainActivity)?.[0];
+if (!activityTag) {
+  console.error('[android-manifest] 找不到 MainActivity，configChanges 补写失败');
   process.exit(1);
 }
+const configChangesPattern = /android:configChanges\s*=\s*(['"])(.*?)\1/;
+const configMatch = activityTag.match(configChangesPattern);
+const existing = (configMatch?.[2] || '').split('|').map(item => item.trim()).filter(Boolean);
+const missing = REQUIRED_CONFIG_CHANGES.filter(item => !existing.includes(item));
+if (missing.length > 0) {
+  const attribute = `android:configChanges="${[...existing, ...missing].join('|')}"`;
+  const nextTag = configMatch
+    ? activityTag.replace(configChangesPattern, attribute)
+    : activityTag.replace(/^<activity\b/, `<activity ${attribute}`);
+  patched = patched.replace(activityTag, nextTag);
+  changed = true;
+  console.log(`[android-manifest] 已补写 configChanges: ${missing.join('|')}`);
+} else {
+  console.log('[android-manifest] configChanges 已完整');
+}
 
-writeFileSync(MANIFEST, patched, 'utf8');
-console.log('[android-manifest] 已补写 VIBRATE 权限');
+if (changed) {
+  writeFileSync(MANIFEST, patched, 'utf8');
+}

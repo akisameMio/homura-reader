@@ -63,7 +63,7 @@
 
 ### 选择菜单
 
-选择菜单使用 `--md-select-menu-surface` / `--md-select-menu-selected` / `--md-select-menu-hover`。白昼按界面参考图分别为 `#FCF8FA` / `transparent` / `#F2EEEF`：选中项由勾选标识，悬浮项显示浅暖灰底。夜间沿用 `surface-high` / `surface-highest` 与原有状态混色。
+设置选择菜单使用 `--md-surface`。选中项搭配 `--md-secondary-container`、`--md-on-secondary-container` 和勾选图标，悬浮与按下状态沿用当前选项的文字色混色。
 
 ### 夜间纯黑覆盖
 

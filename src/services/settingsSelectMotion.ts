@@ -10,6 +10,7 @@ interface SelectMotionElements {
   pill: () => HTMLElement | null;
   list: () => HTMLElement | null;
   options: () => HTMLElement | null;
+  bottomBoundary?: () => number | undefined;
   onClosed: () => void;
 }
 
@@ -32,33 +33,34 @@ interface Pose extends Bounds {
 }
 
 const VIEWPORT_INSET = 12;
-const MENU_WIDTH = 224;
-const MENU_RADIUS = 24;
+const MENU_WIDTH = 180;
+const MENU_RADIUS = 18;
 const MENU_MAX_HEIGHT = 320;
-const OPTION_HEIGHT = 56;
-const MENU_PADDING = 22;
 const MIN_BLUR = 0.5;
 const MAX_BLUR = 6;
 
-function expandedBounds(pill: Bounds, optionCount: number): MenuBounds {
+function expandedBounds(pill: Bounds, list: HTMLElement, bottomBoundary?: number): MenuBounds {
   const viewport = window.visualViewport;
   const leftLimit = (viewport?.offsetLeft ?? 0) + VIEWPORT_INSET;
   const topLimit = (viewport?.offsetTop ?? 0) + VIEWPORT_INSET;
   const rightLimit = leftLimit + (viewport?.width ?? window.innerWidth) - 2 * VIEWPORT_INSET;
   const bottomLimit = topLimit + (viewport?.height ?? window.innerHeight) - 2 * VIEWPORT_INSET;
-  const height = Math.min(MENU_MAX_HEIGHT, optionCount * OPTION_HEIGHT + MENU_PADDING);
   const right = Math.min(pill.right, rightLimit);
-  const left = Math.max(leftLimit, right - Math.max(MENU_WIDTH, pill.right - pill.left));
-
-  // 下方放不下一整行时，优先沿胶囊下沿向上展开。
-  const spaceBelow = bottomLimit - pill.top;
-  const opensUp = spaceBelow < OPTION_HEIGHT + MENU_PADDING && pill.bottom - topLimit > spaceBelow;
-  if (opensUp) {
-    const bottom = Math.min(pill.bottom, bottomLimit + VIEWPORT_INSET);
-    return { left, top: Math.max(topLimit, bottom - height), right, bottom, opensUp };
-  }
-  const top = Math.max(topLimit, pill.top);
-  return { left, top, right, bottom: Math.min(bottomLimit, top + height), opensUp };
+  const limit = bottomBoundary !== undefined && bottomBoundary > topLimit
+    ? Math.min(bottomBoundary, bottomLimit)
+    : bottomLimit;
+  const width = Math.min(Math.max(MENU_WIDTH, pill.right - pill.left), Math.max(0, rightLimit - leftLimit));
+  const left = Math.max(leftLimit, right - width);
+  // 先按实际宽度排版，再量取高度，给长文案换行留出空间。
+  list.style.width = `${width}px`;
+  list.style.height = '';
+  const height = Math.min(MENU_MAX_HEIGHT, list.getBoundingClientRect().height, limit - topLimit);
+  const spaceBelow = limit - pill.top;
+  const spaceAbove = pill.bottom - topLimit;
+  const opensUp = spaceBelow < height && spaceAbove > spaceBelow;
+  const anchorTop = opensUp ? pill.bottom - height : pill.top;
+  const top = Math.max(topLimit, Math.min(anchorTop, limit - height));
+  return { left, top, right: left + width, bottom: top + height, opensUp };
 }
 
 function mix(from: number, to: number, progress: number) {
@@ -102,7 +104,7 @@ export function createSettingsSelectMotion(elements: SelectMotionElements) {
     elements.onClosed();
   }
 
-  function setOpen(open: boolean, optionCount: number, immediate = false) {
+  function setOpen(open: boolean, immediate = false) {
     const control = elements.control();
     const menu = elements.menu();
     const pill = elements.pill();
@@ -123,19 +125,18 @@ export function createSettingsSelectMotion(elements: SelectMotionElements) {
       radius: Math.min(parseFloat(style.borderTopRightRadius || '999'), rect.height / 2, rect.width / 2),
       elevation: 0, pillOpacity: 1, listOpacity: 0
     };
-    expanded ??= expandedBounds(collapsed, optionCount);
+    expanded ??= expandedBounds(collapsed, list, elements.bottomBoundary?.());
     const from = current ?? collapsed;
     const to = open
       ? { ...expanded, radius: MENU_RADIUS, elevation: 1, pillOpacity: 0, listOpacity: 1 }
       : collapsed;
     const fromColor = current ? getComputedStyle(menu).backgroundColor : style.backgroundColor;
-    const toColor = open ? 'var(--md-select-menu-surface)' : style.getPropertyValue('--settings-select-control-surface').trim() || style.backgroundColor;
+    const toColor = open ? 'var(--md-surface)' : style.getPropertyValue('--settings-select-control-surface').trim() || style.backgroundColor;
     pill.style.width = `${rect.width}px`;
     pill.style.height = `${rect.height}px`;
     pill.style.font = style.font;
     pill.style.top = expanded.opensUp ? 'auto' : '0px';
     pill.style.bottom = expanded.opensUp ? '0px' : 'auto';
-    list.style.width = `${expanded.right - expanded.left}px`;
     list.style.height = `${expanded.bottom - expanded.top}px`;
     list.classList.remove('is-settled');
 

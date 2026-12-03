@@ -24,7 +24,7 @@
         v-if="menuVisible"
         ref="menuRef"
         class="settings-select-menu"
-        :class="{ 'is-closing': !open }"
+        :class="{ 'is-closing': !open, 'has-keyboard-focus': keyboardFocus }"
       >
         <span ref="menuPillRef" class="settings-select-menu-pill" aria-hidden="true">
           <span class="settings-select-value">{{ t(selectedLabel) }}</span>
@@ -42,6 +42,7 @@
           role="listbox"
           :aria-label="t(label)"
           @keydown="onMenuKeydown"
+          @pointerdown="keyboardFocus = false"
         >
           <div ref="menuOptionsRef" class="settings-select-menu-options">
             <button
@@ -57,7 +58,7 @@
               @click="select(option.value)"
             >
               <span>{{ t(option.label) }}</span>
-              <MdIcon v-if="option.value === modelValue" name="check" :size="21" />
+              <MdIcon v-if="option.value === modelValue" name="check" :size="18" />
             </button>
           </div>
         </div>
@@ -94,6 +95,7 @@ const menuListRef = shallowRef<HTMLDivElement | null>(null);
 const menuOptionsRef = shallowRef<HTMLDivElement | null>(null);
 const open = ref(false);
 const menuVisible = ref(false);
+const keyboardFocus = ref(false);
 const activeIndex = ref(0);
 const selectedLabel = computed(() => props.options.find(option => option.value === props.modelValue)?.label || '');
 let releaseScrollLock: (() => void) | null = null;
@@ -104,6 +106,11 @@ const motion = createSettingsSelectMotion({
   pill: () => menuPillRef.value,
   list: () => menuListRef.value,
   options: () => menuOptionsRef.value,
+  bottomBoundary: () => {
+    const nav = document.querySelector('#homura-mobile-nav-root:not([inert]) .mobile-nav');
+    const rect = nav?.getBoundingClientRect();
+    return rect?.height ? rect.top - 8 : undefined;
+  },
   onClosed: () => {
     if (!open.value) {
       menuVisible.value = false;
@@ -142,7 +149,7 @@ function focusOption(index: number) {
   }
 }
 
-async function showMenu() {
+async function showMenu(fromKeyboard: boolean) {
   if (props.disabled || !props.options.length || !triggerRef.value) return;
   // 收缩途中重开沿用同一把锁，直到卡片完全归位才释放。
   releaseScrollLock ??= lockSettingsSelectScroll(triggerRef.value, () => open.value ? menuRef.value : null);
@@ -150,6 +157,7 @@ async function showMenu() {
   const index = Math.max(0, props.options.findIndex(option => option.value === props.modelValue));
   menuViewport = viewportGeometry();
   activeIndex.value = index;
+  keyboardFocus.value = fromKeyboard;
   open.value = true;
   menuVisible.value = true;
   if (selectBack) selectBack.value = dismissFromSettings;
@@ -161,7 +169,7 @@ async function showMenu() {
   viewport?.addEventListener('scroll', onViewportChange);
   await nextTick();
   if (open.value) {
-    motion.setOpen(true, props.options.length);
+    motion.setOpen(true);
     focusOption(index);
   }
 }
@@ -183,18 +191,18 @@ function close(restoreFocus = false, immediate = false) {
   open.value = false;
   removeListeners();
   if (restoreFocus) triggerRef.value?.focus({ preventScroll: true });
-  if (immediate) motion.setOpen(false, props.options.length, true);
+  if (immediate) motion.setOpen(false, true);
   else {
     // 提交新选项后再量胶囊，新文案改变宽度时也能精确归位。
     void nextTick(() => {
-      if (!open.value && menuVisible.value) motion.setOpen(false, props.options.length);
+      if (!open.value && menuVisible.value) motion.setOpen(false);
     });
   }
 }
 
-function toggle() {
+function toggle(event: MouseEvent) {
   if (open.value) close(true);
-  else void showMenu();
+  else void showMenu(event.detail === 0);
 }
 
 function select(value: string | number) {
@@ -238,7 +246,7 @@ function onDocumentKeydown(event: KeyboardEvent) {
 function onTriggerKeydown(event: KeyboardEvent) {
   if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
     event.preventDefault();
-    void showMenu().then(() => {
+    void showMenu(true).then(() => {
       if (open.value && event.key === 'Home') focusOption(0);
       if (open.value && event.key === 'End') focusOption(props.options.length - 1);
     });
@@ -253,6 +261,7 @@ function onMenuKeydown(event: KeyboardEvent) {
   else if (event.key === 'End') index = props.options.length - 1;
   else return;
   event.preventDefault();
+  keyboardFocus.value = true;
   focusOption(index);
 }
 
@@ -357,8 +366,11 @@ onBeforeUnmount(() => {
   overflow: clip;
   color: var(--md-on-surface);
   --settings-select-menu-elevation: 0;
-  box-shadow: 0 calc(8px * var(--settings-select-menu-elevation)) calc(32px * var(--settings-select-menu-elevation))
-    color-mix(in oklab, var(--md-shadow-color-soft) calc(24% * var(--settings-select-menu-elevation)), transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant)
+      calc(65% * var(--settings-select-menu-elevation)), transparent),
+    0 calc(6px * var(--settings-select-menu-elevation)) calc(24px * var(--settings-select-menu-elevation))
+      color-mix(in oklab, var(--md-shadow-color-soft) calc(26% * var(--settings-select-menu-elevation)), transparent);
   opacity: 0;
 }
 
@@ -380,8 +392,7 @@ onBeforeUnmount(() => {
     calc(28% * var(--settings-select-scrollbar-opacity)), transparent);
   overflow: hidden auto;
   overscroll-behavior: contain;
-  border: solid transparent;
-  border-width: 8px 8px 8px 0;
+  border: 8px solid transparent;
   scrollbar-width: thin;
   scrollbar-color: var(--settings-select-scrollbar-color) transparent;
 }
@@ -408,37 +419,45 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 给模糊后的文字和选中态留出透明边缘，不把滚动条纳入滤镜。 */
 .settings-select-menu-options {
-  padding: 3px 3px 3px 8px;
+  display: grid;
+  gap: 4px;
 }
 
 .settings-select-option {
+  --settings-option-surface: var(--md-surface);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   width: 100%;
-  min-height: 56px;
-  padding: 12px 16px;
+  min-height: 48px;
+  padding: 8px 12px;
   border: 0;
-  border-radius: 21px;
-  background: transparent;
+  border-radius: 12px;
+  background: var(--settings-option-surface);
   color: inherit;
   font: inherit;
-  font-size: 16px;
+  font-size: 0.875rem;
   line-height: 1.5;
+  overflow-wrap: anywhere;
   text-align: left;
   cursor: pointer;
   transition: background-color 200ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .settings-select-option.is-selected {
-  background: var(--md-select-menu-selected);
+  --settings-option-surface: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
   font-weight: 600;
 }
 
-.settings-select-option:focus-visible {
+.settings-select-option :deep(svg) {
+  flex: none;
+}
+
+.settings-select-option:focus-visible,
+.has-keyboard-focus .settings-select-option:focus {
   outline: 2px solid var(--md-primary);
   outline-offset: -3px;
 }
@@ -450,12 +469,12 @@ onBeforeUnmount(() => {
   }
 
   .settings-select-option:hover {
-    background: var(--md-select-menu-hover);
+    background: color-mix(in oklab, var(--settings-option-surface) 94%, currentColor);
   }
 }
 
 .settings-select-option:active {
-  background: color-mix(in oklab, var(--md-surface-highest) 88%, var(--md-on-surface) 12%);
+  background: color-mix(in oklab, var(--settings-option-surface) 88%, currentColor);
 }
 
 .settings-select-menu.is-closing {

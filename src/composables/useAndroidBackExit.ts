@@ -47,6 +47,7 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
   const nativePredictiveBackSupported = ref(false);
   let nativeChannel: unknown;
   let nativeChannelConfigured = false;
+  let nativeInitPending = false;
   let nativeEnabled = false;
   let disposed = false;
   let registration = Promise.resolve();
@@ -190,9 +191,12 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
     }
     const handler = gestureStarted ? gestureHandler : currentPredictiveHandler();
     if (event.phase === 'invoked' && dismissActiveSheetDialog()) {
+      lastBackAt = 0;
       if (gestureStarted && !gestureInterrupted) handler?.({ phase: 'cancelled' });
-    } else if (handler && !gestureInterrupted && handler === currentPredictiveHandler()) handler(event);
-    else if (!gestureInterrupted && event.phase === 'invoked') {
+    } else if (handler && !gestureInterrupted && handler === currentPredictiveHandler()) {
+      if (event.phase === 'invoked') lastBackAt = 0;
+      handler(event);
+    } else if (!gestureInterrupted && event.phase === 'invoked') {
       // 阅读器开启期间绝不允许未匹配的手势直接漏到主页退出逻辑
       if (reader.currentBook) {
         lastBackAt = 0;
@@ -202,7 +206,6 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
       }
     }
     if (event.phase === 'invoked' || event.phase === 'cancelled') {
-      if (event.phase === 'invoked') lastBackAt = 0;
       gestureStarted = false;
       gestureInterrupted = false;
       gestureHandler = null;
@@ -210,23 +213,36 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
     }
   }
 
-  function syncNativeRegistration() {
+  function syncNativeRegistration(force = false) {
     const core = window.__TAURI__?.core;
     if (!nativeChannel || !core) return;
     // 插件只有一个通道，串行注册与注销，阅读器和设置页切换时沿用同一注册。
     registration = registration.then(async () => {
       const enabled = !disposed && nativePredictiveBackSupported.value
         && (!!currentPredictiveHandler() || gestureStarted);
-      if (enabled === nativeEnabled) return;
+      if (!force && enabled === nativeEnabled && nativeChannelConfigured) return;
       try {
+        if (disposed) {
+          await core.invoke('plugin:android-predictive-back|disable', { releaseChannel: true });
+          nativeEnabled = false;
+          nativeChannelConfigured = false;
+          return;
+        }
         if (enabled) {
           // 同一个 JS Channel 重传会重建 Rust 消息序号，后续手势无法送达。
           await core.invoke('plugin:android-predictive-back|enable', nativeChannelConfigured ? {} : { handler: nativeChannel });
           nativeChannelConfigured = true;
-        } else await core.invoke('plugin:android-predictive-back|disable');
+        } else {
+          await core.invoke(
+            'plugin:android-predictive-back|disable',
+            nativeChannelConfigured ? {} : { handler: nativeChannel }
+          );
+          nativeChannelConfigured = true;
+        }
         nativeEnabled = enabled;
       } catch (err) {
-        if (enabled) nativePredictiveBackSupported.value = false;
+        // Activity 切换/重建等瞬态失败不应永久关闭预见式返回，保留待重试状态，
+        // 回到前台或下次页面状态变化时自动重新同步。
         console.warn('[HOMURA] 更新 Android 预见式返回注册失败', err);
       }
     });
@@ -237,7 +253,8 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
       invoke: (cmd: string) => Promise<{ supported?: boolean }>;
       Channel?: new (handle: PredictiveHandler) => unknown;
     } | undefined;
-    if (!isAndroid || !core?.Channel || !core.invoke) return;
+    if (!isAndroid || disposed || nativeChannel || nativeInitPending || !core?.Channel || !core.invoke) return;
+    nativeInitPending = true;
     try {
       const result = await core.invoke('plugin:android-predictive-back|supported');
       if (disposed || !result?.supported) return;
@@ -246,6 +263,8 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
       syncNativeRegistration();
     } catch (err) {
       console.warn('[HOMURA] 查询 Android 预见式返回能力失败，回退到常驻返回监听', err);
+    } finally {
+      nativeInitPending = false;
     }
   }
 
@@ -254,6 +273,11 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
     if (!backListener) {
       backListenerRetries = 0;
       void enableBackListener();
+    }
+    if (!nativeChannel) {
+      void initializeNativeBack();
+    } else {
+      syncNativeRegistration(true);
     }
   }
 
@@ -264,6 +288,9 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
       if (book && !backListener) {
         backListenerRetries = 0;
         void enableBackListener();
+      }
+      if (book && !nativeChannel) {
+        void initializeNativeBack();
       }
     },
     { flush: 'sync' }
@@ -289,7 +316,7 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     }
-    syncNativeRegistration();
+    syncNativeRegistration(true);
     disableBackListener();
   });
 

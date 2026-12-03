@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSettingsSelectMotion } from '../src/services/settingsSelectMotion.ts';
 
-function fixture(run) {
+function fixture(run, { contentHeight = 220, bottomBoundary } = {}) {
   const names = ['window', 'getComputedStyle', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'];
   const previous = new Map(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   const frames = new Map();
@@ -39,6 +39,7 @@ function fixture(run) {
   const classes = new Set();
   const list = {
     ...element(),
+    getBoundingClientRect() { return { height: contentHeight }; },
     classList: {
       add: name => classes.add(name),
       remove: name => classes.delete(name),
@@ -49,7 +50,7 @@ function fixture(run) {
   const options = element();
   const motion = createSettingsSelectMotion({
     control: () => control, menu: () => menu, list: () => list, pill: () => pill,
-    options: () => options, onClosed: () => closed++
+    options: () => options, bottomBoundary: () => bottomBoundary, onClosed: () => closed++
   });
   const step = ms => {
     now += ms;
@@ -58,7 +59,7 @@ function fixture(run) {
     pending.forEach(callback => callback(now));
     assert.ok(frames.size <= 1);
   };
-  const setOpen = (open, immediate = false) => motion.setOpen(open, 4, immediate);
+  const setOpen = motion.setOpen;
   try {
     run({ motion, setOpen, control, menu, list, pill, options, viewport, bounds, step, frames, listeners, media, closed: () => closed });
   } finally {
@@ -91,9 +92,9 @@ test('菜单从胶囊精确起步，沿固定右上角单调展开和收回', ()
     assert.equal(control.style.opacity, '0');
     previous = current;
   }
-  assert.deepEqual(edges(menu), [576, 212.25, 800, 458.25]);
-  assert.equal(menu.style.borderRadius, '24px');
-  assert.equal(menu.style.backgroundColor, 'var(--md-select-menu-surface)');
+  assert.deepEqual(edges(menu), [620, 212.25, 800, 432.25]);
+  assert.equal(menu.style.borderRadius, '18px');
+  assert.equal(menu.style.backgroundColor, 'var(--md-surface)');
   assert.equal(menu.style['--settings-select-menu-elevation'], '1');
 
   setOpen(false);
@@ -156,8 +157,8 @@ test('视口底部空间不足时胶囊文字与外壳一起锁定右下角', ()
   assert.equal(edges(menu)[3], 248.25);
   assert.ok(edges(menu)[1] < 212.25);
   step(245);
-  assert.equal(list.style.height, '236.25px');
-  assert.deepEqual(edges(menu), [576, 12, 800, 248.25]);
+  assert.equal(list.style.height, '220px');
+  assert.deepEqual(edges(menu), [620, 28.25, 800, 248.25]);
   setOpen(false);
   step(110);
   assert.ok(edges(menu)[1] > 12 && edges(menu)[1] < 212.25);
@@ -165,6 +166,40 @@ test('视口底部空间不足时胶囊文字与外壳一起锁定右下角', ()
   step(110);
   assert.deepEqual(edges(menu), [703.75, 212.25, 800, 248.25]);
 }));
+
+test('紧凑菜单在底栏上方完整展开三项', () => fixture(({ setOpen, menu, list, bounds, viewport }) => {
+  viewport.height = 600;
+  bounds.top = 470;
+  bounds.bottom = 506;
+  setOpen(true, true);
+  assert.deepEqual(edges(menu), [620, 338, 800, 506]);
+  assert.equal(list.style.height, '168px');
+  assert.equal(menu.style.borderRadius, '18px');
+}, { contentHeight: 168, bottomBoundary: 512 }));
+
+test('锚点两侧空间均不足时平移紧凑菜单以完整显示选项', () => fixture(({ setOpen, menu, bounds, viewport }) => {
+  viewport.height = 300;
+  bounds.top = 100;
+  bounds.bottom = 136;
+  setOpen(true, true);
+  assert.deepEqual(edges(menu), [620, 12, 800, 180]);
+}, { contentHeight: 168, bottomBoundary: 218 }));
+
+test('按展开宽度测量换行后的菜单高度', () => fixture(({ setOpen, list, menu }) => {
+  list.getBoundingClientRect = () => {
+    assert.equal(list.style.width, '180px');
+    assert.equal(list.style.height, '');
+    return { height: 194.5 };
+  };
+  setOpen(true, true);
+  assert.deepEqual(edges(menu), [620, 212.25, 800, 406.75]);
+  assert.equal(list.style.height, '194.5px');
+}));
+
+test('长列表超出最大高度时限制滚动区高度', () => fixture(({ setOpen, list }) => {
+  setOpen(true, true);
+  assert.equal(list.style.height, '320px');
+}, { contentHeight: 420 }));
 
 test('仅完全展开后显示滚动条，收起首帧的高度变化小于剩余行程十分之一', () => fixture(({ setOpen, menu, list, step }) => {
   setOpen(true);
@@ -226,7 +261,7 @@ test('快速切换、减少动态效果和卸载都会清理待执行的帧', ()
   step(30);
   media.matches = true;
   listeners.forEach(listener => listener());
-  assert.deepEqual(edges(menu), [576, 212.25, 800, 458.25]);
+  assert.deepEqual(edges(menu), [620, 212.25, 800, 432.25]);
   assert.equal(frames.size, 0);
   setOpen(false);
   assert.equal(closed(), 2);

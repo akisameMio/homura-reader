@@ -113,7 +113,7 @@ test('预见式返回只注册一个原生通道，按手势归属转发并保�
       async invoke(command, args) {
         commands.push(command.split('|')[1]);
         if (command.endsWith('|supported')) return { supported: true };
-        if (command.endsWith('|enable') && args.handler) {
+        if ((command.endsWith('|enable') || command.endsWith('|disable')) && args?.handler) {
           registeredChannels.push(args.handler);
           nativeHandler = args.handler.handler;
         }
@@ -141,10 +141,10 @@ test('预见式返回只注册一个原生通道，按手势归属转发并保�
   const tick = () => new Promise(resolve => setImmediate(resolve));
   try {
     await tick();
-    assert.deepEqual(commands, ['supported']);
+    assert.deepEqual(commands, ['supported', 'disable']);
     settings.value = true;
     await tick();
-    assert.deepEqual(commands, ['supported', 'enable']);
+    assert.deepEqual(commands, ['supported', 'disable', 'enable']);
     fallbackHandler();
     assert.equal(fallbackCalls, 1);
 
@@ -158,7 +158,7 @@ test('预见式返回只注册一个原生通道，按手势归属转发并保�
     nativeHandler({ phase: 'started' });
     nativeHandler({ phase: 'invoked' });
     assert.deepEqual(readerPhases, ['started', 'invoked']);
-    assert.deepEqual(commands, ['supported', 'enable']);
+    assert.deepEqual(commands, ['supported', 'disable', 'enable']);
 
     const lower = document.createElement('dialog');
     const upper = document.createElement('dialog');
@@ -184,14 +184,14 @@ test('预见式返回只注册一个原生通道，按手势归属转发并保�
     nativeHandler({ phase: 'started' });
     settings.value = false;
     await tick();
-    assert.deepEqual(commands, ['supported', 'enable'], '等待原手势结束再注销通道');
+    assert.deepEqual(commands, ['supported', 'disable', 'enable'], '等待原手势结束再注销通道');
     nativeHandler({ phase: 'cancelled' });
     await tick();
-    assert.deepEqual(commands, ['supported', 'enable', 'disable']);
+    assert.deepEqual(commands, ['supported', 'disable', 'enable', 'disable']);
 
     settings.value = true;
     await tick();
-    assert.deepEqual(commands, ['supported', 'enable', 'disable', 'enable']);
+    assert.deepEqual(commands, ['supported', 'disable', 'enable', 'disable', 'enable']);
     assert.equal(registeredChannels.length, 1, '重启系统回调时不重新序列化 JS 通道');
     nativeHandler({ phase: 'started' });
     nativeHandler({ phase: 'invoked' });
@@ -216,7 +216,7 @@ test('阅读器后挂载注册返回处理器时也会触发原生预见式返�
       async invoke(command, args) {
         commands.push(command.split('|')[1]);
         if (command.endsWith('|supported')) return { supported: true };
-        if (command.endsWith('|enable') && args.handler) nativeHandler = args.handler.handler;
+        if ((command.endsWith('|enable') || command.endsWith('|disable')) && args?.handler) nativeHandler = args.handler.handler;
       }
     }
   };
@@ -235,10 +235,10 @@ test('阅读器后挂载注册返回处理器时也会触发原生预见式返�
   let unregister = () => {};
   try {
     await tick();
-    assert.deepEqual(commands, ['supported']);
+    assert.deepEqual(commands, ['supported', 'disable']);
     unregister = registerReaderBackHandler(() => {}, event => readerPhases.push(event.phase));
     await tick();
-    assert.deepEqual(commands, ['supported', 'enable']);
+    assert.deepEqual(commands, ['supported', 'disable', 'enable']);
     nativeHandler({ phase: 'invoked' });
     assert.deepEqual(readerPhases, ['invoked']);
     assert.equal(exits, 0);
@@ -312,6 +312,8 @@ test('启动时 onBackButtonPress 注册失败会在开书时自动重试，阅�
 
 test('主页双击返回优先退回后台不杀进程，回到前台后可再次双击退回后台', async () => {
   let backHandler = null;
+  let nativeHandler = null;
+  let released = false;
   let exits = 0;
   let toasts = 0;
   let movedToBackground = 0;
@@ -324,7 +326,13 @@ test('主页双击返回优先退回后台不杀进程，回到前台后可再�
       exit: async () => { exits++; }
     },
     core: {
-      invoke: async command => {
+      Channel: class { constructor(handler) { this.handler = handler; } },
+      invoke: async (command, args) => {
+        if (command.endsWith('|supported')) return { supported: true };
+        if (command.endsWith('|disable')) {
+          if (args?.handler) nativeHandler = args.handler.handler;
+          if (args?.releaseChannel) released = true;
+        }
         if (command === 'plugin:android-toast|show') toasts++;
         if (command === 'plugin:android-predictive-back|moveToBackground') {
           movedToBackground++;
@@ -354,14 +362,73 @@ test('主页双击返回优先退回后台不杀进程，回到前台后可再�
     assert.equal(movedToBackground, 1);
     assert.equal(exits, 0);
 
-    // 再次切回前台后仍可正常触发双击退回后台
-    backHandler();
-    backHandler();
+    // 原生常驻兜底与 Tauri 返回事件采用相同的双击规则。
+    assert.equal(typeof nativeHandler, 'function');
+    nativeHandler({ phase: 'invoked' });
+    assert.equal(movedToBackground, 1);
+    nativeHandler({ phase: 'invoked' });
     await tick();
     assert.equal(movedToBackground, 2);
     assert.equal(exits, 0);
   } finally {
     app.unmount();
+    await tick();
+  }
+  assert.equal(released, true);
+});
+
+test('enable 瞬态失败不会永久关闭预见式返回，回到前台后自动重新同步', async () => {
+  let enableAttempts = 0;
+  let nativeHandler = null;
+  let supportedRef = null;
+  const readerPhases = [];
+  window.__TAURI__ = {
+    app: {
+      onBackButtonPress: async () => ({ unregister: async () => {} }),
+      exit: async () => {}
+    },
+    core: {
+      Channel: class { constructor(handler) { this.handler = handler; } },
+      async invoke(command, args) {
+        if (command.endsWith('|supported')) return { supported: true };
+        if ((command.endsWith('|enable') || command.endsWith('|disable')) && args?.handler) {
+          nativeHandler = args.handler.handler;
+        }
+        if (command.endsWith('|enable')) {
+          enableAttempts++;
+          if (enableAttempts === 1) throw new Error('Activity is finishing');
+        }
+      }
+    }
+  };
+  const { createApp, h, reactive } = await import('vue');
+  const { registerReaderBackHandler, useAndroidBackExit } = await import('../src/composables/useAndroidBackExit.ts');
+  const reader = reactive({ currentBook: null });
+  const unregister = registerReaderBackHandler(() => {}, event => readerPhases.push(event.phase));
+  const app = createApp({
+    setup() {
+      supportedRef = useAndroidBackExit(reader, () => false);
+      return () => h('div');
+    }
+  });
+  app.mount('#app');
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    await tick();
+    reader.currentBook = { id: 'book-recover' };
+    await tick();
+    assert.equal(enableAttempts, 1);
+    assert.equal(supportedRef.value, true, '瞬态失败后仍保持预见式返回能力开启');
+
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new window.Event('visibilitychange'));
+    await tick();
+    assert.equal(enableAttempts, 2, '回到前台时自动重试 enable');
+    nativeHandler({ phase: 'invoked' });
+    assert.deepEqual(readerPhases, ['invoked']);
+  } finally {
+    app.unmount();
+    unregister();
   }
 });
 
@@ -370,10 +437,13 @@ test('Android 原生插件守卫主线程调度、预见式返回优先级与压
   const read = path => readFileSync(new URL(path, root), 'utf8');
 
   const predictivePlugin = read('android-predictive-back/android/src/main/java/com/homura/reader/predictiveback/PredictiveBackPlugin.kt');
-  assert.match(predictivePlugin, /activity\.runOnUiThread/);
+  assert.match(predictivePlugin, /runOnUiThread/);
   assert.match(predictivePlugin, /OnBackPressedCallback/);
+  assert.match(predictivePlugin, /PluginManager\.activity/);
+  assert.match(predictivePlugin, /override fun onRestart/);
   assert.match(predictivePlugin, /override fun onDestroy/);
-  assert.match(predictivePlugin, /activity\.moveTaskToBack\(true\)/);
+  assert.match(predictivePlugin, /currentActivity === activity/);
+  assert.match(predictivePlugin, /moveTaskToBack\(true\)/);
 
   const predictiveReg = read('android-predictive-back/android/src/main/java/com/homura/reader/predictiveback/PredictiveBackRegistration.kt');
   assert.match(predictiveReg, /activity\.onBackInvokedDispatcher\.registerOnBackInvokedCallback/);

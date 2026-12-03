@@ -41,7 +41,10 @@
             <span><MdIcon name="auto_stories" :size="14" />{{ t('排版预览') }}</span>
             <span>{{ config.fontSize }} px · {{ fontSummary }}</span>
           </div>
-          <p :style="previewTextStyle">{{ t('夜色漫上来，海风把纸页吹得沙沙作响。') }}</p>
+          <div :style="previewTextStyle">
+            <p :lang="locale" :style="{ fontFamily: resolveFontStack(config.fontFamily) }">{{ t('夜色漫上来，海风把纸页吹得沙沙作响。') }}</p>
+            <p lang="en" :style="{ fontFamily: resolveFontStack(config.fontFamily, config.latinFontFamily) }">The tide turns at dusk.</p>
+          </div>
         </section>
 
         <section class="reader-settings-card reader-settings-font" aria-labelledby="reader-font-size-label">
@@ -87,17 +90,30 @@
       <section class="reader-settings-card">
         <div v-if="!isVertical" class="reader-settings-row">
           <h4 class="reader-settings-control-label">{{ t('阅读方向') }}</h4>
-          <MdSegmentedControl class="reader-settings-segment" :model-value="config.direction" :options="directions" :aria-label="t('阅读方向')" @update:model-value="reader.setDirection" />
+          <MdSegmentedControl class="reader-settings-segment reader-settings-direction" :model-value="config.direction" :options="directions" :aria-label="t('阅读方向')" @update:model-value="reader.setDirection" />
         </div>
-        <div v-if="!isVertical" class="reader-settings-row">
-          <h4 class="reader-settings-control-label">{{ t('页面布局') }}<MdInfoHint v-if="!allowSpreadChoice" :label="t('页面布局')">{{ t('当前屏幕按单页显示，窗口变宽后可选择双页。') }}</MdInfoHint></h4>
-          <MdSegmentedControl v-if="allowSpreadChoice" class="reader-settings-segment" :model-value="config.spread" :options="spreadOptions" :aria-label="t('翻页布局')" @update:model-value="value => reader.setSpreadCount(Number(value))" />
-          <p v-else class="reader-settings-hint">{{ t('单页') }}</p>
-        </div>
+        <MdSegmentedRow
+          v-if="!isVertical"
+          class="reader-settings-row reader-settings-segment-row"
+          label="页面布局"
+          :model-value="allowSpreadChoice ? config.spread : 1"
+          :options="spreadOptions"
+          :disabled="!allowSpreadChoice"
+          @update:model-value="value => reader.setSpreadCount(Number(value))"
+        >
+          <template #hint>
+            <MdInfoHint v-if="!allowSpreadChoice" :label="t('页面布局')">{{ t('当前屏幕按单页显示，窗口变宽后可选择双页。') }}</MdInfoHint>
+          </template>
+        </MdSegmentedRow>
         <Transition v-bind="expandMotion">
-          <div v-if="!isManga && !isVertical" class="reader-settings-row reader-settings-switch">
-            <MdSwitch :model-value="config.verticalText" :title="t('文字从上往下，各列从右往左排列')" @update:model-value="reader.setVerticalText">{{ t('竖排文字') }}</MdSwitch>
-          </div>
+          <MdSegmentedRow
+            v-if="!isManga && !isVertical"
+            class="reader-settings-row reader-settings-segment-row"
+            label="排版方向"
+            :model-value="config.verticalText ? 'vertical' : 'horizontal'"
+            :options="writingModes"
+            @update:model-value="value => reader.setVerticalText(value === 'vertical')"
+          />
         </Transition>
         <div v-if="canFollowBookLayout" class="reader-settings-row reader-settings-switch">
           <MdSwitch :model-value="config.followBookLayout" @update:model-value="reader.setFollowBookLayout">{{ t('跟随原书排版') }}</MdSwitch>
@@ -193,6 +209,7 @@ import { useSpringExpand } from '../composables/useSpringExpand.ts';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import MdRange from './MdRange.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
+import MdSegmentedRow from './MdSegmentedRow.vue';
 import MdSwitch from './MdSwitch.vue';
 import SurfaceModePreview from './SurfaceModePreview.vue';
 import SettingsSelectRow from './SettingsSelectRow.vue';
@@ -202,7 +219,7 @@ import { useI18n } from '../composables/useI18n.ts';
 import { hasCustomBookCover, requestBookCover } from '../services/bookCover.ts';
 import { hasEpubShadowContent } from '../services/epubColumns.ts';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const reader = useReaderStore();
 const shelf = useShelfStore();
@@ -250,7 +267,6 @@ const fontSummary = computed(() =>
     : fontDisplayName.value
 );
 const previewTextStyle = computed(() => ({
-  fontFamily: resolveFontStack(config.fontFamily, config.latinFontFamily),
   fontSize: `${config.fontSize}px`,
   lineHeight: String(resolveLineHeight(config.lineHeight))
 }));
@@ -313,11 +329,16 @@ const directions = [
   { value: 'rtl', label: '从右到左', title: '日漫', icon: 'chevron_left' }
 ];
 
+const writingModes = [
+  { value: 'horizontal', label: '横排' },
+  { value: 'vertical', label: '竖排', title: '文字从上往下，各列从右往左排列' }
+];
+
 const transitionOptions = TRANSITION_OPTIONS;
 
 const spreadOptions = [
-  { value: 1, label: '单页', icon: 'article' },
-  { value: 2, label: '双页', icon: 'auto_stories' }
+  { value: 1, label: '单页' },
+  { value: 2, label: '双页' }
 ];
 
 const webtoonFits = [
@@ -437,6 +458,7 @@ function selectTab(tab: SettingsTab) {
   -webkit-line-clamp: 2;
   letter-spacing: 0.01em;
 }
+.reader-settings-preview p + p { margin-top: var(--md-space-75); }
 .reader-settings-font { padding: 18px; }
 .reader-settings-row-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .reader-settings-row-head h3 { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
@@ -462,7 +484,6 @@ function selectTab(tab: SettingsTab) {
   cursor: pointer;
 }
 .reader-font-step:disabled { opacity: 0.35; cursor: default; }
-.reader-settings-hint { margin-top: 8px; color: var(--md-on-surface-variant); font-size: 11px; line-height: 1.7; }
 .reader-settings-font-row {
   position: relative;
   display: flex;
@@ -510,6 +531,7 @@ function selectTab(tab: SettingsTab) {
 .reader-settings-group-label { display: flex; align-items: center; gap: 8px; margin: 22px 14px 10px; color: var(--md-on-surface-variant); font-size: 12px; font-weight: 600; }
 .reader-settings-group-label:first-child { margin-top: 2px; }
 .reader-settings-row { position: relative; padding: var(--md-space-150) 18px; }
+.reader-settings-segment-row { padding-block: var(--md-space-100); }
 .reader-settings-scroll-fit { position: relative; }
 .reader-settings-scroll-fit :deep(.settings-select-row) { padding-inline: 18px; gap: 8px; }
 .reader-settings-scroll-fit::before {
@@ -525,13 +547,15 @@ function selectTab(tab: SettingsTab) {
 .reader-settings-scroll-fit :deep(.settings-select-control) { font-size: 12px; }
 .reader-settings-scroll-fit :deep(.settings-select-row > svg) { width: 18px; height: 18px; }
 .reader-settings-control-label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
-.reader-settings-segment {
-  margin-top: 12px;
+.reader-settings-segment,
+.reader-settings-segment-row {
   --md-segmented-bg: var(--md-surface-low);
   --md-segmented-selected-bg: var(--md-secondary-container);
   --md-segmented-selected-color: var(--md-on-secondary-container);
 }
+.reader-settings-segment { margin-top: 12px; }
 .reader-settings-segment :deep(.md-segmented-option) { min-height: 48px; padding-inline: 4px; font-size: 12px; }
+.reader-settings-direction :deep(.md-segmented-option) { font-size: 14px; }
 .reader-settings-switch { padding-block: var(--md-space-50); font-size: 13px; }
 .reader-settings-availability { transition: opacity 200ms ease; }
 .reader-settings-availability.is-unavailable { opacity: 0.45; pointer-events: none; }
