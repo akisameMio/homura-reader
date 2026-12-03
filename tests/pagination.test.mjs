@@ -712,3 +712,40 @@ test('行内链接列表规范化不误伤正文行内链接、脚注上标、�
   const shadowOut = sanitizeShadowEpubHtml(rawToc);
   assert.equal((shadowOut.match(/<div\b/gi) || []).length, 1, 'Shadow DOM 保留原书样式时不应重写目录结构');
 });
+
+test('img.decode() 悬挂但图已加载完成时不阻塞页面解码与尺寸回填', async () => {
+  const img = document.createElement('img');
+  img.decode = () => new Promise(() => {});
+  Object.defineProperty(img, 'complete', { value: true });
+  Object.defineProperty(img, 'naturalWidth', { value: 800 });
+  Object.defineProperty(img, 'naturalHeight', { value: 1200 });
+  const page = { render: async () => '' };
+
+  const started = Date.now();
+  const ok = await Promise.race([
+    decodeImgIntoElement(img, 'blob:already-decoded', page, { decodeTimeoutMs: 40 }),
+    new Promise(resolve => setTimeout(() => resolve('hung'), 1000))
+  ]);
+
+  assert.equal(ok, true, 'decode() 悬挂时不能永久等待');
+  assert.ok(Date.now() - started < 2000, 'decode 悬挂时必须靠超时兜底返回');
+  assert.equal(page.imageWidth, 800);
+  assert.equal(page.imageHeight, 1200);
+});
+
+test('img.decode() 悬挂且图未加载时按失败返回，不得永久挂起', async () => {
+  const img = document.createElement('img');
+  img.decode = () => new Promise(() => {});
+  Object.defineProperty(img, 'complete', { value: false });
+  Object.defineProperty(img, 'naturalWidth', { value: 0 });
+  const page = { render: async () => '' };
+
+  const started = Date.now();
+  const ok = await Promise.race([
+    decodeImgIntoElement(img, 'blob:never', page, { decodeTimeoutMs: 40 }),
+    new Promise(resolve => setTimeout(() => resolve('hung'), 1000))
+  ]);
+
+  assert.equal(ok, false, 'decode() 悬挂且图未加载时按失败返回');
+  assert.ok(Date.now() - started < 2000);
+});

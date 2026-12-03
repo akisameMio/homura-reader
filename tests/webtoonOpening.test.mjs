@@ -618,3 +618,45 @@ test('流式 EPUB 在纵向滚动视图挂载 Shadow DOM，注入原书样式，
     delete globalThis.webtoonOpeningTestReader;
   }
 });
+
+test('条漫开屏时页面解码悬挂但图已加载完成，仍必须补报首帧而不是等到 App 超时兜底', async () => {
+  for (const initialIndex of [0, 20]) {
+    resetTestEnv({ defaultUnloadedHeight: 500 });
+    const book = makeMangaBook(50, false);
+    globalThis.webtoonOpeningTestReader = makeReaderState(book, initialIndex);
+    globalThis.webtoonOpeningTestDecode = async (imgEl, pageObj) => {
+      const idx = pageObj.nativeIndex;
+      imgEl.setAttribute('src', `blob:page-${idx}`);
+      Object.defineProperty(imgEl, 'complete', { value: true, configurable: true });
+      Object.defineProperty(imgEl, 'naturalWidth', { value: 800, configurable: true });
+      Object.defineProperty(imgEl, 'naturalHeight', { value: 1200, configurable: true });
+      // 模拟 WKWebView 上 img.decode() 永不结算：像素已经可用，但 Promise 不返回
+      if (idx === initialIndex) return new Promise(() => {});
+      return true;
+    };
+
+    const events = [];
+    const Host = {
+      render() {
+        return h(WebtoonView, {
+          opening: true,
+          onFirstFrame: (b, ready, cover) => events.push({ book: b, ready, cover })
+        });
+      }
+    };
+    const app = createApp(Host);
+    app.mount('#app');
+    try {
+      await flushMicrotasks(10);
+      assert.equal(events.length, 0, '解码悬挂期间不应误报首帧');
+      await new Promise(resolve => setTimeout(resolve, 600));
+      await flushMicrotasks(8);
+      assert.equal(events.length, 1, `initialIndex=${initialIndex} 图已可显示时必须补报首帧，不能死等到 15 秒兜底`);
+      assert.equal(events[0].ready, true);
+    } finally {
+      app.unmount();
+    }
+  }
+  delete globalThis.webtoonOpeningTestReader;
+  delete globalThis.webtoonOpeningTestDecode;
+});
