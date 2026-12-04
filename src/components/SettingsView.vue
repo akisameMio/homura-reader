@@ -33,15 +33,24 @@
             @update:model-value="setSurfaceMode"
           />
         </div>
-        <div class="settings-book-stage" aria-hidden="true">
-          <div class="settings-open-book">
-            <div class="settings-book-page">
-              <i v-for="line in 7" :key="line"></i>
-              <span>12</span>
+        <div class="settings-appearance-preview" aria-hidden="true">
+          <div class="appearance-window">
+            <div class="appearance-rail">
+              <span class="appearance-rail-brand"></span>
+              <span class="appearance-rail-item is-active"><i></i></span>
+              <span class="appearance-rail-item"><i></i></span>
+              <span class="appearance-rail-item"><i></i></span>
             </div>
-            <div class="settings-book-page">
-              <i v-for="line in 7" :key="line"></i>
-              <span>13</span>
+            <div class="appearance-canvas">
+              <div class="appearance-canvas-head">
+                <i></i>
+                <span class="appearance-canvas-pill"></span>
+              </div>
+              <div class="appearance-canvas-shelf">
+                <span class="appearance-book is-a"></span>
+                <span class="appearance-book is-b"></span>
+                <span class="appearance-book is-c"></span>
+              </div>
             </div>
           </div>
         </div>
@@ -54,7 +63,7 @@
           <MdIcon name="chevron_right" :size="20" />
         </button>
       </section>
-      <section class="settings-card settings-reading" aria-labelledby="settings-reading-title">
+      <section ref="readingCardRef" class="settings-card settings-reading" aria-labelledby="settings-reading-title">
         <div class="settings-card-head">
           <h2 id="settings-reading-title">
             <MdIcon name="auto_stories" />
@@ -62,8 +71,12 @@
           </h2>
           <span>{{ t('首次打开作品时采用') }}</span>
         </div>
-        <div>
-          <div class="settings-reading-controls" :class="{ 'has-disabled-controls': isScrollDefault }">
+        <div ref="readingBodyRef" class="settings-reading-body">
+          <div
+            ref="readingControlsRef"
+            class="settings-reading-controls"
+            :class="[`is-layout-${readingLayoutMode}`, { 'has-disabled-controls': isScrollDefault }]"
+          >
             <div class="settings-block">
               <p class="settings-control-label">{{ t('翻页方式') }}</p>
               <MdSegmentedControl
@@ -345,10 +358,6 @@
         </button>
       </section>
     </div>
-    <footer class="settings-footer">
-      <span>{{ t('作品保存在本机，同步由你选择。') }}</span>
-      <span>HOMURA · ACGN GO</span>
-    </footer>
   </div>
   <Teleport to="body">
     <section
@@ -499,16 +508,6 @@
                   </button>
                 </div>
               </section>
-              <section class="settings-detail-group" aria-labelledby="settings-colors-heading">
-                <h2 id="settings-colors-heading">
-                  <MdIcon name="palette" />
-                  {{ t('主题色彩') }}
-                  <span class="settings-color-name">{{ t(themeLabel) }}</span>
-                </h2>
-                <div class="settings-list settings-color-strip">
-                  <ThemeSwatchGrid strip />
-                </div>
-              </section>
               <section v-if="isCompact" class="settings-detail-group" aria-labelledby="settings-mobile-nav-heading">
                 <h2 id="settings-mobile-nav-heading">
                   <MdIcon name="dock_to_bottom" />
@@ -531,26 +530,67 @@
                   </button>
                 </div>
               </section>
+              <section class="settings-detail-group" aria-labelledby="settings-colors-heading">
+                <h2 id="settings-colors-heading">
+                  <MdIcon name="palette" />
+                  {{ t('主题色彩') }}
+                  <span class="settings-color-name">{{ t(themeLabel) }}</span>
+                </h2>
+                <div class="settings-list settings-color-strip">
+                  <ThemeSwatchGrid strip />
+                </div>
+              </section>
             </template>
             <template v-else-if="activeSection === 'reading'">
               <div class="settings-detail-hero settings-reading-hero">
-                <div class="settings-book-stage" aria-hidden="true">
-                  <div class="settings-open-book">
-                    <div class="settings-book-page">
+                <div
+                  class="reading-preview-frame"
+                  :class="[
+                    isScrollDefault ? 'is-scroll' : (readerDefaults.spread === 2 ? 'is-spread' : 'is-single'),
+                    `is-fit-${readerDefaults.webtoonFit}`,
+                    { 'is-rtl': !isScrollDefault && readerDefaults.pagedDirection === 'rtl', 'is-vertical': !isScrollDefault && readerDefaults.verticalText }
+                  ]"
+                  :style="{ '--reading-preview-size': `${(7 + (readerDefaults.fontSize - 14) * 0.2).toFixed(1)}px` }"
+                  aria-hidden="true"
+                >
+                  <div v-if="isScrollDefault" class="reading-preview-scroll">
+                    <div class="reading-preview-block">
+                      <b>{{ t('夏日的序章') }}</b>
+                      <p>{{ t('风穿过敞开的窗，') }}{{ t('书页轻轻翻动。') }}</p>
+                      <i class="is-short"></i>
+                    </div>
+                    <div class="reading-preview-block">
+                      <i></i>
+                      <i class="is-medium"></i>
+                      <i class="is-short"></i>
+                    </div>
+                    <span class="reading-preview-vrail"><i></i></span>
+                  </div>
+                  <div v-else class="reading-preview-sheet">
+                    <div class="reading-preview-page is-lead">
                       <b>{{ t('夏日的序章') }}</b>
                       <p>
                         {{ t('风穿过敞开的窗，') }}
                         <br />
                         {{ t('书页轻轻翻动。') }}
                       </p>
-                      <i v-for="line in 5" :key="line"></i>
-                      <span>12</span>
+                      <span class="reading-preview-lines">
+                        <i class="is-indent"></i>
+                        <i></i>
+                        <i class="is-short"></i>
+                      </span>
                     </div>
-                    <div class="settings-book-page">
-                      <i v-for="line in 9" :key="line"></i>
-                      <span>13</span>
+                    <div v-if="readerDefaults.spread === 2" class="reading-preview-page">
+                      <span class="reading-preview-lines">
+                        <i class="is-indent"></i>
+                        <i></i>
+                        <i class="is-medium"></i>
+                        <i></i>
+                        <i class="is-short"></i>
+                      </span>
                     </div>
                   </div>
+                  <div class="reading-preview-bar"><i></i></div>
                 </div>
                 <div class="settings-hero-copy">
                   <span class="settings-badge">{{ t('阅读示意') }}</span>
@@ -637,12 +677,13 @@
                         <MdIcon name="remove" />
                       </MdIconButton>
                       <MdRange
-                        class="settings-range"
+                        class="settings-range settings-budget-range"
                         :model-value="readerDefaults.fontSize"
                         :min="14"
                         :max="28"
                         :step="2"
                         :aria-label="t('默认字号')"
+                        :aria-value-text="`${readerDefaults.fontSize} px`"
                         @update:model-value="setFontSize"
                       />
                       <MdIconButton
@@ -655,6 +696,19 @@
                       >
                         <MdIcon name="add" />
                       </MdIconButton>
+                    </div>
+                    <div class="settings-budget-presets" role="group" :aria-label="t('默认字号')">
+                      <button
+                        v-for="preset in DEFAULT_FONT_SIZE_PRESETS"
+                        :key="preset"
+                        type="button"
+                        class="settings-budget-chip"
+                        :class="{ 'is-selected': readerDefaults.fontSize === preset }"
+                        :aria-pressed="readerDefaults.fontSize === preset"
+                        @click="setFontSize(preset)"
+                      >
+                        {{ preset }} px
+                      </button>
                     </div>
                   </div>
                   <SettingsSelectRow
@@ -763,21 +817,56 @@
                       <b>{{ t('自动转存常读作品') }}</b>
                     </span>
                   </MdSwitch>
-                  <div class="settings-detail-font">
+                  <div class="settings-detail-font settings-budget-control">
                     <div class="settings-head">
                       <span>{{ t('自动转存预算') }}</span>
-                      <b>{{ settings.smartStorageBudgetMb }} MB</b>
+                      <b>{{ smartStorageBudgetText }}</b>
                     </div>
-                    <MdRange
-                      class="settings-range"
-                      :model-value="settings.smartStorageBudgetMb"
-                      :min="SMART_STORAGE_MIN_BUDGET_MB"
-                      :max="SMART_STORAGE_MAX_BUDGET_MB"
-                      :step="SMART_STORAGE_BUDGET_STEP_MB"
-                      :aria-label="t('自动转存预算')"
-                      :aria-value-text="`${settings.smartStorageBudgetMb} MB`"
-                      @update:model-value="settings.setSmartStorageBudget"
-                    />
+                    <div class="font-size-control">
+                      <MdIconButton
+                        type="button"
+                        class="settings-icon-button"
+                        :title="t('减少转存预算')"
+                        :aria-label="t('减少转存预算')"
+                        :disabled="settings.smartStorageBudgetMb <= SMART_STORAGE_BUDGET_STOPS[0]"
+                        @click="stepSmartStorageBudget(-1)"
+                      >
+                        <MdIcon name="remove" />
+                      </MdIconButton>
+                      <MdRange
+                        class="settings-range settings-budget-range"
+                        :model-value="smartStorageBudgetIndex"
+                        :min="0"
+                        :max="SMART_STORAGE_BUDGET_STOPS.length - 1"
+                        :step="1"
+                        :aria-label="t('自动转存预算')"
+                        :aria-value-text="smartStorageBudgetText"
+                        @update:model-value="setSmartStorageBudgetIndex"
+                      />
+                      <MdIconButton
+                        type="button"
+                        class="settings-icon-button"
+                        :title="t('增加转存预算')"
+                        :aria-label="t('增加转存预算')"
+                        :disabled="settings.smartStorageBudgetMb >= SMART_STORAGE_BUDGET_STOPS[SMART_STORAGE_BUDGET_STOPS.length - 1]"
+                        @click="stepSmartStorageBudget(1)"
+                      >
+                        <MdIcon name="add" />
+                      </MdIconButton>
+                    </div>
+                    <div class="settings-budget-presets" role="group" :aria-label="t('自动转存预算')">
+                      <button
+                        v-for="preset in SMART_STORAGE_BUDGET_PRESETS"
+                        :key="preset"
+                        type="button"
+                        class="settings-budget-chip"
+                        :class="{ 'is-selected': settings.smartStorageBudgetMb === preset }"
+                        :aria-pressed="settings.smartStorageBudgetMb === preset"
+                        @click="settings.setSmartStorageBudget(preset)"
+                      >
+                        {{ formatSmartStorageBudget(preset) }}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </section>
@@ -1020,16 +1109,35 @@
             </template>
             <template v-else-if="activeSection === 'import'">
               <div class="settings-detail-hero settings-import-hero">
-                <div class="settings-import-diagram" aria-hidden="true">
-                  <span class="settings-import-folder">
-                    <MdIcon name="folder_open" />
+                <div
+                  class="settings-import-diagram"
+                  :class="{ 'is-grouped': settings.importCollectionPrompt }"
+                  aria-hidden="true"
+                >
+                  <div class="import-pane import-pane-source">
+                    <div class="import-pane-head">
+                      <MdIcon name="folder_open" :size="14" />
+                      <i></i>
+                    </div>
+                    <div class="import-file-list">
+                      <span class="import-file-row"><i></i><b></b></span>
+                      <span class="import-file-row is-mid"><i></i><b></b></span>
+                      <span class="import-file-row is-short"><i></i><b></b></span>
+                    </div>
+                  </div>
+                  <span class="import-connector">
+                    <MdIcon name="chevron_right" :size="16" />
                   </span>
-                  <MdIcon name="chevron_right" />
-                  <span class="settings-import-books">
-                    <i></i>
-                    <i></i>
-                    <i></i>
-                  </span>
+                  <div class="import-pane import-pane-shelf">
+                    <div class="import-shelf-group">
+                      <span v-if="settings.importCollectionPrompt" class="import-shelf-tag"><i></i></span>
+                      <div class="import-shelf-books">
+                        <span class="import-book is-a"></span>
+                        <span class="import-book is-b"></span>
+                        <span class="import-book is-c"></span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
                 <h2>{{ t('让作品，井井有条') }}</h2>
                 <p>{{ t('从文件夹到书库，保留你熟悉的整理方式。') }}</p>
@@ -1115,10 +1223,6 @@
               </section>
             </template>
           </div>
-          <footer class="settings-footer">
-            <span>{{ t('作品保存在本机，同步由你选择。') }}</span>
-            <span>HOMURA · ACGN GO</span>
-          </footer>
           </div>
         </div>
       </div>
@@ -1188,11 +1292,6 @@ import {
   type RuntimeLogLevel
 } from '../services/runtimeLogs.ts';
 import { deliverRuntimeLogExport, formatRuntimeLogEntries, runtimeLogExportFileName } from '../services/runtimeLogExport.ts';
-import {
-  SMART_STORAGE_BUDGET_STEP_MB,
-  SMART_STORAGE_MAX_BUDGET_MB,
-  SMART_STORAGE_MIN_BUDGET_MB
-} from '../services/smartStorageSettings.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useReaderStore } from '../stores/reader.ts';
 import { useSettingsStore } from '../stores/settings.ts';
@@ -1283,6 +1382,10 @@ const logExporting = ref(false);
 const logActionNote = ref('');
 let logActionNoteTimer: ReturnType<typeof setTimeout> | null = null;
 const pageRef = shallowRef<HTMLElement | null>(null);
+const readingCardRef = shallowRef<HTMLElement | null>(null);
+const readingBodyRef = shallowRef<HTMLElement | null>(null);
+const readingControlsRef = shallowRef<HTMLElement | null>(null);
+const readingLayoutMode = ref<'wide' | 'stacked' | 'narrow'>('wide');
 const backButtonRef = shallowRef<InstanceType<typeof MdIconButton> | null>(null);
 const clipRef = shallowRef<HTMLElement | null>(null);
 const surfaceRef = shallowRef<HTMLElement | null>(null);
@@ -1296,6 +1399,77 @@ let backRequestTimer: number | undefined;
 let afterReturn: (() => void) | undefined;
 let motionPreference: MediaQueryList | undefined;
 let resizeObserver: ResizeObserver | undefined;
+let readingResizeObserver: ResizeObserver | undefined;
+let readingAnimations: Animation[] = [];
+let readingLayoutToken = 0;
+
+function resolveReadingLayoutMode(width: number): 'wide' | 'stacked' | 'narrow' {
+  if (width <= 359) return 'narrow';
+  if (width <= 679) return 'stacked';
+  return 'wide';
+}
+
+function cancelReadingAnimations() {
+  for (const anim of readingAnimations) anim.cancel();
+  readingAnimations = [];
+  readingBodyRef.value?.classList.remove('is-animating');
+}
+
+async function syncReadingLayout(width: number, animate: boolean) {
+  if (!Number.isFinite(width) || width <= 0) return;
+  const nextMode = resolveReadingLayoutMode(width);
+  if (nextMode === readingLayoutMode.value) return;
+  const token = ++readingLayoutToken;
+  const body = readingBodyRef.value;
+  const controls = readingControlsRef.value;
+  if (!animate || motionPreference?.matches || !body || !controls || typeof body.animate !== 'function') {
+    cancelReadingAnimations();
+    readingLayoutMode.value = nextMode;
+    return;
+  }
+
+  cancelReadingAnimations();
+  const prevHeight = body.getBoundingClientRect().height;
+  const blocks = Array.from(controls.querySelectorAll<HTMLElement>('.settings-block'));
+  const prevRects = blocks.map(el => el.getBoundingClientRect());
+
+  readingLayoutMode.value = nextMode;
+  await nextTick();
+  if (token !== readingLayoutToken || !readingBodyRef.value || !readingControlsRef.value) return;
+
+  const nextHeight = body.getBoundingClientRect().height;
+  const nextRects = blocks.map(el => el.getBoundingClientRect());
+  const timing: KeyframeAnimationOptions = { duration: 280, easing: 'cubic-bezier(0.2, 0, 0, 1)' };
+  const active: Animation[] = [];
+
+  if (Math.abs(prevHeight - nextHeight) > 0.5) {
+    body.classList.add('is-animating');
+    const heightAnim = body.animate(
+      [{ height: `${prevHeight}px` }, { height: `${nextHeight}px` }],
+      timing
+    );
+    const clearAnimating = () => {
+      if (token === readingLayoutToken) body.classList.remove('is-animating');
+    };
+    heightAnim.addEventListener('finish', clearAnimating, { once: true });
+    heightAnim.addEventListener('cancel', clearAnimating, { once: true });
+    active.push(heightAnim);
+  }
+
+  for (let i = 0; i < blocks.length; i++) {
+    const dx = prevRects[i].left - nextRects[i].left;
+    const dy = prevRects[i].top - nextRects[i].top;
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+      active.push(
+        blocks[i].animate(
+          [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
+          timing
+        )
+      );
+    }
+  }
+  readingAnimations = active;
+}
 let previousScrollRestoration: ScrollRestoration;
 const PREDICTIVE_SETTLE_MS = 250;
 let backGestureActive = false;
@@ -1500,6 +1674,52 @@ async function exportLogs() {
   } finally {
     logExporting.value = false;
   }
+}
+
+const DEFAULT_FONT_SIZE_PRESETS = [14, 16, 18, 20, 24] as const;
+const SMART_STORAGE_BUDGET_STOPS = [64, 128, 256, 512, 1024, 1536, 2048, 3072, 4096] as const;
+const SMART_STORAGE_BUDGET_PRESETS = [256, 512, 1024, 2048, 4096] as const;
+
+function formatSmartStorageBudget(mb: number) {
+  if (mb >= 1024) {
+    const gb = mb / 1024;
+    return `${Number.isInteger(gb) ? gb : gb.toFixed(1)} GB`;
+  }
+  return `${mb} MB`;
+}
+
+const smartStorageBudgetText = computed(() => formatSmartStorageBudget(settings.smartStorageBudgetMb));
+
+const smartStorageBudgetIndex = computed(() => {
+  const current = settings.smartStorageBudgetMb;
+  let bestIndex = 0;
+  let bestDistance = Infinity;
+  for (let i = 0; i < SMART_STORAGE_BUDGET_STOPS.length; i++) {
+    const distance = Math.abs(SMART_STORAGE_BUDGET_STOPS[i] - current);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestIndex = i;
+    }
+  }
+  return bestIndex;
+});
+
+function setSmartStorageBudgetIndex(value: number | string) {
+  const next = Number(value);
+  if (!Number.isFinite(next)) return;
+  const index = Math.min(SMART_STORAGE_BUDGET_STOPS.length - 1, Math.max(0, Math.round(next)));
+  settings.setSmartStorageBudget(SMART_STORAGE_BUDGET_STOPS[index]);
+}
+
+function stepSmartStorageBudget(delta: number) {
+  const current = settings.smartStorageBudgetMb;
+  const higher = SMART_STORAGE_BUDGET_STOPS.findIndex(stop => stop > current);
+  if (delta > 0) {
+    if (higher >= 0) setSmartStorageBudgetIndex(higher);
+    return;
+  }
+  const lower = SMART_STORAGE_BUDGET_STOPS.findIndex(stop => stop >= current) - 1;
+  if (lower >= 0) setSmartStorageBudgetIndex(lower);
 }
 
 function changeDefaultFont(delta: number) {
@@ -1893,6 +2113,15 @@ onMounted(() => {
     });
     resizeObserver.observe(pageRef.value);
   }
+  if (readingCardRef.value) {
+    void syncReadingLayout(readingBodyRef.value?.clientWidth ?? 0, false);
+    if (typeof ResizeObserver !== 'undefined') {
+      readingResizeObserver = new ResizeObserver(([entry]) => {
+        if (entry) void syncReadingLayout(entry.contentRect.width, true);
+      });
+      readingResizeObserver.observe(readingCardRef.value);
+    }
+  }
   const section = readSettingsSection(window.history.state);
   if (section) enterSection(section, false);
 });
@@ -1909,6 +2138,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('pagehide', finishSectionMotion);
   motionPreference?.removeEventListener('change', finishSectionMotion);
   resizeObserver?.disconnect();
+  readingResizeObserver?.disconnect();
+  cancelReadingAnimations();
   clearBackRequest();
   cancelAnimationFrame(measureFrame);
   motion?.destroy();
@@ -2032,7 +2263,7 @@ onBeforeUnmount(() => {
   gap: 18px;
   max-width: 1480px;
   margin: auto;
-  padding: 12px 28px 0;
+  padding: 12px 28px 36px;
 }
 
 .settings-card {
@@ -2106,25 +2337,134 @@ onBeforeUnmount(() => {
   grid-column: 1 / -1;
 }
 
-.settings-appearance .settings-book-stage {
-  position: static;
-  padding: 16px;
-  border-radius: calc(var(--settings-card-radius) - var(--settings-card-padding));
+.settings-appearance-preview {
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  min-width: 0;
+  height: 126px;
+  padding: 14px 14px 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+  border-radius: 18px;
+  background: var(--md-surface-container);
 }
 
-.settings-appearance .settings-open-book {
-  width: 108px;
-  height: 104px;
-  border-width: 3px;
+.appearance-window {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 58%, transparent);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: var(--md-surface-low);
 }
 
-.settings-appearance .settings-book-page {
-  padding: 9px 6px;
+.appearance-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 6px;
+  border-right: 1px solid color-mix(in oklab, var(--md-outline-variant) 45%, transparent);
+  background: var(--md-surface);
 }
 
-.settings-appearance .settings-book-page i {
-  height: 2px;
-  margin-block: 5px;
+.appearance-rail-brand {
+  display: block;
+  width: 14px;
+  height: 14px;
+  margin: 0 0 4px 2px;
+  border-radius: 4px;
+  background: var(--md-primary);
+}
+
+.appearance-rail-item {
+  display: flex;
+  align-items: center;
+  height: 14px;
+  padding-inline: 5px;
+  border-radius: 999px;
+}
+
+.appearance-rail-item i {
+  display: block;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--md-outline-variant) 85%, transparent);
+}
+
+.appearance-rail-item.is-active {
+  background: var(--md-secondary-container);
+}
+
+.appearance-rail-item.is-active i {
+  background: var(--md-primary);
+}
+
+.appearance-canvas {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 11px 0;
+  min-width: 0;
+}
+
+.appearance-canvas-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.appearance-canvas-head i {
+  display: block;
+  width: 34px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--md-on-surface) 70%, transparent);
+}
+
+.appearance-canvas-pill {
+  display: block;
+  width: 24px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--md-primary);
+}
+
+.appearance-canvas-shelf {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  flex: 1;
+  min-height: 0;
+}
+
+.appearance-book {
+  display: block;
+  height: 100%;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 40%, transparent);
+  border-bottom: 0;
+  border-radius: 5px 5px 0 0;
+  background: var(--md-surface);
+}
+
+.appearance-book.is-a {
+  background: var(--md-primary-container);
+  border-color: transparent;
+}
+
+.appearance-book.is-b {
+  background: var(--md-secondary-container);
+  border-color: transparent;
+}
+
+.appearance-book.is-c {
+  background: var(--md-tertiary-container);
+  border-color: transparent;
 }
 
 .settings-language .settings-select-row {
@@ -2157,82 +2497,32 @@ onBeforeUnmount(() => {
   max-width: 520px;
 }
 
-.settings-book-stage {
-  position: absolute;
-  inset: 0 0 0 63%;
-  display: grid;
-  place-items: center;
-  border-radius: 80px 0 0 100px;
-  background: var(--md-primary-container);
-}
-
-.settings-open-book {
-  display: flex;
-  width: 174px;
-  height: 214px;
-  transform: rotate(9deg);
-  border: 5px solid color-mix(in oklab, var(--md-surface) 85%, var(--md-primary));
-  border-radius: 8px 13px 13px 8px;
-  background: var(--md-surface);
-  box-shadow: 0 16px 24px -10px color-mix(in oklab, var(--md-shadow-color-soft) 40%, transparent);
-}
-
-.settings-book-page {
-  position: relative;
-  width: 50%;
-  min-width: 0;
-  padding: 21px 9px;
-  font-family: 'Songti SC', 'STSong', serif;
-}
-
-.settings-book-page:first-child {
-  border-right: 1px solid var(--md-outline-variant);
-}
-
-.settings-book-page b {
-  display: block;
-  margin-bottom: 12px;
-  font-size: 10px;
-  text-align: center;
-}
-
-.settings-book-page p {
-  margin: 0 0 12px;
-  font-size: 8px;
-  line-height: 1.9;
-}
-
-.settings-book-page i {
-  display: block;
-  height: 3px;
-  margin: 8px 0;
-  border-radius: 2px;
-  background: var(--md-outline-variant);
-}
-
-.settings-book-page i:nth-of-type(3n) {
-  width: 78%;
-}
-
-.settings-book-page > span {
-  position: absolute;
-  bottom: 16px;
-  left: 0;
-  right: 0;
-  text-align: center;
-  font-size: 8px;
-  color: var(--md-on-surface-variant);
-}
 
 .settings-reading {
   grid-column: 1 / -1;
   container: reading / inline-size;
 }
 
+.settings-reading-body.is-animating {
+  overflow: hidden;
+}
+
 .settings-reading-controls {
   display: grid;
   grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+
+.settings-reading-controls.is-layout-stacked {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.settings-reading-controls.is-layout-stacked > .settings-block:first-child {
+  grid-column: 1 / -1;
+}
+
+.settings-reading-controls.is-layout-narrow {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .settings-head {
@@ -2577,18 +2867,6 @@ onBeforeUnmount(() => {
   background: var(--md-primary);
 }
 
-.settings-footer {
-  display: flex;
-  justify-content: space-between;
-  gap: 20px;
-  max-width: 1480px;
-  margin: auto;
-  padding: 24px 32px 36px;
-  font-size: 11px;
-  line-height: 1.7;
-  color: var(--md-on-surface-variant);
-}
-
 .settings-page button:disabled {
   opacity: 0.42;
   cursor: default;
@@ -2627,21 +2905,13 @@ onBeforeUnmount(() => {
   }
 }
 
-@container reading (max-width: 679px) {
-  .settings-reading-controls {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 
-  .settings-reading-controls > .settings-block:first-child {
-    grid-column: 1 / -1;
-  }
-}
 
 @container settings (max-width: 599px) {
   .settings-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
-    padding: 8px 16px 0;
+    padding: 8px 16px 24px;
   }
 
   .settings-card {
@@ -2658,21 +2928,13 @@ onBeforeUnmount(() => {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .settings-appearance .settings-book-stage {
+  .settings-appearance-preview {
     display: none;
   }
 
-  .settings-footer {
-    padding: 24px 20px 32px;
-    font-size: 12px;
-  }
 }
 
-@container reading (max-width: 359px) {
-  .settings-reading-controls {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
+
 
 @container settings (max-width: 399px) {
   .settings-grid :deep(.md-segmented.has-many-options .md-segmented-icon) {
@@ -2862,11 +3124,7 @@ onBeforeUnmount(() => {
 .settings-detail {
   max-width: 1036px;
   margin: auto;
-  padding: 8px 28px 16px;
-}
-
-.has-detail .settings-footer {
-  max-width: 1036px;
+  padding: 8px 28px 36px;
 }
 
 .settings-detail-hero {
@@ -3168,8 +3426,24 @@ button.settings-list-row {
   font-size: 12px;
 }
 
+.settings-list:has(.settings-surface-row) {
+  border-radius: 20px;
+}
+
 .settings-surface-row {
-  min-height: 102px;
+  min-height: 58px;
+  gap: 14px;
+  padding: 10px 18px;
+}
+
+.settings-surface-row .settings-value-copy b {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.settings-surface-row > .settings-row-check {
+  width: 20px;
+  height: 20px;
 }
 
 .settings-hero-copy {
@@ -3204,46 +3478,213 @@ button.settings-list-row {
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: 55px;
+  gap: 44px;
   min-height: 216px;
 }
 
-.settings-reading-hero .settings-book-stage {
-  position: static;
-  display: block;
+.reading-preview-frame {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
   flex: none;
-  background: transparent;
-  border-radius: 0;
+  width: 216px;
+  height: 152px;
+  padding: 12px 12px 18px;
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
+  border-radius: 16px;
+  background: var(--md-surface-low);
 }
 
-.settings-reading-hero .settings-open-book {
-  width: 145px;
-  height: 164px;
-  border-width: 4px;
-  transform: rotate(7deg);
+.reading-preview-sheet {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 58%, transparent);
+  border-radius: 9px;
+  background: var(--md-surface);
+  transition: width var(--md-duration-medium) var(--md-ease-emphasized);
 }
 
-.settings-reading-hero .settings-book-page {
-  padding: 16px 7px;
+.reading-preview-frame.is-single .reading-preview-sheet {
+  width: 64%;
 }
 
-.settings-reading-hero .settings-book-page b {
-  font-size: 8px;
+.reading-preview-frame.is-rtl .reading-preview-sheet {
+  flex-direction: row-reverse;
 }
 
-.settings-reading-hero .settings-book-page p {
-  font-size: 6px;
-  margin-block: 8px;
+.reading-preview-page {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 10px;
+  font-family: 'Songti SC', 'STSong', serif;
+  overflow: hidden;
 }
 
-.settings-reading-hero .settings-book-page i {
+.reading-preview-page + .reading-preview-page {
+  border-inline-start: 1px solid color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+}
+
+.reading-preview-frame.is-rtl .reading-preview-page + .reading-preview-page {
+  border-inline-start: 0;
+  border-inline-end: 1px solid color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+}
+
+.reading-preview-page b,
+.reading-preview-block b {
+  display: block;
+  color: var(--md-on-surface);
+  font-size: calc(var(--reading-preview-size, 7.6px) + 1.4px);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.reading-preview-page p,
+.reading-preview-block p {
+  margin: 0;
+  color: var(--md-on-surface-variant);
+  font-size: var(--reading-preview-size, 7.6px);
+  line-height: 1.55;
+}
+
+.reading-preview-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.reading-preview-lines i,
+.reading-preview-block i {
+  display: block;
+  width: 100%;
   height: 2px;
-  margin-block: 6px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--md-outline-variant) 88%, transparent);
 }
 
-.settings-reading-hero .settings-book-page > span {
-  bottom: 9px;
-  font-size: 6px;
+.reading-preview-lines i.is-indent {
+  width: 84%;
+  margin-inline-start: 16%;
+}
+
+.reading-preview-lines i.is-medium,
+.reading-preview-block i.is-medium {
+  width: 78%;
+}
+
+.reading-preview-lines i.is-short,
+.reading-preview-block i.is-short {
+  width: 56%;
+}
+
+/* 竖排文字模式 */
+.reading-preview-frame.is-vertical .reading-preview-page {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+}
+
+.reading-preview-frame.is-vertical .reading-preview-lines {
+  flex-direction: row;
+  align-items: stretch;
+  gap: 5px;
+  height: 100%;
+  margin-top: 0;
+}
+
+.reading-preview-frame.is-vertical .reading-preview-lines i {
+  width: 2px;
+  height: 100%;
+  margin-inline-start: 0;
+}
+
+.reading-preview-frame.is-vertical .reading-preview-lines i.is-indent {
+  height: 84%;
+  margin-top: 16%;
+}
+
+.reading-preview-frame.is-vertical .reading-preview-lines i.is-medium {
+  height: 78%;
+}
+
+.reading-preview-frame.is-vertical .reading-preview-lines i.is-short {
+  height: 56%;
+}
+
+/* 条漫 / 纵向连续滚动模式 */
+.reading-preview-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 56%;
+  height: 100%;
+  transition: width var(--md-duration-medium) var(--md-ease-emphasized);
+}
+
+.reading-preview-frame.is-fit-medium .reading-preview-scroll {
+  width: 74%;
+}
+
+.reading-preview-frame.is-fit-wide .reading-preview-scroll {
+  width: 92%;
+}
+
+.reading-preview-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+  border-radius: 8px;
+  background: var(--md-surface);
+  font-family: 'Songti SC', 'STSong', serif;
+}
+
+.reading-preview-vrail {
+  position: absolute;
+  top: 14px;
+  right: 7px;
+  bottom: 20px;
+  width: 2.5px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--md-outline-variant) 50%, transparent);
+}
+
+.reading-preview-vrail i {
+  display: block;
+  width: 100%;
+  height: 30%;
+  border-radius: inherit;
+  background: var(--md-primary);
+}
+
+.reading-preview-bar {
+  position: absolute;
+  right: 16px;
+  bottom: 8px;
+  left: 16px;
+  height: 2.5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--md-outline-variant) 52%, transparent);
+}
+
+.reading-preview-bar i {
+  display: block;
+  width: 38%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--md-primary);
+}
+
+.reading-preview-frame.is-rtl .reading-preview-bar i {
+  margin-left: auto;
 }
 
 .settings-reading-hero .settings-hero-copy h2 {
@@ -3264,6 +3705,60 @@ button.settings-list-row {
   font-size: 14px;
   color: var(--md-primary);
   font-variant-numeric: tabular-nums;
+}
+
+.settings-budget-range :deep(.md-range-track) {
+  height: 12px;
+  background: var(--md-surface-highest);
+}
+
+.settings-budget-range :deep(.md-range-track::before) {
+  display: none;
+}
+
+.settings-budget-range :deep(.md-range-fill) {
+  background-image: none;
+}
+
+.settings-budget-range :deep(.md-range-thumb) {
+  height: 28px;
+}
+
+.settings-budget-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.settings-budget-chip {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
+  border-radius: 999px;
+  background: var(--md-surface-low);
+  color: var(--md-on-surface-variant);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color var(--md-duration-short) var(--md-ease-emphasized),
+    border-color var(--md-duration-short) var(--md-ease-emphasized),
+    color var(--md-duration-short) var(--md-ease-emphasized);
+}
+
+.settings-budget-chip.is-selected {
+  border-color: transparent;
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  font-weight: 600;
+}
+
+@media (max-width: 899px) {
+  .settings-budget-chip {
+    min-height: 44px;
+  }
 }
 
 .settings-detail .settings-list-row > .settings-text-button {
@@ -3392,7 +3887,6 @@ button.settings-list-row {
 }
 
 .settings-import-hero {
-  min-height: 334px;
   text-align: center;
 }
 
@@ -3400,73 +3894,182 @@ button.settings-list-row {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 28px;
-  margin-top: 10px;
+  gap: 14px;
+  margin-top: 4px;
 }
 
-.settings-import-diagram > svg {
-  color: var(--md-outline);
+.import-pane {
+  width: 132px;
+  height: 92px;
+  padding: 10px;
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 62%, transparent);
+  border-radius: 14px;
+  background: var(--md-surface-low);
 }
 
-.settings-import-folder {
-  display: grid;
-  place-items: center;
-  width: 104px;
-  height: 104px;
-  border-radius: 30px;
-  background: var(--md-primary-container);
+.import-pane-source {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.import-pane-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--md-primary);
 }
 
-.settings-import-folder svg {
-  width: 65px;
-  height: 65px;
+.import-pane-head svg {
+  flex: none;
 }
 
-.settings-import-books {
+.import-pane-head i {
+  display: block;
+  width: 52%;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--md-on-surface) 65%, transparent);
+}
+
+.import-file-list {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  height: 104px;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
+  margin-left: 6px;
 }
 
-.settings-import-books i {
-  position: relative;
-  width: 47px;
-  height: 80px;
-  border-radius: 7px;
-  border-left: 5px solid var(--md-primary);
-  background: var(--md-secondary-container);
+.import-file-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
 }
 
-.settings-import-books i:nth-child(2) {
-  height: 102px;
-  background: var(--md-primary-container);
-}
-
-.settings-import-books i:nth-child(3) {
-  height: 91px;
-  background: var(--md-tertiary-container);
-}
-
-.settings-import-books i::before {
-  content: '';
-  position: absolute;
-  top: 15px;
-  left: 7px;
-  right: 7px;
+.import-file-row i {
+  display: block;
+  width: 5px;
   height: 5px;
-  border-radius: 3px;
+  flex: none;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--md-primary) 55%, var(--md-outline-variant));
+}
+
+.import-file-row b {
+  display: block;
+  width: 82%;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--md-outline-variant) 90%, transparent);
+}
+
+.import-file-row.is-mid b {
+  width: 68%;
+}
+
+.import-file-row.is-short b {
+  width: 54%;
+}
+
+.import-connector {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+  border-radius: 50%;
+  background: var(--md-surface-low);
+  color: var(--md-on-surface-variant);
+}
+
+.import-pane-shelf {
+  display: flex;
+  align-items: stretch;
+  padding: 8px;
+}
+
+.import-shelf-group {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 7px;
+  width: 100%;
+  height: 100%;
+  padding: 7px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  transition:
+    background-color var(--md-duration-short) var(--md-ease-emphasized),
+    border-color var(--md-duration-short) var(--md-ease-emphasized);
+}
+
+.settings-import-diagram.is-grouped .import-shelf-group {
+  border-color: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
   background: var(--md-surface);
 }
 
+.import-shelf-tag {
+  display: inline-flex;
+  align-items: center;
+  width: 44px;
+  height: 11px;
+  padding-inline: 5px;
+  border-radius: 999px;
+  background: var(--md-secondary-container);
+}
+
+.import-shelf-tag i {
+  display: block;
+  width: 100%;
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--md-primary);
+}
+
+.import-shelf-books {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  flex: 1;
+  min-height: 0;
+  align-items: end;
+}
+
+.import-book {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  max-height: 100%;
+  border-radius: 4px 5px 5px 4px;
+  border-left: 2px solid color-mix(in oklab, var(--md-outline) 28%, transparent);
+}
+
+.import-book.is-a {
+  background: var(--md-primary-container);
+  border-left-color: color-mix(in oklab, var(--md-primary) 52%, transparent);
+}
+
+.import-book.is-b {
+  background: var(--md-secondary-container);
+  border-left-color: color-mix(in oklab, var(--md-secondary) 44%, transparent);
+}
+
+.import-book.is-c {
+  background: var(--md-tertiary-container);
+  border-left-color: color-mix(in oklab, var(--md-tertiary) 44%, transparent);
+}
+
 .settings-import-hero > h2 {
-  margin: 29px 0 10px;
-  font-size: 24px;
+  margin: 22px 0 8px;
+  font-size: 22px;
   font-weight: 650;
 }
 
 .settings-import-hero > p {
+  margin: 0;
   font-size: 12px;
   color: var(--md-on-surface-variant);
 }
@@ -3545,9 +4148,10 @@ button.settings-list-row {
     gap: 22px;
   }
 
-  .settings-reading-hero .settings-open-book {
-    width: 105px;
-    height: 150px;
+  .reading-preview-frame {
+    width: 168px;
+    height: 128px;
+    padding: 10px 10px 16px;
   }
 
   .settings-reading-hero .settings-hero-copy {
@@ -3588,35 +4192,22 @@ button.settings-list-row {
   }
 
   .settings-import-diagram {
-    gap: 20px;
+    gap: 10px;
   }
 
-  .settings-import-folder {
-    width: 80px;
-    height: 80px;
-    border-radius: 24px;
+  .import-pane {
+    width: 112px;
+    height: 82px;
+    padding: 8px;
   }
 
-  .settings-import-folder svg {
-    width: 50px;
-    height: 50px;
-  }
-
-  .settings-import-books {
-    height: 90px;
-    gap: 6px;
-  }
-
-  .settings-import-books i {
-    width: 35px;
-  }
-
-  .settings-import-books i:nth-child(2) {
-    height: 90px;
+  .import-connector {
+    width: 24px;
+    height: 24px;
   }
 
   .settings-import-hero > h2 {
-    font-size: 22px;
+    font-size: 20px;
   }
 }
 
@@ -3628,12 +4219,13 @@ button.settings-list-row {
 
 .settings-color-strip {
   container: theme-palette / inline-size;
-  padding: 12px 20px;
+  padding: 9px 16px;
+  border-radius: 20px;
 }
 
 @container settings (max-width: 599px) {
   .settings-color-strip {
-    padding-inline: 12px;
+    padding: 10px 12px;
   }
 
   .settings-about-body {

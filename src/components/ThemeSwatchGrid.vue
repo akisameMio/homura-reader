@@ -56,49 +56,55 @@ function swatchStyle(option: ThemeOption) {
 
 <style scoped>
 .theme-swatch-grid.is-strip {
-  display: grid;
-  grid-template-columns: repeat(10, minmax(0, 1fr));
-  gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
   max-width: none;
-  padding: 8px 4px;
+  padding: 2px 0;
 }
 
 .is-strip .theme-swatch-tile {
-  width: min(100%, 56px);
-  height: 56px;
-  justify-self: center;
+  width: 44px;
+  height: 44px;
   aspect-ratio: auto;
   border-radius: 50%;
 }
 
 .is-strip .theme-swatch-disc {
-  width: 40px;
+  width: 30px;
+  height: 30px;
   background: var(--swatch-deep);
   box-shadow: none;
 }
 
 .is-strip .is-selected .theme-swatch-disc {
+  width: 26px;
+  height: 26px;
   background: var(--md-primary);
   outline: 2px solid var(--md-primary);
-  outline-offset: 4px;
+  outline-offset: 3px;
 }
 
 .is-strip .theme-swatch-check {
-  width: 24px;
-  height: 24px;
+  width: 16px;
+  height: 16px;
   background: transparent;
   color: var(--md-on-primary);
   box-shadow: none;
 }
 
 .is-strip .theme-swatch-check svg {
-  width: 24px;
-  height: 24px;
+  width: 16px;
+  height: 16px;
 }
 
-@container theme-palette (max-width: 639px) {
+@container theme-palette (width < 530px) {
   .theme-swatch-grid.is-strip {
+    display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
+    justify-items: center;
+    gap: 8px 4px;
   }
 }
 

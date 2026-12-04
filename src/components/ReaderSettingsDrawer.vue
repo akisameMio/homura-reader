@@ -151,10 +151,11 @@
       <SurfaceModePreview surface="reader" cards />
       <h3 class="reader-settings-group-label">{{ t('翻页方式') }}</h3>
       <section class="reader-settings-card">
-        <div class="reader-settings-animation" :class="`is-${selectedTransitionStyle}`" aria-hidden="true">
-          <span class="reader-settings-page"><i></i><i></i><i></i><i></i><i></i></span>
-          <span class="reader-settings-page"><i></i><i></i><i></i><i></i><i></i></span>
-        </div>
+        <TransitionModePreview
+          :mode="selectedTransitionStyle"
+          :scroll-fit="config.webtoonFit"
+          :manga="isManga"
+        />
         <div class="reader-settings-row">
           <MdSegmentedControl class="reader-settings-segment" :model-value="selectedTransitionStyle" :options="transitionOptions" :aria-label="t('翻页方式')" @update:model-value="selectTransitionStyle" />
         </div>
@@ -213,6 +214,7 @@ import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdSegmentedRow from './MdSegmentedRow.vue';
 import MdSwitch from './MdSwitch.vue';
 import SurfaceModePreview from './SurfaceModePreview.vue';
+import TransitionModePreview from './TransitionModePreview.vue';
 import SettingsSelectRow from './SettingsSelectRow.vue';
 import MdIcon from './MdIcon.vue';
 import MdInfoHint from './MdInfoHint.vue';
@@ -561,13 +563,7 @@ function selectTab(tab: SettingsTab) {
 .reader-settings-availability { transition: opacity 200ms ease; }
 .reader-settings-availability.is-unavailable { opacity: 0.45; pointer-events: none; }
 .reader-settings-availability :deep(button:disabled) { opacity: 1; }
-.reader-settings-animation { display: flex; justify-content: center; align-items: center; gap: 5px; min-height: 135px; padding: 17px 20px; }
-.reader-settings-page { display: block; width: 80px; height: 86px; padding: 15px; border: 1px solid var(--md-outline-variant); border-radius: 6px; background: var(--md-surface-low); }
-.reader-settings-page i { display: block; height: 2px; margin-bottom: 8px; background: var(--md-outline-variant); }
-.is-curl .reader-settings-page:last-child { transform: perspective(300px) rotateY(-32deg); transform-origin: left; box-shadow: 6px 3px 10px color-mix(in oklab, var(--md-shadow-color-soft) 8%, transparent); }
-.is-slide .reader-settings-page:last-child { transform: translateX(8px); }
-.is-fade .reader-settings-page:last-child { opacity: 0.45; }
-.is-scroll .reader-settings-page { height: 100px; }
+
 .reader-settings-cover { padding: 28px 20px 22px; text-align: center; }
 .reader-cover-preview { width: 148px; aspect-ratio: 3 / 4; margin: 0 auto 24px; overflow: hidden; border-radius: 6px 13px 13px 6px; background: var(--md-primary-container); box-shadow: 0 8px 20px color-mix(in oklab, var(--md-shadow-color-soft) 12%, transparent); }
 .reader-cover-preview img { width: 100%; height: 100%; object-fit: cover; }

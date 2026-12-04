@@ -155,7 +155,7 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 - 根节点靠 `data-theme`（green/mint/cyan/blue/violet/orchid/sakura/red/amber/olive）+ `data-mode`（light/warm/dark）切换。组件应统一调 `theme.setThemeColor()` / `theme.setSurfaceMode()` 切主题，不要自行改 `data-theme` / `data-mode`。
 - 新增主题必须同步：`styles/tokens.css` 的明色块与暗色块；`stores/theme.ts` 的 `THEME_OPTIONS`（名称与三阶 `tones` 预览色）。设置页用 `ThemeSwatchGrid.vue` 展示色板。
 - 三种表面的画布底色是硬编码常量，改主题时要一起看：`{ light: '#F8FAFC', warm: '#FAF6EE', dark: '#0F1115' }`，同时出现在 `public/homura-boot.js` 与 `stores/theme.ts`。
-- 外观设置页的色板在可用宽度达到 **640px** 时排成一行，否则使用 **5 列 × 2 行**。单个色块保持约 44px 的触控尺寸。
+- 外观设置页的色板在可用宽度达到 **530px** 时排成一行，否则使用 **5 列 × 2 行**。单个色块保持 44px 的触控尺寸。
 
 ### 5.3 布局与断点
 

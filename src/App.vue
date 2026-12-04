@@ -90,7 +90,7 @@
             @manage-storage="manageBookStorage"
             @browse="query = ''; typeFilter = 'all'"
           />
-          <EmptyShelf v-else @pick-file="openFilePicker" @pick-folder="openFolderPicker" />
+          <EmptyShelf v-else @pick-files="pickFiles" @pick-folder="openFolderPicker" />
         </main>
         <ShelfBackdrop v-if="activeNav === 'shelf'" />
       </template>

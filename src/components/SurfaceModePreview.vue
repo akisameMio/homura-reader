@@ -7,7 +7,7 @@
       class="surface-mode-option"
       :class="{ 'is-selected': selectedValue === option.value, 'is-follow': option.value === 'settings' }"
       :title="t(option.title)"
-      :aria-label="`${t(option.label)}: ${t(option.note)}`"
+      :aria-label="`${t(option.label)}: ${optionDescription(option)}`"
       :aria-pressed="selectedValue === option.value"
       @click="selectMode(option.value, $event)"
     >
@@ -16,11 +16,19 @@
         :class="{ 'is-selected': selectedValue === option.value }"
         :data-theme="previewTheme(option)"
         :data-mode="previewMode(option)"
+        :data-black="previewBlack(option)"
       >
         <span class="surface-mode-sheet" :class="sheetClass(option)" aria-hidden="true">
           <template v-if="cards && isReader">
-            <b class="surface-mode-sample-title">{{ t('阅读时光') }}</b>
-            <span class="surface-mode-sample-lines"><i></i><i></i></span>
+            <span class="surface-mode-sample-top">
+              <b class="surface-mode-sample-glyph">Aa</b>
+              <span class="surface-mode-sample-folio">01</span>
+            </span>
+            <span class="surface-mode-sample-lines">
+              <i class="is-indent"></i>
+              <i></i>
+              <i class="is-short"></i>
+            </span>
           </template>
           <template v-else>
             <span class="surface-mode-palette"><i></i><i></i><i></i></span>
@@ -34,14 +42,17 @@
         </span>
       </span>
 
-      <span v-if="cards && isReader && selectedValue === option.value" class="surface-mode-check" aria-hidden="true"><MdIcon name="check" /></span>
-
       <span class="surface-mode-meta">
-        <span class="surface-mode-icon" aria-hidden="true">
-          <MdIcon :name="option.icon" />
+        <span class="surface-mode-meta-head">
+          <span class="surface-mode-icon" aria-hidden="true">
+            <MdIcon :name="option.icon" />
+          </span>
+          <span class="surface-mode-note">{{ t(option.label) }}</span>
+          <span v-if="cards && isReader && selectedValue === option.value" class="surface-mode-check" aria-hidden="true">
+            <MdIcon name="check" />
+          </span>
         </span>
-        <span class="surface-mode-note">{{ t(option.label) }}</span>
-        <span v-if="cards && isReader" class="surface-mode-description">{{ option.value === 'settings' ? t('沿用应用的外观与主题设置') : t(option.note) }}</span>
+        <span v-if="cards && isReader" class="surface-mode-description">{{ optionDescription(option) }}</span>
       </span>
     </button>
   </div>
@@ -80,11 +91,33 @@ const options = computed<PreviewOption[]>(() => (
 ) as PreviewOption[]);
 const selectedValue = computed(() => (isReader.value ? theme.readerSurfaceMode : theme.surfaceMode));
 
+const activeSurfaceLabel = computed(() => {
+  const matched = SURFACE_MODE_OPTIONS.find(item => item.value === theme.surfaceMode);
+  return matched ? t(matched.label) : t('白昼');
+});
+
+function optionDescription(option: PreviewOption) {
+  if (isReader.value && option.value === 'settings') {
+    return `${t('沿用应用的外观与主题设置')} · ${activeSurfaceLabel.value}`;
+  }
+  return t(option.note);
+}
+
 function previewMode(option: PreviewOption) {
   if (isReader.value) {
-    return option.value === 'settings' ? theme.effectiveSurfaceMode : 'light';
+    if (option.value === 'settings') {
+      return theme.surfaceMode === 'auto' ? 'light' : theme.effectiveSurfaceMode;
+    }
+    return 'light';
   }
   return option.value === 'auto' ? 'light' : option.value;
+}
+
+function previewBlack(option: PreviewOption) {
+  if (isReader.value && option.value === 'settings' && theme.effectiveSurfaceMode === 'dark' && theme.pureBlackMode) {
+    return 'pure';
+  }
+  return undefined;
 }
 
 function previewTheme(option: PreviewOption) {
@@ -93,6 +126,7 @@ function previewTheme(option: PreviewOption) {
 
 function sheetClass(option: PreviewOption) {
   if (!isReader.value && option.value === 'auto') return 'is-auto-split';
+  if (isReader.value && option.value === 'settings' && theme.surfaceMode === 'auto') return 'is-auto-split';
   if (isReader.value && option.value === 'parchment') return 'is-preview-parchment';
   if (isReader.value && option.value === 'green') return 'is-preview-green';
   return '';
@@ -299,6 +333,13 @@ function selectMode(mode: string, event: MouseEvent) {
   padding-inline: 2px;
 }
 
+.surface-mode-meta-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
 .surface-mode-icon {
   display: grid;
   place-items: center;
@@ -349,7 +390,8 @@ function selectMode(mode: string, event: MouseEvent) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .surface-mode-card {
+  .surface-mode-card,
+  .is-cards .surface-mode-option {
     transition: none;
   }
 
@@ -358,81 +400,225 @@ function selectMode(mode: string, event: MouseEvent) {
   }
 }
 
+/* 阅读纸面卡片模式（同心圆几何 + 真实微缩书页切片 + 克制选中态） */
 .surface-mode-preview.is-cards {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
   max-width: none;
 }
+
 .is-cards .surface-mode-option {
   position: relative;
-  padding: 12px;
-  border: 2px solid transparent;
-  border-radius: 26px;
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  border: 1.5px solid color-mix(in oklab, var(--md-outline-variant) 34%, transparent);
+  border-radius: 24px;
   background: var(--md-surface);
+  transition:
+    border-color var(--md-duration-short) var(--md-ease-emphasized),
+    background-color var(--md-duration-short) var(--md-ease-emphasized);
 }
-.is-cards .surface-mode-option.is-selected { border-color: var(--md-primary); }
+
+.is-cards .surface-mode-option.is-selected {
+  border-color: color-mix(in oklab, var(--md-primary) 72%, transparent);
+  background: color-mix(in oklab, var(--md-primary-container) 16%, var(--md-surface));
+}
+
 .is-cards .surface-mode-card {
-  height: 92px;
+  height: 86px;
   aspect-ratio: auto;
   padding: 0;
   border: 0;
-  border-radius: 16px;
+  border-radius: 14px;
   box-shadow: none;
-  background: var(--md-surface-low);
+  background: transparent;
   transform: none;
 }
-.is-cards .surface-mode-option:hover .surface-mode-card { transform: none; box-shadow: none; }
+
+.is-cards .surface-mode-card.is-selected {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.is-cards .surface-mode-option:hover .surface-mode-card {
+  transform: none;
+  box-shadow: none;
+}
+
 .is-cards .surface-mode-sheet {
-  justify-content: center;
-  gap: 10px;
-  padding: 16px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 62%, transparent);
   border-radius: inherit;
   box-shadow: none;
-  color: var(--md-on-surface-variant);
+  color: var(--md-on-surface);
 }
-.is-cards .is-preview-parchment { color: var(--md-parchment-ink-soft); }
-.is-cards .is-preview-green { color: var(--md-reader-green-ink-soft); }
-.surface-mode-sample-title { font-family: 'Songti SC', serif; font-size: 17px; font-weight: 500; }
-.surface-mode-sample-lines { display: grid; gap: 6px; }
+
+.is-cards .is-preview-parchment {
+  border-color: color-mix(in oklab, var(--md-parchment-rule) 78%, transparent);
+  color: var(--md-parchment-ink);
+}
+
+.is-cards .is-preview-green {
+  border-color: color-mix(in oklab, var(--md-reader-green-rule) 78%, transparent);
+  color: var(--md-reader-green-ink);
+}
+
+.is-cards .surface-mode-sheet.is-auto-split {
+  color: var(--md-on-surface);
+}
+
+.surface-mode-sample-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.surface-mode-sample-glyph {
+  font-family: 'Songti SC', Georgia, serif;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.surface-mode-sample-folio {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  opacity: 0.42;
+}
+
+.surface-mode-sample-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
 .surface-mode-sample-lines i {
   display: block;
+  width: 100%;
   height: 2px;
-  border-radius: 2px;
+  border-radius: 999px;
   background: currentColor;
-  opacity: 0.3;
+  opacity: 0.24;
 }
-.surface-mode-sample-lines i:last-child { width: 65%; }
+
+.surface-mode-sample-lines i.is-indent {
+  width: 86%;
+  margin-left: 14%;
+  opacity: 0.32;
+}
+
+.surface-mode-sample-lines i.is-short {
+  width: 62%;
+  opacity: 0.2;
+}
+
 .is-cards .surface-mode-meta {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  margin-top: 12px;
+  align-items: stretch;
+  gap: 3px;
+  width: 100%;
+  margin-top: 10px;
+  padding-inline: 4px;
 }
-.is-cards .surface-mode-icon { display: none; }
-.is-cards .surface-mode-note { font-size: 13px; font-weight: 600; color: var(--md-on-surface); }
-.surface-mode-description { font-size: 10px; line-height: 1.6; color: var(--md-on-surface-variant); }
+
+.is-cards .surface-mode-meta-head {
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 20px;
+}
+
+.is-cards .surface-mode-icon {
+  display: none;
+}
+
+.is-cards .surface-mode-note {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-on-surface);
+}
+
+.surface-mode-description {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--md-on-surface-variant);
+}
+
 .is-cards .surface-mode-check {
-  top: 8px;
-  right: 8px;
-  width: 20px;
-  height: 20px;
+  position: static;
+  flex: none;
+  width: 18px;
+  height: 18px;
   background: var(--md-primary);
   color: var(--md-on-primary);
   box-shadow: none;
 }
+
+/* 底部通栏：跟随设置外观 */
 .is-cards .surface-mode-option.is-follow {
   grid-column: 1 / -1;
-  display: flex;
+  flex-direction: row;
   align-items: center;
-  gap: 16px;
-  min-height: 92px;
-  padding: 12px 16px;
+  gap: 14px;
+  min-height: 82px;
+  padding: 10px 14px 10px 10px;
 }
-.is-cards .is-follow .surface-mode-card { width: 76px; height: 66px; flex: none; }
-.is-cards .is-follow .surface-mode-sheet { padding: 10px; gap: 7px; }
-.is-cards .is-follow .surface-mode-sample-title { font-size: 12px; }
-.is-cards .is-follow .surface-mode-meta { min-width: 0; margin-top: 0; padding-right: 10px; }
-.is-cards .is-follow .surface-mode-note { white-space: normal; }
-.is-cards .surface-mode-option:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 2px; }
-.is-cards .surface-mode-option:focus-visible .surface-mode-card { outline: none; }
+
+.is-cards .is-follow .surface-mode-card {
+  width: 74px;
+  height: 62px;
+  flex: none;
+}
+
+.is-cards .is-follow .surface-mode-sheet {
+  padding: 9px 10px;
+  gap: 6px;
+}
+
+.is-cards .is-follow .surface-mode-sample-glyph {
+  font-size: 13px;
+}
+
+.is-cards .is-follow .surface-mode-sample-folio {
+  display: none;
+}
+
+.is-cards .is-follow .surface-mode-sample-lines {
+  gap: 4px;
+}
+
+.is-cards .is-follow .surface-mode-meta {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+  padding-inline: 0;
+}
+
+.is-cards .is-follow .surface-mode-note {
+  white-space: normal;
+}
+
+.is-cards .surface-mode-option:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+
+.is-cards .surface-mode-option:focus-visible .surface-mode-card {
+  outline: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .is-cards .surface-mode-option:hover:not(.is-selected) {
+    border-color: color-mix(in oklab, var(--md-outline-variant) 85%, transparent);
+    background: color-mix(in oklab, var(--md-surface-low) 55%, var(--md-surface));
+  }
+}
 </style>
