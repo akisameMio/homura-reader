@@ -288,11 +288,51 @@ function releaseImageElement(imgEl: HTMLImageElement) {
 
 let firstFrameReported = false;
 const failedOpeningImages = new Set<number>();
+// 开屏首帧只能等解码 Promise，而 img.decode() 在 WKWebView 上偶发不结算：
+// 只等 Promise 会让整本书卡到 App 的 15 秒兜底，所以开屏期间按 DOM 的实际
+// 可显示状态周期性复查一次，Promise 悬挂但图已经能用时也能开屏。
+const OPENING_FRAME_RECHECK_MS = 200;
+let openingRecheckTimer = 0;
+
+function stopOpeningRecheck() {
+  if (!openingRecheckTimer) return;
+  window.clearTimeout(openingRecheckTimer);
+  openingRecheckTimer = 0;
+}
+
+function scheduleOpeningRecheck() {
+  if (openingRecheckTimer || disposed || firstFrameReported) return;
+  openingRecheckTimer = window.setTimeout(() => {
+    openingRecheckTimer = 0;
+    if (disposed || firstFrameReported || !props.opening || !isManga.value) return;
+    pollOpeningMangaFrame();
+    scheduleOpeningRecheck();
+  }, OPENING_FRAME_RECHECK_MS);
+}
 
 function reportFirstFrame(ready: boolean, cover?: HTMLImageElement | null) {
   if (firstFrameReported || !mountedBook || disposed || reader.currentBook !== mountedBook) return;
   firstFrameReported = true;
+  stopOpeningRecheck();
   emit('first-frame', mountedBook, ready, cover);
+}
+
+// 条漫页“像素已经能用”的唯一判定：src 已就位、浏览器加载完成且有高度
+function hasUsablePixels(imgEl: HTMLImageElement | null | undefined) {
+  return !!imgEl && !!imgEl.getAttribute('src') && imgEl.complete && imgEl.naturalHeight > 0;
+}
+
+function markMangaImageLoaded(index: number, imgEl: HTMLImageElement) {
+  mangaLoadedIndexes.add(index);
+  const page = reader.activePages[index];
+  const item = page?.itemRef as { imageWidth?: number; imageHeight?: number } | undefined;
+  if (item && !item.imageWidth && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+    item.imageWidth = imgEl.naturalWidth;
+    item.imageHeight = imgEl.naturalHeight;
+    page.imageWidth = imgEl.naturalWidth;
+    page.imageHeight = imgEl.naturalHeight;
+  }
+  restoreImageElement(imgEl);
 }
 
 function checkOpeningMangaFrame(index: number, ready: boolean) {
@@ -302,9 +342,21 @@ function checkOpeningMangaFrame(index: number, ready: boolean) {
     return;
   }
   if (!ready) failedOpeningImages.add(index);
+  pollOpeningMangaFrame();
+}
+
+// 开屏首帧判定：只看当前 DOM 的可显示状态，任何一条异步链悬挂都不该把开屏卡死。
+function pollOpeningMangaFrame() {
+  if (firstFrameReported || !props.opening) return;
   if (failedOpeningImages.has(initialMangaIndex)) {
     reportFirstFrame(false);
     return;
+  }
+  // 首帧页的 img 可能已经能用（像素已就绪）但解码 Promise 还没结算，
+  // 以 DOM 状态为准先记成已加载，别让一条悬挂的 Promise 挡住开屏。
+  const openingImage = mangaImages[initialMangaIndex];
+  if (!mangaLoadedIndexes.has(initialMangaIndex) && hasUsablePixels(openingImage)) {
+    markMangaImageLoaded(initialMangaIndex, openingImage);
   }
   if (!mangaLoadedIndexes.has(initialMangaIndex)) {
     if (!mangaDecoding.has(initialMangaIndex) && !mangaDecodeQueue.has(initialMangaIndex)) {
@@ -331,8 +383,8 @@ function checkOpeningMangaFrame(index: number, ready: boolean) {
       }
       if (mangaLoadedIndexes.has(page)) continue;
       const imgEl = mangaImages[page];
-      if (imgEl?.getAttribute('src') && imgEl.complete && imgEl.naturalHeight) {
-        mangaLoadedIndexes.add(page);
+      if (hasUsablePixels(imgEl)) {
+        markMangaImageLoaded(page, imgEl);
         progressed = true;
         continue;
       }
@@ -376,8 +428,8 @@ function enqueueMangaDecode(index: number, options: { force?: boolean } = {}) {
   const imgEl = mangaImages[index];
   const pageData = reader.activePages[index];
   if (!imgEl || !pageData) return;
-  if (imgEl.getAttribute('src') && imgEl.complete && imgEl.naturalHeight) {
-    mangaLoadedIndexes.add(index);
+  if (hasUsablePixels(imgEl)) {
+    markMangaImageLoaded(index, imgEl);
     return;
   }
   if (mangaDecoding.has(index)) return;
@@ -439,10 +491,7 @@ function pumpMangaDecodeQueue() {
         if (disposed || reader.currentBook?.id !== mountedBookId) return;
         if (mangaDecoding.get(best.index) !== token) return;
         const ready = ok && best.imgEl.naturalWidth > 0;
-        if (ready) {
-          mangaLoadedIndexes.add(best.index);
-          restoreImageElement(best.imgEl);
-        }
+        if (ready) markMangaImageLoaded(best.index, best.imgEl);
         checkOpeningMangaFrame(best.index, ready);
       })
       .catch(err => {
@@ -896,6 +945,7 @@ onMounted(() => {
     lastScrollTop = scrollRoot.value!.scrollTop;
     lastScrollAt = performance.now();
     enqueueMangaDecode(initialMangaIndex, { force: true });
+    scheduleOpeningRecheck();
     syncMangaScrollPosition();
   }
 
@@ -1003,6 +1053,7 @@ onBeforeUnmount(() => {
     reader.webtoonObserver.disconnect();
     reader.webtoonObserver = null;
   }
+  stopOpeningRecheck();
   reader.webtoonScrollBy = null;
   reader.webtoonScrollTo = null;
 });
