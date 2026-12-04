@@ -713,39 +713,82 @@ test('行内链接列表规范化不误伤正文行内链接、脚注上标、�
   assert.equal((shadowOut.match(/<div\b/gi) || []).length, 1, 'Shadow DOM 保留原书样式时不应重写目录结构');
 });
 
-test('img.decode() 悬挂但图已加载完成时不阻塞页面解码与尺寸回填', async () => {
+test('img.decode() 悬挂但图已加载完成时可解码并回填宽高', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const img = document.createElement('img');
   img.decode = () => new Promise(() => {});
-  Object.defineProperty(img, 'complete', { value: true });
-  Object.defineProperty(img, 'naturalWidth', { value: 800 });
-  Object.defineProperty(img, 'naturalHeight', { value: 1200 });
-  const page = { render: async () => '' };
+  Object.defineProperties(img, {
+    complete: { value: true },
+    naturalWidth: { value: 800 },
+    naturalHeight: { value: 1200 }
+  });
+  const page = {};
 
-  const started = Date.now();
-  const ok = await Promise.race([
-    decodeImgIntoElement(img, 'blob:already-decoded', page, { decodeTimeoutMs: 40 }),
-    new Promise(resolve => setTimeout(() => resolve('hung'), 1000))
-  ]);
+  const result = decodeImgIntoElement(img, 'blob:already-decoded', page);
+  t.mock.timers.tick(2000);
 
-  assert.equal(ok, true, 'decode() 悬挂时不能永久等待');
-  assert.ok(Date.now() - started < 2000, 'decode 悬挂时必须靠超时兜底返回');
+  assert.equal(await result, true);
   assert.equal(page.imageWidth, 800);
   assert.equal(page.imageHeight, 1200);
 });
 
-test('img.decode() 悬挂且图未加载时按失败返回，不得永久挂起', async () => {
+test('首张页图加载超过 2 秒时继续等待，也可通过迟到的 load 事件结束悬挂的解码', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const img = document.createElement('img');
+  img.decode = () => new Promise(() => {});
+  let loaded = false;
+  Object.defineProperties(img, {
+    complete: { get: () => loaded },
+    naturalWidth: { get: () => loaded ? 800 : 0 },
+    naturalHeight: { get: () => loaded ? 1200 : 0 }
+  });
+  let openingResult;
+  let retryResult;
+  const page = {};
+  const url = 'blob:slow-page';
+  const opening = decodeImgIntoElement(img, url, page, { requireDecode: true }).then(ok => { openingResult = ok; });
+  const retry = decodeImgIntoElement(img, url, page).then(ok => { retryResult = ok; });
+
+  t.mock.timers.tick(2600);
+  await Promise.resolve();
+  assert.equal(openingResult, undefined);
+  assert.equal(retryResult, undefined, '仍在加载的同一张图也要等待');
+
+  loaded = true;
+  img.dispatchEvent(new window.Event('load'));
+  await Promise.all([opening, retry]);
+  assert.equal(openingResult, true);
+  assert.equal(retryResult, true);
+  assert.equal(page.imageWidth, 800);
+  assert.equal(page.imageHeight, 1200);
+});
+
+test('页图一直未加载时有等待上限，单次超时不降级原生 asset', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const img = document.createElement('img');
   img.decode = () => new Promise(() => {});
   Object.defineProperty(img, 'complete', { value: false });
-  Object.defineProperty(img, 'naturalWidth', { value: 0 });
-  const page = { render: async () => '' };
+  const page = { url: 'asset://localhost/slow', urlIsAsset: true };
 
-  const started = Date.now();
-  const ok = await Promise.race([
-    decodeImgIntoElement(img, 'blob:never', page, { decodeTimeoutMs: 40 }),
-    new Promise(resolve => setTimeout(() => resolve('hung'), 1000))
-  ]);
+  const result = decodeImgIntoElement(img, page.url, page);
+  t.mock.timers.tick(2000);
+  t.mock.timers.tick(13000);
 
-  assert.equal(ok, false, 'decode() 悬挂且图未加载时按失败返回');
-  assert.ok(Date.now() - started < 2000);
+  assert.equal(await result, false);
+  assert.equal(page.urlIsAsset, true);
+  assert.equal(page.url, 'asset://localhost/slow');
+});
+
+test('关闭阅读会话时立即停止等待仍在加载的页图', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const img = document.createElement('img');
+  img.decode = () => new Promise(() => {});
+  Object.defineProperty(img, 'complete', { value: false });
+  const controller = new AbortController();
+
+  const result = decodeImgIntoElement(img, 'blob:slow', { signal: controller.signal });
+  t.mock.timers.tick(2000);
+  controller.abort();
+
+  assert.equal(await result, false);
 });

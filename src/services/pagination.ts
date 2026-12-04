@@ -207,10 +207,9 @@ export function releaseBookPageUrls(book: Book) {
   ((book.pageItems || []) as unknown as MangaPageItem[]).forEach((item) => releasePageItemUrl(book, item));
 }
 
-// WKWebView 上 img.decode() 偶发永不结算（像素其实已经可用）。开屏首帧只能等这一个
-// Promise 时会把整本书卡到 App 的超时兜底，所以这里给它一个上限，超时后按浏览器
-// 实际加载结果（naturalWidth）判定。
-const DECODE_TIMEOUT_MS = 2000;
+// WKWebView 的 decode() 偶尔不结算。先检查已加载的图，仍在加载时给浏览器留出时间。
+const DECODE_PROBE_MS = 2000;
+const IMAGE_LOAD_TIMEOUT_MS = 15000;
 
 function rememberImageSize(pageObj: MangaPageItem | null | undefined, imgEl: HTMLImageElement) {
   if (pageObj && !pageObj.imageWidth && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
@@ -219,29 +218,45 @@ function rememberImageSize(pageObj: MangaPageItem | null | undefined, imgEl: HTM
   }
 }
 
-type DecodeOutcome = 'ok' | 'failed' | 'timeout';
+type DecodeOutcome = 'ok' | 'failed' | 'timeout' | 'aborted';
 
-function settleImageDecode(imgEl: HTMLImageElement, timeoutMs: number): Promise<DecodeOutcome> {
+function settleImageDecode(imgEl: HTMLImageElement, url: string, signal?: AbortSignal): Promise<DecodeOutcome> {
   return new Promise<DecodeOutcome>(resolve => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
-    const finish = (value: DecodeOutcome) => {
+    const finish = (outcome: DecodeOutcome) => {
       if (settled) return;
       settled = true;
-      if (timer !== undefined) clearTimeout(timer);
-      resolve(value);
+      clearTimeout(probe);
+      clearTimeout(deadline);
+      imgEl.removeEventListener('load', onLoad);
+      imgEl.removeEventListener('error', onError);
+      signal?.removeEventListener('abort', onAbort);
+      resolve(outcome);
     };
-    timer = setTimeout(() => finish('timeout'), timeoutMs);
+    const onLoad = () => finish('ok');
+    const onError = () => finish('failed');
+    const onAbort = () => finish('aborted');
+    const probe = setTimeout(() => {
+      if (imgEl.complete || imgEl.getAttribute('data-current-src') !== url) {
+        finish('timeout');
+        return;
+      }
+      imgEl.addEventListener('load', onLoad);
+    }, DECODE_PROBE_MS);
+    const deadline = setTimeout(() => finish('timeout'), IMAGE_LOAD_TIMEOUT_MS);
+
+    imgEl.addEventListener('error', onError);
+    signal?.addEventListener('abort', onAbort);
     try {
-      imgEl.decode().then(() => finish('ok'), () => finish('failed'));
+      imgEl.decode().then(() => finish('ok'), onError);
     } catch {
-      finish('failed');
+      onError();
     }
   });
 }
 
-export async function decodeImgIntoElement(imgEl: HTMLImageElement, url: string, pageObj: MangaPageItem | null | undefined, options: { preserveSrcOnEmpty?: boolean; requireDecode?: boolean; decodeTimeoutMs?: number; [key: string]: unknown } = {}) {
-  if (!imgEl) return false;
+export async function decodeImgIntoElement(imgEl: HTMLImageElement, url: string, pageObj: MangaPageItem | null | undefined, options: { preserveSrcOnEmpty?: boolean; requireDecode?: boolean; [key: string]: unknown } = {}) {
+  if (!imgEl || pageObj?.signal?.aborted) return false;
   if (!url) {
     // 复用的翻页槽位需要清掉旧页；条漫的 img 是每页独占的，
     // 临时读取失败时保留已解码的图，避免把页面高度一起清掉。
@@ -252,7 +267,7 @@ export async function decodeImgIntoElement(imgEl: HTMLImageElement, url: string,
     return false;
   }
   const sameSource = imgEl.getAttribute('data-current-src') === url;
-  if (sameSource && !options.requireDecode) {
+  if (sameSource && !options.requireDecode && imgEl.complete && imgEl.naturalWidth > 0) {
     if (pageObj?.urlIsAsset) nativeAssetFailureStreak = 0;
     return true;
   }
@@ -261,18 +276,12 @@ export async function decodeImgIntoElement(imgEl: HTMLImageElement, url: string,
     imgEl.setAttribute('data-current-src', url);
   }
   if (typeof imgEl.decode === 'function') {
-    const timeoutMs = Number(options.decodeTimeoutMs) > 0 ? Number(options.decodeTimeoutMs) : DECODE_TIMEOUT_MS;
-    const outcome = await settleImageDecode(imgEl, timeoutMs);
-    if (outcome !== 'ok') {
-      // 解码失败或超时都走同一条兜底：翻页过快会中断上一次 decode，此时 src 已经被替换，
-      // 不算加载失败；真的加载出来了（naturalWidth > 0）就按成功算。
-      if (imgEl.getAttribute('data-current-src') !== url) return true;
-      if (imgEl.naturalWidth > 0) {
-        rememberImageSize(pageObj, imgEl);
-        if (pageObj?.urlIsAsset) nativeAssetFailureStreak = 0;
-        return true;
-      }
-      // 超时只说明这次没等到，不能当成 asset 通道失效；只有真正的解码失败才计入降级
+    const outcome = await settleImageDecode(imgEl, url, pageObj?.signal);
+    if (outcome === 'aborted') return false;
+    // 翻页过快会替换槽位的图片，此时上一次的解码结果无需再写回。
+    if (imgEl.getAttribute('data-current-src') !== url) return true;
+    if (outcome !== 'ok' && !(imgEl.complete && imgEl.naturalWidth > 0)) {
+      // 只有明确的加载或解码失败才计入 asset 降级。
       if (outcome === 'failed' && pageObj?.urlIsAsset) {
         nativeAssetFailureStreak += 1;
         // 连续两页都失败才认为 asset 通道整体不可用，避免一次缓存竞态整本书退回 Blob
