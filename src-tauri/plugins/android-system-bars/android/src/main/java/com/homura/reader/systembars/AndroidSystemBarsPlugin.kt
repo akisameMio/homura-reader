@@ -10,6 +10,7 @@ import android.os.Looper
 import android.util.Base64
 import android.view.PixelCopy
 import android.webkit.WebView
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -81,6 +82,12 @@ class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity)
       pushSafeInsets(webView, lastSafeInsets)
     }
     ViewCompat.requestApplyInsets(webView)
+  }
+
+  override fun onResume(activity: AppCompatActivity) {
+    super.onResume(activity)
+    // 长时间退后台后硬件合成瓦片可能已被系统回收，恢复前台时立即触发一帧重绘。
+    attachedWebView?.postInvalidateOnAnimation()
   }
 
   private fun safeInsetsFrom(insets: WindowInsetsCompat): Insets {

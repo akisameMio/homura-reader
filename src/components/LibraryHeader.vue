@@ -265,8 +265,7 @@ const pillMode = computed(() => props.selecting ? 'selection' : searchOpen.value
 const pillExpanded = computed(() => pillMode.value !== 'tools');
 const expandedField = ref<'search' | 'selection'>('search');
 const pillMorphing = ref(false);
-// 仅在 工具栏 ↔ 搜索框 过渡或搜索展开态启用共享放大镜滑行，批量选择态正常淡出。
-const searchMorphActive = computed(() => expandedField.value === 'search' && (pillMode.value === 'search' || pillMorphing.value));
+const searchMorphActive = computed(() => expandedField.value === 'search' && pillMorphing.value);
 const toolbarRef = shallowRef<HTMLElement | null>(null);
 const pillTrackRef = shallowRef<HTMLElement | null>(null);
 const searchFieldRef = shallowRef<HTMLElement | null>(null);
@@ -644,11 +643,11 @@ button.library-title-text {
   );
   opacity: 0;
   pointer-events: none;
-  transform: translate3d(calc((100cqi - 52px) * (1 - var(--library-pill-progress))), -50%, 0);
-  will-change: transform;
 }
 .library-search-morph-icon.is-active {
   opacity: 1;
+  transform: translate3d(calc((100cqi - 52px) * (1 - var(--library-pill-progress))), -50%, 0);
+  will-change: transform;
 }
 .library-search-icon {
   flex: none;

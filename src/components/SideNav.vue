@@ -87,7 +87,7 @@
         v-if="!isDocked"
         ref="mobileIndicatorRef"
         class="mobile-nav-indicator"
-        :class="{ 'is-ready': mobileReady, 'is-pressed': indicatorPressed, 'is-dragging': indicatorDragging }"
+        :class="{ 'is-ready': mobileReady, 'is-pressed': indicatorPressed, 'is-dragging': indicatorDragging, 'is-animating': indicatorAnimating }"
         aria-hidden="true"
       ></span>
       <button
@@ -152,6 +152,7 @@ const mobileIndicatorRef = shallowRef<HTMLElement | null>(null);
 const mobileReady = ref(false);
 const indicatorDragging = ref(false);
 const indicatorPressed = ref(false);
+const indicatorAnimating = ref(false);
 const mobilePreviewIndex = ref<number | null>(null);
 
 let measureFrame = 0;
@@ -291,10 +292,15 @@ function springStep(s: { pos: number; vel: number; target: number; stiffness: nu
   }
 }
 
-function renderMobileIndicator() {
+function renderMobileIndicator(settled = false) {
   const indicator = mobileIndicatorRef.value;
   if (!indicator) return;
   const x = springs.x.pos;
+  // 静止落位时退回二维 translate，避免 Android WebView 常驻合成层在后台被回收导致恢复首帧闪隐。
+  if (settled && !indicatorPressed.value && !indicatorDragging.value) {
+    indicator.style.transform = `translate(${x.toFixed(2)}px, 4px)`;
+    return;
+  }
   const scaleX = springs.sx.pos;
   const scaleY = springs.sy.pos;
   const speed = Math.min(Math.abs(springs.x.vel) / 340, 1);
@@ -310,11 +316,13 @@ function startSpringLoop() {
   if (prefersReducedMotion()) {
     cancelAnimationFrame(springRaf);
     springRaf = 0;
+    indicatorAnimating.value = false;
     snapAxes([springs.x, springs.sx, springs.sy]);
-    renderMobileIndicator();
+    renderMobileIndicator(true);
     return;
   }
   if (springRaf) return;
+  indicatorAnimating.value = true;
   springLastT = performance.now();
   const tick = (now: number) => {
     const dt = Math.min((now - springLastT) / 1000, 0.032);
@@ -322,7 +330,6 @@ function startSpringLoop() {
     springStep(springs.x, dt);
     springStep(springs.sx, dt);
     springStep(springs.sy, dt);
-    renderMobileIndicator();
     const settled =
       Math.abs(springs.x.vel) < 0.5 && Math.abs(springs.x.pos - springs.x.target) < 0.1 &&
       Math.abs(springs.sx.vel) < 0.01 && Math.abs(springs.sx.pos - springs.sx.target) < 0.002 &&
@@ -331,9 +338,11 @@ function startSpringLoop() {
       springs.x.pos = springs.x.target; springs.x.vel = 0;
       springs.sx.pos = springs.sx.target; springs.sx.vel = 0;
       springs.sy.pos = springs.sy.target; springs.sy.vel = 0;
-      renderMobileIndicator();
       springRaf = 0;
+      indicatorAnimating.value = false;
+      renderMobileIndicator(true);
     } else {
+      renderMobileIndicator(false);
       springRaf = requestAnimationFrame(tick);
     }
   };
@@ -523,6 +532,7 @@ function resetMobileFloatingState() {
   mobileDrag.vx = 0;
   indicatorDragging.value = false;
   indicatorPressed.value = false;
+  indicatorAnimating.value = false;
   mobilePreviewIndex.value = null;
   mobileReady.value = false;
   suppressNextMobileClick = false;
@@ -540,7 +550,7 @@ function measureMobileIndicator() {
     if (!mobileReady.value) {
       springs.x.pos = springs.x.target = target;
       mobileActiveIndex = idx;
-      renderMobileIndicator();
+      renderMobileIndicator(true);
       requestAnimationFrame(() => {
         mobileReady.value = true;
       });
@@ -849,7 +859,6 @@ onBeforeUnmount(() => {
     transition:
       transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
       box-shadow 320ms cubic-bezier(0.22, 1, 0.36, 1);
-    will-change: transform;
     /* 底栏自己吃掉触摸手势：否则轻微滑动会被浏览器判成滚动并派发 pointercancel */
     touch-action: none;
     /* 允许拖拽时气泡溢出上沿 */
@@ -857,6 +866,7 @@ onBeforeUnmount(() => {
   }
 
   .mobile-nav.is-interacting {
+    will-change: transform;
     transform: scale(1.03);
     box-shadow:
       0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 56%, transparent),
@@ -878,8 +888,11 @@ onBeforeUnmount(() => {
     pointer-events: none;
     opacity: 0;
     transform-origin: center center;
-    will-change: transform;
     transition: background 200ms ease, box-shadow 180ms ease;
+  }
+
+  .mobile-nav-indicator:is(.is-pressed, .is-dragging, .is-animating) {
+    will-change: transform;
   }
 
   .mobile-nav-indicator::after {

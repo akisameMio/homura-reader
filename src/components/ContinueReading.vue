@@ -377,7 +377,16 @@ const progressWavePath = computed(() => {
   transition: left 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .play { position: relative; display: grid; place-items: center; width: clamp(48px, 65%, 72px); aspect-ratio: 1; color: var(--md-on-primary); }
-.play-shape { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--md-primary); filter: drop-shadow(0 5px 8px color-mix(in oklab, var(--md-shadow-color-soft) 18%, transparent)); transition: transform 420ms var(--md-ease-spring); }
+/* 避免 SVG filter: drop-shadow 在 Android WebView 长时间后台后离屏纹理被回收导致恢复首帧闪隐。 */
+.play::before {
+  position: absolute;
+  inset: 6%;
+  border-radius: 50%;
+  box-shadow: 0 5px 10px color-mix(in oklab, var(--md-shadow-color-soft) 20%, transparent);
+  pointer-events: none;
+  content: '';
+}
+.play-shape { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--md-primary); transition: transform 420ms var(--md-ease-spring); }
 .play-icon {
   position: relative;
   width: 32px;
