@@ -6,9 +6,10 @@
    其它格式只在解析时按需读成 File。
    ========================================================================== */
 
-import { readFile } from '@tauri-apps/plugin-fs';
+import { open, readFile } from '@tauri-apps/plugin-fs';
 import { getNativeFile } from './nativeStorage.ts';
 import {
+  NativeBridgeError,
   NativeErrorCode,
   canUseNativeBridge,
   invokeNativeCommand,
@@ -164,9 +165,29 @@ interface NativeFileLike {
   customRelativePath?: string;
 }
 
-export async function materializeNativeImportFile<T extends NativeFileLike>(file: T): Promise<T> {
+export async function materializeNativeImportFile<T extends NativeFileLike>(file: T, maxBytes?: number): Promise<T> {
   if (!isNativeImportFile(file)) return file;
-  const bytes = await readFile(file.nativePath as string);
+  const path = file.nativePath as string;
+  if (maxBytes !== undefined) {
+    const handle = await open(path, { read: true });
+    try {
+      const { size } = await handle.stat();
+      if (size > maxBytes) {
+        throw new NativeBridgeError(NativeErrorCode.LIMIT_EXCEEDED, '原生文件超过回退读取大小上限');
+      }
+      const bytes = new Uint8Array(size);
+      for (let offset = 0; offset < size;) {
+        const count = await handle.read(bytes.subarray(offset, Math.min(size, offset + 1024 * 1024)));
+        if (!count) throw new Error('读取期间导入文件大小发生变化');
+        offset += count;
+      }
+      if (await handle.read(new Uint8Array(1))) throw new Error('读取期间导入文件大小发生变化');
+      return fileFromBytes(bytes, file as unknown as NativeImportFile) as unknown as T;
+    } finally {
+      await handle.close().catch(() => {});
+    }
+  }
+  const bytes = await readFile(path);
   return fileFromBytes(bytes, file as unknown as NativeImportFile) as unknown as T;
 }
 

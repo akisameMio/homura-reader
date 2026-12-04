@@ -662,12 +662,7 @@ function syncMangaScrollPosition() {
     enqueueMangaDecode(reader.currentIndex, { force: true });
     return;
   }
-  const probe = root.scrollTop + root.clientHeight * 0.45;
-  let nextIndex = mangaPageOffsets.length ? findMangaPageIndex(probe) : 0;
-  const canScroll = root.scrollHeight > root.clientHeight + 2;
-  if (canScroll && root.scrollTop + root.clientHeight >= root.scrollHeight - 2) {
-    nextIndex = reader.activePages.length - 1;
-  }
+  const nextIndex = webtoonIndexAtTop(root, root.scrollTop);
 
   if (Math.abs(mangaScrollVelocity) > 80) {
     lastMangaDirection = mangaScrollVelocity < 0 ? -1 : 1;
@@ -708,6 +703,7 @@ function measureNovelOffsets() {
   const rootTop = root.getBoundingClientRect().top;
   const scrollTop = root.scrollTop;
   novelOffsets = Array.from(sections, section => section.getBoundingClientRect().top - rootTop + scrollTop);
+  syncWebtoonSectionRatios();
 }
 
 function scheduleNovelOffsetMeasure() {
@@ -738,19 +734,21 @@ function findNovelSectionIndex(probe: number) {
   return result;
 }
 
+function webtoonIndexAtTop(root: HTMLElement, top: number) {
+  const maxTop = Math.max(0, root.scrollHeight - root.clientHeight);
+  // 末章较短时可能始终到不了阅读线，滚到底部仍应记到最后一章。
+  if (maxTop > 2 && top >= maxTop - 2) return reader.activePages.length - 1;
+  const probe = top + root.clientHeight * 0.45;
+  return isManga.value ? findMangaPageIndex(probe) : findNovelSectionIndex(probe);
+}
+
 function syncNovelScrollPosition() {
   if (disposed || reader.currentBook?.id !== mountedBookId) return;
   const root = scrollRoot.value;
   if (!root || isManga.value || reader.activePages.length === 0) return;
 
   ensureNovelOffsets();
-  const probe = root.scrollTop + root.clientHeight * 0.45;
-  let nextIndex = novelOffsets.length ? findNovelSectionIndex(probe) : 0;
-  // 末章较短时可能始终到不了阅读线，滚到底部仍应记到最后一章。
-  const canScroll = root.scrollHeight > root.clientHeight + 2;
-  if (canScroll && root.scrollTop + root.clientHeight >= root.scrollHeight - 2) {
-    nextIndex = reader.activePages.length - 1;
-  }
+  const nextIndex = webtoonIndexAtTop(root, root.scrollTop);
 
   if (nextIndex === reader.currentIndex) return;
   const previousIndex = reader.currentIndex;
@@ -780,9 +778,36 @@ function onScroll() {
   });
 }
 
+function syncWebtoonScrollRatio() {
+  const root = scrollRoot.value;
+  if (!root || disposed || reader.currentBook?.id !== mountedBookId) return;
+  const maxTop = Math.max(0, root.scrollHeight - root.clientHeight);
+  reader.webtoonScrollRatio = maxTop > 0 ? Math.min(1, Math.max(0, root.scrollTop / maxTop)) : 0;
+}
+
+function syncWebtoonSectionRatios() {
+  const root = scrollRoot.value;
+  if (!root || disposed || reader.currentBook?.id !== mountedBookId) return;
+  const offsets = novelOffsets;
+  if (!offsets.length || offsets.length !== reader.activePages.length) {
+    reader.webtoonSectionRatios = [];
+    return;
+  }
+  const maxTop = Math.max(0, root.scrollHeight - root.clientHeight);
+  if (maxTop <= 0) {
+    reader.webtoonSectionRatios = offsets.map((_, idx) => (offsets.length > 1 ? idx / (offsets.length - 1) : 0));
+    return;
+  }
+  const paddingTop = parseFloat(getComputedStyle(root).scrollPaddingTop) || 0;
+  reader.webtoonSectionRatios = offsets.map((offset, idx) => (
+    idx === 0 ? 0 : Math.min(1, Math.max(0, (offset - paddingTop) / maxTop))
+  ));
+}
+
 function syncScrollBounds() {
   const root = scrollRoot.value;
   if (!root || disposed || reader.currentBook?.id !== mountedBookId) return;
+  syncWebtoonScrollRatio();
   if (isManga.value && (!lastMangaImage || !lastMangaImage.isConnected)) {
     lastMangaImage = root.querySelector(`img[data-lazy-index="${reader.activePages.length - 1}"]`);
   }
@@ -920,6 +945,28 @@ onMounted(() => {
       root.scrollTo({ top: Math.max(0, root.scrollTop + anchor.getBoundingClientRect().top - root.getBoundingClientRect().top - padding), behavior: 'auto' });
     } else scrollToSection(idx, 'smooth');
   };
+  reader.webtoonScrollToRatio = (ratio: number) => {
+    const root = scrollRoot.value;
+    if (!root || disposed) return;
+    cancelQueuedWebtoonScroll();
+    const clamped = Math.min(1, Math.max(0, ratio));
+    const maxTop = Math.max(0, root.scrollHeight - root.clientHeight);
+    const top = clamped * maxTop;
+    if (typeof root.scrollTo === 'function') root.scrollTo({ top, behavior: 'auto' });
+    else root.scrollTop = top;
+    syncScrollBounds();
+    if (isManga.value) syncMangaScrollPosition();
+    else syncNovelScrollPosition();
+  };
+  reader.webtoonIndexAtRatio = (ratio: number) => {
+    const root = scrollRoot.value;
+    if (!root || disposed || reader.currentBook?.id !== mountedBookId) return reader.currentIndex;
+    const maxTop = Math.max(0, root.scrollHeight - root.clientHeight);
+    if (isManga.value && !hasValidMangaOffsets()) {
+      return Math.round(ratio * Math.max(0, reader.activePages.length - 1));
+    }
+    return webtoonIndexAtTop(root, ratio * maxTop);
+  };
 
   if (isManga.value) {
     mangaImages = Array.from(scrollRoot.value!.querySelectorAll('img[data-lazy-index]'));
@@ -1056,5 +1103,9 @@ onBeforeUnmount(() => {
   stopOpeningRecheck();
   reader.webtoonScrollBy = null;
   reader.webtoonScrollTo = null;
+  reader.webtoonScrollToRatio = null;
+  reader.webtoonIndexAtRatio = null;
+  reader.webtoonScrollRatio = null;
+  reader.webtoonSectionRatios = [];
 });
 </script>

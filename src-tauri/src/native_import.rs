@@ -7,8 +7,10 @@ HOMURA · 桌面原生导入
 ========================================================================== */
 
 use serde::Serialize;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_fs::FsExt;
@@ -21,6 +23,12 @@ const MAX_SCAN_ROOTS: usize = 4_096;
 const MAX_SCAN_DEPTH: usize = 64;
 const MAX_FILE_NAME_CHARS: usize = 180;
 const MAX_FILE_NAME_BYTES: usize = 200;
+#[cfg(any(windows, test))]
+const WINDOWS_SAFE_MAX_PATH_UTF16: usize = 248;
+#[cfg(any(windows, test))]
+const WINDOWS_MIN_FILE_NAME_UTF16: usize = 32;
+
+static STAGE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,7 +122,12 @@ fn split_file_extension(name: &str) -> (&str, &str) {
     (name, "")
 }
 
-fn safe_file_name(value: &str) -> String {
+fn safe_file_name_with_limits(
+    value: &str,
+    max_chars: usize,
+    max_bytes: usize,
+    max_utf16: usize,
+) -> String {
     let base = Path::new(value)
         .file_name()
         .and_then(|name| name.to_str())
@@ -139,24 +152,34 @@ fn safe_file_name(value: &str) -> String {
     } else {
         sanitized
     };
-    if sanitized.chars().count() <= MAX_FILE_NAME_CHARS && sanitized.len() <= MAX_FILE_NAME_BYTES {
+    if sanitized.chars().count() <= max_chars
+        && sanitized.len() <= max_bytes
+        && sanitized.encode_utf16().count() <= max_utf16
+    {
         return sanitized;
     }
 
     let (stem, ext) = split_file_extension(&sanitized);
     let suffix = format!("_{:08x}", fnv1a_32(sanitized.as_bytes()));
-    let stem_max_chars = MAX_FILE_NAME_CHARS.saturating_sub(ext.chars().count() + suffix.len());
-    let stem_max_bytes = MAX_FILE_NAME_BYTES.saturating_sub(ext.len() + suffix.len());
+    let stem_max_chars = max_chars.saturating_sub(ext.chars().count() + suffix.len());
+    let stem_max_bytes = max_bytes.saturating_sub(ext.len() + suffix.len());
+    let stem_max_utf16 = max_utf16.saturating_sub(ext.encode_utf16().count() + suffix.len());
     let mut prefix_chars = 0usize;
     let mut prefix_bytes = 0usize;
+    let mut prefix_utf16 = 0usize;
     let mut cut = 0usize;
     for ch in stem.chars() {
         let ch_bytes = ch.len_utf8();
-        if prefix_chars + 1 > stem_max_chars || prefix_bytes + ch_bytes > stem_max_bytes {
+        let ch_utf16 = ch.len_utf16();
+        if prefix_chars + 1 > stem_max_chars
+            || prefix_bytes + ch_bytes > stem_max_bytes
+            || prefix_utf16 + ch_utf16 > stem_max_utf16
+        {
             break;
         }
         prefix_chars += 1;
         prefix_bytes += ch_bytes;
+        prefix_utf16 += ch_utf16;
         cut += ch_bytes;
     }
     let prefix = &stem[..cut];
@@ -166,6 +189,26 @@ fn safe_file_name(value: &str) -> String {
         prefix
     };
     format!("{prefix}{suffix}{ext}")
+}
+
+#[cfg(any(not(windows), test))]
+fn safe_file_name(value: &str) -> String {
+    safe_file_name_with_limits(value, MAX_FILE_NAME_CHARS, MAX_FILE_NAME_BYTES, usize::MAX)
+}
+
+#[cfg(any(windows, test))]
+fn windows_filename_utf16_budget(target_dir: &Path) -> usize {
+    let raw = target_dir.to_string_lossy();
+    let dir_utf16 = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        2 + unc.encode_utf16().count()
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.encode_utf16().count()
+    } else {
+        raw.encode_utf16().count()
+    };
+    WINDOWS_SAFE_MAX_PATH_UTF16
+        .saturating_sub(dir_utf16.saturating_add(1))
+        .clamp(WINDOWS_MIN_FILE_NAME_UTF16, MAX_FILE_NAME_CHARS)
 }
 
 fn modified_ms(metadata: &fs::Metadata) -> u64 {
@@ -235,6 +278,21 @@ fn relative_path_string(path: &Path, base: &Path) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
+#[cfg(windows)]
+fn clear_readonly_file(path: &Path) -> io::Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let mut permissions = metadata.permissions();
+    if metadata.is_file() && permissions.readonly() {
+        permissions.set_readonly(false);
+        fs::set_permissions(path, permissions)?;
+    }
+    Ok(())
+}
+
 fn stage_import_path_to(
     data_root: &Path,
     book_id: &str,
@@ -252,11 +310,7 @@ fn stage_import_path_to(
     if !is_supported_import_name(&raw_name) {
         return Err(invalid_data("不支持的导入文件格式"));
     }
-    let name = safe_file_name(&raw_name);
-    if !is_supported_import_name(&name) {
-        return Err(invalid_data("不支持的导入文件格式"));
-    }
-    let (max_bytes, limit_message) = import_file_limit(&name);
+    let (max_bytes, limit_message) = import_file_limit(&raw_name);
     if metadata.len() > max_bytes {
         return Err(limit_exceeded(limit_message));
     }
@@ -279,49 +333,74 @@ fn stage_import_path_to(
         return Err(security_limit("导入目标不在 HOMURA 存档目录内"));
     }
 
+    #[cfg(windows)]
+    let name = safe_file_name_with_limits(
+        &raw_name,
+        MAX_FILE_NAME_CHARS,
+        MAX_FILE_NAME_BYTES,
+        windows_filename_utf16_budget(&canonical_target_dir),
+    );
+    #[cfg(not(windows))]
+    let name = safe_file_name(&raw_name);
+    if !is_supported_import_name(&name) {
+        return Err(invalid_data("不支持的导入文件格式"));
+    }
+
     let target = canonical_target_dir.join(&name);
     let token = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
+    let seq = STAGE_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = canonical_target_dir.join(format!(
-        ".homura-import-{}-{token}.part",
+        ".homura-import-{}-{token}-{seq}.part",
         std::process::id()
     ));
 
+    let reader = File::open(&source)
+        .map_err(|error| command_failed(format!("打开导入文件失败：{error}")))?;
+    let writer = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|error| command_failed(format!("创建临时导入文件失败：{error}")))?;
     let result = (|| {
-        let copied = fs::copy(&source, &temporary)
+        let mut writer = writer;
+        // 额外读一个字节检测复制期间增长，避免持续写入已经变化的源文件。
+        let copied = io::copy(&mut reader.take(metadata.len() + 1), &mut writer)
             .map_err(|error| command_failed(format!("复制导入文件失败：{error}")))?;
+        if copied > max_bytes {
+            return Err(limit_exceeded(limit_message));
+        }
         if copied != metadata.len() {
             return Err(command_failed("复制后的文件大小不一致"));
         }
-        File::open(&temporary)
-            .and_then(|file| file.sync_all())
+        writer
+            .sync_all()
             .map_err(|error| command_failed(format!("刷新导入文件失败：{error}")))?;
-        if target.exists() {
-            fs::remove_file(&target)
-                .map_err(|error| command_failed(format!("替换旧导入文件失败：{error}")))?;
+        let staged_size = writer
+            .metadata()
+            .map_err(|error| command_failed(format!("读取临时导入文件信息失败：{error}")))?
+            .len();
+        if staged_size != copied {
+            return Err(command_failed("原生存档回读大小不一致"));
         }
+        drop(writer);
+        #[cfg(windows)]
+        clear_readonly_file(&target)
+            .map_err(|error| command_failed(format!("无法解除旧导入文件的只读属性：{error}")))?;
         fs::rename(&temporary, &target)
             .map_err(|error| command_failed(format!("提交导入文件失败：{error}")))?;
-        Ok(())
+        Ok(staged_size)
     })();
-    if let Err(error) = result {
+    let staged_size = result.inspect_err(|_| {
         let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
-
-    let copied_metadata = fs::metadata(&target)
-        .map_err(|error| command_failed(format!("读取导入文件信息失败：{error}")))?;
-    if copied_metadata.len() != metadata.len() {
-        let _ = fs::remove_file(&target);
-        return Err(command_failed("原生存档回读大小不一致"));
-    }
+    })?;
 
     Ok(StagedImportFile {
         native_path: format!("{SOURCE_ROOT}/{book_segment}/source/{name}"),
         name,
-        size: copied_metadata.len(),
+        size: staged_size,
         modified_ms: modified_ms(&metadata),
     })
 }
@@ -471,7 +550,6 @@ pub async fn scan_import_paths(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -636,5 +714,70 @@ mod tests {
         );
         assert_eq!(import_file_limit("book.zip").0, MAX_IMPORT_ARCHIVE_BYTES);
         assert_eq!(import_file_limit("book.pdf").0, MAX_IMPORT_FILE_BYTES);
+    }
+
+    #[test]
+    fn stages_readonly_source_and_replaces_readonly_target() {
+        let data_root = temp_dir("readonly-stage");
+        let source_root = temp_dir("readonly-source");
+        let source = source_root.join("sample.pdf");
+        fs::write(&source, b"%PDF-1.7 first").unwrap();
+        let mut src_perms = fs::metadata(&source).unwrap().permissions();
+        src_perms.set_readonly(true);
+        fs::set_permissions(&source, src_perms).unwrap();
+
+        let staged = stage_import_path_to(&data_root, "pdf_ro", &source).unwrap();
+        let stored = data_root.join(&staged.native_path);
+        assert_eq!(fs::read(&stored).unwrap(), b"%PDF-1.7 first");
+        assert!(!fs::metadata(&stored).unwrap().permissions().readonly());
+
+        let mut dst_perms = fs::metadata(&stored).unwrap().permissions();
+        dst_perms.set_readonly(true);
+        fs::set_permissions(&stored, dst_perms).unwrap();
+
+        #[cfg(windows)]
+        clear_readonly_file(&source).unwrap();
+        fs::remove_file(&source).unwrap();
+        fs::write(&source, b"%PDF-1.7 second").unwrap();
+        let mut src_perms2 = fs::metadata(&source).unwrap().permissions();
+        src_perms2.set_readonly(true);
+        fs::set_permissions(&source, src_perms2).unwrap();
+
+        let staged2 = stage_import_path_to(&data_root, "pdf_ro", &source).unwrap();
+        assert_eq!(
+            fs::read(data_root.join(&staged2.native_path)).unwrap(),
+            b"%PDF-1.7 second"
+        );
+
+        #[cfg(windows)]
+        clear_readonly_file(&source).unwrap();
+        let _ = fs::remove_dir_all(data_root);
+        let _ = fs::remove_dir_all(source_root);
+    }
+
+    #[test]
+    fn limits_windows_filename_utf16_budget_for_long_pdf_names() {
+        let target_dir = Path::new(
+            r"\\?\C:\Users\Administrator\AppData\Roaming\com.homura.reader\homura-native-sources\pdf_12345678-1234-1234-1234-1234567890ab\source",
+        );
+        let budget = windows_filename_utf16_budget(target_dir);
+        assert!(budget >= WINDOWS_MIN_FILE_NAME_UTF16);
+        assert!(budget < MAX_FILE_NAME_CHARS);
+
+        let long_a = "乾隆时期清朝与哈萨克诸部关系研究（郭文忠） -- 中国社会科学出版社 -- 9787500499999 -- Anna’s Archive (z-library.sk, 1lib.sk, z-lib.sk) 补充卷一.pdf";
+        let long_b = "乾隆时期清朝与哈萨克诸部关系研究（郭文忠） -- 中国社会科学出版社 -- 9787500499999 -- Anna’s Archive (z-library.sk, 1lib.sk, z-lib.sk) 补充卷二.pdf";
+        let safe_a =
+            safe_file_name_with_limits(long_a, MAX_FILE_NAME_CHARS, MAX_FILE_NAME_BYTES, budget);
+        let safe_b =
+            safe_file_name_with_limits(long_b, MAX_FILE_NAME_CHARS, MAX_FILE_NAME_BYTES, budget);
+
+        assert!(safe_a.ends_with(".pdf"));
+        assert!(safe_b.ends_with(".pdf"));
+        assert_ne!(safe_a, safe_b);
+        assert!(safe_a.encode_utf16().count() <= budget);
+
+        let stripped_dir = r"C:\Users\Administrator\AppData\Roaming\com.homura.reader\homura-native-sources\pdf_12345678-1234-1234-1234-1234567890ab\source";
+        let full_utf16 = stripped_dir.encode_utf16().count() + 1 + safe_a.encode_utf16().count();
+        assert!(full_utf16 <= WINDOWS_SAFE_MAX_PATH_UTF16);
     }
 }

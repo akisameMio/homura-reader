@@ -169,6 +169,12 @@
     .has-contained-settings-scroll > .library-main-column.is-settings {
       width: 100%;
       min-height: 0;
+      overflow: hidden;
+    }
+
+    .has-contained-settings-scroll .settings-scroll {
+      width: 100%;
+      min-height: 0;
       padding-inline-start: var(--homura-sidenav-space);
       overflow-y: auto;
       overscroll-behavior-y: contain;
@@ -190,7 +196,7 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .has-contained-settings-scroll > .library-main-column.is-settings,
+      .has-contained-settings-scroll .settings-scroll,
       .has-contained-shelf-scroll .library-scroll {
         transition: none;
       }
@@ -235,7 +241,7 @@
         min-height: 0;
       }
 
-      .library-main-column.is-settings {
+      .settings-scroll {
         overflow-y: auto;
         overscroll-behavior-y: contain;
         -webkit-overflow-scrolling: touch;

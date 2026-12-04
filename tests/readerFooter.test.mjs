@@ -64,10 +64,18 @@ function dispatchPointer(target, type, {
   clientX = 0,
   clientY = 0,
   button = 0,
+  buttons = undefined,
   bubbles = true
 } = {}) {
   const event = new window.Event(type, { bubbles, cancelable: true });
-  Object.assign(event, { pointerType, pointerId, clientX, clientY, button });
+  Object.assign(event, {
+    pointerType,
+    pointerId,
+    clientX,
+    clientY,
+    button,
+    ...(buttons !== undefined ? { buttons } : {})
+  });
   target.dispatchEvent(event);
   return event;
 }
@@ -77,7 +85,10 @@ async function mountFooter({
   currentIndex = 0,
   paginationPending = false,
   chapters = undefined,
-  android = false
+  android = false,
+  direction = 'ltr',
+  webtoonScrollRatio = null,
+  webtoonSectionRatios = []
 } = {}) {
   globalThis.setFooterTestAndroid(android);
   const vibrations = [];
@@ -98,6 +109,7 @@ async function mountFooter({
   ui.readerChromeEngaged = true;
 
   const jumps = [];
+  const ratioJumps = [];
   const reader = reactive({
     currentBook: {
       id: 'book-1',
@@ -110,7 +122,9 @@ async function mountFooter({
     paginationPending,
     progressPointerActive: false,
     effectiveDouble: false,
-    layoutConfig: { direction: 'ltr' },
+    layoutConfig: { direction },
+    webtoonScrollRatio,
+    webtoonSectionRatios,
     silentRemapCount: 0,
     previousLocation: null,
     canReturnToPreviousLocation: false,
@@ -121,6 +135,21 @@ async function mountFooter({
     jumpToPage(index) {
       jumps.push(index);
       this.currentIndex = index;
+      if (typeof this.webtoonScrollRatio === 'number' && Array.isArray(this.webtoonSectionRatios) && this.webtoonSectionRatios[index] !== undefined) {
+        this.webtoonScrollRatio = this.webtoonSectionRatios[index];
+      }
+    },
+    jumpToWebtoonRatio(ratio) {
+      ratioJumps.push(ratio);
+      this.webtoonScrollRatio = ratio;
+      if (Array.isArray(this.webtoonSectionRatios) && this.webtoonSectionRatios.length === this.activePages.length) {
+        let idx = 0;
+        for (let i = 1; i < this.webtoonSectionRatios.length; i++) {
+          if (this.webtoonSectionRatios[i] <= ratio + 1e-4) idx = i;
+          else break;
+        }
+        this.currentIndex = idx;
+      }
     },
     returnToPreviousLocation() {}
   });
@@ -131,8 +160,10 @@ async function mountFooter({
   app.mount('#app');
   await nextTick();
 
+  const footer = document.querySelector('.md-reader-footer');
   const track = document.querySelector('.md-reader-footer-track');
   const range = document.querySelector('.md-reader-footer-range');
+  assert.ok(footer);
   assert.ok(track);
   assert.ok(range);
   const capturedPointerIds = new Set();
@@ -146,25 +177,39 @@ async function mountFooter({
     capturedPointerIds.delete(pointerId);
     captureHistory.push(['release', pointerId]);
   };
-  range.getBoundingClientRect = () => ({
-    left: 100,
-    right: 1100,
-    width: 1000,
-    top: 0,
-    bottom: 30,
-    height: 30,
-    x: 100,
-    y: 0,
-    toJSON() {}
-  });
+  range.getBoundingClientRect = () => (direction === 'vertical'
+    ? {
+        left: 360,
+        right: 392,
+        width: 32,
+        top: 100,
+        bottom: 1100,
+        height: 1000,
+        x: 360,
+        y: 100,
+        toJSON() {}
+      }
+    : {
+        left: 100,
+        right: 1100,
+        width: 1000,
+        top: 0,
+        bottom: 30,
+        height: 30,
+        x: 100,
+        y: 0,
+        toJSON() {}
+      });
 
   return {
     ui,
     reader,
     jumps,
+    ratioJumps,
     vibrations,
     capturedPointerIds,
     captureHistory,
+    footer,
     track,
     range,
     cleanup() {
@@ -522,6 +567,389 @@ test('指针捕获意外丢失时取消触屏拖动并允许重新长按', async
     dispatchPointer(window, 'pointerup', { pointerType: 'touch', pointerId: 16, clientX: 700, clientY: 15 });
     await nextTick();
     assert.deepEqual(ctx.jumps, [60]);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('条漫模式将底栏切换为竖向右侧进度条并使用 top 定位章节刻度', async () => {
+  const ctx = await mountFooter({ direction: 'vertical' });
+  try {
+    assert.equal(ctx.footer.classList.contains('is-vertical'), true);
+    assert.equal(ctx.range.getAttribute('aria-orientation'), 'vertical');
+    const ticks = [...document.querySelectorAll('.md-reader-footer-tick')];
+    assert.equal(ticks.length, 2);
+    assert.equal(ticks[0].style.top, '25%');
+    assert.equal(ticks[0].style.left, '');
+    assert.equal(ticks[1].style.top, '60%');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('条漫模式鼠标点击章节刻度自动吸附，纵向拖动则不吸附', async () => {
+  // 竖向 rect: top=100, height=1000 => 25% 在 clientY=350, 60% 在 clientY=700
+  const ctx = await mountFooter({ direction: 'vertical' });
+  try {
+    // 1. 点击靠近第 2 章刻度 (356px, 在 ±8px 吸附半径内)
+    const downOnTick = dispatchPointer(ctx.range, 'pointerdown', { clientX: 376, clientY: 356 });
+    assert.equal(downOnTick.defaultPrevented, true);
+    dispatchPointer(window, 'pointerup', { clientX: 376, clientY: 356 });
+    await nextTick();
+    assert.deepEqual(ctx.jumps, [25]);
+
+    // 2. 点击远离刻度 (450px -> 35%)
+    ctx.jumps.length = 0;
+    dispatchPointer(ctx.range, 'pointerdown', { clientX: 376, clientY: 450 });
+    dispatchPointer(window, 'pointerup', { clientX: 376, clientY: 450 });
+    await nextTick();
+    assert.deepEqual(ctx.jumps, [35]);
+
+    // 3. 在第 2 章刻度上按下并纵向长按拖动到第 3 章刻度附近 (708px -> 60.8% -> 61 页)，取消吸附
+    ctx.jumps.length = 0;
+    dispatchPointer(ctx.range, 'pointerdown', { clientX: 376, clientY: 350 });
+    dispatchPointer(window, 'pointermove', { clientX: 376, clientY: 708 });
+    await nextTick();
+    assert.equal(ctx.track.classList.contains('is-dragging'), true);
+    dispatchPointer(window, 'pointerup', { clientX: 376, clientY: 708 });
+    await nextTick();
+    assert.deepEqual(ctx.jumps, [61]);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('安卓条漫模式纵向长按拖动到章节刻度附近磁吸震动，继续往下拖取消吸附', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ctx = await mountFooter({ direction: 'vertical', android: true });
+  try {
+    dispatchPointer(ctx.range, 'pointerdown', { pointerType: 'touch', pointerId: 21, clientX: 376, clientY: 200 });
+    t.mock.timers.tick(350);
+    await nextTick();
+    ctx.vibrations.length = 0;
+
+    // 纵向拖进 25% (350px) 章节刻度 ±8px 半径内
+    dispatchPointer(window, 'pointermove', { pointerType: 'touch', pointerId: 21, clientX: 376, clientY: 356 });
+    await nextTick();
+    assert.equal(ctx.track.classList.contains('is-dragging'), true);
+    assert.equal(ctx.track.classList.contains('is-snapped'), true);
+    assert.equal(ctx.range.value, '25');
+    assert.deepEqual(ctx.vibrations, [18]);
+
+    // 滞回内 (361px) 保持吸附且不重复震动
+    dispatchPointer(window, 'pointermove', { pointerType: 'touch', pointerId: 21, clientX: 376, clientY: 361 });
+    await nextTick();
+    assert.equal(ctx.track.classList.contains('is-snapped'), true);
+    assert.deepEqual(ctx.vibrations, [18]);
+
+    // 继续往下拖超出 ±14px (366px -> index 27) 取消自动吸附
+    dispatchPointer(window, 'pointermove', { pointerType: 'touch', pointerId: 21, clientX: 376, clientY: 366 });
+    await nextTick();
+    assert.equal(ctx.track.classList.contains('is-snapped'), false);
+    assert.equal(ctx.range.value, '26.6');
+
+    dispatchPointer(window, 'pointerup', { pointerType: 'touch', pointerId: 21, clientX: 376, clientY: 366 });
+    await nextTick();
+    assert.deepEqual(ctx.jumps, [27]);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('条漫模式键盘上下方向键按从上到下步进页码', async () => {
+  const ctx = await mountFooter({ direction: 'vertical', currentIndex: 10 });
+  try {
+    const downEvent = new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+    ctx.range.dispatchEvent(downEvent);
+    await nextTick();
+    assert.equal(ctx.reader.currentIndex, 11);
+
+    const upEvent = new window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true });
+    ctx.range.dispatchEvent(upEvent);
+    await nextTick();
+    assert.equal(ctx.reader.currentIndex, 10);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('鼠标悬浮在章节刻度线上时直接显示章节卡片，不移动滑块且不改变阅读位置', async () => {
+  const chapters = [{ title: '第 1 章' }, { title: '第 2 章' }, { title: '第 3 章' }];
+  const ctx = await mountFooter({ currentIndex: 0, chapters });
+  try {
+    assert.equal(document.querySelector('.md-reader-footer-bubble'), null);
+
+    // 悬停到第 2 章刻度 (25% -> clientX=350)
+    dispatchPointer(ctx.track, 'pointerenter', { clientX: 352, clientY: 15 });
+    await nextTick();
+
+    const bubble = document.querySelector('.md-reader-footer-bubble');
+    assert.ok(bubble);
+    assert.equal(bubble.querySelector('.md-reader-footer-bubble-title')?.textContent, '第 2 章');
+    assert.equal(bubble.querySelector('.md-reader-footer-bubble-page')?.textContent, '第 26 / 101 页 · 25%');
+    assert.equal(bubble.style.getPropertyValue('--reader-footer-bubble-progress'), '25%');
+    assert.equal(ctx.footer.style.getPropertyValue('--reader-footer-progress'), '0%');
+    assert.equal(ctx.range.value, '0');
+    assert.deepEqual(ctx.jumps, []);
+
+    // 移到空白轨道区域时收起章节卡片
+    dispatchPointer(ctx.track, 'pointermove', { clientX: 500, clientY: 15 });
+    await nextTick();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await nextTick();
+    assert.equal(document.querySelector('.md-reader-footer-bubble'), null);
+
+    // 悬停到第 3 章刻度 (60% -> clientX=700) 再次弹出，离开轨道后收起
+    dispatchPointer(ctx.track, 'pointermove', { clientX: 700, clientY: 15 });
+    await nextTick();
+    const nextBubble = document.querySelector('.md-reader-footer-bubble');
+    assert.ok(nextBubble);
+    assert.equal(nextBubble.querySelector('.md-reader-footer-bubble-title')?.textContent, '第 3 章');
+    assert.equal(nextBubble.style.getPropertyValue('--reader-footer-bubble-progress'), '60%');
+
+    dispatchPointer(ctx.track, 'pointerleave', { clientX: 700, clientY: 50 });
+    await nextTick();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await nextTick();
+    assert.equal(document.querySelector('.md-reader-footer-bubble'), null);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('条漫模式鼠标悬浮在右侧章节刻度线上时同样显示章节卡片', async () => {
+  const chapters = [{ title: '第 1 章' }, { title: '第 2 章' }, { title: '第 3 章' }];
+  const ctx = await mountFooter({ direction: 'vertical', currentIndex: 10, chapters });
+  try {
+    // 竖向 rect: top=100, height=1000 => 60% 在 clientY=700
+    dispatchPointer(ctx.track, 'pointerenter', { clientX: 376, clientY: 703 });
+    await nextTick();
+
+    const bubble = document.querySelector('.md-reader-footer-bubble');
+    assert.ok(bubble);
+    assert.equal(bubble.querySelector('.md-reader-footer-bubble-title')?.textContent, '第 3 章');
+    assert.equal(bubble.querySelector('.md-reader-footer-bubble-page')?.textContent, '第 61 / 101 页 · 60%');
+    assert.equal(bubble.style.getPropertyValue('--reader-footer-bubble-progress'), '60%');
+    assert.equal(ctx.footer.style.getPropertyValue('--reader-footer-progress'), '10%');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('横向模式鼠标左键长按拖动仅靠 window pointermove 连续更新，不会吸在章节刻度上', async () => {
+  const ctx = await mountFooter({ android: true });
+  try {
+    // 1. 按在第 2 章刻度 (350px) 上会阻止原生 range 劫持
+    const down = dispatchPointer(ctx.range, 'pointerdown', { clientX: 350, clientY: 15, buttons: 1 });
+    assert.equal(down.defaultPrevented, true);
+    assert.equal(ctx.capturedPointerIds.size, 0);
+    await nextTick();
+    assert.equal(ctx.range.value, '25');
+
+    // 2. 不依赖原生 input 事件，直接拖动经过第 3 章刻度附近 (704px -> 60.4% / 708px -> 60.8%)
+    dispatchPointer(window, 'pointermove', { clientX: 704, clientY: 15, buttons: 1 });
+    await nextTick();
+    assert.equal(ctx.track.classList.contains('is-dragging'), true);
+    assert.equal(ctx.track.classList.contains('is-snapped'), false);
+    assert.equal(ctx.range.value, '60.4');
+
+    dispatchPointer(window, 'pointermove', { clientX: 708, clientY: 15, buttons: 1 });
+    await nextTick();
+    assert.equal(ctx.track.classList.contains('is-snapped'), false);
+    assert.equal(ctx.range.value, '60.8');
+
+    dispatchPointer(window, 'pointerup', { clientX: 708, clientY: 15, buttons: 0 });
+    await nextTick();
+    assert.deepEqual(ctx.jumps, [61]);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('非 touch 精确指针（如 pen）走桌面自由拖动，不进入触控长按磁吸分支', async () => {
+  const ctx = await mountFooter({ android: true });
+  try {
+    dispatchPointer(ctx.range, 'pointerdown', { pointerType: 'pen', pointerId: 31, clientX: 200, clientY: 15 });
+    await nextTick();
+    assert.equal(ctx.track.classList.contains('is-scrubbing'), true);
+    assert.equal(ctx.capturedPointerIds.size, 0);
+
+    // 拖入章节刻度 ±8px 内也不会磁吸
+    dispatchPointer(window, 'pointermove', { pointerType: 'pen', pointerId: 31, clientX: 355, clientY: 15 });
+    await nextTick();
+    assert.equal(ctx.track.classList.contains('is-snapped'), false);
+    assert.equal(ctx.range.value, '25.5');
+
+    dispatchPointer(window, 'pointerup', { pointerType: 'pen', pointerId: 31, clientX: 355, clientY: 15 });
+    await nextTick();
+    assert.deepEqual(ctx.jumps, [26]);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('鼠标在窗口外松开导致 pointermove buttons 为 0 时立即提交并结束拖动', async () => {
+  const ctx = await mountFooter();
+  try {
+    dispatchPointer(ctx.range, 'pointerdown', { clientX: 200, clientY: 15, buttons: 1 });
+    dispatchPointer(window, 'pointermove', { clientX: 450, clientY: 15, buttons: 1 });
+    await nextTick();
+    assert.equal(ctx.track.classList.contains('is-dragging'), true);
+
+    dispatchPointer(window, 'pointermove', { clientX: 450, clientY: 15, buttons: 0 });
+    await nextTick();
+    assert.equal(ctx.track.classList.contains('is-scrubbing'), false);
+    assert.equal(ctx.track.classList.contains('is-dragging'), false);
+    assert.deepEqual(ctx.jumps, [35]);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+function createVerticalNovelFixture() {
+  const pages = Array.from({ length: 12 }, (_, idx) => ({
+    pageNumber: idx + 1,
+    chapterIndex: idx,
+    title: `第 ${idx + 1} 章`
+  }));
+  const chapters = pages.map(page => ({ title: page.title }));
+  const webtoonSectionRatios = [0, 0.08, 0.16, 0.25, 0.34, 0.44, 0.54, 0.64, 0.78, 0.86, 0.92, 0.97];
+  return { pages, chapters, webtoonSectionRatios };
+}
+
+test('竖向长卷小说使用真实章节滚动比例打点，并按连续比例落点', async () => {
+  const { pages, chapters, webtoonSectionRatios } = createVerticalNovelFixture();
+  const ctx = await mountFooter({
+    pages,
+    chapters,
+    direction: 'vertical',
+    currentIndex: 2,
+    webtoonScrollRatio: 0.2,
+    webtoonSectionRatios
+  });
+  try {
+    const ticks = [...document.querySelectorAll('.md-reader-footer-tick')];
+    assert.equal(ticks.length, 11);
+    // 第 8 章 (index 7) 对应 webtoonSectionRatios[7] = 0.64 -> 64%，而不是均分 7/11=63.6%
+    assert.equal(ticks[6].style.top, '64%');
+    assert.equal(ctx.footer.style.getPropertyValue('--reader-footer-progress'), '20%');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('竖向长卷小说鼠标左键拖动松手后落在章节中间连续位置，不会吸回章节刻度', async () => {
+  const { pages, chapters, webtoonSectionRatios } = createVerticalNovelFixture();
+  const ctx = await mountFooter({
+    pages,
+    chapters,
+    direction: 'vertical',
+    currentIndex: 2,
+    webtoonScrollRatio: 0.2,
+    webtoonSectionRatios
+  });
+  try {
+    // 竖向 rect: top=100, height=1000 => 64% 在 clientY=740, 70% 在 clientY=800
+    dispatchPointer(ctx.range, 'pointerdown', { clientX: 376, clientY: 740, buttons: 1 });
+    await nextTick();
+    // 拖到第 8 章 (64%) 与第 9 章 (78%) 中间的 70% (clientY=800)
+    dispatchPointer(window, 'pointermove', { clientX: 376, clientY: 800, buttons: 1 });
+    await nextTick();
+    assert.equal(ctx.track.classList.contains('is-dragging'), true);
+    assert.equal(ctx.footer.style.getPropertyValue('--reader-footer-progress'), '70%');
+
+    dispatchPointer(window, 'pointerup', { clientX: 376, clientY: 800, buttons: 0 });
+    await nextTick();
+    assert.deepEqual(ctx.jumps, []);
+    assert.deepEqual(ctx.ratioJumps, [0.7]);
+    assert.equal(ctx.reader.currentIndex, 7);
+    assert.equal(ctx.footer.style.getPropertyValue('--reader-footer-progress'), '70%');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('竖向长卷小说鼠标单击章节刻度时直接跳转到对应章节起始页', async () => {
+  const { pages, chapters, webtoonSectionRatios } = createVerticalNovelFixture();
+  const ctx = await mountFooter({
+    pages,
+    chapters,
+    direction: 'vertical',
+    currentIndex: 7,
+    webtoonScrollRatio: 0.7,
+    webtoonSectionRatios
+  });
+  try {
+    // 第 8 章 (index 7) 在 64% -> clientY=740
+    dispatchPointer(ctx.range, 'pointerdown', { clientX: 376, clientY: 743, buttons: 1 });
+    dispatchPointer(window, 'pointerup', { clientX: 376, clientY: 743, buttons: 0 });
+    await nextTick();
+    assert.deepEqual(ctx.jumps, [7]);
+    assert.deepEqual(ctx.ratioJumps, []);
+    assert.equal(ctx.footer.style.getPropertyValue('--reader-footer-progress'), '64%');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('单章节长卷的竖向滑条支持键盘定位及首尾跳转', async () => {
+  const ctx = await mountFooter({
+    pages: createPages(1),
+    direction: 'vertical',
+    webtoonScrollRatio: 0.5,
+    webtoonSectionRatios: [0]
+  });
+  try {
+    assert.equal(ctx.range.disabled, false);
+    assert.equal(ctx.range.max, '100');
+    assert.equal(ctx.range.value, '50');
+    for (const key of ['ArrowDown', 'Home', 'End']) {
+      ctx.range.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    }
+    await nextTick();
+    assert.deepEqual(ctx.ratioJumps, [0.55, 0, 1]);
+    assert.equal(ctx.range.value, '100');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('安卓竖向长卷小说长按磁吸章节刻度震动，继续往下拖取消吸附并落在连续位置', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { pages, chapters, webtoonSectionRatios } = createVerticalNovelFixture();
+  const ctx = await mountFooter({
+    pages,
+    chapters,
+    direction: 'vertical',
+    android: true,
+    currentIndex: 2,
+    webtoonScrollRatio: 0.2,
+    webtoonSectionRatios
+  });
+  try {
+    dispatchPointer(ctx.range, 'pointerdown', { pointerType: 'touch', pointerId: 41, clientX: 376, clientY: 600 });
+    t.mock.timers.tick(350);
+    await nextTick();
+    ctx.vibrations.length = 0;
+
+    // 拖入第 8 章 (64% -> 740px) ±8px 吸附半径 (745px)
+    dispatchPointer(window, 'pointermove', { pointerType: 'touch', pointerId: 41, clientX: 376, clientY: 745 });
+    await nextTick();
+    assert.equal(ctx.track.classList.contains('is-snapped'), true);
+    assert.equal(ctx.footer.style.getPropertyValue('--reader-footer-progress'), '64%');
+    assert.deepEqual(ctx.vibrations, [18]);
+
+    // 继续往下拖出 ±14px 释放半径到 70% (clientY=800)
+    dispatchPointer(window, 'pointermove', { pointerType: 'touch', pointerId: 41, clientX: 376, clientY: 800 });
+    await nextTick();
+    assert.equal(ctx.track.classList.contains('is-snapped'), false);
+    assert.equal(ctx.footer.style.getPropertyValue('--reader-footer-progress'), '70%');
+
+    dispatchPointer(window, 'pointerup', { pointerType: 'touch', pointerId: 41, clientX: 376, clientY: 800 });
+    await nextTick();
+    assert.deepEqual(ctx.jumps, []);
+    assert.deepEqual(ctx.ratioJumps, [0.7]);
+    assert.equal(ctx.footer.style.getPropertyValue('--reader-footer-progress'), '70%');
   } finally {
     ctx.cleanup();
   }

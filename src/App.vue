@@ -26,13 +26,18 @@
       data-app-scroll
       @keydown.esc="onShelfEscape"
     >
-      <template v-if="activeNav === 'settings'">
+      <div
+        v-if="activeNav === 'settings'"
+        ref="settingsScrollRef"
+        class="settings-scroll relative isolate flex-1 min-h-0 w-full flex flex-col"
+        data-app-scroll
+      >
         <SettingsView ref="settingsViewRef" @detail-change="settingsDetailOpen = $event">
           <template #status>
             <ImportStatusBar v-if="isCompact && !isAndroid" @retry="retryFailedImport" />
           </template>
         </SettingsView>
-      </template>
+      </div>
       <template v-else>
         <LibraryHeader
           ref="libraryHeaderRef"
@@ -249,6 +254,7 @@ const { isCompact } = useViewport();
 const measurerRef = ref(null);
 const libraryColumnRef = shallowRef(null);
 const libraryScrollRef = shallowRef(null);
+const settingsScrollRef = shallowRef(null);
 const libraryHeaderRef = shallowRef(null);
 const bookShelfRef = shallowRef(null);
 const fileInput = ref(null);
@@ -287,11 +293,11 @@ watch(containedSettingsScroll, active => {
 function onLibraryWheel(event) {
   if ((!containedShelfScroll.value && !containedSettingsScroll.value) || event.ctrlKey) return;
   if (!event.deltaY || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-  const scroller = containedSettingsScroll.value ? libraryColumnRef.value : libraryScrollRef.value;
+  const scroller = containedSettingsScroll.value ? settingsScrollRef.value : libraryScrollRef.value;
   const target = event.target;
   if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 1) return;
   if (!(target instanceof Element)) return;
-  if (containedSettingsScroll.value ? target.closest('.library-main-column.is-settings') : target.closest('.library-scroll')) return;
+  if (containedSettingsScroll.value ? target.closest('.settings-scroll') : target.closest('.library-scroll')) return;
   const sidebar = target.closest('.sidenav');
   if (sidebar && sidebar.scrollHeight > sidebar.clientHeight + 1) return;
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientHeight : 1;

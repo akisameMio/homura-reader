@@ -54,12 +54,24 @@ function stubStore(t) {
   return entries;
 }
 
-function stubFileRead(t, content) {
+function stubFileRead(t, content, fileSize) {
   const bytes = new TextEncoder().encode(content);
+  let offset = 0;
   window.__TAURI_INTERNALS__ = {
     invoke: async (command, args) => {
       calls.push({ command, args });
       if (command === 'plugin:fs|read_file') return bytes;
+      if (command === 'plugin:fs|open') { offset = 0; return 7; }
+      if (command === 'plugin:fs|fstat') return { size: fileSize ?? bytes.length };
+      if (command === 'plugin:fs|read') {
+        const chunk = bytes.subarray(offset, offset + args.len);
+        offset += chunk.length;
+        const response = new Uint8Array(chunk.length + 8);
+        response.set(chunk);
+        new DataView(response.buffer).setBigUint64(chunk.length, BigInt(chunk.length));
+        return response;
+      }
+      if (command === 'plugin:resources|close') return null;
       throw new Error(`未模拟原生命令：${command}`);
     }
   };
@@ -190,7 +202,7 @@ test('桌面原生普通暂存失败时回退原文件，安全限额错误终�
 
   stageHandler = async () => { throw new Error('NATIVE_LIMIT_EXCEEDED: 文件超出原生解析限额'); };
   assert.deepEqual(await importer.handleFiles([file]), []);
-  assert.ok(!calls.some(call => call.command === 'plugin:fs|read_file'));
+  assert.ok(!calls.some(call => call.command === 'plugin:fs|open' || call.command === 'plugin:fs|read_file'));
   assert.equal(entries.length, 0);
 
   stageHandler = async () => { throw new Error('NATIVE_COMMAND_FAILED: 暂存目录暂不可用'); };
@@ -198,4 +210,54 @@ test('桌面原生普通暂存失败时回退原文件，安全限额错误终�
   assert.equal(entries[0].meta.id, id);
   assert.equal(await entries[0].source.blob.text(), '回退内容');
   assert.ok(calls.some(call => call.command === 'plugin:fs|read_file' && call.args.path === file.nativePath));
+});
+
+test('桌面原生 PDF 暂存被安全规则拒绝时不回退并回收目录，普通失败回退读取原文件', async t => {
+  silenceLogs(t);
+  calls.length = 0;
+  setActivePinia(createPinia());
+  stubStore(t);
+  const size = stubFileRead(t, '%PDF-1.7 invalid-body');
+  const file = {
+    name: 'sample.pdf',
+    size,
+    lastModified: 1,
+    type: 'application/pdf',
+    nativePath: 'C:\\Books\\sample.pdf'
+  };
+  const importer = useImporter();
+
+  stageHandler = async () => {
+    throw 'NATIVE_SECURITY_LIMIT: 导入目标不在 HOMURA 存档目录内';
+  };
+  assert.deepEqual(await importer.handleFiles([file]), []);
+  assert.ok(!calls.some(call => call.command === 'plugin:fs|open' || call.command === 'plugin:fs|read_file'));
+  assert.ok(removedDirs().some(bookId => /^pdf_/.test(bookId)), '安全拒绝必须回收 pdf_* 目录');
+
+  calls.length = 0;
+  stageHandler = async () => {
+    throw 'NATIVE_COMMAND_FAILED: 刷新导入文件失败：拒绝访问。 (os error 5)';
+  };
+  await importer.handleFiles([file]);
+  assert.ok(removedDirs().some(bookId => /^pdf_/.test(bookId)), '暂存失败回退时必须清理失败的 pdf_* 目录');
+  assert.ok(
+    calls.some(call => call.command === 'plugin:fs|open' && call.args.path === file.nativePath)
+      && calls.some(call => call.command === 'plugin:fs|read')
+      && calls.some(call => call.command === 'plugin:resources|close'),
+    '普通暂存失败应在桌面端回退读取原 PDF 文件'
+  );
+});
+
+test('桌面 PDF 回退通过已打开的句柄检查实际大小，超出上限时不读取内容', async t => {
+  silenceLogs(t);
+  calls.length = 0;
+  setActivePinia(createPinia());
+  stubStore(t);
+  const size = stubFileRead(t, '%PDF-1.7 invalid-body', 128 * 1024 * 1024 + 1);
+  stageHandler = async () => { throw 'NATIVE_COMMAND_FAILED: 拒绝访问'; };
+  const file = { name: 'grown.pdf', size, lastModified: 1, type: 'application/pdf', nativePath: 'C:\\Books\\grown.pdf' };
+  assert.deepEqual(await useImporter().handleFiles([file]), []);
+  assert.ok(calls.some(call => call.command === 'plugin:fs|fstat'));
+  assert.ok(!calls.some(call => call.command === 'plugin:fs|read' || call.command === 'plugin:fs|read_file'));
+  assert.ok(calls.some(call => call.command === 'plugin:resources|close'));
 });

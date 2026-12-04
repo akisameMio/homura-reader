@@ -850,11 +850,30 @@ export function useImporter() {
     try {
       const stageStarted = now();
       try {
-        stagedSource = await stageNativePathSource(stagedBookId, file);
-      } finally {
-        const elapsed = now() - stageStarted;
-        metrics.nativeStageMs += elapsed;
-        metrics.stageMs += elapsed;
+        try {
+          stagedSource = await stageNativePathSource(stagedBookId, file);
+        } finally {
+          const elapsed = now() - stageStarted;
+          metrics.nativeStageMs += elapsed;
+          metrics.stageMs += elapsed;
+        }
+      } catch (stageErr) {
+        if (viaAndroidUri || (file.size || 0) > MAX_FALLBACK_PDF_BYTES || !shouldFallbackNativeImport(stageErr)) {
+          throw stageErr;
+        }
+        console.warn('[HOMURA] 原生 PDF 暂存失败，回退读取所选文件', stageErr);
+        await removeNativeBookDir(stagedBookId).catch(() => {});
+        const readStarted = now();
+        let materialized: ImportFile;
+        try {
+          materialized = await materializeNativeImportFile(file, MAX_FALLBACK_PDF_BYTES);
+        } finally {
+          metrics.readMs += now() - readStarted;
+        }
+        importProgress.setPhase('parse');
+        book = (await parsePdfFileLazy(materialized)) as Book | null;
+        if (!book) return null;
+        return { book, source: makeFileSource(materialized) };
       }
 
       importProgress.setPhase('parse');

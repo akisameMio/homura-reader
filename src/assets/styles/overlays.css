@@ -423,7 +423,7 @@
       position: absolute;
       z-index: 3;
       bottom: calc(100% + 12px);
-      left: clamp(120px, var(--reader-footer-progress, 0%), calc(100% - 120px));
+      left: clamp(120px, var(--reader-footer-bubble-progress, var(--reader-footer-progress, 0%)), calc(100% - 120px));
       min-width: 176px;
       max-width: min(72vw, 310px);
       padding: 10px 18px 9px;
@@ -478,13 +478,136 @@
         height: 24px;
       }
       .md-reader-footer-bubble {
-        left: clamp(130px, var(--reader-footer-progress, 0%), calc(100% - 130px));
+        left: clamp(130px, var(--reader-footer-bubble-progress, var(--reader-footer-progress, 0%)), calc(100% - 130px));
         max-width: min(80vw, 260px);
       }
     }
     @media (max-width: 560px) {
       .md-reader-footer-remaining {
         display: none;
+      }
+    }
+    /* 条漫 / 长卷模式：进度滑条竖向固定在右侧边缘，页码行留在底部 */
+    .md-reader-footer.is-vertical {
+      inset: 0;
+      padding: 0;
+      pointer-events: none;
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-row {
+      position: absolute;
+      right: 0;
+      bottom: calc(8px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+      left: 0;
+      padding: 0 var(--reader-footer-inline-pad);
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-history {
+      pointer-events: auto;
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-track {
+      position: absolute;
+      top: max(84px, calc(var(--homura-safe-top) + 64px));
+      right: max(16px, env(safe-area-inset-right, 0px));
+      bottom: calc(52px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+      width: 14px;
+      height: auto;
+      margin: 0;
+      pointer-events: auto;
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-range {
+      top: 0;
+      right: auto;
+      bottom: 0;
+      left: 50%;
+      width: 32px;
+      height: 100%;
+      transform: translateX(-50%);
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-track-rail,
+    .md-reader-footer.is-vertical .md-reader-footer-track-fill {
+      top: 0;
+      right: auto;
+      left: 50%;
+      width: 3px;
+      height: auto;
+      transform: translateX(-50%);
+      transition:
+        width 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+        opacity 180ms var(--md-ease-emphasized);
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-track-rail {
+      bottom: 0;
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-track-fill {
+      height: var(--reader-footer-progress, 0%);
+      transition:
+        width 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+        background-color var(--md-duration-short) var(--md-ease-emphasized),
+        opacity 180ms var(--md-ease-emphasized);
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-tick {
+      top: auto;
+      left: 50%;
+      width: 5px;
+      height: 2px;
+      transition:
+        width 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+        background-color 180ms var(--md-ease-emphasized),
+        opacity 180ms var(--md-ease-emphasized);
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-thumb {
+      top: var(--reader-footer-progress, 0%);
+      left: 50%;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .md-reader-footer.is-vertical .md-reader-footer-track:not(.is-dragging) .md-reader-footer-tick.is-snap-target {
+        width: 9px;
+        height: 2px;
+      }
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-track-rail,
+    .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-track-fill {
+      width: 7px;
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-track-rail {
+      height: auto;
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-track-fill {
+      height: var(--reader-footer-progress, 0%);
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-tick {
+      width: 7px;
+      height: 2px;
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-track.is-snapped .md-reader-footer-tick.is-snap-target {
+      width: 9px;
+      height: 2px;
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-bubble {
+      top: clamp(32px, var(--reader-footer-bubble-progress, var(--reader-footer-progress, 0%)), calc(100% - 32px));
+      right: calc(100% + 14px);
+      bottom: auto;
+      left: auto;
+      transform: translateY(-50%);
+    }
+    @media (max-width: 899px) {
+      .md-reader-footer.is-vertical {
+        bottom: 0;
+        padding: 0;
+      }
+      .md-reader-footer.is-vertical .md-reader-footer-track {
+        top: max(76px, calc(var(--homura-safe-top) + 56px));
+        right: max(10px, env(safe-area-inset-right, 0px));
+        bottom: calc(52px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+      }
+      .md-reader-footer.is-vertical .md-reader-footer-bubble {
+        right: calc(100% + 12px);
+        left: auto;
+        max-width: min(72vw, 240px);
+      }
+    }
+    @media (hover: none), (pointer: coarse) {
+      .md-reader-footer.is-vertical .md-reader-footer-track.is-hidden {
+        pointer-events: none;
       }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -494,6 +617,21 @@
       .md-reader-footer-tick,
       .md-reader-footer-thumb {
         transition: none;
+      }
+      .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-track-rail,
+      .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-track-fill,
+      .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-tick {
+        transition: none;
+        width: 7px;
+      }
+      .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-track-rail {
+        height: auto;
+      }
+      .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-track-fill {
+        height: var(--reader-footer-progress, 0%);
+      }
+      .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-tick {
+        height: 2px;
       }
     }
 

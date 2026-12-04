@@ -3,13 +3,14 @@
     v-if="reader.currentBook"
     v-show="ui.readerChromeEngaged"
     class="md-reader-footer"
+    :class="{ 'is-vertical': isVerticalTrack }"
     :aria-label="t('阅读进度')"
     :style="{ '--reader-footer-progress': `${progress}%` }"
     @pointerdown.stop
     @touchstart.stop
     @click.stop
   >
-    <div class="md-reader-footer-row" :class="{ 'is-scrubbing': scrubbing }">
+    <div class="md-reader-footer-row" :class="{ 'is-scrubbing': scrubbing || hoveredTick !== null }">
       <div class="md-reader-footer-side is-start">
         <button
           v-if="previousPageNumber"
@@ -56,11 +57,12 @@
         class="md-reader-footer-range"
         type="range"
         min="0"
-        :max="maxIndex"
+        :max="continuousSingleSection ? 100 : maxIndex"
         step="any"
-        :value="sliderValue"
-        :disabled="maxIndex === 0"
+        :value="rangeValue"
+        :disabled="maxIndex === 0 && !continuousSingleSection"
         :aria-label="t('阅读进度')"
+        :aria-orientation="isVerticalTrack ? 'vertical' : 'horizontal'"
         :aria-valuetext="rangeValueText"
         @input="onInput"
         @change="onRangeChange"
@@ -79,7 +81,7 @@
         :key="tick.pageIndex"
         class="md-reader-footer-tick"
         :class="{ 'is-snap-target': (!dragging && hoveredTickIndex === tick.pageIndex) || touchSnapTickIndex === tick.pageIndex }"
-        :style="{ left: `${tick.percent}%` }"
+        :style="isVerticalTrack ? { top: `${tick.percent}%` } : { left: `${tick.percent}%` }"
         aria-hidden="true"
       ></span>
       <span class="md-reader-footer-thumb" aria-hidden="true"></span>
@@ -91,8 +93,13 @@
         leave-from-class="opacity-100"
         leave-to-class="opacity-0"
       >
-        <div v-if="seeking" class="md-reader-footer-bubble" aria-hidden="true">
-          <p class="md-reader-footer-bubble-title">{{ previewChapterTitle }}</p>
+        <div
+          v-if="bubbleVisible"
+          class="md-reader-footer-bubble"
+          :style="{ '--reader-footer-bubble-progress': `${bubbleProgress}%` }"
+          aria-hidden="true"
+        >
+          <p class="md-reader-footer-bubble-title">{{ bubbleChapterTitle }}</p>
           <p class="md-reader-footer-bubble-page">{{ bubblePageLabel }}</p>
         </div>
       </Transition>
@@ -132,6 +139,7 @@ const keyboardFocus = ref(false);
 const hoveredTickIndex = ref<number | null>(null);
 const touchSnapTickIndex = ref<number | null>(null);
 const touchWeightedProgress = ref<number | null>(null);
+const verticalRatio = ref<number | null>(null);
 const seeking = computed(() => scrubbing.value || keyboardFocus.value);
 const pointerActive = ref(false);
 watch(pointerActive, active => { reader.progressPointerActive = active; }, { flush: 'sync' });
@@ -155,9 +163,14 @@ const previewIndex = computed(() => Math.max(0, Math.min(maxIndex.value, Math.ro
 let pageCountTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSilentRemap = reader.silentRemapCount;
 
+const isVerticalTrack = computed(() => reader.layoutConfig.direction === 'vertical');
+const isContinuousVertical = computed(() => isVerticalTrack.value
+  && typeof reader.webtoonScrollRatio === 'number'
+  && typeof reader.jumpToWebtoonRatio === 'function');
+const continuousSingleSection = computed(() => isContinuousVertical.value && total.value === 1);
 const isNovelPaginating = computed(() => reader.paginationPending
   && reader.currentBook?.type !== 'manga'
-  && reader.layoutConfig.direction !== 'vertical');
+  && !isVerticalTrack.value);
 
 // 增量分页未完成时按全书字符权重计算稳定进度与章节刻度，避免未测章节占位导致滑条左右横跳。
 const chapterCharPrefix = computed(() => {
@@ -261,11 +274,14 @@ const previousPageNumber = computed<number | null>(() => {
 });
 
 const progress = computed(() => {
+  if (verticalRatio.value !== null) return Math.min(100, Math.max(0, verticalRatio.value * 100));
   if (touchWeightedProgress.value !== null) return touchWeightedProgress.value;
+  if (isContinuousVertical.value) return Math.min(100, Math.max(0, (reader.webtoonScrollRatio ?? 0) * 100));
   if (!seeking.value && stableNovelProgress.value !== null) return stableNovelProgress.value;
   if (!maxIndex.value) return 0;
   return Math.min(100, Math.max(0, (sliderValue.value / maxIndex.value) * 100));
 });
+const rangeValue = computed(() => continuousSingleSection.value ? progress.value : sliderValue.value);
 
 const chapterTicks = computed<ReaderChapterTick[]>(() => {
   const pages = reader.activePages;
@@ -288,6 +304,11 @@ const chapterTicks = computed<ReaderChapterTick[]>(() => {
   }
   const max = maxIndex.value;
   if (max <= 0 || pages.length < 3 || reader.currentBook?.type === 'manga') return [];
+  const sectionRatios = isVerticalTrack.value
+    && Array.isArray(reader.webtoonSectionRatios)
+    && reader.webtoonSectionRatios.length === pages.length
+    ? reader.webtoonSectionRatios
+    : null;
   const ticks: ReaderChapterTick[] = [];
   let prevChapter = pages[0]?.chapterIndex;
   let lastPercent = -10;
@@ -295,7 +316,7 @@ const chapterTicks = computed<ReaderChapterTick[]>(() => {
     const chapter = pages[i]?.chapterIndex;
     if (chapter === undefined || chapter === prevChapter) continue;
     prevChapter = chapter;
-    const pct = (i / max) * 100;
+    const pct = sectionRatios ? sectionRatios[i]! * 100 : (i / max) * 100;
     if (pct < 1.5 || pct > 98.5 || pct - lastPercent < 2.2) continue;
     ticks.push({ percent: Math.round(pct * 10) / 10, pageIndex: i });
     lastPercent = pct;
@@ -307,17 +328,30 @@ const previewPage = computed(() => reader.activePages[previewIndex.value]);
 const previewPageNumber = computed(() => pageNumberFor(previewPage.value, previewIndex.value));
 const previewChapterTitle = computed(() => chapterTitleFor(previewPage.value));
 const previewNovelProgress = computed(() => estimateNovelProgress(previewIndex.value));
-const rangeValueText = computed(() => previewNovelProgress.value === null
-  ? t('{0}，第 {1} 页', { 0: previewChapterTitle.value, 1: previewPageNumber.value })
-  : `${previewChapterTitle.value} · ${Math.round(previewNovelProgress.value)}%`);
+const rangeValueText = computed(() => {
+  const percent = isContinuousVertical.value ? progress.value : previewNovelProgress.value;
+  if (percent !== null) return `${previewChapterTitle.value} · ${Math.round(percent)}%`;
+  return t('{0}，第 {1} 页', { 0: previewChapterTitle.value, 1: previewPageNumber.value });
+});
+const hoveredTick = computed<ReaderChapterTick | null>(() => {
+  if (seeking.value || !trackHovered.value || hoveredTickIndex.value === null) return null;
+  return chapterTicks.value.find(tick => tick.pageIndex === hoveredTickIndex.value) ?? null;
+});
+const bubbleVisible = computed(() => seeking.value || hoveredTick.value !== null);
+const bubbleTargetIndex = computed(() => hoveredTick.value ? hoveredTick.value.pageIndex : previewIndex.value);
+const bubbleTargetPage = computed(() => reader.activePages[bubbleTargetIndex.value]);
+const bubbleTargetPageNumber = computed(() => pageNumberFor(bubbleTargetPage.value, bubbleTargetIndex.value));
+const bubbleChapterTitle = computed(() => chapterTitleFor(bubbleTargetPage.value));
+const bubbleProgress = computed(() => hoveredTick.value ? hoveredTick.value.percent : progress.value);
+const bubbleNovelProgress = computed(() => hoveredTick.value ? (isNovelPaginating.value ? hoveredTick.value.percent : null) : previewNovelProgress.value);
 const bubblePageLabel = computed(() => {
-  if (previewNovelProgress.value !== null) {
-    return `${Math.round(previewNovelProgress.value)}%`;
+  if (bubbleNovelProgress.value !== null) {
+    return `${Math.round(bubbleNovelProgress.value)}%`;
   }
   if (total.value > 0) {
-    return `${t('第 {0} / {1} 页', { 0: previewPageNumber.value, 1: total.value })} · ${Math.round(progress.value)}%`;
+    return `${t('第 {0} / {1} 页', { 0: bubbleTargetPageNumber.value, 1: total.value })} · ${Math.round(bubbleProgress.value)}%`;
   }
-  return t('第 {0} 页', { 0: previewPageNumber.value });
+  return t('第 {0} 页', { 0: bubbleTargetPageNumber.value });
 });
 
 watch(() => reader.currentIndex, value => {
@@ -348,8 +382,15 @@ watch(maxIndex, value => {
   if (!scrubbing.value && sliderValue.value > value) sliderValue.value = Math.max(0, value);
 });
 
+watch(isVerticalTrack, () => {
+  abortPointer();
+  verticalRatio.value = null;
+  hoveredTickIndex.value = null;
+});
+
 watch(() => reader.currentBook?.id, () => {
   abortPointer();
+  verticalRatio.value = null;
   scrubbing.value = false;
   dragging.value = false;
   trackVisible.value = true;
@@ -386,17 +427,14 @@ function clampSliderValue(value: number) {
 }
 
 function onInput(event: Event) {
-  if (touchPointerActive) return;
+  if (pointerActive.value) return;
   if (ignoreRevealChange) {
     sliderValue.value = reader.currentIndex;
     return;
   }
-  if (mouseSnapTarget !== null && !dragging.value) {
-    sliderValue.value = mouseSnapTarget;
-    return;
-  }
-  sliderValue.value = clampSliderValue(Number((event.target as HTMLInputElement).value));
-  triggerPageHaptic();
+  const value = Number((event.target as HTMLInputElement).value);
+  if (continuousSingleSection.value) verticalRatio.value = value / 100;
+  else sliderValue.value = clampSliderValue(value);
 }
 
 function vibrateAndroid(ms: number) {
@@ -436,21 +474,35 @@ function commit() {
   sliderValue.value = reader.currentIndex;
 }
 
-function findChapterTickAtClientX(clientX: number) {
+function trackAxisBounds() {
   const bounds = rangeEl.value?.getBoundingClientRect();
-  if (!bounds || !bounds.width) return null;
-  return findChapterTickAtX(chapterTicks.value, clientX, bounds.left, bounds.width);
+  if (!bounds) return null;
+  if (isVerticalTrack.value) {
+    return bounds.height > 0 ? { start: bounds.top, size: bounds.height } : null;
+  }
+  return bounds.width > 0 ? { start: bounds.left, size: bounds.width } : null;
 }
 
-function updateHoveredTick(clientX: number) {
-  hoveredTickIndex.value = findChapterTickAtClientX(clientX)?.pageIndex ?? null;
+function pointerAxisCoord(event: { clientX: number; clientY: number }) {
+  return isVerticalTrack.value ? event.clientY : event.clientX;
+}
+
+function findChapterTickAtAxis(axisCoord: number) {
+  const axis = trackAxisBounds();
+  if (!axis) return null;
+  return findChapterTickAtX(chapterTicks.value, axisCoord, axis.start, axis.size);
+}
+
+function updateHoveredTick(axisCoord: number) {
+  hoveredTickIndex.value = findChapterTickAtAxis(axisCoord)?.pageIndex ?? null;
 }
 
 function onPointerDown(event: PointerEvent) {
-  if (event.pointerType === 'mouse' && event.button !== 0) return;
-  if (event.pointerType !== 'mouse' && event.isPrimary === false) return;
+  const isTouch = event.pointerType === 'touch';
+  if (!isTouch && event.button !== 0) return;
+  if (isTouch && event.isPrimary === false) return;
   if (pointerActive.value && activePointerId !== null && event.pointerId !== activePointerId) return;
-  if (event.pointerType !== 'mouse' && !trackVisible.value) {
+  if (isTouch && !trackVisible.value) {
     trackVisible.value = true;
     ignoreRevealChange = true;
     if (revealChangeTimer) clearTimeout(revealChangeTimer);
@@ -467,7 +519,7 @@ function onPointerDown(event: PointerEvent) {
   pointerStartY = event.clientY;
   lastHapticIndex = previewIndex.value;
   pointerActive.value = true;
-  if (event.pointerType !== 'mouse') {
+  if (isTouch) {
     mouseSnapTarget = null;
     hoveredTickIndex.value = null;
     touchSnapTickIndex.value = null;
@@ -485,29 +537,35 @@ function onPointerDown(event: PointerEvent) {
       if (isNovelPaginating.value && chapterCharPrefix.value) touchWeightedProgress.value = progress.value;
       scrubbing.value = true;
       ui.pinChrome();
-      applyTouchSliderAt(pointerStartX, true);
+      applyTouchSliderAt(isVerticalTrack.value ? pointerStartY : pointerStartX, true);
     }, 350);
     return;
   }
+  // 鼠标 / 精确指针在横竖模式下均阻止原生 range 抢占拖动，统一由 window pointermove 连续驱动。
+  event.preventDefault();
   // 先用当前显示的刻度做命中判定，避免开启 scrubbing 后增量分页切换刻度坐标系。
-  const snappedTick = findChapterTickAtClientX(event.clientX);
+  const axisCoord = pointerAxisCoord(event);
+  const snappedTick = findChapterTickAtAxis(axisCoord);
   mouseSnapTarget = snappedTick ? snappedTick.pageIndex : null;
   hoveredTickIndex.value = mouseSnapTarget;
   if (mouseSnapTarget !== null) {
     sliderValue.value = mouseSnapTarget;
+    if (isContinuousVertical.value && snappedTick) verticalRatio.value = snappedTick.percent / 100;
+  } else {
+    setSliderFromPointer(axisCoord);
   }
   scrubbing.value = true;
   dragging.value = false;
   ui.pinChrome();
   // 这里不能对 input 调 setPointerCapture：WebKit 给 range 捕获指针后原生拖动会完全失效
-  // （webkit.org/b/219636），macOS 桌面端按下鼠标就拖不动滑条。改为在 window 上收尾。
+  // （webkit.org/b/219636），改为在 window 上收尾。
 }
 
 function onTrackPointerEnter(event: PointerEvent) {
   if (event.pointerType === 'mouse' && canHoverTrack()) {
     trackHovered.value = true;
     trackVisible.value = true;
-    if (!pointerActive.value) updateHoveredTick(event.clientX);
+    if (!pointerActive.value) updateHoveredTick(pointerAxisCoord(event));
   }
 }
 
@@ -517,7 +575,7 @@ function onTrackPointerMove(event: PointerEvent) {
     if (dragging.value) hoveredTickIndex.value = null;
     return;
   }
-  updateHoveredTick(event.clientX);
+  updateHoveredTick(pointerAxisCoord(event));
 }
 
 function onTrackPointerLeave(event: PointerEvent) {
@@ -543,22 +601,28 @@ function onPointerMove(event: PointerEvent) {
       return;
     }
     if (touchScrubActive) {
-      if (!dragging.value && Math.abs(event.clientX - pointerStartX) >= 3) {
+      const axisCoord = pointerAxisCoord(event);
+      const startAxis = isVerticalTrack.value ? pointerStartY : pointerStartX;
+      if (!dragging.value && Math.abs(axisCoord - startAxis) >= 3) {
         dragging.value = true;
       }
-      applyTouchSliderAt(event.clientX);
+      applyTouchSliderAt(axisCoord);
     }
     return;
   }
-  if (!pointerActive.value || event.pointerId !== activePointerId || dragging.value) return;
-  if (Math.hypot(event.clientX - pointerStartX, event.clientY - pointerStartY) >= 3) {
+  if (!pointerActive.value || event.pointerId !== activePointerId) return;
+  if (event.pointerType === 'mouse' && typeof event.buttons === 'number' && (event.buttons & 1) === 0) {
+    endPointer(true);
+    return;
+  }
+  const axisCoord = pointerAxisCoord(event);
+  if (!dragging.value) {
+    if (Math.hypot(event.clientX - pointerStartX, event.clientY - pointerStartY) < 3) return;
     dragging.value = true;
     hoveredTickIndex.value = null;
-    if (mouseSnapTarget !== null) {
-      mouseSnapTarget = null;
-      setSliderFromPointer(event.clientX);
-    }
+    mouseSnapTarget = null;
   }
+  setSliderFromPointer(axisCoord);
 }
 
 function pageValueFromWeightedProgress(ratio: number) {
@@ -572,20 +636,38 @@ function pageValueFromWeightedProgress(ratio: number) {
   return Math.min(range.end, range.start + inChapter * (range.end - range.start + 1));
 }
 
-function applyTouchSliderAt(clientX: number, isActivation = false) {
-  const bounds = rangeEl.value?.getBoundingClientRect();
-  if (!bounds || !bounds.width) return;
-  const snap = resolveTouchChapterSnap(chapterTicks.value, clientX, bounds.left, bounds.width, touchSnapTickIndex.value);
+function pageIndexFromVerticalRatio(ratio: number) {
+  if (reader.webtoonIndexAtRatio) return reader.webtoonIndexAtRatio(ratio);
+  const ratios = reader.webtoonSectionRatios;
+  if (Array.isArray(ratios) && ratios.length === total.value && total.value > 0) {
+    let idx = 0;
+    for (let i = 1; i < ratios.length; i++) {
+      if (ratios[i] <= ratio + 1e-4) idx = i;
+      else break;
+    }
+    return idx;
+  }
+  return Math.max(0, Math.min(maxIndex.value, Math.round(ratio * maxIndex.value)));
+}
+
+function applyTouchSliderAt(axisCoord: number, isActivation = false) {
+  const axis = trackAxisBounds();
+  if (!axis) return;
+  const snap = resolveTouchChapterSnap(chapterTicks.value, axisCoord, axis.start, axis.size, touchSnapTickIndex.value);
   if (snap.snappedTick) {
     touchSnapTickIndex.value = snap.snappedTick.pageIndex;
     sliderValue.value = clampSliderValue(snap.snappedTick.pageIndex);
-    if (touchWeightedProgress.value !== null) touchWeightedProgress.value = snap.snappedTick.percent;
+    if (isContinuousVertical.value) verticalRatio.value = snap.snappedTick.percent / 100;
+    else if (touchWeightedProgress.value !== null) touchWeightedProgress.value = snap.snappedTick.percent;
     if (snap.newlySnapped) triggerChapterSnapHaptic();
     return;
   }
   touchSnapTickIndex.value = null;
-  const ratio = Math.min(1, Math.max(0, (clientX - bounds.left) / bounds.width));
-  if (touchWeightedProgress.value !== null) {
+  const ratio = Math.min(1, Math.max(0, (axisCoord - axis.start) / axis.size));
+  if (isContinuousVertical.value) {
+    verticalRatio.value = ratio;
+    sliderValue.value = pageIndexFromVerticalRatio(ratio);
+  } else if (touchWeightedProgress.value !== null) {
     touchWeightedProgress.value = ratio * 100;
     sliderValue.value = clampSliderValue(pageValueFromWeightedProgress(ratio));
   } else {
@@ -599,10 +681,16 @@ function applyTouchSliderAt(clientX: number, isActivation = false) {
   }
 }
 
-function setSliderFromPointer(clientX: number) {
-  const bounds = rangeEl.value?.getBoundingClientRect();
-  if (!bounds || !bounds.width) return;
-  sliderValue.value = clampSliderValue(((clientX - bounds.left) / bounds.width) * maxIndex.value);
+function setSliderFromPointer(axisCoord: number) {
+  const axis = trackAxisBounds();
+  if (!axis) return;
+  const ratio = Math.min(1, Math.max(0, (axisCoord - axis.start) / axis.size));
+  if (isContinuousVertical.value) {
+    verticalRatio.value = ratio;
+    sliderValue.value = pageIndexFromVerticalRatio(ratio);
+  } else {
+    sliderValue.value = clampSliderValue(ratio * maxIndex.value);
+  }
   triggerPageHaptic();
 }
 
@@ -612,6 +700,8 @@ function endPointer(commitValue: boolean) {
   const wasScrubbing = scrubbing.value;
   const pid = activePointerId;
   const wasTouch = touchPointerActive;
+  const snappedPage = touchPointerActive ? touchSnapTickIndex.value : mouseSnapTarget;
+  const targetVerticalRatio = verticalRatio.value;
   if (touchHoldTimer) clearTimeout(touchHoldTimer);
   touchHoldTimer = null;
   pointerActive.value = false;
@@ -619,15 +709,25 @@ function endPointer(commitValue: boolean) {
   mouseSnapTarget = null;
   touchSnapTickIndex.value = null;
   touchWeightedProgress.value = null;
+  verticalRatio.value = null;
   touchPointerActive = false;
   touchHoldPending = false;
   touchScrubActive = false;
   if (wasTouch) releaseTouchPointerCapture(pid);
   scrubbing.value = false;
   dragging.value = false;
-  if (shouldCommit) commit();
-  else sliderValue.value = reader.currentIndex;
-  if (rangeEl.value) rangeEl.value.value = String(sliderValue.value);
+  if (shouldCommit) {
+    if (isContinuousVertical.value && targetVerticalRatio !== null) {
+      if (snappedPage === null) reader.jumpToWebtoonRatio(targetVerticalRatio);
+      else reader.jumpToPage(snappedPage);
+      sliderValue.value = reader.currentIndex;
+    } else {
+      commit();
+    }
+  } else {
+    sliderValue.value = reader.currentIndex;
+  }
+  if (rangeEl.value) rangeEl.value.value = String(rangeValue.value);
   rangeEl.value?.blur();
   if (wasScrubbing) ui.unpinChrome();
 }
@@ -660,6 +760,11 @@ function onRangeChange() {
     endPointer(true);
     return;
   }
+  if (continuousSingleSection.value && verticalRatio.value !== null) {
+    reader.jumpToWebtoonRatio(verticalRatio.value);
+    verticalRatio.value = null;
+    return;
+  }
   commit();
 }
 
@@ -682,9 +787,11 @@ function onKeydown(event: KeyboardEvent) {
     return;
   }
 
+  const prevKey = isVerticalTrack.value ? 'ArrowUp' : 'ArrowDown';
+  const nextKey = isVerticalTrack.value ? 'ArrowDown' : 'ArrowUp';
   let target: number | null = null;
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') target = previewIndex.value - 1;
-  else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') target = previewIndex.value + 1;
+  if (event.key === 'ArrowLeft' || event.key === prevKey) target = previewIndex.value - 1;
+  else if (event.key === 'ArrowRight' || event.key === nextKey) target = previewIndex.value + 1;
   else if (event.key === 'Home') target = 0;
   else if (event.key === 'End') target = maxIndex.value;
   else if (event.key === 'PageUp') target = previewIndex.value - Math.max(1, Math.round(maxIndex.value / 10));
@@ -693,6 +800,14 @@ function onKeydown(event: KeyboardEvent) {
 
   // 不让原生 range 再按 step 改一次值；键盘整页步进由这里统一处理。
   event.preventDefault();
+  if (isContinuousVertical.value && (event.key === 'Home' || event.key === 'End')) {
+    reader.jumpToWebtoonRatio(event.key === 'Home' ? 0 : 1);
+    return;
+  }
+  if (continuousSingleSection.value) {
+    reader.jumpToWebtoonRatio((progress.value + target * 5) / 100);
+    return;
+  }
   sliderValue.value = clampSliderValue(target);
   commit();
 }

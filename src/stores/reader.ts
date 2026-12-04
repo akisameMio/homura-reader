@@ -108,6 +108,8 @@ export const useReaderStore = defineStore('reader', () => {
   const readingCollectionId = ref<string | null>(null);
   const collectionOrderIds = shallowRef<string[]>([]);
   const webtoonBounds = shallowRef({ atStart: true, atEnd: false });
+  const webtoonScrollRatio = ref<number | null>(null);
+  const webtoonSectionRatios = shallowRef<number[]>([]);
   let activeSession: ReadingSession | null = null;
   let openingSession: ReadingSession | null = null;
   const closingSessions = new Map<string, Promise<void>>();
@@ -232,6 +234,8 @@ export const useReaderStore = defineStore('reader', () => {
   const progressPointerActive = ref(false);
   const webtoonScrollBy = shallowRef<((direction: number) => void) | null>(null);
   const webtoonScrollTo = shallowRef<((index: number, fragment?: string) => void) | null>(null);
+  const webtoonScrollToRatio = shallowRef<((ratio: number) => void) | null>(null);
+  const webtoonIndexAtRatio = shallowRef<((ratio: number) => number) | null>(null);
 
   // 底栏页码与滑条位置由渲染函数回写，BottomBar 响应式读取
   const pageIndicator = ref('1 / 1');
@@ -817,6 +821,8 @@ export const useReaderStore = defineStore('reader', () => {
       readingCollectionId.value = collection?.id || null;
       collectionOrderIds.value = order;
       webtoonBounds.value = { atStart: currentIndex.value === 0, atEnd: false };
+      webtoonScrollRatio.value = null;
+      webtoonSectionRatios.value = [];
       finishSmartReading();
       readingClock = null;
       const previousSession = activeSession;
@@ -904,6 +910,8 @@ export const useReaderStore = defineStore('reader', () => {
     activeSession = null;
     currentBook.value = null;
     activePages.value = [];
+    webtoonScrollRatio.value = null;
+    webtoonSectionRatios.value = [];
     if (closedSession) retireSession(closedSession);
   }
 
@@ -1254,6 +1262,19 @@ export const useReaderStore = defineStore('reader', () => {
     requestRender('fade');
   }
 
+  function jumpToWebtoonRatio(ratio: number) {
+    if (!currentBook.value || layoutConfig.direction !== 'vertical') return;
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
+    webtoonScrollRatio.value = clamped;
+    if (webtoonScrollToRatio.value) {
+      webtoonScrollToRatio.value(clamped);
+      return;
+    }
+    const total = activePages.value.length;
+    if (!total) return;
+    jumpToPage(Math.round(clamped * (total - 1)));
+  }
+
   return {
     currentBook,
     currentCollection,
@@ -1264,6 +1285,8 @@ export const useReaderStore = defineStore('reader', () => {
     atLastPage,
     isAtPagedBoundary,
     webtoonBounds,
+    webtoonScrollRatio,
+    webtoonSectionRatios,
     openingBook,
     openError,
     clearOpenError,
@@ -1287,6 +1310,8 @@ export const useReaderStore = defineStore('reader', () => {
     progressPointerActive,
     webtoonScrollBy,
     webtoonScrollTo,
+    webtoonScrollToRatio,
+    webtoonIndexAtRatio,
     pageIndicator,
     sliderValue,
     layoutConfig,
@@ -1330,6 +1355,7 @@ export const useReaderStore = defineStore('reader', () => {
     previousLocation,
     canReturnToPreviousLocation,
     jumpToPage,
+    jumpToWebtoonRatio,
     followEpubLink,
     returnToPreviousLocation
   };
