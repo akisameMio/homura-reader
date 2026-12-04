@@ -11,19 +11,19 @@
 | 发布版本 | `2.3.7`，`package.json`、`Cargo.toml`、`tauri.conf.json` 三处版本一致 |
 | 桌面平台 | macOS / Windows / Linux |
 | 移动平台 | Android arm64-v8a / armeabi-v7a APK |
-| 核心链路 | 导入、本地存档、恢复、分页/滚动阅读、目录跳转、进度记忆、多级书库、收藏、自定义封面、导入进度与失败重试、应用内更新、运行日志查看与导出均可用 |
+| 核心链路 | 导入、原位置入库与智能存档、本地存档、恢复、书本详情、分页/滚动阅读、目录跳转、进度记忆、多级书库、收藏、自定义封面、导入进度与失败重试、应用内更新、运行日志查看与导出均可用 |
 | 尚未完成 | 标签功能尚未实现；书签功能尚未实现 |
-| 质量保障 | 有 `node:test` + jsdom 单元测试（465 条）与 `vue-tsc` 类型检查；没有 ESLint 或 E2E，关键阅读流程仍需手动回归 |
+| 质量保障 | 有 `node:test` + jsdom 单元测试（649 条）与 `vue-tsc` 类型检查；没有 ESLint 或 E2E，关键阅读流程仍需手动回归 |
 | 许可 | MIT，完整条款见 [`LICENSE`](../LICENSE) |
 
 ## 功能概览
 
-- **多格式书架**：EPUB / KEPUB、CBZ / ZIP 漫画压缩包、PDF、MOBI、TXT、Markdown 和图片文件夹。
+- **多格式书架**：EPUB / KEPUB、CBZ / ZIP 漫画压缩包、PDF、MOBI、TXT、Markdown 和图片文件夹；支持书名与作者拼音搜索及书本详情页。
 - **多级书库与收藏**：可新建、改名、删除书库，书库内还能继续建子书库；书本可多选移入或跨库搬移，收藏页平铺展示全部收藏书。
-- **两种阅读方式**：小说支持自动分页与纵向滚动；漫画支持单页、双页、首页单排和上下条漫。
-- **本地进度记忆**：按书保存页码、阅读比例、方向、单双页、字号、字体、行距、页边距和条漫尺寸，重开自动续读。
-- **导入进度与更新**：导入过程可取消、单本失败可重试，同名书会提示确认；应用内可检查、下载并安装新版本。
-- **Material Design 3 界面**：10 套主题色、白昼 / 护眼 / 夜间三种表面，桌面与窄屏分别适配。
+- **多种阅读方式**：小说支持自动分页（含竖排与 EPUB 原书多栏精排）与长卷原书排版；漫画支持单页、双页、首页单排和上下条漫，提供 WebGL 卷页与长卷竖向进度条。
+- **本地进度记忆**：按书保存页码、阅读比例、方向、单双页、跟随原书排版、字号、字体（含独立西文字体与桌面系统字体）、行距、页边距和条漫尺寸，重开自动续读。
+- **导入进度与更新**：导入过程可取消、单本失败可重试，同名书会提示确认；支持原位置入库与智能阅读存档；应用内可检查、下载并安装新版本。
+- **Material Design 3 界面**：10 套主题色、白昼 / 夜间（支持纯黑）/ 跟随系统设置，阅读器另提供独立的羊皮纸 / 护眼绿纸面；桌面与窄屏分别适配，手机底栏支持悬浮胶囊与标准底栏切换。
 - **多语言界面**：简体中文 / English / 日本語，阅读器、设置、书库与导入流程均已接入，切换即时生效并记忆选择。
 - **离线书库**：阅读与存储以本机为主，原文件、正文与封面不会上传。
 - **可选 WebDAV 同步**：默认关闭，仅向你指定的服务器同步进度、收藏与书库；各设备需自行导入相同原文件，排版设置保留在本机。
@@ -39,10 +39,11 @@
 - 书架与收藏支持类型筛选（全部 / 漫画 / 轻小说 / 其他），PDF 及不属于漫画、小说的书归入「其他」；还支持格式筛选（EPUB / CBZ / PDF / MOBI / TXT / Markdown）和三种排序（书名 / 最近添加 / 阅读进度）。默认按书名排序：数字按自然顺序排列，中文按拼音与英文字母混排。
 - 主页在同一个网格中紧接排列「继续阅读 → 书库 → 小说 → 漫画 → 其他」，不显示分类标题、不按类别强制换行；同类书本沿用所选排序，PDF 放在「其他」。继续阅读也可直接返回书库内上次阅读的作品。
 - 阅读器顶栏的星星可收藏 / 取消收藏本书，独立书本也支持收藏。导航中的「收藏」平铺展示所有已收藏书本（包含库内书本），支持排序、搜索和格式筛选，不显示继续阅读卡或书库；导入书籍的收藏重启后保留，示例书收藏随本次示例保留。
-- 卡片本身只负责打开与拖拽，删除 / 取消收藏统一走「选择」模式：收藏页的删除仅取消收藏，保留原书、书库归属和阅读进度；书架中的删除会移除书本。继续阅读卡片会在原有左侧窄栏中裁切展示封面，并向右渐变融入背景，不改变卡片尺寸；无封面时保留文字书脊。
+- 卡片本身只负责打开与拖拽，也可从书本详情页（查看总页数、当前页、阅读时长）执行收藏、移库、管理存储与删除；批量删除 / 取消收藏走「选择」模式：收藏页的删除仅取消收藏，保留原书、书库归属和阅读进度；书架中的删除会移除书本。继续阅读卡片会在原有左侧窄栏中裁切展示封面，并向右渐变融入背景，不改变卡片尺寸；无封面时保留文字书脊。
+- 在「设置 → 导入偏好」开启「原位置入库」后，原生导入仅保存原文件引用而不复制文件进应用目录；同时支持开启「智能存储」，按可配置容量预算（64–4096 MB）自动转存高频冷打开的小说正文以加速打开。
 - 点击桌面左上角的 HOMURA 主图标可返回主页，同时退出当前书库、多选和筛选，恢复默认书名排序。
 - 导入与书架中已有作品同名的书本时，会提示确认，默认跳过，也可选择「仍然导入」保留独立版本。同批次导入也会检查重名，识别时忽略英文大小写、首尾空白及全半角差异，以解析后的书名为准。
-- 搜索支持书名和书库名称；界面占位文案中的作者搜索尚未实现。
+- 搜索支持书名、作者及拼音匹配，兼容输入法组词；书架页按 `Cmd / Ctrl + F` 可一键呼出搜索框。
 - 可以单本移除或清空书架。清除应用数据会同时删除本地书架记录。
 - 标签功能尚未实现（书架筛选里没有标签入口）。
 
@@ -52,56 +53,60 @@
 
 - 分页阅读支持左到右、右到左（日漫）；选择「条漫」可切换为纵向长卷。
 - 漫画支持单页 / 双页与「首页单排」；窗口宽度小于 `768px` 时强制按单页显示。
-- 小说正文可选原始 / 方体 / 宋体 / 楷体 / 圆体，行距与页边距各有三档；字号可在 `14–28px` 之间拖动滑块或逐级调整，只提供偶数档。每页行数随字体、字号、行距、页边距和窗口自动重新计算，长段落也会继续分页，按书保留排版与阅读进度。
+- 小说正文内置原始 / 方体 / 宋体 / 楷体 / 圆体，桌面端还支持枚举、分类、搜索与置顶系统已安装字体，并支持独立设置西文字体；行距与页边距各有三档；字号可在 `14–28px` 之间拖动滑块或逐级调整，只提供偶数档。每页行数随字体、字号、行距、页边距和窗口自动重新计算，长段落也会继续分页，按书保留排版与阅读进度。
+- 流式 EPUB 支持基于 Shadow DOM + CSS Multi-column 的多栏精排，并在长卷模式下保留原书样式；通过阅读设置的「跟随原书排版」开关可切换原书精排与统一重排。
 - 阅读设置的「封面」页签可选择本地图片作为自定义封面，支持恢复原封面；书架、继续阅读与书库封面同步更新，导入书籍的封面重启后保留，不修改原书文件。示例书封面仅在本次打开期间保留。
-- 阅读设置分「排版 / 外观 / 封面」三个页签，分类胶囊放在抽屉标题右侧；滚动区固定使用细滚动条。
+- 阅读设置分「外观 / 排版 / 封面」三个页签，分类胶囊放在抽屉标题右侧；滚动区固定使用细滚动条。
 - 漫画滚动阅读提供完整单张、适中宽幅、超宽满屏三档尺寸。
 - 小说分页阅读支持竖排文字：在「翻页布局」下开启后，文字从上往下、各列从右往左排列；单双页、字号和行距仍可调整，横竖排切换与重开按书恢复。
-- 翻页方式可选圆角覆盖式滑动、跟手卷页、淡入和条漫；上一页沿同一纸面轨迹逆向还原。条漫沿用长卷阅读，切回分页时恢复之前的左右方向。
-- 全屏按钮默认只在 Windows 的阅读器与主页顶栏显示；其他系统可在「设置 → 调试」中强制显示。
-- 阅读工具栏在无操作 2.2 秒后自动隐藏；设置抽屉或目录抽屉打开时不会自动隐藏。手机端抽屉可从顶部拖拽条或卡片留白处上拖到状态栏下方，下拉先回默认档、继续下拉才关闭。
+- 翻页方式可选圆角覆盖式滑动、WebGL 纸面快照卷页、淡入和条漫；上一页沿同一纸面轨迹逆向还原。条漫与长卷阅读提供竖向进度条、章节刻度预览与触屏长按吸附（Android 附带振动反馈），切回分页时恢复之前的左右方向。
+- 分页与条漫阅读中的插图及漫画页面支持轻点/双指缩放预览与下滑关闭；漫画阅读器顶栏与分页箭头会根据画面亮度自动调整对比度。
+- 全屏按钮默认只在 Windows 的阅读器与主页顶栏显示；其他系统可在「设置 → 调试」中开启「显示全屏按钮」。
+- 阅读工具栏在无操作 2.2 秒后自动隐藏；设置抽屉或目录抽屉打开时不会自动隐藏。手机端抽屉可从顶部拖拽条或卡片留白处上拖到状态栏下方，下拉先回默认档、继续下拉才关闭；桌面侧栏抽屉支持向右拖动收回。
 - 阅读书库内作品时，目录抽屉的「本目录」分类按进入阅读器时的书库顺序显示所有书本，并高亮当前书本。末页继续向后翻会打开下一本首页，首页向前翻会打开上一本末页；首本和末本不循环。鼠标、触屏和键盘翻页共用此规则，单本不启用跨书阅读。
 - 鼠标和触屏均支持横向跟手翻页。短点在松手时生效，画布左右各 20%（每侧最多 180px）对应左右方向键，中间区域切换工具栏。长按达到 300ms 或移动达到 8px 后不再视为点击，滑动不足翻页距离会回弹。
-- 目录支持 PDF 书签、漫画页码与小说/EPUB 章节跳转；PDF 没有书签时目录栏仍显示页码网格。目录状态不会持久化，书签功能尚未实现。
+- 目录支持 PDF 书签、漫画页码与小说/EPUB 章节跳转；PDF 使用原生分块读取并优先渲染正在翻阅的页面，没有书签时目录栏仍显示页码网格。目录状态不会持久化，书签功能尚未实现。
 
 ### 主题与表面
 
 10 套主题色：森系绿、薄荷青、海盐青、深海蓝、鸢尾紫、兰花紫（默认）、樱雾粉、落日赤陶、琥珀金、橄榄青。
 
-三种阅读表面：白昼、护眼、夜间。护眼模式会给漫画图片叠加柔和暖色滤镜；切换背景时会同步更新原生窗口标题栏和窗口底色。
+全局外观支持白昼、夜间（含纯黑偏好）与跟随系统设置；阅读器另提供独立的纸面模式：羊皮纸、护眼绿或跟随设置外观。切换背景时会同步更新原生窗口标题栏和窗口底色。
 
-设置首页按卡片展示偏好，二级页提供完整选项。外观页可独立开启纯黑偏好，仅在夜间生效；跟随系统时自动应用，启动与原生窗口底色同步恢复。
+设置首页按卡片展示偏好，独立滚动二级页提供外观、阅读、翻页与导入的实时预览及字号 / 转存预算快捷选项。外观页可独立开启纯黑偏好（仅在夜间生效）并切换手机底栏样式（悬浮胶囊 / 标准底栏）；跟随系统时自动应用，启动与原生窗口底色同步恢复。
 
 ### 快捷键
 
 | 按键 | 作用 |
 | --- | --- |
+| `Cmd / Ctrl + F` | 在书架页一键呼出搜索框 |
 | `←` / `→` | 上一页 / 下一页；右到左模式会反转翻页方向 |
 | `Space` | 下一页 |
 | `↑` / `↓` | 上一页 / 下一页 |
-| `Esc` | 逐层退出：先关设置/目录抽屉，再唤出工具栏，最后退出阅读器 |
+| `Esc` | 逐层退出：先关图片预览或设置/目录抽屉，再唤出工具栏，最后退出阅读器（在书架多选态下退出选择） |
 | `F` | 进入 / 退出全屏；桌面端走 Tauri 原生窗口 API |
 
 滚动模式保留原生纵向滚动，方向键和空格可按屏前后移动。输入框获得焦点时，键盘快捷键会自动让位。
 
-Android 端可在「设置 → 外观与阅读」里打开「音量键翻页」：音量加键上一页、音量减键下一页，默认关闭。打开抽屉或设置面板时音量键会交还系统调节音量。
+Android 端可在「设置 → 阅读」里打开「用音量键翻页」：音量加键上一页、音量减键下一页，默认关闭。打开抽屉或设置面板时音量键会交还系统调节音量。
 
 ## 本地存储与隐私
 
 - IndexedDB 数据库名为 `homura_shelf`，包含 `books`、`sources`、`progress`、`collections`、`metadata` 五个对象仓库，分别保存书籍元数据与封面、原始文件来源、阅读进度、书库归属与镜像提交版本。旧书架会自动升级。
+- IndexedDB 除 `homura_shelf` 外，另设 `homura_sync` 保存 WebDAV 同步基线与工作状态，并设 `homura_smart_storage` 保存高频冷打开小说的智能转存存档与活动样本。
 - Tauri 包会把书目、封面缩略图、书库归属与阅读进度镜像到 `$APPDATA/homura-metadata/homura.sqlite3`（WAL）。启动时核对 IndexedDB 和 SQLite 的提交版本。首次启用、版本不同或存在待恢复标记时，从 IndexedDB 重建镜像。
 - 书架封面优先由 Rust `image` 解码并缩到最长边 480px；AVIF 等原生不支持的格式、旧安装缺少命令或非 Tauri 环境会回退 Canvas / OffscreenCanvas。原生安全上限与像素上限不会继续交给 JS 重试。
-- Tauri 平台（含桌面）优先把原文件写入应用私有 AppData，容量只受磁盘剩余空间限制；桌面普通文件仍保留 `FileSystemFileHandle` 零拷贝引用，无句柄或原生写入失败才回退 OPFS 与 IndexedDB Blob。桌面 EPUB / CBZ 会在解析前 staging 到 AppData，让 Rust 直接随机读取 ZIP 条目；原生失败时仍按 AppData、OPFS、句柄、Blob 逐层恢复或回退 JSZip。
-- 桌面原生 ZIP 通道只接受 `homura-native-sources` 下的路径，EPUB / CBZ 条目按需解到 AppCache，并按最近访问时间保留 24 个文件 / 192MB；安全限制与资源超限错误不会回退到 JSZip。
-- 设置页的「存储与数据」在原生环境显示磁盘总容量、HOMURA / 其他应用 / 剩余可用三段占用，并单独列出书库原始文件与缓存、WebView 本地数据；浏览器调试环境回退到 WebView 配额估算。
+- Tauri 平台（含桌面）默认优先把原文件写入应用私有 AppData，容量只受磁盘剩余空间限制；若开启「原位置入库」，则仅保留原生文件引用而不再复制文件。桌面普通文件仍保留 `FileSystemFileHandle` 零拷贝引用，无句柄或原生写入失败才回退 OPFS 与 IndexedDB Blob。桌面 EPUB / CBZ 会在解析前 staging 到 AppData，让 Rust 直接随机读取 ZIP 条目；原生失败时仍按 AppData、OPFS、句柄、Blob 逐层恢复或回退 JSZip。
+- 桌面原生 ZIP 通道只接受 `homura-native-sources` 下或已授权的原位置引用路径，EPUB / CBZ 条目按需解到 AppCache，并按最近访问时间保留 24 个文件 / 192MB；安全限制与资源超限错误不会回退到 JSZip。
+- 设置页的「存储与数据」在原生环境显示磁盘总容量、HOMURA / 其他应用 / 剩余可用三段占用，并单独列出书库原始文件与缓存、智能存储占用及 WebView 本地数据；浏览器调试环境回退到 WebView 配额估算。
 - 原生导入 EPUB / CBZ / ZIP 的单文件上限为 16 GiB，其他格式为 4 GiB。超过 4 GiB 的压缩包仅使用原生通道，失败后不会整包加载到 WebView；浏览器环境不支持这类大文件。
 - 导入后会检查存储配额；已用空间达到 85% 或剩余不足 200 MB 时会提示。
 - 阅读进度写入做了 350 ms 防抖，并在关闭阅读器、页面卸载或切到后台时补写。
 - 应用内更新会从 GitHub Releases 读取最新版本，下载安装包后交给系统安装；下载只校验字节数是否完整，没有签名/哈希校验，请以官方仓库发布为准。
-- `localStorage` 保存主题偏好、表面模式、翻页过渡样式、阅读器默认排版、桌面侧栏折叠状态、封面缩略图迁移版本与 SQLite 镜像 dirty 标记等。
-- 每本书会记住阅读方向、单双页、首页单排、字号、字体、行距、页边距和条漫尺寸；目录状态不会持久化，书签功能尚未实现。
+- `localStorage` 保存主题偏好、表面模式、阅读纸面模式、翻页过渡样式、手机底栏样式、阅读器默认排版、桌面侧栏折叠状态、智能存储偏好、封面缩略图迁移版本与 SQLite 镜像 dirty 标记等（绝不明文保存 WebDAV 密码）。
+- 每本书会记住阅读方向、单双页、首页单排、跟随原书排版、字号、字体、西文字体、行距、页边距和条漫尺寸；目录状态不会持久化，书签功能尚未实现。
 - 应用不上传原文件、书籍内容或封面。主动启用 WebDAV 后，进度、收藏、书库名称与归属及内容指纹会发送到你指定的服务器；各设备需自行导入相同原文件，排版设置仍保留在本机。
-- WebDAV 需已存在的 HTTPS 目录、强 ETag 与条件写入支持；密码仅用于当前会话。真实 NAS 与 Android 完整同步链路仍未实测，服务器要求与协议见 [`references/sync-protocol.md`](../references/sync-protocol.md)。
+- WebDAV 需已存在的 HTTPS 目录、强 ETag 与条件写入支持；原生端密码保存在应用私有凭据文件中，纯 Web 端密码仅存于当前会话内存，移除连接时一并清除。真实 NAS 与 Android 完整同步链路仍未实测，服务器要求与协议见 [`references/sync-protocol.md`](../references/sync-protocol.md)。
 - 清除应用本地数据会一起清掉书架记录；元数据同步不备份原文件，重要文件请保留原始副本。
 - Google Fonts 需要联网，完全断网时会回退到系统字体；Tailwind 运行时已随应用分发，PDF 资源也随包构建。
 
@@ -114,36 +119,37 @@ homura-reader/
 ├── tsconfig.json               # 类型检查配置（allowJs 渐进迁移，strict 已开）
 ├── AGENTS.md                   # 项目协作与实现约束（动代码前先读）
 ├── src/
-│   ├── main.ts                 # createApp + Pinia
+│   ├── main.ts                 # createApp + Pinia + 平台标记与 Android 触控悬停脉冲
 │   ├── App.vue                 # 总布局、侧栏/底栏骨架、书架筛选排序、FAB、离屏分页测量器
 │   ├── types.ts                # Book / BookSource / ReaderPage / Collection / ReadingProgress 等核心领域类型
 │   ├── assets/
-│   │   ├── homura.css          # 样式入口，只有 6 行 @import
+│   │   ├── homura.css          # 样式入口，10 行 @import
 │   │   └── styles/             # tokens / base / library / overlays / controls /
 │   │                           # canvas / legacy / theme-picker / content / mobile-sheets
 │   ├── stores/                 # 9 个 setup store：theme / shelf / reader / ui / settings / importProgress / updates / sync / runtimeLogs
-│   ├── services/               # 65 个：解析、存储、平台适配、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
-│   │   ├── parsers.ts / epubParser.ts / epubType.ts   # 解析调度与漫画/小说判定
-│   │   ├── pagination.ts       # 小说智能分页、章节与图片页构建
-│   │   ├── pdf.ts / mobi.ts / markdown.ts / textEncoding.ts
-│   │   ├── storage.ts / nativeMetadata.ts / nativeStorage.ts / opfs.ts / restore.ts / progress.ts
+│   ├── services/               # 77 个：解析、存储、平台适配、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
+│   │   ├── parsers.ts / epubParser.ts / epubType.ts / epubColumns.ts / epubCss.ts / epubLinks.ts
+│   │   ├── pagination.ts / readerLayout.ts / systemFonts.ts / pageTurn.ts / pageTurnWebGL.ts / pageSnapshot.ts / readerImagePreview.ts
+│   │   ├── pdf.ts / pdfOutline.ts / mobi.ts / markdown.ts / textEncoding.ts
+│   │   ├── storage.ts / bookStorage.ts / managedBook.ts / smartStorage.ts / nativeMetadata.ts / nativeStorage.ts / nativeReference.ts / opfs.ts / restore.ts / progress.ts
 │   │   ├── nativeRuntime.ts / nativeArchive.ts / nativeImport.ts / coverThumb.ts
 │   │   ├── collections.ts / collectionReading.ts / bookTitles.ts / shelfSections.ts
-│   │   ├── syncModel.ts / syncIdentity.ts / syncSnapshot.ts / syncEngine.ts / syncPersistence.ts / webdav.ts
+│   │   ├── syncModel.ts / syncIdentity.ts / syncSnapshot.ts / syncEngine.ts / syncPersistence.ts / webdav.ts / webdavBooks.ts / remoteBooks.ts / remoteBookSource.ts / remoteZip.ts / rangeBook.ts
 │   │   ├── runtimeLogs.ts / runtimeLogExport.ts
 │   │   └── updates.ts / updateDownload.ts / external.ts / readerGestures.ts / archiveAccess.ts / sanitize.ts 等
 │   ├── locales/                # 界面文案：中文原文作 key，en / ja 覆盖
-│   ├── composables/            # 15 个：useImporter / useViewport / useShortcuts / useSheetDrag / useSheetSpring / useI18n /
+│   ├── composables/            # 17 个：useImporter / useViewport / useShortcuts / useSheetDrag / useSheetSpring / useI18n /
 │   │                           # useShelfDialogs / useScrollBounce / useDuplicateImport /
 │   │                           # useReaderBackDismiss / useAndroidBackExit / useSettingsTransition /
-│   │                           # useVolumeKeys / usePanelResizeTransition / useSpringExpand
-│   └── components/             # 49 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、MobileBottomSheet、SyncSettings、
-│                               # ReaderModal、PaginatedView、WebtoonView、DesktopIsland、SettingsView 等
-├── tests/                      # 70 个 .test.mjs（node:test + jsdom）
+│   │                           # useVolumeKeys / usePanelResizeTransition / useSpringExpand /
+│   │                           # useReaderChromeContrast / useVisibleBookCover
+│   └── components/             # 56 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
+│                               # ReaderModal、PaginatedView、WebtoonView、ReaderImagePreview、DesktopIsland、SettingsView 等
+├── tests/                      # 83 个 .test.mjs（node:test + jsdom）
 ├── scripts/                    # check-dark-glow / free-dev-port / generate-icons / release-notes /
 │                               # sync-android-icons / patch-android-manifest
-├── references/                 # MD3 组件写法、token、系统布局、桌面灵动胶囊、bottom sheet、WebDAV 同步协议
-├── src-tauri/                  # Tauri 2 壳、Rust 命令（含 sync_webdav、log_export）、6 个本地 Android 插件、权限与打包配置
+├── references/                 # MD3 组件写法、token、双端浮层规范、桌面灵动胶囊、bottom sheet、WebDAV 同步协议
+├── src-tauri/                  # Tauri 2 壳、Rust 命令（含 sync_webdav、webdav_books、native_reference、page_snapshot、system_fonts、log_export）、6 个本地 Android 插件、权限与打包配置
 ├── public/homura-boot.js       # 首帧前的同步引导脚本（CSP 禁内联，不能挪回 index.html）
 ├── public/vendor/              # 开发环境运行时 Tailwind；生产构建转静态 CSS
 ├── design-preview/             # 设计原型与截图，不是生产代码
@@ -162,7 +168,7 @@ npm run build      # tauri build，Tauri 会先构建前端再打包安装包
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，465 条用例，覆盖解析、书名排序、同名识别、书库归属、目录分组、阅读手势、翻页几何、抽屉拖动、多语言、WebDAV 同步与阅读模式恢复 |
+| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，649 条用例，覆盖解析、书名/作者排序与拼音搜索、同名识别、书库归属、目录分组、阅读手势、翻页几何、抽屉拖动、多语言、WebDAV 同步与阅读模式恢复 |
 | `npm run typecheck` | `vue-tsc --noEmit`，类型检查（当前 0 报错） |
 | `npm run dev:vite` | 只启动 Vite 开发服务器，端口固定为 `5173`，支持 HMR |
 | `npm run build:vite` | `check:dark-glow` + 构建前端到 `dist/`，是最快的构建验证 |
@@ -199,7 +205,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev pat
 开发和代码约束以仓库根目录的 [`AGENTS.md`](../AGENTS.md) 为准。提交前至少运行：
 
 ```bash
-npm test          # 单元测试（465 条）
+npm test          # 单元测试（649 条）
 npm run typecheck # vue-tsc 类型检查
 npm run build:vite
 ```
@@ -222,8 +228,8 @@ CI 只在推送 `v*` 标签或手动触发 `workflow_dispatch` 时运行，不�
 ## 已知限制
 
 - 不支持 DRM 加密书籍、AZW3 / KF8、旧版 Huffman 压缩 MOBI 和加密 PDF。
-- PDF 按固定版式渲染，不能改字号或重排；EPUB 的固定版式、复杂 CSS 和自定义字体也不能完整还原。
+- PDF 按固定版式渲染，不能改字号或重排；流式 EPUB 已支持多栏精排与原书样式保留，但固定版式 EPUB 与部分复杂 CSS / 嵌入式脚本特性仍受限。
 - 目录可以跳转，但目录状态不保存；书签功能尚未实现。
-- 书架搜索只匹配书名与书库名，不支持作者搜索或标签筛选。
+- 书架搜索支持书名、作者与拼音匹配，但标签筛选尚未实现。
 - macOS 安装包尚未签名/公证，首次启动需要手动放行。
-- 项目提供书名排序、同名识别、书库归属、目录分组、手势判定、翻页几何、抽屉双档拖动、多语言词典、WebDAV 同步和阅读模式恢复等单元测试（`npm test`，465 条），配合 `npm run typecheck` 做类型检查；但没有 E2E、覆盖不到完整阅读流程，也没有 ESLint，改动后仍需执行构建并手动回归关键阅读流程。
+- 项目提供书名与作者检索、同名识别、书库归属、目录分组、手势判定、翻页几何、抽屉双档拖动、多语言词典、WebDAV 同步和阅读模式恢复等单元测试（`npm test`，649 条），配合 `npm run typecheck` 做类型检查；但没有 E2E、覆盖不到完整阅读流程，也没有 ESLint，改动后仍需执行构建并手动回归关键阅读流程。

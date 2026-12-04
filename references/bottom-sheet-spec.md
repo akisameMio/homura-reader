@@ -106,7 +106,7 @@
 
 ### 3.2 桌面 `>=900px`
 
-- 阅读器抽屉在桌面变为右侧 side sheet：宽 372px、最大 92%、高度 100%、左侧 28px 圆角。
+- 阅读器抽屉在桌面变为右侧 side sheet：宽 372px、最大 92%、高度 100%、左侧 28px 圆角，支持从面板非输入/滑条区按住向右拖动收回（`useSheetDrag.ts`）。
 - 通用 `MobileBottomSheet` 支持 `desktop-side`：桌面渲染成右侧 372px side sheet，手机仍是底部 sheet；轻量锚定操作使用 `.md-menu`。
 - 桌面打开阅读抽屉时，抽屉与 `.md-scrim` 遮罩浮在阅读画布之上并将画布置为 `inert`，不压缩画布宽度，避免触发小说重分页、双页降级或页码漂移。
 
@@ -190,7 +190,7 @@
 
 手势统一走 `useSheetDrag()`（`src/composables/useSheetDrag.ts`）：
 
-- 拖拽条和整张卡片都能起手；按钮、输入、滑条、页签、`[data-sheet-no-drag]` 不接管。
+- 拖拽条和整张卡片都能起手；按钮、输入、滑条、页签、`[data-sheet-no-drag]` 不接管。桌面 side sheet 同样支持从非输入/滑条/禁拖区域向右拖动，松手后按距离与速度通过 `SIDE_SPRING` 回弹或滑出关闭。
 - 内容滚动区未回到顶部时，向下拖动交还原生滚动；回到顶部后才接管 sheet。
 - 内容溢出时向上拖动增加高度，最大到状态栏下方。最大档位下继续向上交给内容滚动。
 - 向下拖动先收缩回默认档，继续下拉才关闭。
@@ -252,26 +252,35 @@
 | --- | --- | --- |
 | `open` | `false` | 受控打开状态，外壳不会自行修改 |
 | `title` / `titleId` | 必填 | 标题文字与唯一标题 ID |
-| `descriptionId` | `''` | 可选说明元素 ID，映射到 `aria-describedby` |
 | `panelId` | `''` | 面板 ID，可供触发按钮的 `aria-controls` 引用 |
-| `reader` | `false` | 在阅读器容器内挂载，桌面使用右侧栏 |
-| `desktopSide` | `false` | 非阅读器流程在桌面使用右侧栏 |
-| `inlineTabs` | `false` | 头部使用同行页签布局 |
+| `descriptionId` | `''` | 可选说明元素 ID，映射到 `aria-describedby` |
 | `bodyClass` / `footerClass` | `''` | 内容区与底栏的业务样式 |
 | `closeLabel` | `关闭面板` | 关闭按钮的可访问名称 |
+| `backLabel` | `''` | 子视图返回按钮标签（有值时左侧切换为返回按钮） |
 | `backdropDismissible` | `true` | 只控制点击遮罩关闭 |
+| `scrimCloseable` | `false` | `busy` 状态下是否允许点遮罩收起到后台 |
 | `draggable` | `true` | 控制拖拽条和拖动，不影响关闭按钮 / Esc |
 | `busy` | `false` | 禁止关闭按钮、Esc、遮罩、拖动，并设置繁忙语义 |
+| `desktopSide` | `false` | 非阅读器流程在桌面使用右侧栏 |
+| `reader` | `false` | 在阅读器容器内挂载，桌面使用右侧栏 |
+| `inlineTabs` | `false` | 头部使用同行页签布局 |
+| `keyboardAnchored` | `false` | 表单流程冻结打开时可视视口高度，IME 弹起时不顶动面板 |
+| `autoHeight` | `false` | 按内容自适应高度 |
+| `tall` | `false` | 阅读器目录、设置和字体面板使用固定 `78dvh` 基础档 |
+| `resizePage` | `undefined` | 多级子视图切换键，配合 `usePanelResizeTransition` 平滑过渡高度 |
 
-| 事件 / 插槽 | 契约 |
+| 事件 / 插槽 / Expose | 契约 |
 | --- | --- |
 | `close` | 关闭按钮、遮罩、拖动发出的请求；调用方更新 `open` |
+| `back` | 子视图返回按钮点击事件 |
 | `cancel` | Esc 等取消请求，调用方更新 `open` |
 | `opened` | 内容插入后触发，可聚焦表单或定位列表 |
 | `closed` | 退场完成、原生 dialog 关闭、滚动锁释放后触发 |
+| `panel-keydown` | 面板容器键盘事件透传 |
 | 默认插槽 | 可滚动内容 |
-| `status` | 头部的可选状态 |
+| `status` | 头部的可选状态或同行页签 |
 | `footer` | 可选固定操作区 |
+| `body`（expose） | 内容区滚动容器 ref，用于目录等场景滚动定位 |
 
 `busy` 不会自动禁用业务插槽中的按钮；调用方仍须设置 `disabled`、阻止重复提交，
 并决定哪些异步动作允许取消。可取消下载可用 `backdropDismissible=false`、`draggable=false`、

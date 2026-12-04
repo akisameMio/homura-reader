@@ -80,6 +80,8 @@ test('ETA 按整批吞吐估算，自动折算并发，done 小于 2 时不显�
   assert.equal(formatEta(15), '约 15 秒');
   assert.equal(formatEta(125), '约 2 分 5 秒');
   assert.equal(formatImportBytes(90_596_966), '86.4 MB');
+  assert.equal(formatImportBytes(1_138_166_333), '1.06 GB');
+  assert.equal(formatImportBytes(1_181_116_006), '1.10 GB');
 });
 
 test('取消门闩只标记请求，finish 落为 cancelled', () => {

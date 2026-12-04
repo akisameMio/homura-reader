@@ -9,9 +9,9 @@ HOMURA 是一个**本地优先**的 ACGN 阅读器：漫画、轻小说、图集
 
 - 当前版本 `2.3.7`
 - 技术栈：Vue 3 + Pinia + Vite 6 + Tauri 2（Rust）
-- **TypeScript**：`src/services/`（65 个）、`src/stores/`（9 个）、`src/composables/`（15 个）三层的逻辑代码已全部迁移为 `.ts`；`components/`（49 个 `.vue`）的 `<script setup>` 除 `App.vue` 外均已升级为 `lang="ts"`（保留原有运行时 `defineProps({...})` / `defineEmits([...])` 写法，未改写成泛型语法）；入口 `src/main.ts` 亦已迁移。`tsconfig.json` 开 `allowJs: true` 允许 JS/TS 混存，`strict: true`，且 `noImplicitAny` / `noUnusedLocals` / `noUnusedParameters` 均已开启。`npm run typecheck`（`vue-tsc --noEmit`）已清零 0 报错，可作为门槛使用。没有 ESLint；**有单元测试**（`node:test` + jsdom），没有 E2E
+- **TypeScript**：`src/services/`（77 个）、`src/stores/`（9 个）、`src/composables/`（17 个）三层的逻辑代码已全部迁移为 `.ts`；`components/`（56 个 `.vue`）的 `<script setup>` 除 `App.vue` 与 `ShelfBackdrop.vue` 外均已升级为 `lang="ts"`（保留原有运行时 `defineProps({...})` / `defineEmits([...])` 写法，未改写成泛型语法）；入口 `src/main.ts` 亦已迁移。`tsconfig.json` 开 `allowJs: true` 允许 JS/TS 混存，`strict: true`，且 `noImplicitAny` / `noUnusedLocals` / `noUnusedParameters` 均已开启。`npm run typecheck`（`vue-tsc --noEmit`）已清零 0 报错，可作为门槛使用。没有 ESLint；**有单元测试**（`node:test` + jsdom），没有 E2E
 - 新增 / 迁移文件时，指向已迁移 `.ts` 文件（services / stores / composables）的 import 必须写 `.ts` 后缀（Node `--experimental-strip-types` 不会把 `./x.js` 解析到 `x.ts`，只有 Vite / tsc 会）
-- 数据存本机 IndexedDB（`homura_shelf`，v4，5 个 store：`books` / `sources` / `progress` / `collections` / `metadata`）；WebDAV 同步的工作状态单独存 `homura_sync`；Tauri 环境额外把书目 / 书库 / 进度镜像到 `$APPDATA/homura-metadata/homura.sqlite3`；原文件按平台写 `$APPDATA/homura-native-sources`、OPFS（`homura-sources`）或 IndexedDB Blob；主题与设置偏好写 localStorage
+- 数据存本机 IndexedDB（`homura_shelf`，v4，5 个 store：`books` / `sources` / `progress` / `collections` / `metadata`）；WebDAV 同步的工作状态单独存 `homura_sync`；高频冷打开的自动阅读存档与活动样本单独存 `homura_smart_storage`；Tauri 环境额外把书目 / 书库 / 进度镜像到 `$APPDATA/homura-metadata/homura.sqlite3`；原文件按平台写 `$APPDATA/homura-native-sources`、OPFS（`homura-sources`）或 IndexedDB Blob（或开启「原位置入库」保留原生文件引用）；主题与设置偏好写 localStorage
 
 支持的格式：
 
@@ -31,7 +31,7 @@ CBZ / ZIP 与 EPUB 共用原生 ZIP 通道：漫画压缩包只把图片条目�
 | 命令 | 作用 |
 | --- | --- |
 | `npm install` | 安装前端依赖；Tauri 命令找不到时先跑这个 |
-| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，当前 70 个测试文件、465 条用例全绿，约 4 秒。`--experimental-strip-types` 让 Node 直接加载测试所引用的 `.ts` service |
+| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，当前 83 个测试文件、649 条用例全绿（含 1 条需本机 loopback HTTP 的 `webdav.test.mjs` 用例），约 7 秒。`--experimental-strip-types` 让 Node 直接加载测试所引用的 `.ts` service |
 | `npm run typecheck` | `vue-tsc --noEmit`，类型检查 |
 | `npm run dev:vite` | 只起 Vite 开发服务器，固定端口 **5173**（strictPort），带 HMR |
 | `npm run build:vite` | `check:dark-glow` + 构建前端到 `dist/`（最常用的快速验证） |
@@ -50,7 +50,7 @@ CBZ / ZIP 与 EPUB 共用原生 ZIP 通道：漫画压缩包只把图片条目�
 
 环境要求：Node.js 22+、Rust stable ≥ **1.77.2**（`Cargo.toml` 的 `rust-version`），以及对应平台的 Tauri 依赖。
 
-**验证方式**：`npm run build:vite` 必须通过；改动涉及解析 / 存储 / 书库 / 手势时先跑 `npm test`；然后在 `http://localhost:5173` 用浏览器检查控制台无报错，再按改动范围手动验证桌面 / 窄屏 / 三种表面模式。`dist/index.html` 不能直接 `file://` 双击打开，必须走开发服务器或静态服务器。
+**验证方式**：`npm run build:vite` 必须通过；改动涉及解析 / 存储 / 书库 / 手势时先跑 `npm test`；然后在 `http://localhost:5173` 用浏览器检查控制台无报错，再按改动范围手动验证桌面 / 窄屏 / 各表面模式。`dist/index.html` 不能直接 `file://` 双击打开，必须走开发服务器或静态服务器。
 
 CI **不跑** `npm test`，只 `npm ci` + 构建；所以本地跑测试是唯一防线。
 
@@ -64,7 +64,7 @@ src/
   main.ts                  createApp + Pinia + 写入 documentElement.dataset.platform
   App.vue                  总布局、侧栏/底栏骨架、书架筛选与排序、FAB、离屏分页测量器、启动图收尾
   assets/
-    homura.css             样式入口，只有 6 行 @import（顺序即层叠顺序）
+    homura.css             样式入口，10 行 @import（顺序即层叠顺序）
     styles/
       tokens.css           MD3 色彩 / 间距 / 圆角 / 阴影 token，末尾是 legacy 别名映射
       base.css             根布局、平台标记、手机底栏根节点、阅读器返回遮罩与边缘
@@ -77,22 +77,23 @@ src/
       theme-picker.css     主题色板
       content.css          阅读内容排版（小说正文 / 章节 / Markdown）
   stores/                  9 个 setup store：theme / shelf / reader / ui / settings / importProgress / updates / sync / runtimeLogs
-  services/                65 个：解析、存储、平台、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
-  composables/             15 个：useImporter / useViewport / useShortcuts / useSheetDrag / useSheetSpring / useShelfDialogs / useI18n /
+  services/                77 个：解析、存储、平台、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
+  composables/             17 个：useImporter / useViewport / useShortcuts / useSheetDrag / useSheetSpring / useShelfDialogs / useI18n /
                            useScrollBounce / useDuplicateImport / useReaderBackDismiss / useAndroidBackExit /
-                           useSettingsTransition / useVolumeKeys / usePanelResizeTransition / useSpringExpand
+                           useSettingsTransition / useVolumeKeys / usePanelResizeTransition / useSpringExpand /
+                           useReaderChromeContrast / useVisibleBookCover
   locales/                 界面文案目录：messages / en / ja（中文原文作 key）
-  components/              49 个 SFC（视图与交互）
-tests/                     70 个 .test.mjs（node:test + assert/strict + jsdom）
+  components/              56 个 SFC（视图与交互）
+tests/                     83 个 .test.mjs（node:test + assert/strict + jsdom）
 scripts/                   6 个：check-dark-glow / free-dev-port / generate-icons / release-notes /
                            sync-android-icons / patch-android-manifest
-references/                5 份规范：md3-component-guide / tokens / desktop-island / bottom-sheet-spec / sync-protocol
+references/                6 份规范：homura / md3-component-guide / tokens / desktop-island / bottom-sheet-spec / sync-protocol
 public/homura-boot.js      首帧前的同步引导脚本（CSP 禁止内联脚本，不能挪回 index.html）
 public/vendor/             开发环境运行时 Tailwind；生产构建转静态 CSS 并从 dist 删除
 public/pdfjs/              pdf.js 运行时资源，由 vite 插件生成，已 gitignore
-src-tauri/src/             lib.rs 命令注册 + desktop_archive / native_import / metadata_store /
-                           mobi_parser / text_decoder / cover_thumb / update_downloader /
-                           window_state / storage_stats / sync_webdav / log_export
+src-tauri/src/             lib.rs 命令注册 + desktop_archive / native_import / native_reference / metadata_store /
+                           mobi_parser / text_decoder / cover_thumb / page_snapshot / update_downloader /
+                           window_state / storage_stats / sync_webdav / webdav_books / system_fonts / log_export
 src-tauri/plugins/         6 个本地 Android 插件：android-archive / android-installer /
                            android-predictive-back / android-system-bars / android-toast /
                            android-volume-keys
@@ -101,15 +102,16 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 .github/workflows/         三平台 + Android 自动打包
 ```
 
-`src/services/` 的关键分工（65 个文件，别只看名字猜）：
+`src/services/` 的关键分工（77 个文件，别只看名字猜）：
 
-- **解析**：`parsers.ts`（总入口与调度）、`epubParser.ts`、`cbzParser.ts`（CBZ / ZIP 漫画）、`epubType.ts`（漫画/小说判定）、`pdf.ts`、`mobi.ts`、`markdown.ts`、`pagination.ts`（小说智能分页、章节/图片页构建）、`readerLayout.ts`（页宽 / 行高 / 页边距度量）、`textEncoding.ts`
-- **存储**：`storage.ts`（IndexedDB 完整存档 + SQLite 镜像）、`nativeMetadata.ts`、`nativeStorage.ts`、`opfs.ts`、`restore.ts`、`progress.ts`、`mutationQueue.ts`（串行写队列）
-- **原生桥**：`nativeRuntime.ts`（错误码与能力探测）、`nativeArchive.ts`（桌面 EPUB 会话）、`nativeImport.ts`、`coverThumb.ts`、`androidSystemBars.ts`、`updateDownload.ts`
-- **书库/书架**：`collections.ts`（书库层级、归属与目录建库规划）、`collectionReading.ts`（书库内连读顺序）、`bookTitles.ts`（拼音排序）、`shelfSections.ts`（小说/漫画/其他分段）、`bookCover.ts`
-- **同步**：`syncModel.ts`（文档校验与逻辑版本合并）、`syncIdentity.ts`（内容指纹）、`syncSnapshot.ts`（可同步投影）、`syncEngine.ts`（离线基线 / 冲突重试）、`syncPersistence.ts`（`homura_sync` 工作状态）、`webdav.ts`（强 ETag 条件读写）
+- **解析与排版**：`parsers.ts`（总入口与调度）、`epubParser.ts`、`epubType.ts`（漫画/小说判定）、`epubColumns.ts`（Shadow DOM + Multi-column 多栏精排）、`epubCss.ts`、`epubLinks.ts`、`cbzParser.ts`（CBZ / ZIP 漫画）、`pdf.ts`、`pdfOutline.ts`、`mobi.ts`、`markdown.ts`、`pagination.ts`（小说智能分页、章节/图片页构建）、`readerLayout.ts`（页宽 / 行高 / 页边距 / 章节刻度度量）、`systemFonts.ts`、`textEncoding.ts`
+- **翻页与阅读交互**：`pageTurn.ts`、`pageTurnGeometry.ts`、`pageTurnWebGL.ts`（WebGL 卷页）、`pageSnapshot.ts`（纸面快照）、`readerTransition.ts`、`readerGestures.ts`、`readerImagePreview.ts`
+- **存储与原位置入库**：`storage.ts`（IndexedDB 完整存档 + SQLite 镜像）、`bookStorage.ts`、`bookMetadata.ts`、`managedBook.ts`、`smartStorage.ts` / `smartStorageRuntime.ts` / `smartStorageSettings.ts`（智能阅读存档）、`nativeMetadata.ts`、`nativeStorage.ts`、`nativeReference.ts`（原位置文件引用）、`opfs.ts`、`restore.ts`、`progress.ts`、`mutationQueue.ts`（串行写队列）、`storageStats.ts`
+- **原生桥**：`nativeRuntime.ts`（错误码与能力探测）、`nativeArchive.ts`（桌面 EPUB 会话）、`nativeImport.ts`、`coverThumb.ts`、`androidSystemBars.ts`、`androidToast.ts`、`updateDownload.ts`
+- **书库/书架**：`collections.ts`（书库层级、归属与目录建库规划）、`collectionReading.ts`（书库内连读顺序）、`bookTitles.ts`（书名/作者拼音排序与搜索）、`shelfSections.ts`（小说/漫画/其他分段）、`bookCover.ts`
+- **同步与远程阅读**：`syncModel.ts`（文档校验与逻辑版本合并）、`syncIdentity.ts`（内容指纹）、`syncSnapshot.ts`（可同步投影）、`syncEngine.ts`（离线基线 / 冲突重试）、`syncPersistence.ts`（`homura_sync` 工作状态）、`webdav.ts`（强 ETag 条件读写）、`webdavBooks.ts`、`remoteBooks.ts`、`remoteBookSource.ts`、`remoteZip.ts`、`rangeBook.ts`
 - **运行日志**：`runtimeLogs.ts`（环形缓冲与 console / 全局错误捕获）、`runtimeLogExport.ts`（桌面原生保存 / 浏览器下载 / Android 剪贴板）
-- **其它**：`platform.ts`、`archiveAccess.ts`（JSZip 与原生统一的压缩包适配层）、`sanitize.ts`、`readerGestures.ts`、`updates.ts`、`external.ts`、`demo.ts`、`utils.ts`
+- **其它**：`platform.ts`、`archiveAccess.ts`（JSZip 与原生统一的压缩包适配层）、`sanitize.ts`、`i18n.ts`、`spring.ts`、`sheetDialogs.ts`、`settingsSectionHistory.ts`、`settingsSelectMotion.ts`、`settingsSelectScrollLock.ts`、`priorityQueue.ts`、`updates.ts`、`external.ts`、`demo.ts`、`utils.ts`
 
 ## 4. 代码与架构约定
 
@@ -138,7 +140,7 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 
 ## 5. UI 规则（弱约束 / 倾向性指引）
 
-界面已全量 Material Design 3 化：**10 套主题 × 白昼/护眼/夜间 3 种表面**。以下规则是**推荐约定**，帮助新 UI 与既有界面保持一致；一般情况下优先遵循，如果确有必要、且经过权衡（或在 PR / 说明里写明理由）可以偏离，不算违规。真正的硬边界（启动不黑屏、CSP、存储降级等）见第 6 节。
+界面已全量 Material Design 3 化：**10 套主题 × 白昼/夜间（含纯黑）表面**，阅读器另提供独立的羊皮纸 / 护眼绿纸面。以下规则是**推荐约定**，帮助新 UI 与既有界面保持一致；一般情况下优先遵循，如果确有必要、且经过权衡（或在 PR / 说明里写明理由）可以偏离，不算违规。真正的硬边界（启动不黑屏、CSP、存储降级等）见第 6 节。
 
 ### 5.1 颜色
 
@@ -152,9 +154,9 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 
 ### 5.2 主题与表面
 
-- 根节点靠 `data-theme`（green/mint/cyan/blue/violet/orchid/sakura/red/amber/olive）+ `data-mode`（light/warm/dark）切换。组件应统一调 `theme.setThemeColor()` / `theme.setSurfaceMode()` 切主题，不要自行改 `data-theme` / `data-mode`。
+- 根节点靠 `data-theme`（green/mint/cyan/blue/violet/orchid/sakura/red/amber/olive）+ `data-mode`（light/dark，设置里可选跟随系统 `auto`）+ `data-black`（pure/standard）切换；阅读器另通过 `.reader-surface[data-reader-mode]` 提供 `parchment` / `green` 或跟随全局设置。组件应统一调 `theme.setThemeColor()` / `theme.setSurfaceMode()` / `theme.setPureBlackMode()` / `theme.setReaderSurfaceMode()` 切换，不要自行改根节点属性。
 - 新增主题必须同步：`styles/tokens.css` 的明色块与暗色块；`stores/theme.ts` 的 `THEME_OPTIONS`（名称与三阶 `tones` 预览色）。设置页用 `ThemeSwatchGrid.vue` 展示色板。
-- 三种表面的画布底色是硬编码常量，改主题时要一起看：`{ light: '#F8FAFC', warm: '#FAF6EE', dark: '#0F1115' }`，同时出现在 `public/homura-boot.js` 与 `stores/theme.ts`。
+- 全局表面的画布底色是硬编码常量，改主题时要一起看：`{ light: '#F8FAFC', dark: '#0F1115', black: '#000000' }`，同时出现在 `public/homura-boot.js` 与 `stores/theme.ts`。
 - 外观设置页的色板在可用宽度达到 **530px** 时排成一行，否则使用 **5 列 × 2 行**。单个色块保持 44px 的触控尺寸。
 
 ### 5.3 布局与断点
@@ -166,9 +168,9 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 - macOS Tauri 的书架使用内容区内部滚动（`.has-contained-shelf-scroll`）：侧栏、顶栏和背景装饰留在外壳，只有 `main.library-scroll` 滚动；`LibraryHeader` 的 `contained-scroll`、滚轮转发与回到顶部都要跟这层判定同步，其他桌面平台继续使用窗口滚动。
 - 侧栏展开/折叠使用 `280ms` 宽度与内部位置过渡；`prefers-reduced-motion: reduce` 时直接切换。
 - 展开侧栏在 `900–1079px` 时，书架顶栏搜索框独占一行；`>=1080px` 才嵌入顶栏中段，避免压住标题和右侧按钮。
-- 手机底部导航由 `SideNav.vue` 管理。默认使用可横向拖动的悬浮胶囊，可在外观设置中切换到标准贴底导航栏。两种样式都要为内容区保留 `.md-bottom-nav-space`（`6.5rem + safe-area`）。
+- 手机底部导航由 `SideNav.vue` 管理。默认使用可横向拖动的悬浮胶囊，可在外观设置中切换到标准贴底导航栏。两种样式都要为内容区保留 `.md-bottom-nav-space`（`5.5rem + safe-area`）。
 - 网格建议只用 `.md-shelf-grid`，跨列用 `.md-featured-cell`；FAB 与桌面灵动胶囊都用 `.md-fab-pos`，尽量避免在组件里另写 `grid-cols-*`。
-- 抽屉：桌面右侧 `w-[372px]`。手机底部基础档按内容定高，上限 `78dvh`，阅读器目录、设置和字体面板使用固定基础档。内容溢出时可整卡上拖到状态栏下方（`100dvh - safe-area-top - 8px`），向下拖先回基础档，再下拉关闭。顶部采用 `rounded-t-[28px]`、拖拽条和安全区留白。阅读器遮罩用 `.md-scrim`，通用手机面板用 `MobileBottomSheet.vue` 的原生 dialog / backdrop。进出场统一 `useSheetSpring()`，拖动统一 `useSheetDrag()`，不再新增 `md-sheet-enter-active`。**新增 bottom sheet 必须遵守 [references/bottom-sheet-spec.md](references/bottom-sheet-spec.md)**，并复用 `MobileBottomSheet.vue`。阅读器传 `reader`，沿用阅读器内的遮罩层级和桌面侧栏。阅读目录、字体选择和更新日志保留当前设计。
+- 抽屉：桌面右侧 `w-[372px]`，支持在面板非输入/滑条区按住向右拖动收回（`useSheetDrag()`）。手机底部基础档按内容定高，上限 `78dvh`，阅读器目录、设置和字体面板使用固定基础档。内容溢出时可整卡上拖到状态栏下方（`100dvh - safe-area-top - 8px`），向下拖先回基础档，再下拉关闭。顶部采用 `rounded-t-[28px]`、拖拽条和安全区留白。阅读器遮罩用 `.md-scrim`，通用手机面板用 `MobileBottomSheet.vue` 的原生 dialog / backdrop。进出场统一 `useSheetSpring()`，拖动统一 `useSheetDrag()`，不再新增 `md-sheet-enter-active`。**新增 bottom sheet 必须遵守 [references/bottom-sheet-spec.md](references/bottom-sheet-spec.md)**，并复用 `MobileBottomSheet.vue`。阅读器传 `reader`，沿用阅读器内的遮罩层级和桌面侧栏。阅读目录、字体选择和更新日志保留当前设计。
 - **z-index 阶梯**（新增层先沿用现有层级，别随手写大数）：
 
   | 层 | z-index | 位置 |
@@ -178,7 +180,8 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
   | 阅读器返回边缘 | 31 | `.reader-back-edge` |
   | 阅读状态条 | 35 | `.md-reader-status` |
   | 手机底部导航 / 遮罩 / FAB / 灵动胶囊 | 40 | `#homura-mobile-nav-root`、`.md-scrim`、`.md-fab-pos` |
-  | 阅读器返回遮罩 | 45 | `.reader-back-scrim` |
+  | 书本详情页 | 44 | `BookDetailView.vue`（`.book-detail-layer`） |
+  | 阅读器返回遮罩 / 设置容器变换 | 45 | `.reader-back-scrim`、`.settings-transition-layer` |
   | sheet / 抽屉 / 阅读器本体 | 50 | `.md-drawer`、`ReaderModal.vue` |
   | 拖拽导入遮罩 / 长按拖拽 ghost | 60 / 65 | `DragOverlay.vue`、`.md-touch-drag-ghost` |
   | 主题切换遮罩 / 启动图 | 9999 / 10000 | `.surface-reveal`、`#homura-splash` |
@@ -206,7 +209,7 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 1. **启动不许黑屏**：`tauri.conf.json` 里主窗口 `visible: false`，`src-tauri/src/lib.rs` 在 `PageLoadEvent::Finished` 后才 `show()`；前端另有 `#homura-splash`（`SPLASH_MIN_DURATION = 720`）接棒。不要改成启动即显示。
 2. **首帧不许闪主题**：`public/homura-boot.js` 在 `<head>` 里以普通脚本同步加载，首帧前读 `homura_theme_color` / `homura_surface_mode` 并写 `data-theme` / `data-mode` / `dark`，同时改 theme-color meta。不要挪进 Vue 里异步恢复，也不要退回 `index.html` 内联写法（CSP 的 `script-src` 不含 `'unsafe-inline'`）。
 3. **标题栏跟内容一起换色**：模式切换时，原生窗口 `setTheme` / `setBackgroundColor` 必须在动画**开始时**调用，不能等动画结束。逻辑在 `stores/theme.ts` 的 `setSurfaceMode`。
-4. **模式切换动画**：从被点击的「白昼 / 护眼 / 夜间」按钮中心圆形展开新配色。`stores/theme.ts` 用旧表面色遮罩与透明遮罩孔实现，`SURFACE_REVEAL_DURATION = 720`；按钮坐标由 `MdSegmentedControl` 通过 `update:modelValue` 的第二个参数传入。WebKit 下 View Transitions API 不可靠，不要换回去。切换期间 `html.surface-switching` 会抑制全局过渡，别加冲突的全局 transition。
+4. **模式切换动画**：从被点击的「白昼 / 夜间 / 跟随系统设置」按钮中心圆形展开新配色。`stores/theme.ts` 用旧表面色遮罩与透明遮罩孔实现，`SURFACE_REVEAL_DURATION = 720`；按钮坐标由 `MdSegmentedControl` 通过 `update:modelValue` 的第二个参数传入。WebKit 下 View Transitions API 不可靠，不要换回去。切换期间 `html.surface-switching` 会抑制全局过渡，别加冲突的全局 transition。
 5. **顶部工具栏自动隐藏 2.2 秒**：`stores/ui.ts` 的 `AUTO_HIDE_DELAY = 2200`；点击阅读画布 / 轻点可唤出。抽屉打开时不自动隐藏。底部页脚常驻纸面，不跟随顶栏隐藏。
 6. **移动端手势**：横向滑动跟手翻页，带阻尼与回弹。轻点画布左右两侧各 20%（每侧最多 180px）触发对应方向的翻页，中间切换工具栏。轻点阈值为 300ms / 8px，由 `readerGestures.ts` 维护。手势层 z-index 必须高于阅读舞台，否则会被图片层拦截。
 7. **窄屏强制单页**：`DOUBLE_SPREAD_MIN_WIDTH = 768`，`<768` 即使设置里选了双页也只按单页渲染。
@@ -215,7 +218,7 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 10. **PDF 资源必须随包分发**：`vite.config.js` 的 `pdfjsAssets` 插件会把 `cmaps / standard_fonts / wasm / iccs` 同步到 `public/pdfjs`。删掉插件会导致 PDF 白屏。`public/pdfjs` 已 gitignore，不要提交。
 11. **PDF 渲染约束**：按页懒加载，`MAX_CACHED_PAGES = 24`；首次打开默认单页（`applyLayoutForBook` 里 `if (book.format === 'pdf') next.spread = 1`）；不支持字号调整与重排。
 12. **Markdown 安全**：输出会进 `v-html`，原始 HTML 必须经 `sanitize.ts` 的 `ALLOWED_TAGS` 白名单校验，链接/图片只放行 `http/https/mailto/tel` 与相对路径。章节按一级/二级标题切分，并排除代码块内的标题标记。
-13. **进度与排版记忆**：翻页、滚轮、条漫滚动、拖进度条都要按书保存，包含方向 / 单双页 / 首页单排 / 字号（14–28，偶数档）/ 字体（宋 / 黑 / 楷）/ 行距 / 页边距 / 条漫尺寸。目录展开状态与书签目前**没有**持久化，书签功能尚未实现，这是已知限制，不要假装已支持。
+13. **进度与排版记忆**：翻页、滚轮、条漫滚动、拖进度条都要按书保存，包含方向 / 单双页 / 首页单排 / 跟随原书排版 / 竖排文字 / 字号（14–28，偶数档）/ 字体（内置 5 套 + 桌面系统已安装字体）/ 独立西文字体 / 行距 / 页边距 / 条漫尺寸。目录展开状态与书签目前**没有**持久化，书签功能尚未实现，这是已知限制，不要假装已支持。
 14. **重对象不进响应式深度代理**：见第 4 节。`PaginatedView` 的双缓冲动画对象尤其不能变成 `ref` 深层代理。
 15. **桌面原生压缩包会话**：EPUB / CBZ / ZIP 只从 `homura-native-sources` 读取，Rust 按 ZIP 中央目录随机读取条目到 AppCache；CBZ 只暴露图片条目，路径越界、条目过多、解压超限必须直接失败。JSZip 只对不可用、暂不支持或普通解析失败回退，不能吞掉 `NATIVE_SECURITY_LIMIT` / `NATIVE_LIMIT_EXCEEDED`。
 16. **封面与元数据原生兜底**：封面缩略图优先走 Rust `create_cover_thumbnail` / `create_cover_thumbnail_from_archive`，格式不支持、命令不可用或没有 Tauri 时才回退 Canvas；原生像素 / 输入大小上限不得继续交给 JS 重试。SQLite 元数据失败时回退 IndexedDB，但 `dirty` 标记与删除顺序不能删，否则旧镜像可能复活已删除书本。
@@ -224,7 +227,7 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 19. **应用内更新只认官方仓库**：`updates.ts` 的 `REPOSITORY_URL` 与 `external.ts` 的白名单都锁死 `github.com/Leon-Ning-san/HomuraReader`；下载只校验字节数与 `expected_size` 一致，没有签名/哈希校验，不要对外宣称更强保证。
 20. **Android 预见式返回**：`useReaderBackDismiss` 直接写 `--homura-back-*` CSS 变量驱动动画，**不能**改成响应式状态，否则返回手势会掉帧。native 模式（API 34+）必须同时保留 `app.onBackButtonPress` 的 JS 兜底监听：框架在 `Checker` 校验不过时只打日志、静默丢弃原生回调，插件却照样 resolve，一旦撤掉 JS 监听，阅读器期间就没有任何返回消费者，返回会落到 Tauri `AppPlugin` 的 `activity.onBackPressed()` 直接 finish 并退回桌面。原生回调是 top 时 JS 收不到事件，两条通道不会重复触发，不要「优化」成单通道。
 21. **CSP 严格白名单**：`tauri.conf.json` 的 `app.security.csp` 已启用，`script-src` 不含 `'unsafe-inline'`，注入的 `<script>` 与 `on*` 事件处理器会被浏览器直接拦掉；`'unsafe-eval'` 是 vendor Tailwind 运行时与 pdf.js wasm 必需的，别删。漫画页走 asset 协议，`img-src` / `media-src` 必须保留 `asset:` 与 `http://asset.localhost`（Windows / Android 用 `http://asset.localhost`，macOS / Linux / iOS 用 `asset://localhost`），删掉会整本漫画白屏。新增站外请求域名要同步登记进 `connect-src`；启动引导只能放 `public/homura-boot.js`。
-22. **WebDAV 同步边界**：同步默认关闭，只发送阅读进度、收藏、书库与内容指纹，不上传原文件、正文、封面或本机路径；密码按用户要求随连接保存在本机，移除连接时清除，不写入 `homura_sync` 或远端同步文档。元数据同步只读写固定文件 `homura-sync-v1.json`；远程书籍另用只读 PROPFIND 与有界 Range GET 浏览和在线阅读，不落盘原文件，生产地址必须 HTTPS（仅 loopback 允许 HTTP），已有文件必须提供强 ETag，创建 / 更新分别使用 `If-None-Match: *` 与 `If-Match`，禁止退化成无条件覆盖。同步应用必须走 `HomuraStore.applySyncMetadata` 的快照核对，保留每台设备的排版设置与 SQLite dirty 重建顺序。
+22. **WebDAV 同步边界**：同步默认关闭，只发送阅读进度、收藏、书库与内容指纹，不上传原文件、正文、封面或本机路径；`localStorage` 禁止明文保存密码，原生端由 Rust 命令保存到应用私有凭据文件并在重启时自动恢复，纯 Web 端仅留存当前会话内存，移除连接时一并清除，不写入 `homura_sync` 或远端同步文档。元数据同步只读写固定文件 `homura-sync-v1.json`；远程书籍另用只读 PROPFIND 与有界 Range GET 浏览和在线阅读，不落盘原文件，生产地址必须 HTTPS（仅 loopback 允许 HTTP），已有文件必须提供强 ETag，创建 / 更新分别使用 `If-None-Match: *` 与 `If-Match`，禁止退化成无条件覆盖。同步应用必须走 `HomuraStore.applySyncMetadata` 的快照核对，保留每台设备的排版设置与 SQLite dirty 重建顺序。
 
 ## 7. 常见坑
 
@@ -260,7 +263,7 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 - [ ] `npm run build:vite` 通过，控制台无报错、无 404。
 - [ ] 动了 `services/` 的解析 / 存储 / 书库 / 手势逻辑时，`npm test` 全绿（必要时补用例，测试在 `tests/`）。
 - [ ] 浏览器 390px / 899px / 900px / 1440px 四档宽度下无横向溢出、底部导航和 FAB 不压内容。
-- [ ] 白昼 / 护眼 / 夜间三种表面逐屏检查，没有硬编码白字或暗底发灰。
+- [ ] 白昼 / 夜间（含纯黑）以及阅读器羊皮纸 / 护眼绿纸面逐屏检查，没有硬编码白字或暗底发灰。
 - [ ] 改 UI：10 套主题都能切，窄屏外观设置页色板双行五列，sheet 可关闭，`prefers-reduced-motion` 不崩。
 - [ ] 新增 / 重做 bottom sheet：通过 [专用验收清单](references/bottom-sheet-spec.md#8-验收清单)，复用共享外壳；关闭动画结束后才清理内容，焦点与滚动锁正确恢复。
 - [ ] 改阅读器：LTR / RTL / 竖排、单页 / 双页、翻页动画、进度恢复都正常。

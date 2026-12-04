@@ -4,16 +4,27 @@
     @close="closeSheet" @cancel="closeSheet" @opened="focusMinimize" @closed="finishClose">
     <ImportProgressPanel ref="panelRef" @retry="$emit('retry')" @close="closeSheet" />
     <template #footer>
-      <button v-if="primaryAction" type="button" :class="primaryAction.variant === 'primary' ? 'md-filled-button' : 'md-tonal-button'"
-        :disabled="primaryAction.disabled" @click="runPrimaryAction"><MdIcon :name="primaryAction.icon" />{{ primaryAction.label }}</button>
-      <button v-if="isRunning || displayProgress?.canRetry" ref="secondaryButton" type="button"
-        class="md-text-button" @click="closeSheet">{{ isRunning ? t('收起，继续导入') : t('关闭') }}</button>
+      <template v-if="isRunning">
+        <button ref="minimizeButton" type="button" class="md-filled-button" @click="closeSheet">
+          {{ t('收起，继续导入') }}
+        </button>
+        <button v-if="primaryAction" type="button" class="md-text-button import-stop-action"
+          :disabled="primaryAction.disabled" @click="runPrimaryAction">
+          <MdIcon :name="primaryAction.icon" :size="18" />{{ primaryAction.label }}
+        </button>
+      </template>
+      <template v-else>
+        <button v-if="primaryAction" ref="resultButton" type="button" :class="primaryAction.variant === 'primary' ? 'md-filled-button' : 'md-tonal-button'"
+          :disabled="primaryAction.disabled" @click="runPrimaryAction"><MdIcon :name="primaryAction.icon" />{{ primaryAction.label }}</button>
+        <button v-if="displayProgress?.canRetry" type="button"
+          class="md-text-button" @click="closeSheet">{{ t('关闭') }}</button>
+      </template>
     </template>
   </MobileBottomSheet>
 </template>
 
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue';
+import { computed, nextTick, shallowRef, watch } from 'vue';
 import { useImportProgressStore } from '../stores/importProgress.ts';
 import ImportProgressPanel from './ImportProgressPanel.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
@@ -25,7 +36,8 @@ const { t } = useI18n();
 defineEmits(['retry']);
 const store = useImportProgressStore();
 const panelRef = shallowRef<InstanceType<typeof ImportProgressPanel> | null>(null);
-const secondaryButton = shallowRef<HTMLButtonElement | null>(null);
+const minimizeButton = shallowRef<HTMLButtonElement | null>(null);
+const resultButton = shallowRef<HTMLButtonElement | null>(null);
 const open = computed(() => store.status !== 'idle' && store.expanded);
 const primaryAction = computed(() => panelRef.value?.primaryAction);
 const displayProgress = shallowRef<{ status: string; canRetry: boolean } | null>(null);
@@ -43,12 +55,17 @@ watch([open, () => store.status, () => store.canRetry], ([isOpen, status, canRet
   dismissOnClosed = null;
 }, { immediate: true });
 
-watch(isRunning, running => {
-  if (running && open.value) focusMinimize();
-}, { flush: 'post' });
+watch(isRunning, async running => {
+  const active = document.activeElement;
+  const wasFooterAction = active?.closest('#mobile-import-progress .md-mobile-sheet-footer');
+  await nextTick();
+  if (!open.value || running !== isRunning.value) return;
+  if (running) focusMinimize();
+  else if (wasFooterAction && !active?.isConnected) panelRef.value?.focusInitial(resultButton.value);
+});
 
 function focusMinimize() {
-  if (isRunning.value) panelRef.value?.focusInitial(secondaryButton.value);
+  if (isRunning.value) panelRef.value?.focusInitial(minimizeButton.value);
 }
 
 function runPrimaryAction() {
@@ -71,3 +88,9 @@ function finishClose() {
     && store.startedAt === result.startedAt && store.finishedAt === result.finishedAt) store.dismiss();
 }
 </script>
+
+<style scoped>
+.import-stop-action {
+  color: var(--md-error);
+}
+</style>

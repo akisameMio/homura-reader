@@ -20,9 +20,9 @@
 - [ImportProgressSheet.vue](../src/components/ImportProgressSheet.vue)：手机导入进行中 / 完成独立 bottom sheet。
 - [DuplicateImportSheet.vue](../src/components/DuplicateImportSheet.vue)：手机同名确认独立 bottom sheet 外壳。
 - [ShelfDialogSheet.vue](../src/components/ShelfDialogSheet.vue)：手机添加内容与书库确认共用的 bottom sheet。
-- [useShelfDialogs.js](../src/composables/useShelfDialogs.js)：书库确认的 Promise 队列。
-- [importProgress.js](../src/stores/importProgress.js)：导入任务、取消、失败重试、自动收起。
-- [updates.js](../src/stores/updates.js)：更新版本、下载、安装与更新面板开关。
+- [useShelfDialogs.ts](../src/composables/useShelfDialogs.ts)：书库确认的 Promise 队列。
+- [importProgress.ts](../src/stores/importProgress.ts)：导入任务、取消、失败重试、自动收起。
+- [updates.ts](../src/stores/updates.ts)：更新版本、下载、安装与更新面板开关。
 - [App.vue](../src/App.vue)：桌面 / 手机分流、body overflow 锁定与 island 挂载。
 
 ## 1. 设计目标
@@ -594,4 +594,4 @@ const isTextEntry = active && (
 - [ ] `prefers-reduced-motion: reduce` 下不崩、不闪、不残留中间态
 - [ ] 键盘：Tab 不逃出 surface，Escape 能关闭，关闭后焦点回到正确触发点
 - [ ] 输入框聚焦时后台更新不会抢焦点
-- [ ] 白昼 / 护眼 / 夜间三种表面都没有硬编码白字、暗底发灰或白色泛光
+- [ ] 白昼 / 夜间（含纯黑）表面都没有硬编码白字、暗底发灰或白色泛光

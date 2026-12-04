@@ -205,15 +205,14 @@
   display: block;
   width: 100%;
   height: 52px;
-  padding: 0 14px;
-  border: 1px solid var(--md-outline-variant);
+  padding: 0 16px;
+  border: 0;
   border-radius: 16px;
   background: var(--md-surface-low);
   color: var(--md-on-surface);
   font-size: 16px;
-  transition:
-    border-color var(--md-duration-short) var(--md-ease-emphasized),
-    box-shadow var(--md-duration-short) var(--md-ease-emphasized);
+  caret-color: var(--md-primary);
+  transition: background-color var(--md-duration-short) var(--md-ease-emphasized);
 }
 .md-mobile-sheet-field::placeholder {
   color: var(--md-on-surface-variant);
@@ -222,20 +221,19 @@
 .md-mobile-sheet-field:focus,
 .md-mobile-sheet-field:focus-visible {
   outline: none;
-  border-color: var(--md-primary);
-  box-shadow:
-    inset 0 0 0 1px var(--md-primary),
-    0 0 0 3px color-mix(in oklab, var(--md-primary) 16%, transparent);
+  background: color-mix(in oklab, var(--md-primary) 8%, var(--md-surface-low));
+}
+.md-mobile-sheet-field:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: -2px;
 }
 .md-mobile-sheet-field[aria-invalid="true"] {
-  border-color: var(--md-error);
+  background: color-mix(in oklab, var(--md-error) 10%, var(--md-surface-low));
 }
 .md-mobile-sheet-field[aria-invalid="true"]:focus,
 .md-mobile-sheet-field[aria-invalid="true"]:focus-visible {
-  border-color: var(--md-error);
-  box-shadow:
-    inset 0 0 0 1px var(--md-error),
-    0 0 0 3px color-mix(in oklab, var(--md-error) 16%, transparent);
+  background: color-mix(in oklab, var(--md-error) 14%, var(--md-surface-low));
+  outline-color: var(--md-error);
 }
 .md-mobile-sheet-field-head {
   display: flex;

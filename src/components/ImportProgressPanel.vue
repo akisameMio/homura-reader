@@ -2,14 +2,14 @@
   <section ref="panelRef" class="import-progress-content" :class="{ 'is-island': desktop, 'is-all-failed': isAllFailed, 'has-failures': showFailureState }" tabindex="-1">
     <div v-if="display.total > 0" class="md-mobile-sheet-card is-padded">
       <div class="import-overview mobile-import-overview">
-        <div class="import-count"><b>{{ display.done }}<span> / {{ display.total }}</span></b><small>{{ t('本作品已处理') }}</small></div>
+        <div class="import-count"><b>{{ display.done }}<span> / {{ display.total }}</span></b><small>{{ t('部作品已处理') }}</small></div>
         <div class="import-percent"><b v-if="!isIndeterminate">{{ display.percent }}%</b><span>{{ statusMeta }}</span></div>
       </div>
-      <div class="import-track" :class="{ 'is-indeterminate': isIndeterminate, 'is-partial-failed': isPartialFailed }" :style="trackStyle" role="progressbar"
+      <div class="import-track" :class="{ 'is-indeterminate': isIndeterminate, 'is-flowing': display.isRunning && !isIndeterminate, 'is-snapping': isSnapping, 'is-partial-failed': isPartialFailed }" :style="trackStyle" role="progressbar"
         :aria-label="t('导入进度')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="isIndeterminate ? undefined : display.percent">
-        <i ref="progressFill"></i>
+        <i :style="isIndeterminate ? undefined : { '--import-fill': String(visualFill) }"></i>
       </div>
-      <div v-if="display.isRunning" class="import-steps" aria-hidden="true">
+      <div v-if="display.isRunning && display.total === 1" class="import-steps" aria-hidden="true">
         <template v-for="(step, index) in steps" :key="step.key">
           <span class="import-step" :class="{ 'is-done': stepState(step.key) === 'complete', 'is-active': stepState(step.key) === 'active' }">
             <MdIcon name="check" :size="12" class="import-step-check" />{{ t(step.label) }}
@@ -38,7 +38,11 @@
     <div class="md-mobile-sheet-card">
       <div v-if="display.status === 'running'" class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon is-accent"><MdIcon name="upload_file" /></span>
-        <span class="md-mobile-sheet-copy"><b class="import-failure-name" :title="display.currentName || undefined">{{ display.currentName || t('准备下一本…') }}</b><small>{{ desktop ? t('当前文件') : t('当前{0}', { 0: phaseLabel }) }}</small></span>
+        <span class="md-mobile-sheet-copy">
+          <b class="import-current-name" :title="shownCurrentName || undefined">{{ formattedCurrentName || t('准备下一本…') }}</b>
+          <small>{{ desktop || display.total > 1 ? t('当前文件') : t('当前{0}', { 0: shownPhaseLabel }) }}</small>
+        </span>
+        <span v-if="display.total > 1" class="import-phase-pill">{{ shownPhaseLabel }}</span>
       </div>
       <div class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon"><MdIcon name="folder_open" /></span>
@@ -58,7 +62,6 @@ import {
 } from '../stores/importProgress.ts';
 import MdIcon from './MdIcon.vue';
 import { useI18n } from '../composables/useI18n.ts';
-import { makeAxis, runSpring, snapAxes } from '../services/spring.ts';
 
 const { t } = useI18n();
 
@@ -97,34 +100,45 @@ const display = computed<ReturnType<typeof readProgress>>(previous => (
 ));
 // 单本导入只知道当前阶段，无法按作品数估算未完成时的百分比。
 const isIndeterminate = computed(() => display.value.isRunning && display.value.total === 1);
-const progressFill = shallowRef<HTMLElement | null>(null);
-const progressSpring = makeAxis(0, 560);
-const progressAxes = [progressSpring];
-const reduceMotion = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-reduced-motion: reduce)') : undefined;
-let stopProgressSpring: (() => void) | null = null;
-
+const PHASE_SUB_PROGRESS: Record<string, number> = {
+  read: 0.22,
+  parse: 0.55,
+  cover: 0.78,
+  confirm: 0.85,
+  save: 0.92
+};
+const visualFill = ref(0);
+const isSnapping = ref(false);
+let snapFrame = 0;
+function triggerSnapReset() {
+  cancelAnimationFrame(snapFrame);
+  isSnapping.value = true;
+  snapFrame = requestAnimationFrame(() => {
+    snapFrame = requestAnimationFrame(() => {
+      snapFrame = 0;
+      isSnapping.value = false;
+    });
+  });
+}
 watch(
-  [progressFill, () => display.value.startedAt, () => display.value.percent, isIndeterminate],
-  ([fill, startedAt, percent, indeterminate], [previousFill, previousStart, previousPercent, wasIndeterminate]) => {
-    progressSpring.target = percent / 100;
-    const paint = () => fill?.style.setProperty('--import-fill', String(Math.min(progressSpring.pos, progressSpring.target)));
-
-    if (!fill || fill !== previousFill || startedAt !== previousStart || percent < previousPercent
-      || indeterminate || wasIndeterminate || reduceMotion?.matches) {
-      stopProgressSpring?.();
-      stopProgressSpring = null;
-      snapAxes(progressAxes);
-      paint();
+  () => [display.value.startedAt, display.value.status, display.value.total, display.value.done, display.value.percent, display.value.phase, isIndeterminate.value] as const,
+  ([startedAt, status, total, done, percent, phase, indeterminate], previous) => {
+    const previousStart = previous?.[0];
+    if (status === 'running' && (startedAt !== previousStart || previous?.[1] !== 'running')) {
+      visualFill.value = 0;
+      triggerSnapReset();
+    }
+    if (indeterminate) return;
+    if (status !== 'running' || total <= 0) {
+      visualFill.value = Math.max(0, Math.min(1, percent / 100));
       return;
     }
-
-    // 批量任务连续完成时只更新目标，沿用动画当前的位置和速度。
-    if (stopProgressSpring || progressSpring.pos === progressSpring.target) return;
-    stopProgressSpring = runSpring(progressAxes, paint, () => { stopProgressSpring = null; }, {
-      stopWhen: () => !!reduceMotion?.matches || progressSpring.pos >= progressSpring.target
-    });
+    const base = done / total;
+    const bonus = (PHASE_SUB_PROGRESS[phase] ?? 0) / total;
+    const candidate = Math.min(0.99, base + bonus);
+    visualFill.value = Math.max(visualFill.value, candidate);
   },
-  { flush: 'post' }
+  { immediate: true }
 );
 const retryFeedback = ref(false);
 let retryFeedbackTimer = 0;
@@ -153,9 +167,56 @@ watch(
     });
   }
 );
+const shownCurrentName = ref(display.value.currentName);
+const shownPhase = ref(display.value.phase);
+let currentThrottleTimer = 0;
+let lastCurrentPaintAt = -Infinity;
+function clearCurrentThrottleTimer() {
+  window.clearTimeout(currentThrottleTimer);
+  currentThrottleTimer = 0;
+}
+watch(
+  () => [display.value.status, display.value.currentName, display.value.phase, display.value.startedAt] as const,
+  ([status, name, phase, startedAt], previous) => {
+    if (status !== 'running') {
+      clearCurrentThrottleTimer();
+      lastCurrentPaintAt = -Infinity;
+      shownCurrentName.value = name;
+      shownPhase.value = phase;
+      return;
+    }
+    const elapsed = performance.now() - lastCurrentPaintAt;
+    const apply = () => {
+      clearCurrentThrottleTimer();
+      lastCurrentPaintAt = performance.now();
+      shownCurrentName.value = display.value.currentName;
+      shownPhase.value = display.value.phase;
+    };
+    if (startedAt !== previous?.[3] || !shownCurrentName.value || elapsed >= 280) {
+      apply();
+      return;
+    }
+    clearCurrentThrottleTimer();
+    currentThrottleTimer = window.setTimeout(apply, 280 - elapsed);
+  },
+  { immediate: true }
+);
+function formatDisplayFileName(raw: string) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  const stripped = text
+    .replace(/^(?:\[[^\]]+\]|【[^】]+】|\s)+/g, '')
+    .replace(/^(?:zht|chs|cht|jpn|eng)[_-]+/i, '')
+    .replace(/\.+(卷|话|章|第)/g, ' · $1')
+    .trim();
+  return stripped || text;
+}
+const formattedCurrentName = computed(() => formatDisplayFileName(shownCurrentName.value));
+
 onBeforeUnmount(() => {
-  stopProgressSpring?.();
+  cancelAnimationFrame(snapFrame);
   clearRetryFeedbackTimers();
+  clearCurrentThrottleTimer();
 });
 
 const steps = [
@@ -164,6 +225,7 @@ const steps = [
   { key: 'save', label: '保存' }
 ];
 const phaseLabel = computed(() => importPhaseLabel(display.value.phase));
+const shownPhaseLabel = computed(() => importPhaseLabel(shownPhase.value));
 const bytesLabel = computed(() => (
   display.value.bytesTotal > 0
     ? `${formatImportBytes(display.value.bytesDone)} / ${formatImportBytes(display.value.bytesTotal)}`
@@ -193,7 +255,7 @@ const primaryAction = computed(() => {
   if (display.value.status === 'running') {
     return {
       label: display.value.cancelRequested ? t('正在停止') : t('停止导入'),
-      icon: 'close',
+      icon: 'stop',
       variant: 'tonal',
       disabled: display.value.cancelRequested
     };
@@ -354,13 +416,53 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial });
 }
 
 .import-track i {
+  position: relative;
   display: block;
   width: 100%;
   height: 100%;
+  overflow: hidden;
   border-radius: inherit;
   background: var(--md-primary);
   transform-origin: left center;
   transform: scaleX(var(--import-fill, 0));
+  will-change: transform;
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.import-track.is-snapping i,
+.import-track.is-indeterminate i {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .import-track.is-flowing i::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    width: 45%;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in oklab, var(--md-on-primary) 28%, transparent) 50%,
+      transparent 100%
+    );
+    will-change: transform;
+    animation: import-fill-shimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  @keyframes import-fill-shimmer {
+    from { transform: translateX(-120%); }
+    to { transform: translateX(260%); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .import-track i {
+    transition: none;
+  }
+  .import-track.is-flowing i::after {
+    display: none;
+  }
 }
 
 .import-progress-content.is-all-failed .import-track i {
@@ -375,6 +477,13 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial });
     var(--md-error) var(--import-ok-pct, 0%),
     var(--md-error) 100%
   );
+}
+
+.import-current-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .import-failure-name {
@@ -464,6 +573,18 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial });
 .is-island .import-percent b { font-family: inherit; font-variant-numeric: tabular-nums; }
 .is-island .import-count b { font-size: 28px; }
 .is-island .import-percent b { font-size: 18px; }
+.import-phase-pill {
+  flex: none;
+  border-radius: 999px;
+  padding: 3px 9px;
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
 .is-island .import-step { padding-inline: 0; }
 .is-island .import-step.is-active { background: transparent; color: var(--md-primary); }
 </style>

@@ -200,6 +200,7 @@ export default {
   '导入已停止，已添加 {0} 本。': 'Import stopped. Added {0} books.',
   '导入完成，已添加 {0} 本，跳过 {1} 本，失败 {2} 本。': 'Import complete: {0} added, {1} skipped, {2} failed.',
   '本作品已处理': 'books processed',
+  '部作品已处理': 'books processed',
   '导入进度': 'Import progress',
   '已添加': 'Added',
   '本': 'books',

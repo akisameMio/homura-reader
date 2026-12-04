@@ -51,7 +51,7 @@ export function formatImportBytes(bytes: number) {
     amount /= 1024;
     index++;
   }
-  const digits = index === 0 ? 0 : amount >= 100 ? 0 : 1;
+  const digits = index === 0 ? 0 : amount >= 100 ? 0 : index >= 3 ? 2 : 1;
   return `${amount.toFixed(digits)} ${units[index]}`;
 }
 

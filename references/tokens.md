@@ -1,6 +1,6 @@
 # HOMURA MD3 Token 速查
 
-来源：`src/assets/homura.css`（1. 主题色 / 2. 表面阶 / 3. 遗留别名 / 4. 组件类）。改 token 时先改 CSS，再回来同步本表。
+来源：`src/assets/styles/tokens.css`（由 `src/assets/homura.css` 导入，含 1. 主题色 / 2. 表面阶与阅读器纸面 / 3. 动效与阴影 / 4. 遗留别名 / 5. 组件类）。改 token 时先改 CSS，再回来同步本表。
 
 ## 1. 主题色 · 白昼（`html[data-theme="x"]`）
 
@@ -34,30 +34,43 @@
 
 ## 3. 表面阶（`html[data-mode="x"]`）
 
-| token | light | warm（护眼） | dark |
-|---|---|---|---|
-| surface | #F8FAFC | #FAF6EE | #0F1115 |
-| surface-low | #F1F4F8 | #F5F0E5 | #14171C |
-| surface-container | #EBEFF4 | #EFE9DC | #1A1E24 |
-| surface-high | #E4E9EF | #E8E1D2 | #20252C |
-| surface-highest | #DDE3EA | #E1D9C8 | #272C34 |
-| on-surface | #111827 | #221E17 | #E2E6EC |
-| on-surface-variant | #475569 | #57503F | #B9C2CE |
-| error | #B3261E | #B3261E | #F2B8B5 |
-| on-error | #FFFFFF | #FFFFFF | #601410 |
-| error-container | #F9DEDC | #F9DEDC | #8C1D18 |
-| on-error-container | #410E0B | #410E0B | #F9DEDC |
-| outline | #6B7280 | #8A7F68 | #8B95A3 |
-| outline-variant | #CBD5E1 | #D8CDB6 | #3A424C |
-| shadow-color | `on-surface` | `on-surface` | `surface` |
-| shadow-color-soft | shadow-color 52% + surface | shadow-color 52% + surface | 同 shadow-color（夜间不再变亮） |
-| manga-filter | none | sepia(.18) brightness(.97) contrast(.98) | brightness(.92) |
+| token | light（白昼） | dark（夜间） |
+|---|---|---|
+| surface | #F8FAFC | #0F1115 |
+| surface-low | #F1F4F8 | #14171C |
+| surface-container | #EBEFF4 | #1A1E24 |
+| surface-high | #E4E9EF | #20252C |
+| surface-highest | #DDE3EA | #272C34 |
+| on-surface | #111827 | #E2E6EC |
+| on-surface-variant | #475569 | #B9C2CE |
+| error | #B3261E | #F2B8B5 |
+| on-error | #FFFFFF | #601410 |
+| error-container | #F9DEDC | #8C1D18 |
+| on-error-container | #410E0B | #F9DEDC |
+| outline | #6B7280 | #8B95A3 |
+| outline-variant | #CBD5E1 | #3A424C |
+| shadow-color | `on-surface` | `surface` |
+| shadow-color-soft | shadow-color 52% + surface | 同 shadow-color（夜间不再变亮） |
+| manga-filter | none | brightness(0.92) |
+
+### 阅读器独立纸面 token（`.reader-surface[data-reader-mode="parchment|green"]`）
+
+全局 `warm` 表面已取消（历史 `warm` 偏好自动回落为 `light`），暖调与护眼纸面独立归属阅读器纸面模式（`homura_reader_surface_mode`：`parchment` / `green` / `settings`）：
+
+| token | parchment（羊皮纸） | green（护眼绿） |
+|---|---|---|
+| `--md-reader-paper` | `#F4E8D3`（`--md-parchment-paper`） | `#E8F0E1`（`--md-reader-green-paper`） |
+| `--md-reader-ink` | `#2E2418`（`--md-parchment-ink`） | `#1E2A18`（`--md-reader-green-ink`） |
+| `--md-reader-ink-soft` | `#695946`（`--md-parchment-ink-soft`） | `#56664B`（`--md-reader-green-ink-soft`） |
+| `--md-reader-ink-faint` | ink 42% + paper | ink 42% + paper |
+| `--md-reader-rule` | `#D3C09E`（`--md-parchment-rule`） | `#C4D4B7`（`--md-reader-green-rule`） |
+| `--manga-filter` | none | none |
 
 ### 书架装饰
 
 `--md-shelf-flower` / `--md-shelf-cloud` / `--md-shelf-pebble` 分别以莫奈粉 `#D9A4B5`、雾紫 `#B9B5E1`、鼠尾草绿 `#B5C5A9` 为 80% 基色，混入 20% 当前主题的 `tertiary-container` / `primary-container` / `secondary-container`。装饰色只用于少量形状填充，不承载文字或主行动。
 
-`--md-shelf-decoration-opacity` 在白昼 / 护眼为 `.2`，夜间（含纯黑）为 `.1`，用于页面背景装饰。桌面页面底缘只露出一块淡色形状，手机不加页面背景装饰。继续阅读特色卡采用左侧信息、右侧波浪色面布局，小封面保留共享元素转场锚点；色面使用 `primary-container` 与 `surface-low` 混色，花形入口使用 `primary` / `on-primary`。花形只在特色卡悬停或按压时响应，减少动态效果时无位移。
+`--md-shelf-decoration-opacity` 在白昼为 `.2`，夜间（含纯黑）为 `.1`，用于页面背景装饰。桌面页面底缘只露出一块淡色形状，手机不加页面背景装饰。继续阅读特色卡采用左侧信息、右侧波浪色面布局，小封面保留共享元素转场锚点；色面使用 `primary-container` 与 `surface-low` 混色，花形入口使用 `primary` / `on-primary`。花形只在特色卡悬停或按压时响应，减少动态效果时无位移。
 
 继续阅读卡的波浪进度线使用 `--md-reading-progress`，以蓝色为主并少量混合当前主题主色；夜间会随主色自动调整。波浪长度、百分比和无障碍 `progressbar` 共用书架的真实阅读进度，灰轨从已读段末端留出 6px 间隙。已读段按约 32px 的波长绘制完整波形，圆头落在轨道中线上，进度很短时用直线，0% 不显示已读段。末端圆点表示轨道终点，不参与有效进度长度计算。
 
@@ -78,6 +91,7 @@
 | `--md-shadow-color-soft` | `color-mix(in oklab, var(--md-shadow-color) 52%, var(--md-surface))` | 所有投影的取色；把黑色阴影降为中性灰 |
 | `--md-elevation-hover` | `0 6px 16px -10px color-mix(in oklab, var(--md-shadow-color-soft) 52%, transparent)` | 筛选胶囊与侧栏导航项的鼠标悬浮投影 |
 | `--md-elevation-level1` | 双层 `--md-shadow-color-soft` 低透明度投影 | 仅 elevated 卡型与需要 level 1 的容器 |
+| `--md-elevation-card-soft` | 三层负 spread 低透明度 `--md-shadow-color-soft` 投影 | 书架与书库卡片柔和悬浮投影 |
 
 > 遮罩（scrim）继续用 `--md-shadow-color`，不受 `shadow-color-soft` 影响，保持原有压暗强度。
 
@@ -133,7 +147,7 @@ Bottom sheet 的选型和完整契约见 [bottom-sheet-spec.md](./bottom-sheet-s
 | `.md-drawer-section` / `.md-drawer-group-head` | 抽屉分组与 label/value 行 |
 | `.md-drawer-list-item` / `.md-toc-page` | 目录列表与页码格；当前项使用 secondary-container 对 |
 | `.md-hit-target` | 把视觉更小的控件命中区补到至少 44px |
-| `.theme-swatch-grid` / `.theme-swatch-tile` | 10 套主题固定 5 列 × 2 行；约 44px 触控块，三阶切面圆点，选中态使用 primary 环与勾选 |
+| `.theme-swatch-grid` / `.theme-swatch-tile` | 10 套主题色板：可用宽度 `>=530px` 排成一行 10 列，不足时 5 列 × 2 行；约 44px 触控块，三阶切面圆点，选中态使用 primary 环与勾选 |
 | `.app-dvh` / `.safe-top` / `.safe-bottom` / `.mobile-tabbar` | 视口与安全区 |
 | `.card-remove-btn` | 卡片移除按钮：hover 显形，触屏常显 |
 | `.manga-page-img` | 漫画页滤镜 `var(--manga-filter)` + GPU 提升 |
@@ -147,7 +161,7 @@ Bottom sheet 的选型和完整契约见 [bottom-sheet-spec.md](./bottom-sheet-s
 
 | 文件 | 需要改的常量 |
 |---|---|
-| `src/assets/homura.css` | 10 套 `html[data-theme]` + 10 套 `html[data-mode="dark"][data-theme]` |
-| `src/stores/theme.js` | `THEME_OPTIONS`（name / title / 三阶预览色）、`SURFACE_CANVAS`（原生窗口画布色）、`MODE_LABELS` |
+| `src/assets/styles/tokens.css` | 10 套 `html[data-theme]` + 10 套 `html[data-mode="dark"][data-theme]` |
+| `src/stores/theme.ts` | `THEME_OPTIONS`（name / title / 三阶预览色）、`SURFACE_CANVAS`（`light` / `dark` / `black` 原生窗口画布色）、`SURFACE_MODE_OPTIONS` / `READER_SURFACE_MODE_OPTIONS` |
 | `src/components/ThemeSwatchGrid.vue` | 外观设置页的主题色板 |
-| `index.html` | 首帧恢复脚本里的 `canvases` 与 `theme-color` meta 默认值 |
+| `public/homura-boot.js` | 首帧恢复脚本里的 `canvases`（`{ light: '#F8FAFC', dark: '#0F1115' }` 与纯黑 `#000000`）与 `theme-color` meta |

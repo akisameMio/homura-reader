@@ -50,6 +50,7 @@ desktopSide?: boolean        // 非阅读器流程在桌面（>=900px）渲染�
 reader?: boolean             // 阅读器模式：不 Teleport 到 body，留在阅读器容器内并由共享组件圈定焦点
 inlineTabs?: boolean         // 头部同行页签模式（标题 20px、关闭按钮 44px，页签放 #status）
 keyboardAnchored?: boolean   // 表单/命名流程冻结打开时视口高度，IME 弹起时不顶动面板
+autoHeight?: boolean         // 按内容自适应高度（不拉满固定高度）
 tall?: boolean               // 阅读器目录、设置和字体面板使用固定的 78dvh 基础档
 resizePage?: string          // 多级子视图切换键，配合 usePanelResizeTransition 平滑过渡高度
 bodyClass?: string           // 内容区附加样式
@@ -92,7 +93,7 @@ footerClass?: string         // 固定底栏附加样式
   - 展开/收起由 `clip-path` + `--island-morph-ease`（`cubic-bezier(0.22, 1, 0.36, 1)`）驱动，**严禁把裁切或按钮几何改成带过冲的弹簧**；主行动按钮必须是同一颗真实 DOM 节点位移形变，禁止克隆节点。
   - 必须支持 `Tab` 焦点环（包含外置主行动按钮）、`Escape` 按优先级关闭、外部输入焦点守卫（用户在 `input/textarea/select/contenteditable` 输入时后台更新不得抢焦点），以及关闭后恢复触发源焦点。
 - **右侧栏：`MobileBottomSheet.vue`（`desktop-side` / `reader`）**
-  - 宽度 `372px`（最大 `92%`）、高度 `100%`、左侧 `28px` 圆角，**不渲染移动端拖拽条**，不挂载触摸下拉关闭。
+  - 宽度 `372px`（最大 `92%`）、高度 `100%`、左侧 `28px` 圆角，**不渲染移动端顶部拖拽条**；支持从非输入/滑条区按住向右拖动收回（`useSheetDrag.ts`）。
   - 进出场使用 `useSheetSpring` 桌面参数（`stiffness 760 / damping 1` 单向收束，禁止横向越过静止位）。
   - 阅读器打开右侧栏时，抽屉与 `.md-scrim` 遮罩浮在阅读画布之上并将画布置为 `inert`，不压缩阅读画布宽度，避免触发小说重分页、双页降级或页码漂移。
 
@@ -151,4 +152,4 @@ footerClass?: string         // 固定底栏附加样式
 - [ ] 手机端基础档高度、溢出时的双档位拖动、`useSheetSpring()` / `useSheetDrag()`、软键盘避让（及 `keyboard-anchored`）与 Android 返回行为是否正常？
 - [ ] payload 清理与状态重置是否放在 `@closed` 之后，进出场无首帧爆闪、无空壳退场、无焦点丢失与滚动锁泄漏？
 - [ ] 文案是否走 `t()`、无双卡复读与冗余解释说明、无新增全局 Toast / `alert`、动态数字均带 `tabular-nums`？
-- [ ] 是否在 `390px / 899px / 900px / 1440px` 与白昼 / 护眼 / 夜间三种表面下无溢出与夜间泛光，且通过 `npm run check:dark-glow`、`npm run typecheck`、`npm test` 与 `npm run build:vite`？
+- [ ] 是否在 `390px / 899px / 900px / 1440px` 与白昼 / 夜间（含纯黑）及阅读器羊皮纸 / 护眼绿纸面下无溢出与夜间泛光，且通过 `npm run check:dark-glow`、`npm run typecheck`、`npm test` 与 `npm run build:vite`？

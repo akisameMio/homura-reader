@@ -43,12 +43,12 @@ HOMURA is a **local-first** reader: import manga, light novels, PDFs and image g
 
 ## Features
 
-- **Multi-format shelf**: EPUB / KEPUB, CBZ / ZIP manga archives, PDF, MOBI, TXT, Markdown and image folders.
+- **Multi-format shelf**: EPUB / KEPUB, CBZ / ZIP manga archives, PDF, MOBI, TXT, Markdown and image folders; supports pinyin search across titles and authors (`Cmd/Ctrl + F`) and a book detail view.
 - **Nested libraries & favorites**: create / rename / delete libraries, add sub-libraries, multi-select move and cross-library transfer; the favorites page lays out all favorites flat.
-- **Two reading modes**: paginated or scrolling novels (including vertical text); single-page / double-page / first-page-single / webtoon for manga.
-- **Local progress memory**: per-book page, direction, single/double page, font size, typeface, line spacing, page margins and webtoon size — resume automatically.
-- **Import & updates**: import files or folders on desktop and Android, with cancellation, per-book retry and duplicate-name prompts; check for, download and install updates in the app.
-- **Material Design 3**: 10 theme colors, three surfaces (light / eye-care / dark), adapted for desktop and narrow screens.
+- **Reading modes**: paginated novels (including vertical text and multi-column EPUB layout) or continuous scroll preserving book styles, with separate CJK and Latin font selection (including desktop system fonts); single-page / double-page / first-page-single / webtoon for manga, with WebGL page curl and a vertical progress bar with chapter tick snapping.
+- **Local progress memory**: per-book page, direction, single/double page, follow-book-layout toggle, font size, typeface, line spacing, page margins and webtoon size — resume automatically.
+- **Import & updates**: import files or folders on desktop and Android, with in-place import, smart storage caching, cancellation, per-book retry and duplicate-name prompts; check for, download and install updates in the app.
+- **Material Design 3**: 10 theme colors, light / dark (with pure black) / system appearance plus dedicated parchment / eye-care green reader paper modes, adapted for desktop and narrow screens (floating pill or docked bottom bar on mobile).
 - **Offline library**: reading and storage stay local first; source files, book content and covers are never uploaded.
 - **Optional WebDAV sync**: off by default; syncs only progress, favorites and collections to your chosen server. Import the same source files on each device for metadata matching; layout settings stay local. Browse WebDAV folders and read EPUB / CBZ / ZIP / PDF / TXT / Markdown online without first saving the source files; add remote books to your shelf with a Cloud label on the cover.
 
@@ -56,9 +56,9 @@ HOMURA is a **local-first** reader: import manga, light novels, PDFs and image g
 
 | Format | Extensions | Capability |
 | --- | --- | --- |
-| EPUB / KEPUB | `.epub`, `.kepub.epub` | Reads the spine and chapter text; image-heavy books auto-read as manga |
+| EPUB / KEPUB | `.epub`, `.kepub.epub` | Reads the spine and chapter text with multi-column & original-style scroll layout; image-heavy books auto-read as manga |
 | CBZ / ZIP | `.cbz`, `.zip` | Images ordered by natural filename into pages; native on-demand extraction, JSZip fallback |
-| PDF | `.pdf` | Lazy per-page rendering, keeps original layout, no reflow |
+| PDF | `.pdf` | Native ranged reading and lazy per-page rendering, keeps original layout, no reflow |
 | MOBI | `.mobi`, `.prc`, `.azw` | Parses PalmDOC, extracts text, cover and embedded images; no DRM / AZW3 |
 | Plain text / Markdown | `.txt`, `.md` | Multi-encoding support, chapter split by headings, safe GFM rendering |
 | Image folder | `.jpg`, `.png`, `.webp`, etc. | Grouped by subfolder, each group treated as one manga |
@@ -94,7 +94,7 @@ Before committing, run `npm test` (unit tests), `npm run typecheck`, and `npm ru
 
 - Version `2.3.7`; both desktop (macOS / Windows / Linux) and Android (arm64 / armv7) are buildable, and the core reading flow is complete and usable.
 - Tags and bookmarks are not implemented yet; DRM, AZW3 / KF8 and encrypted PDF are unsupported, and PDFs cannot reflow.
-- WebDAV requires an existing HTTPS folder, strong ETags and conditional writes; passwords are saved locally with the connection and cleared when it is removed. The full sync flow on real NAS servers and Android devices remains untested.
+- WebDAV requires an existing HTTPS folder, strong ETags and conditional writes; native builds store passwords in a private local credentials file while web builds keep them in session memory only, and passwords are cleared when the connection is removed (never written to `localStorage`). The full sync flow on real NAS servers and Android devices remains untested.
 - Unit tests plus type checking, but no E2E and no ESLint — key flows still need manual regression.
 - The macOS installer is unsigned, so first launch needs manual approval.
 - Licensed under the **MIT License** — see [`LICENSE`](LICENSE).

@@ -21,9 +21,9 @@
 2. 在各设备导入相同原文件，打开「设置 → WebDAV 同步」，填写该目录的 HTTPS 地址、用户名及密码或应用专用密码。地址不能包含账号、密码、查询参数或片段，应填写最终地址，不能依赖重定向。
 3. 保存设置后可点「测试连接」。测试仅执行读取；远端文件不存在时也可通过，写入权限及服务器条件写入行为要在实际同步时验证。
 4. 主动开启「启用 WebDAV 同步」并保存，然后点「立即同步」。如果同时开启「自动同步」，保存后应用就可自动发起同步；若希望先测试再发送数据，可先保持同步关闭。
-5. 有认证的连接在应用重启后自动恢复已保存的密码。密码随设备连接保存在本机浏览器持久存储，移除连接时清除；不会进入同步数据库或远端同步文档。
+5. 有认证的连接在原生环境重启后可通过应用私有凭据文件自动恢复已保存的密码；纯 Web 环境绝不在 `localStorage` 明文保存密码（历史残留字段会在读取后自动剥离），密码仅留存在当前会话内存中。移除连接时同时清除会话与原生凭据，不会进入同步数据库或远端同步文档。
 
-连接地址、用户名、启用状态和自动同步偏好保存在本机浏览器持久存储中。移除此设备的连接会清除连接配置和会话凭据，不删除本机作品或服务器文档。原有同步工作状态仍保留在本机独立数据库中。
+连接地址、用户名、启用状态和自动同步偏好保存在 `localStorage` 中；移除此设备的连接会清除连接配置、会话密码与原生凭据，不删除本机作品或服务器文档。原有同步工作状态仍保留在本机独立数据库中。
 
 自动同步依赖应用运行且网络可用。应用会观察本机元数据更改，并在恢复联网、窗口获得焦点或重新可见等时机尝试同步；它不是 Android 后台常驻服务。
 
@@ -108,7 +108,7 @@ Tauri 应用使用 Rust 原生 HTTP 命令，不受浏览器 CORS 约束；原�
 
 当前已有内容指纹、模型校验、合并、离线更改、冲突重试与 WebDAV 传输等自动化用例，以及浏览器界面检查；这些检查不等于真实服务器兼容性认证。**真实 NAS / WebDAV 服务部署及 Android 设备上的完整同步链路仍未实测**，包括证书、反向代理、网络切换、系统挂起和多设备长期运行。上线使用前需在目标环境验证读取、首次创建、条件更新及并发冲突行为。
 
-实现入口：[`syncModel.ts`](../src/services/syncModel.ts)、[`syncIdentity.ts`](../src/services/syncIdentity.ts)、[`syncSnapshot.ts`](../src/services/syncSnapshot.ts)、[`syncEngine.ts`](../src/services/syncEngine.ts)、[`syncPersistence.ts`](../src/services/syncPersistence.ts)、[`webdav.ts`](../src/services/webdav.ts)、[`sync.ts`](../src/stores/sync.ts)。
+实现入口：[`syncModel.ts`](../src/services/syncModel.ts)、[`syncIdentity.ts`](../src/services/syncIdentity.ts)、[`syncSnapshot.ts`](../src/services/syncSnapshot.ts)、[`syncEngine.ts`](../src/services/syncEngine.ts)、[`syncPersistence.ts`](../src/services/syncPersistence.ts)、[`webdav.ts`](../src/services/webdav.ts)、[`webdavBooks.ts`](../src/services/webdavBooks.ts)、[`remoteBooks.ts`](../src/services/remoteBooks.ts)、[`remoteBookSource.ts`](../src/services/remoteBookSource.ts)、[`remoteZip.ts`](../src/services/remoteZip.ts)、[`sync.ts`](../src/stores/sync.ts)。
 
 ## 远程目录与在线阅读
 

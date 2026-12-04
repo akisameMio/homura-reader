@@ -52,7 +52,7 @@ HOMURA 是本地优先、内容优先的 ACGN 阅读器。界面服务于「找�
 1. **沉浸但不神秘**：层级清楚，主要动作明确，随时知道当前位置与返回路径。
 2. **内容优先**：封面、书名、正文与漫画画面拥有最高视觉权重，控件不抢戏。
 3. **安静且可恢复**：可恢复错误写入 console，不打断阅读；**禁止**重新引入全局 toast、`alert`、`confirm` 或阻塞式弹窗。
-4. **跨表面一致**：10 套主题 × 白昼 / 护眼 / 夜间（含纯黑）下都成立。
+4. **跨表面一致**：10 套主题 × 白昼 / 夜间（含纯黑）以及阅读器羊皮纸 / 护眼绿纸面下都成立。
 5. **桌面与触屏同源**：同一组件响应式适配，不维护两套互不一致的视觉语言。
 
 不可破坏的基线：
@@ -85,19 +85,20 @@ HOMURA 是本地优先、内容优先的 ACGN 阅读器。界面服务于「找�
 | 次要说明 | 透明或对应容器 | `on-surface-variant` | 副标题、分组标签、元信息 |
 | 边界 | 透明 | `outline-variant` / `outline` | 0.5px 分割线、控件描边 |
 
-Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 护眼 / 夜间三个表面统一定义（色值同步在 `tokens.md`）：
+Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 夜间表面统一定义（色值同步在 `tokens.md`）：
 
 - 可恢复错误可使用 `role="alert"` 的内联提示，容器为 `surface-high` / `surface-container`，文字使用 `on-surface`。
 - 需要语义错误容器时使用 `--md-error-container` / `--md-on-error-container`；错误文字使用 `--md-error`；高风险操作按钮使用 `.md-mobile-sheet-danger`（`--md-error` / `--md-on-error`），不得写死红色。
-- 修改 error 色值必须三个表面一起改，并同步更新 `tokens.md`。
+- 修改 error 色值必须白昼与夜间两个表面一起改，并同步更新 `tokens.md`。
 
 ### 2.3 主题与表面控制
 
 - **主题色**（`data-theme`）：`green / mint / cyan / blue / violet / orchid / sakura / red / amber / olive`（共 10 套）。
-- **表面模式**（`data-mode`）：`light / warm / dark`；夜间支持纯黑开关（`data-black`）。
-- 组件**必须**通过 `theme.setThemeColor()`、`theme.setSurfaceMode()`、`theme.setPureBlackMode()` 切换，不得自行修改根节点或伪造局部主题。
+- **表面模式**（`data-mode`）：`light / dark / auto`（跟随系统）；夜间支持纯黑开关（`data-black`）。
+- **阅读器纸面**（`.reader-surface[data-reader-mode]`）：`parchment`（羊皮纸）/ `green`（护眼绿）/ 跟随设置外观（`settings`）。
+- 组件**必须**通过 `theme.setThemeColor()`、`theme.setSurfaceMode()`、`theme.setPureBlackMode()`、`theme.setReaderSurfaceMode()` 切换，不得自行修改根节点或伪造局部主题。
 - 表面切换的圆形 reveal 动画（`SURFACE_REVEAL_DURATION = 720`）、原生窗口标题栏同步和 `html.surface-switching` 过渡抑制统一在 `src/stores/theme.ts` 维护，组件不得叠加冲突的全局 transition。
-- 应用设置页使用 `ThemeSwatchGrid.vue` 展示主题色，阅读器设置使用 `SurfaceModePreview.vue` 展示阅读纸面。
+- 应用设置页使用 `ThemeSwatchGrid.vue` 展示主题色，并由 `SettingsInterfacePreview.vue` / `TransitionModePreview.vue` 提供外观与翻页实时预览；阅读器设置使用 `SurfaceModePreview.vue` 展示阅读纸面。
 
 ### 2.4 字体与字号密度
 
@@ -155,6 +156,7 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 护眼 / 夜间三
 | 31 | 阅读器返回边缘触发区 | `.reader-back-edge` |
 | 35 | 阅读器底部常驻页脚 / 状态条 | `ReaderFooter.vue`（`.md-reader-footer`） |
 | 40 | 手机底部导航、遮罩、FAB、桌面灵动胶囊 | `#homura-mobile-nav-root`、`.md-scrim`、`.md-fab-pos` |
+| 44 | 书本详情页全屏层 | `BookDetailView.vue`（`.book-detail-layer`） |
 | 45 | 阅读器预测式返回遮罩、设置容器变换 | `.reader-back-scrim`、`.settings-transition-layer` |
 | 50 | 阅读器本体、`.md-drawer` side/bottom sheet | `.md-drawer`、`ReaderModal.vue` |
 | 60 / 65 | 全窗拖拽导入遮罩 / 长按拖拽 ghost | `DragOverlay.vue`、`.md-touch-drag-ghost` |
@@ -334,19 +336,19 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 护眼 / 夜间三
 - **单本内容卡**（`BookCard.vue` / `.md-shelf-card`）：语义化 `<article>` 内放覆盖整卡的 `<button class="md-shelf-open">`；沿用 `.md-card--filled`（`surface-highest`，默认无边框无阴影，hover 仅 fine pointer 叠加 8% 状态层、不抬升不推动网格）；`348/512` 封面比例；右上角 `.book-badges`（格式与云端徽标，多选态切换为 `.md-select-badge`）；底部 `4px` `.book-progress-track`（填充 `--md-primary`）；标题 `line-clamp-2`。
 - **继续阅读特色卡**（`ContinueReading.vue` / `.continue-card.md-featured-cell`）：占网格首格跨 3 列，仅在书架首页与收藏页显示（进入具体书库后隐藏）；整卡为单一 `<button>`；`primary-container` + `on-primary-container`；包含小封面、元数据、波浪进度条与右侧异形「继续阅读 / 开始阅读」行动区。
 - **书库卡**（`CollectionCard.vue` / `.md-collection-card`）：与书本卡同构等高，使用 `.md-collection-stack` 展示领衔封面，右上角 `.md-collection-badges` 显示「N 册」与「系列」；支持书本拖入移库，高亮时显示 `.md-collection-drop`（「松开移入书库」）。
-- **空态**（`EmptyShelf.vue`）：`surface-container` + `0.5px dashed outline-variant`（`16px` 圆角）；格式标签使用 `primary-container` + `on-primary-container`；手机只提示右下角 FAB 路径，桌面提供文件/文件夹按钮，不与 FAB 抢占视觉主位；筛选无结果时的空态文案必须与「书架为空」明确区分。
+- **空态**（`EmptyShelf.vue`）：`24px` 圆角虚线卡片（`primary-container` 混 `surface-low`）；格式标签与选择文件 / 文件夹（平台支持时）行动按钮双端统一呈现；筛选无结果时的空态文案必须与「书架为空」明确区分。
 
 ### 4.2 导航与页面头部
 
 - **桌面浮动侧栏**（`SideNav.vue`，`>=900px`）：`sticky top: 16px`、高 `100dvh - 32px`、`28px` 圆角、`surface-low` 底色；展开 `220px` / 折叠 `104px`（偏好存 `localStorage.homura_sidenav_collapsed`，`280ms` 过渡，文案用宽/窄两份交叉淡化不插值 `font-size`）。固定 4 项主导航「书架 / 最近 / 收藏 / 设置」，选中指示器 `.sidenav-indicator` 使用 `secondary-container` + `on-secondary-container`（`300ms` 纵向滑动，带 `:aria-current="active === item.key ? 'page' : undefined"`）；每个导航项与收起按钮必须有 `title` 与 `aria-label`。
-- **手机悬浮胶囊底栏**（`SideNav.vue` 的 `.mobile-nav`，`<900px`）：Teleport 到 `#homura-mobile-nav-root`（`z-40`），左右 `24px`、高 `64px`、圆角 `32px`、最大宽 `560px`、贴 `bottom: env(safe-area-inset-bottom)`；果冻选中指示器 `.mobile-nav-indicator`（`82px × 56px`，圆角 `28px`，`secondary-container`）由物理弹簧驱动点击与横向拖拽切换；主内容区必须挂 `.md-bottom-nav-space`。
+- **手机底部导航**（`SideNav.vue` 的 `.mobile-nav`，`<900px`）：Teleport 到 `#homura-mobile-nav-root`（`z-40`），支持默认的悬浮胶囊（左右 `24px`、高 `64px`、圆角 `32px`、最大宽 `560px`、贴 `bottom: env(safe-area-inset-bottom)`）与设置中可切换的标准贴底底栏两种样式；果冻选中指示器 `.mobile-nav-indicator`（`secondary-container`）由物理弹簧驱动点击与横向拖拽切换；主内容区必须挂 `.md-bottom-nav-space`（`5.5rem + safe-area`）。
 - **书架 / 最近 / 收藏顶栏**（`LibraryHeader.vue`）：滚动时常驻 `z-20`，手机 `88px`（另计顶部安全区）/ 桌面 `104px`。内容从渐隐磨砂层 `.md-topbar-fade` 下方滚过。标题与设置页共用 `.md-topbar-title`，容器宽度不超过 `599px` 时为 `22px`，其余为 `26px`。书库内可点击标题重命名。右侧工具胶囊包含多选、筛选排序和搜索，手机另有导入，桌面可选全屏按钮。多选与搜索共用展开动效，多选时胶囊内显示已选数量和批量操作。
 - **设置页布局**（`SettingsView.vue`）：首页顶栏与书架共用渐隐磨砂层 `.md-topbar-fade`。卡片按设置内容区容器宽度排版：`>=1040px` 三列、`600–1039px` 两列、`<600px` 单列；该容器断点仅用于设置卡片排版，不替代全局 `900px` 主断点。
 
 ### 4.3 阅读器组件
 
 - **顶栏**（`ReaderTopBar.vue`）：通栏书眉（`min-height: 64px`、`z-30`、透明底、`--md-reader-ink` 文字），左侧胶囊组（返回、目录，`36px` 按钮），中间书名，右侧字体 `Aa`（仅可重排格式显示）、设置、收藏与桌面全屏按钮（`40px`）。
-- **页脚**（`ReaderFooter.vue`）：常驻纸面底部（`z-35`），不随顶栏自动隐藏；左侧「回到上次位置」在跳读后显示 5 秒，中间显示单页/双页页码，右侧显示「本章还剩 N 页」，底部为通栏可拖拽进度条（拖动只预览气泡，松手或键盘 change 提交翻页；触屏拖动期间钉住顶栏）。`NovelCard.vue` 的 `.reader-page-folio` 保留占位高度但隐藏文字，避免与页脚重复和正文重排。
+- **页脚**（`ReaderFooter.vue`）：常驻纸面底部（`z-35`），不随顶栏自动隐藏；分页模式下左侧「回到上次位置」在跳读后显示 5 秒，中间显示单页/双页页码，右侧显示「本章还剩 N 页」，底部为通栏可拖拽进度条；条漫 / 长卷模式下改为竖向进度条并支持章节刻度预览及触屏长按吸附（拖动只预览气泡，松手或键盘 change 提交翻页；触屏拖动期间钉住顶栏）。`NovelCard.vue` 的 `.reader-page-folio` 保留占位高度但隐藏文字，避免与页脚重复和正文重排。
 - **工具栏自动隐藏**：`AUTO_HIDE_DELAY = 2200ms`（在 `stores/ui.ts` 维护，组件内不另设时长）；抽屉打开期间不自动隐藏，关闭后重新显示并开始计时。
 - **目录抽屉**（`ReaderTocDrawer.vue`）：漫画使用 5 列页码格（`44px` 高）；小说使用章节列表（最小 `44px` 高，可显示两行标题）；当前项用 `secondary-container` 对；空目录显示「暂无章节信息」；跳转后关闭目录并恢复工具栏。
 - **阅读设置与字体抽屉**（`ReaderSettingsDrawer.vue` / `ReaderFontDrawer.vue`）：阅读设置页签固定为「外观 / 排版 / 封面」（`ReaderDrawerHeader prominent inline-tabs` + `MdSegmentedControl tab-id-prefix`），包含排版预览、字号 `MdRange variant="bubble"` + `48px` `A−`/`A+` 按钮、`SettingsSelectRow`（字体/行距/页边距）、`MdSegmentedControl`、`MdSwitch`、阅读纸面 `SurfaceModePreview cards` 与恢复默认卡片；窄屏强制单页时，页面布局胶囊保持单页选中并整组禁用，旁边的提示图标可打开说明。`ReaderFontDrawer` 复用 `ReaderDrawerHeader prominent`、遮罩与 `useSheetDrag()`，固定搜索区，按字体本身展示 `READER_FONT_OPTIONS`，打开时与其他阅读抽屉互斥。
@@ -355,7 +357,7 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 护眼 / 夜间三
 ### 4.4 全局反馈与系统界面
 
 - **拖拽导入**（`DragOverlay.vue`）：仅支持拖拽的平台挂载监听；全窗遮罩 `z-[60]`，明确提示支持格式与「松手即可加入书架」；离开、取消和 drop 后必须清理状态不留遮罩。
-- **启动 Splash**（`#homura-splash`）：首帧前由 `public/homura-boot.js` 同步读取主题并写入 `data-theme` / `data-mode` / `dark`，避免黑屏或主题闪白；底色与画布一致（白昼 `#F8FAFC` / 护眼 `#FAF6EE` / 夜间 `#0F1115` / 纯黑 `#000000`）；仅用于等待首次书架恢复（`SPLASH_MIN_DURATION = 720`），淡出约 `200ms`，`prefers-reduced-motion` 下直接结束。
+- **启动 Splash**（`#homura-splash`）：首帧前由 `public/homura-boot.js` 同步读取主题并写入 `data-theme` / `data-mode` / `data-black` / `dark`，避免黑屏或主题闪白；底色与画布一致（白昼 `#F8FAFC` / 夜间 `#0F1115` / 纯黑 `#000000`）；仅用于等待首次书架恢复（`SPLASH_MIN_DURATION = 720`），淡出约 `200ms`，`prefers-reduced-motion` 下直接结束。
 - **错误与恢复**：可恢复错误写入 `console.warn` / `console.error`，保持界面可操作；阻断性错误留在对应区域说明原因与下一步动作，不写“出错了”这类空话。
 
 ---
@@ -456,7 +458,7 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 护眼 / 夜间三
 - [ ] 主行动只有一个；其余操作使用 tonal / text / icon。
 - [ ] 图标按钮有 `title` 或 `aria-label`，命中区 `>=44px`；开关、选中项、菜单、抽屉具备正确 ARIA；无 `<div @click>` 伪按钮。
 - [ ] `390px`、`768px`、`899px`、`900px`、`1440px` 无横向溢出；手机底栏、FAB、sheet 与安全区互不遮挡。
-- [ ] Hover 只在 fine pointer 生效，触屏操作常显或可发现；10 套主题 × 白昼 / 护眼 / 夜间文字与选中态可读。
+- [ ] Hover 只在 fine pointer 生效，触屏操作常显或可发现；10 套主题 × 白昼 / 夜间（含纯黑）及阅读器羊皮纸 / 护眼绿纸面文字与选中态可读。
 - [ ] `prefers-reduced-motion: reduce` 下动画正常收敛、无失效状态；重对象未进响应式深度代理。
 - [ ] 文案已通过 `useI18n()` 的 `t()` 接入 `src/locales/`。
 - [ ] `npm run typecheck` 与 `npm run build:vite` 通过，控制台无报错或 404；没有提交 `dist/`、`public/pdfjs/` 或构建产物。
@@ -468,7 +470,7 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 护眼 / 夜间三
 | --- | --- |
 | 书架 / 卡片 | 空书架、筛选无结果、长标题、多选与拖入书库、390/1440 网格 |
 | 菜单 / sheet | 点击外部、`Esc`、关闭后焦点返回、手机拖拽双档位、背景滚动恢复 |
-| 主题 / 外观 | 10 套主题切换、白昼/护眼/夜间/纯黑、720ms reveal、原生标题栏同步 |
+| 主题 / 外观 | 10 套主题切换、白昼/夜间/跟随系统/纯黑、720ms reveal、原生标题栏同步 |
 | 阅读器 | LTR/RTL/竖排、单页/双页、翻页动画、进度恢复、工具栏自动隐藏 |
 | 导入 / 错误态 | 拖拽、文件选择、取消/重试、失败后界面可操作、console 记录可定位 |
 | Tauri / 窗口 | 启动不黑屏、全屏进出、标题栏随表面切换、macOS 内部滚动 |
@@ -487,7 +489,7 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 护眼 / 夜间三
 | 抽屉外壳、拖拽、页签、标题 | `src/components/ReaderSettingsDrawer.vue`、`ReaderDrawerHeader.vue`、`ReaderDrawerTabs.vue` |
 | 目录 / 字体抽屉 | `src/components/ReaderTocDrawer.vue`、`src/components/ReaderFontDrawer.vue` |
 | 分段选择 / 开关 / 滑条 | `src/components/MdSegmentedControl.vue`、`MdSwitch.vue`、`MdRange.vue` |
-| 外观设置 / 色板 / 阅读纸面预览 | `src/components/SettingsView.vue`、`ThemeSwatchGrid.vue`、`SurfaceModePreview.vue` |
+| 外观设置 / 色板 / 预览组件 | `src/components/SettingsView.vue`、`ThemeSwatchGrid.vue`、`SurfaceModePreview.vue`、`SettingsInterfacePreview.vue`、`TransitionModePreview.vue` |
 | 设置页卡片 / 转场 / 选择菜单 | `src/components/SettingsView.vue`、`SettingsSelectRow.vue`、`src/composables/useSettingsTransition.ts` |
 | 共享样式与 token 入口 | `src/assets/homura.css` + `src/assets/styles/*.css` |
 
