@@ -13,6 +13,8 @@ import { loadSyncState, saveSyncState } from '../services/syncPersistence.ts';
 import { fingerprintSource, prepareSourceIdentity } from '../services/syncIdentity.ts';
 import { HomuraStore, subscribeMetadataChanges } from '../services/storage.ts';
 import { setRemoteBookCredentialsProvider } from '../services/remoteBookSource.ts';
+import { retryFailedRemoteCovers, setRemoteCoverLoader } from '../services/bookCover.ts';
+import { WebDavBooksClient } from '../services/webdavBooks.ts';
 import { WebDavClient, normalizeWebDavUrl } from '../services/webdav.ts';
 import { canUseNativeBridge, invokeNativeCommand } from '../services/nativeRuntime.ts';
 import { runShelfMutation } from '../services/mutationQueue.ts';
@@ -28,6 +30,7 @@ interface SavedConfig {
   username: string;
   enabled: boolean;
   autoSync: boolean;
+  syncRemoteBooks?: boolean;
 }
 
 interface LegacySavedConfig extends Partial<SavedConfig> {
@@ -41,8 +44,11 @@ export const useSyncStore = defineStore('sync', () => {
   const password = ref('');
   const enabled = ref(false);
   const autoSync = ref(true);
+  const syncRemoteBooks = ref(false);
   const status = ref<'idle' | 'testing' | 'syncing' | 'error'>('idle');
   const error = ref('');
+  const remoteSyncStatus = ref<'idle' | 'syncing' | 'error'>('idle');
+  const remoteSyncError = ref('');
   const lastSyncAt = ref<number | null>(null);
   const pendingCount = ref(0);
   const matchedCount = ref(0);
@@ -51,6 +57,7 @@ export const useSyncStore = defineStore('sync', () => {
   const engine = shallowRef<ReturnType<typeof createSyncEngine> | null>(null);
   let initialized: Promise<void> | null = null;
   let generation = 0;
+  let remoteScan: WebDavBooksClient | null = null;
   let sessionReady = false;
   let captureTimer: ReturnType<typeof setTimeout> | null = null;
   let networkTimer: ReturnType<typeof setTimeout> | null = null;
@@ -61,6 +68,24 @@ export const useSyncStore = defineStore('sync', () => {
     if (!config.value.url) throw new Error('请在 WebDAV 设置中连接此云端书籍的服务器');
     if (config.value.username && !sessionReady) throw new Error('请在 WebDAV 设置中重新填写并保存本次会话密码');
     return { ...config.value, password: password.value };
+  });
+
+  setRemoteCoverLoader(async book => {
+    await initialize();
+    const currentGeneration = generation;
+    const { fetchRemoteBookCover } = await import('../services/remoteBooks.ts');
+    const result = await fetchRemoteBookCover(book.id);
+    if (!result || currentGeneration !== generation) return null;
+    await runShelfMutation(async () => {
+      const current = shelf.library.find(item => item.id === book.id);
+      if (!current || currentGeneration !== generation) return;
+      await HomuraStore.updateBookMeta(book.id, result.meta);
+      if (currentGeneration !== generation) return;
+      const latest = shelf.library.find(item => item.id === book.id);
+      if (latest) shelf.touchBook({ ...latest, ...result.meta, coverBlob: null });
+    });
+    if (currentGeneration !== generation) return null;
+    return result.coverBlob;
   });
 
   function applyStats(stats: SyncStats) {
@@ -88,7 +113,15 @@ export const useSyncStore = defineStore('sync', () => {
     return action();
   }
 
+  function cancelRemoteScan() {
+    remoteScan?.close();
+    remoteScan = null;
+    remoteSyncStatus.value = 'idle';
+    remoteSyncError.value = '';
+  }
+
   function buildEngine() {
+    cancelRemoteScan();
     const current = ++generation;
     const profileId = JSON.stringify([config.value.url, config.value.username]);
     engine.value = config.value.url ? createSyncEngine({
@@ -161,7 +194,8 @@ export const useSyncStore = defineStore('sync', () => {
           url: config.value.url,
           username: config.value.username,
           enabled: enabled.value,
-          autoSync: autoSync.value
+          autoSync: autoSync.value,
+          syncRemoteBooks: syncRemoteBooks.value
         };
         localStorage.setItem(CONFIG_KEY, JSON.stringify(stripped));
         return;
@@ -187,9 +221,12 @@ export const useSyncStore = defineStore('sync', () => {
     password.value = '';
     enabled.value = false;
     autoSync.value = true;
+    syncRemoteBooks.value = false;
     sessionReady = false;
     status.value = 'idle';
     error.value = '';
+    remoteSyncStatus.value = 'idle';
+    remoteSyncError.value = '';
     let legacyPassword: string | null = null;
     try {
       const raw = localStorage.getItem(CONFIG_KEY);
@@ -199,6 +236,7 @@ export const useSyncStore = defineStore('sync', () => {
           config.value = { url: normalizeWebDavUrl(saved.url), username: typeof saved.username === 'string' ? saved.username : '' };
           enabled.value = saved.enabled === true;
           autoSync.value = saved.autoSync !== false;
+          syncRemoteBooks.value = saved.syncRemoteBooks === true;
           const hasLegacyPassword = typeof saved.password === 'string';
           password.value = hasLegacyPassword ? saved.password as string : '';
           if (hasLegacyPassword && password.value) legacyPassword = password.value;
@@ -209,7 +247,8 @@ export const useSyncStore = defineStore('sync', () => {
               url: config.value.url,
               username: config.value.username,
               enabled: enabled.value,
-              autoSync: autoSync.value
+              autoSync: autoSync.value,
+              syncRemoteBooks: syncRemoteBooks.value
             };
             localStorage.setItem(CONFIG_KEY, JSON.stringify(stripped));
           }
@@ -240,8 +279,49 @@ export const useSyncStore = defineStore('sync', () => {
       setInterval(scheduleNetwork, REFRESH_INTERVAL);
       await captureChanges();
       scheduleNetwork();
+      if (config.value.url && syncRemoteBooks.value && sessionReady && navigator.onLine !== false) {
+        void syncRemoteLibrary().catch(() => {});
+      }
     })();
     return initialized;
+  }
+
+  async function syncRemoteLibrary() {
+    await initialize();
+    if (!config.value.url || remoteSyncStatus.value === 'syncing') return null;
+    if (config.value.username && !sessionReady) {
+      remoteSyncError.value = '请在 WebDAV 设置中重新填写并保存本次会话密码';
+      remoteSyncStatus.value = 'error';
+      return null;
+    }
+    const current = generation;
+    const activeRoot = config.value.url;
+    const activeUser = config.value.username;
+    remoteSyncStatus.value = 'syncing';
+    remoteSyncError.value = '';
+    let client: WebDavBooksClient | null = null;
+    try {
+      client = new WebDavBooksClient({ url: activeRoot, username: activeUser, password: password.value });
+      remoteScan = client;
+      const { makeRemoteShelfPlaceholder, scanRemoteLibraryEntries } = await import('../services/remoteBooks.ts');
+      if (generation !== current) return null;
+      const { entries, limited } = await scanRemoteLibraryEntries(client);
+      if (generation !== current) return null;
+      const placeholders = await Promise.all(entries.map(entry => makeRemoteShelfPlaceholder({ url: activeRoot, username: activeUser }, entry)));
+      const result = await shelf.syncRemoteBooks(placeholders, activeRoot, activeUser, () => generation === current);
+      if (generation !== current) return null;
+      retryFailedRemoteCovers();
+      remoteSyncStatus.value = 'idle';
+      return { ...result, limited };
+    } catch (failure) {
+      if (generation !== current) return null;
+      remoteSyncError.value = message(failure);
+      remoteSyncStatus.value = 'error';
+      throw failure;
+    } finally {
+      client?.close();
+      if (remoteScan === client) remoteScan = null;
+    }
   }
 
   async function saveConfig(next: SavedConfig & { password: string }) {
@@ -252,6 +332,7 @@ export const useSyncStore = defineStore('sync', () => {
       const url = next.url.trim() ? normalizeWebDavUrl(next.url) : '';
       if (next.enabled && !url) throw new Error('请输入完整的 WebDAV 文件夹地址');
       if (url) new WebDavClient({ url, username: next.username, password: next.password });
+      const nextSyncRemoteBooks = next.syncRemoteBooks !== undefined ? next.syncRemoteBooks : syncRemoteBooks.value;
       if (canUseNativeBridge()) {
         // 原生端不在 localStorage 明文持久化密码，改由 Rust 侧私有凭据文件保存
         await invokeNativeCommand(null, 'sync_webdav_save_credentials', {
@@ -262,18 +343,23 @@ export const useSyncStore = defineStore('sync', () => {
       }
       // 无论原生还是纯 Web 环境，localStorage 仅保存非敏感连接元数据，绝不明文持久化密码；
       // 纯 Web 环境密码仅保留在当前会话内存中。
-      const saved: SavedConfig = { url, username: next.username, enabled: next.enabled, autoSync: next.autoSync };
+      const saved: SavedConfig = { url, username: next.username, enabled: next.enabled, autoSync: next.autoSync, syncRemoteBooks: nextSyncRemoteBooks };
       localStorage.setItem(CONFIG_KEY, JSON.stringify(saved));
       resetTimers();
       config.value = { url, username: next.username };
       password.value = next.password;
       enabled.value = next.enabled;
       autoSync.value = next.autoSync;
+      syncRemoteBooks.value = nextSyncRemoteBooks;
       sessionReady = true;
       buildEngine();
+      retryFailedRemoteCovers();
       status.value = 'idle';
       await captureChanges();
       scheduleNetwork();
+      if (url && nextSyncRemoteBooks) {
+        void syncRemoteLibrary().catch(() => {});
+      }
     } catch (failure) {
       error.value = message(failure);
       status.value = 'error';
@@ -342,15 +428,19 @@ export const useSyncStore = defineStore('sync', () => {
       }
       resetTimers();
       generation++;
+      cancelRemoteScan();
       engine.value = null;
       config.value = { url: '', username: '' };
       password.value = '';
       enabled.value = false;
+      syncRemoteBooks.value = false;
       sessionReady = false;
       pendingCount.value = matchedCount.value = unmatchedCount.value = remoteOnlyCount.value = 0;
       lastSyncAt.value = null;
       error.value = '';
       status.value = 'idle';
+      remoteSyncStatus.value = 'idle';
+      remoteSyncError.value = '';
     } catch (failure) {
       error.value = message(failure);
       throw failure;
@@ -358,8 +448,9 @@ export const useSyncStore = defineStore('sync', () => {
   }
 
   return {
-    config, password, enabled, autoSync, status, error, lastSyncAt,
+    config, password, enabled, autoSync, syncRemoteBooks, status, error,
+    remoteSyncStatus, remoteSyncError, lastSyncAt,
     pendingCount, matchedCount, unmatchedCount, remoteOnlyCount,
-    initialize, saveConfig, testConnection, syncNow, clearConfig
+    initialize, saveConfig, testConnection, syncNow, syncRemoteLibrary, clearConfig
   };
 });

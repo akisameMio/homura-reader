@@ -7,6 +7,11 @@
     <p class="dav-note">{{ t('直接浏览服务器上的书籍。EPUB、CBZ、ZIP 和 PDF 按需读取，不保存原文件；TXT、Markdown 仅将正文载入内存。') }}</p>
     <p class="dav-note">{{ t('添加到书架只保存云端引用和封面，阅读时仍从服务器按需读取。') }}</p>
     <p class="dav-note">{{ t('远程阅读需要网络和服务器的 HTTP Range 支持。MOBI 暂不支持远程阅读。') }}</p>
+    <div v-if="busy" class="dav-loading" role="status">
+      <span>{{ openingName ? t(adding ? '正在添加到书架：{0}' : '正在打开：{0}', { 0: openingName }) : t('正在读取目录…') }}</span>
+      <button type="button" class="md-text-button" :disabled="saving" @click="cancel">{{ t('取消') }}</button>
+    </div>
+    <p v-if="error" class="dav-error" role="alert">{{ t(error) }}</p>
     <div v-if="loaded" class="dav-content">
       <nav class="dav-path" :aria-label="t('远程目录')">
         <button type="button" class="md-text-button" :disabled="busy || disabled || atRoot" @click="browse(url)">{{ t('根目录') }}</button>
@@ -22,7 +27,7 @@
             <span>{{ entry.directory ? t('文件夹') : entry.size === null ? t('大小未知') : formatBytes(entry.size) }}</span>
           </div>
           <div class="dav-entry-actions">
-            <button v-if="!entry.directory && canReadRemote(entry)" type="button" class="md-text-button" :disabled="busy || disabled || isShelved(entry)" :aria-label="t(isShelved(entry) ? '已在书架：{0}' : '添加到书架：{0}', { 0: entry.name })" @click="add(entry)">{{ t(isShelved(entry) ? '已在书架' : '添加到书架') }}</button>
+            <button v-if="!entry.directory && canReadRemote(entry)" type="button" class="md-text-button" :disabled="busy || disabled || isShelved(entry)" :aria-label="t(isShelved(entry) ? '已在书架：{0}' : '添加到书架：{0}', { 0: entry.name })" @click="add(entry)">{{ addingHref === entry.href ? t('添加中…') : t(isShelved(entry) ? '已在书架' : '添加到书架') }}</button>
             <button type="button" class="md-text-button" :disabled="busy || disabled || (!entry.directory && !canReadRemote(entry))" :aria-label="t(entry.directory ? '打开文件夹：{0}' : '在线阅读：{0}', { 0: entry.name })" @click="entry.directory ? browse(entry.href) : read(entry)">{{ t(entry.directory ? '打开' : '在线阅读') }}</button>
           </div>
         </li>
@@ -33,11 +38,6 @@
         <button type="button" class="md-text-button" :disabled="busy || disabled || page >= pageCount" @click="page++">{{ t('下一页') }}</button>
       </nav>
     </div>
-    <div v-if="busy" class="dav-loading" role="status">
-      <span>{{ openingName ? t(adding ? '正在添加到书架：{0}' : '正在打开：{0}', { 0: openingName }) : t('正在读取目录…') }}</span>
-      <button type="button" class="md-text-button" :disabled="saving" @click="cancel">{{ t('取消') }}</button>
-    </div>
-    <p v-if="error" class="dav-error" role="alert">{{ t(error) }}</p>
   </section>
 </template>
 
@@ -73,26 +73,32 @@ const page = ref(1);
 const pageCount = computed(() => Math.max(1, Math.ceil(entries.value.length / PAGE_SIZE)));
 const visibleEntries = computed(() => entries.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE));
 const adding = ref(false);
+const addingHref = ref('');
 const saving = ref(false);
 const entryIds = shallowRef(new Map<string, string>());
 const shelfIds = computed(() => new Set(shelf.library.map(book => book.id)));
 const isShelved = (entry: DavEntry) => shelfIds.value.has(entryIds.value.get(entry.href) || '');
 let client: WebDavBooksClient | null = null;
 let generation = 0;
+let unmounted = false;
 const root = computed(() => { try { return normalizeWebDavUrl(props.url); } catch { return ''; } });
 const atRoot = computed(() => directory.value === root.value);
 const pathLabel = computed(() => {
   try { return decodeURIComponent(new URL(directory.value).pathname); } catch { return ''; }
 });
-function setBusy(value: boolean) { busy.value = value; emit('busy', value); }
+function setBusy(value: boolean) { busy.value = value; if (!unmounted) emit('busy', value); }
 function cancel() {
   generation++;
   client?.close(); client = null;
-  setBusy(false); openingName.value = ''; adding.value = false;
+  setBusy(false); openingName.value = ''; adding.value = false; addingHref.value = '';
 }
 function reset() { cancel(); page.value = 1; entries.value = []; directory.value = ''; loaded.value = false; error.value = ''; }
 watch(() => [props.url, props.username, props.password], reset);
-onBeforeUnmount(cancel);
+onBeforeUnmount(() => {
+  unmounted = true;
+  // 允许已点击的「添加到书架」在切回书架后继续落盘，避免页面切换误杀入架任务。
+  if (!adding.value) cancel();
+});
 watch(visibleEntries, async visible => {
   const currentEntries = entries.value;
   const currentRoot = props.url;
@@ -127,24 +133,30 @@ function up() {
 async function add(entry: DavEntry) {
   if (busy.value || props.disabled || isShelved(entry)) return;
   const token = ++generation;
-  setBusy(true); error.value = ''; openingName.value = entry.name; adding.value = true;
+  setBusy(true); error.value = ''; openingName.value = entry.name; adding.value = true; addingHref.value = entry.href;
+  let activeClient: WebDavBooksClient | null = null;
   let prepared: Awaited<ReturnType<typeof prepareRemoteShelfBook>> | null = null;
   try {
-    client = createClient();
-    prepared = await prepareRemoteShelfBook(client, entry, props.username);
+    activeClient = createClient();
+    client = activeClient;
+    prepared = await prepareRemoteShelfBook(activeClient, entry, props.username);
     if (generation !== token) {
       if (prepared.book.cover?.startsWith('blob:')) URL.revokeObjectURL(prepared.book.cover);
       return;
     }
     saving.value = true;
     await shelf.addRemoteBook(prepared.book, prepared.source, () => generation === token);
-    entryIds.value = new Map(entryIds.value).set(entry.href, prepared.book.id);
+    if (!unmounted) entryIds.value = new Map(entryIds.value).set(entry.href, prepared.book.id);
   } catch (failure) {
     if (prepared?.book.cover?.startsWith('blob:')) URL.revokeObjectURL(prepared.book.cover);
-    if (generation === token) error.value = failure instanceof Error ? failure.message : '添加云端书籍失败，请重试';
+    if (generation === token && !unmounted) error.value = failure instanceof Error ? failure.message : '添加云端书籍失败，请重试';
   } finally {
-    saving.value = false;
-    if (generation === token) { client?.close(); client = null; setBusy(false); openingName.value = ''; adding.value = false; }
+    activeClient?.close();
+    if (generation === token) {
+      if (client === activeClient) client = null;
+      saving.value = false;
+      setBusy(false); openingName.value = ''; adding.value = false; addingHref.value = '';
+    }
   }
 }
 

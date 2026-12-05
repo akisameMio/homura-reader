@@ -532,7 +532,7 @@ button.library-title-text {
 }
 .library-pill-surface {
   border-radius: 9999px;
-  background: var(--md-surface-low);
+  background: var(--md-surface);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 38%, transparent),
     var(--md-elevation-level1);
 }

@@ -305,6 +305,10 @@
       will-change: transform, border-radius;
     }
 
+    .library-back-layer {
+      background: var(--md-surface-low);
+    }
+
     /* 整页只做二维平移，避免 WebView 把书架合成层当纹理缩放 */
     .library-back-layer.is-under-reader {
       transform: translateX(var(--homura-back-library-x));

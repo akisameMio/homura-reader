@@ -24,7 +24,22 @@ export interface RangeSource {
 const MAX_RESPONSE = 8 * 1024 * 1024;
 const PROPFIND = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/></d:prop></d:propfind>';
 
-function invalid() { return new WebDavError('INVALID_DATA', '远端目录或文件响应无效'); }
+function invalid(reason?: string, detail?: Record<string, unknown>) {
+  if (reason) console.warn('[HOMURA][webdav-books] 响应校验失败', reason, detail || {});
+  return new WebDavError('INVALID_DATA', '远端目录或文件响应无效');
+}
+
+function parseContentRange(raw: string | null | undefined) {
+  if (!raw) return null;
+  const match = raw.trim().match(/^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i);
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  const total = match[3] === '*' ? null : Number(match[3]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return null;
+  if (total !== null && !Number.isSafeInteger(total)) return null;
+  return { start, end, total };
+}
 
 // 对解码后的段逐一验证，防止编码分隔符、反斜杠和目录穿越绕过根目录限制。
 export function scopedDavUrl(root: string, href: string, base = root): string {
@@ -170,18 +185,27 @@ export class WebDavBooksClient {
 
   async list(directory = this.root): Promise<DavEntry[]> {
     const url = scopedDavUrl(this.root, directory);
-    if (!url.endsWith('/')) throw invalid();
+    if (!url.endsWith('/')) throw invalid('list_url_not_dir');
     const response = await this.request(url, 'PROPFIND');
-    if (response.status !== 207) throw invalid();
+    if (response.status !== 207) throw invalid('list_status_not_207', { status: response.status });
     return parseDavDirectory(new TextDecoder('utf-8', { fatal: true }).decode(response.body), this.root, url);
   }
 
   async open(entry: DavEntry): Promise<RangeSource> {
-    if (entry.directory) throw invalid();
+    if (entry.directory) throw invalid('open_directory');
     const probe = await this.request(entry.href, 'GET', 'bytes=0-0');
-    const match = probe.contentRange?.match(/^bytes 0-0\/(\d+)$/);
-    const size = match ? Number(match[1]) : 0;
-    if (probe.status !== 206 || !Number.isSafeInteger(size) || size < 1 || size > 16 * 1024 ** 3 || probe.body.length !== 1) throw invalid();
+    const parsedRange = parseContentRange(probe.contentRange);
+    const rangeValid = parsedRange?.start === 0 && parsedRange.end === 0;
+    const fallbackSize = typeof entry.size === 'number' && Number.isSafeInteger(entry.size) ? entry.size : 0;
+    const size = parsedRange?.total ?? fallbackSize;
+    if (probe.status !== 206 || !rangeValid || !Number.isSafeInteger(size) || size < 1 || size > 16 * 1024 ** 3 || probe.body.length !== 1) {
+      throw invalid('open_probe_invalid', {
+        status: probe.status,
+        contentRange: probe.contentRange,
+        bodyLength: probe.body.length,
+        entrySize: entry.size
+      });
+    }
     const etag = probe.etag && /^"[^"\r\n]*"$/.test(probe.etag) ? probe.etag : null;
     const modified = probe.lastModified && Number.isFinite(Date.parse(probe.lastModified)) ? probe.lastModified : null;
     const signal = this.controller.signal;
@@ -189,10 +213,23 @@ export class WebDavBooksClient {
       size,
       get closed() { return signal.aborted; },
       read: async (start, end) => {
-        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > size || end - start > MAX_RESPONSE) throw invalid();
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > size || end - start > MAX_RESPONSE) {
+          throw invalid('read_bounds_invalid', { start, end, size });
+        }
         const response = await this.request(entry.href, 'GET', `bytes=${start}-${end - 1}`, etag, modified);
-        if (response.status !== 206 || response.contentRange !== `bytes ${start}-${end - 1}/${size}` || response.body.length !== end - start
-          || (etag && response.etag && response.etag !== etag)) throw new WebDavError('CHANGED', '远端书籍已变化，请重新打开');
+        const parsed = parseContentRange(response.contentRange);
+        const rangeOk = parsed?.start === start && parsed.end === end - 1
+          && (parsed.total === null || parsed.total === size);
+        if (response.status !== 206 || !rangeOk || response.body.length !== end - start
+          || (etag && response.etag && response.etag !== etag)) {
+          console.warn('[HOMURA][webdav-books] 分块响应校验失败', {
+            status: response.status,
+            contentRange: response.contentRange,
+            expected: `bytes ${start}-${end - 1}/${size}`,
+            bodyLength: response.body.length
+          });
+          throw new WebDavError('CHANGED', '远端书籍已变化，请重新打开');
+        }
         return response.body;
       }
     };

@@ -11,6 +11,7 @@ const { releaseReadingResources } = await import('../src/services/readingSession
 const { HomuraStore } = await import('../src/services/storage.ts');
 const { createPinia, setActivePinia } = await import('pinia');
 const { useShelfStore } = await import('../src/stores/shelf.ts');
+const { makeRemoteShelfPlaceholder, scanRemoteLibraryEntries } = await import('../src/services/remoteBooks.ts');
 const originalFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = originalFetch; delete globalThis.window; });
 const config = { url: 'https://example.com/books/', username: 'reader', password: 'session-only' };
@@ -104,4 +105,74 @@ test('并发重复添加云端书只写一次，取消排队的添加不写入',
   assert.equal(writes, 1);
   assert.equal('pageItems' in shelf.library[0], false);
   assert.equal('remoteDispose' in shelf.library[0], false);
+});
+
+test('从书架移除云端书后会记录忽略列表，再次同步不会重新加入，恢复后可重新同步', async t => {
+  setActivePinia(createPinia());
+  const shelf = useShelfStore();
+  shelf.restoreHiddenRemoteBooks();
+  const source = makeRemoteBookSource(config, entry);
+  const id = await remoteBookId(source);
+  stub(t, {
+    requestPersistence: async () => null,
+    saveBooks: async () => {},
+    getSource: async key => key === id ? source : null,
+    deleteBook: async () => {}
+  });
+  const book = { id, title: 'cloud', type: 'novel', format: 'txt', remote: true, remoteShelf: true, restored: true };
+  const first = await shelf.syncRemoteBooks([{ book, source }], source.root, source.username);
+  assert.equal(first.added, 1);
+  assert.equal(shelf.library.length, 1);
+
+  await shelf.removeBook(id);
+  assert.equal(shelf.library.length, 0);
+  assert.equal(shelf.hiddenRemoteCount, 1);
+
+  const second = await shelf.syncRemoteBooks([{ book, source }], source.root, source.username);
+  assert.equal(second.added, 0);
+  assert.equal(second.hidden, 1);
+  assert.equal(shelf.library.length, 0);
+
+  assert.equal(shelf.restoreHiddenRemoteBooks(), 1);
+  assert.equal(shelf.hiddenRemoteCount, 0);
+  const third = await shelf.syncRemoteBooks([{ book, source }], source.root, source.username);
+  assert.equal(third.added, 1);
+  assert.equal(shelf.library.length, 1);
+});
+
+test('远程目录刷新即使没有查到已入架的书，也保留本地记录', async t => {
+  setActivePinia(createPinia());
+  const shelf = useShelfStore();
+  const item = await makeRemoteShelfPlaceholder(config, { ...entry, href: config.url + 'Vol.1.epub', name: 'Vol.1.epub' });
+  assert.equal(item.book.title, 'Vol.1');
+  let deletions = 0;
+  stub(t, {
+    requestPersistence: async () => null,
+    saveBooks: async () => {},
+    getSource: async () => item.source,
+    deleteBook: async () => { deletions++; }
+  });
+  await shelf.syncRemoteBooks([item], item.source.root, item.source.username);
+  shelf.setProgressRecord({ id: item.book.id, index: 12 });
+  await shelf.syncRemoteBooks([], item.source.root, item.source.username);
+  assert.equal(shelf.library[0].id, item.book.id);
+  assert.equal(shelf.progressMap[item.book.id].index, 12);
+  assert.equal(deletions, 0);
+});
+
+test('远程扫描对目录数量和收录数量设限，并去重', async () => {
+  const root = config.url;
+  const calls = [];
+  const subdir = href => ({ href: root + href + '/', directory: true });
+  const client = {
+    root,
+    async list(href) {
+      calls.push(href);
+      if (href === root) return [subdir('a'), subdir('b'), entry, entry];
+      return [{ ...entry, href: href + entry.name }];
+    }
+  };
+  const result = await scanRemoteLibraryEntries(client, { maxEntries: 1, maxDirectories: 2 });
+  assert.deepEqual(result, { entries: [entry], limited: true });
+  assert.deepEqual(calls, [root, root + 'a/']);
 });

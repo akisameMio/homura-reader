@@ -1,5 +1,5 @@
 import { computed, watch, type Ref } from 'vue';
-import { hasStoredBookCover, requestVisibleBookCover } from '../services/bookCover.ts';
+import { canLoadBookCover, requestVisibleBookCover } from '../services/bookCover.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import type { Book } from '../types.ts';
 
@@ -10,7 +10,7 @@ export function useVisibleBookCover(element: Readonly<Ref<Element | null>>, getB
   const shelf = useShelfStore();
   const needsRead = () => {
     const book = getBook();
-    return !!book && !book.cover && hasStoredBookCover(book) && !shelf.coverResolved(book.id);
+    return !!book && !book.cover && canLoadBookCover(book) && !shelf.coverResolved(book.id);
   };
   watch([element, () => getBook()?.id, needsRead], ([target, , needsCover], _, onCleanup) => {
     if (!target || !needsCover) return;

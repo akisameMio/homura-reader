@@ -15,25 +15,44 @@ export function hasStoredBookCover(book: BookMetadata) {
   return hasCustomBookCover(book) || book.hasCover === true || !!book.coverBlob;
 }
 
+type RemoteCoverLoader = (book: BookMetadata) => Promise<Blob | null>;
+let remoteCoverLoader: RemoteCoverLoader | null = null;
+
+export function setRemoteCoverLoader(loader: RemoteCoverLoader | null) {
+  remoteCoverLoader = loader;
+}
+
+export function canLoadBookCover(book: BookMetadata) {
+  if (hasStoredBookCover(book)) return true;
+  return !!remoteCoverLoader && book.remote === true && book.remoteShelf === true
+    && book.format !== 'txt' && book.format !== 'markdown';
+}
+
 interface CoverRequest {
   id: string;
+  book?: BookMetadata;
+  remote: boolean;
   visible: number;
   priority: boolean;
   started: boolean;
 }
 
 const covers = new Map<string, string | null>();
+const failedRemoteCovers = new Set<string>();
 const requests = new Map<string, CoverRequest>();
 const listeners = new Set<(id: string, url: string | null | undefined) => void>();
 const retained = new Map<string, { count: number; retired: boolean }>();
 const MAX_COVER_READS = 4;
+const MAX_REMOTE_COVER_READS = 2;
 let activeReads = 0;
+let activeRemoteReads = 0;
 let coverDrainQueued = false;
 
 function publishCover(id: string, blob: Blob | null) {
   const url = blob ? URL.createObjectURL(blob) : null;
   const previous = covers.get(id);
   covers.set(id, url);
+  failedRemoteCovers.delete(id);
   for (const listener of listeners) listener(id, url);
   retireBookCover(previous);
 }
@@ -44,6 +63,7 @@ function drainCoverRequests() {
     let next: CoverRequest | undefined;
     for (const request of requests.values()) {
       if (request.started) continue;
+      if (request.remote && activeRemoteReads >= MAX_REMOTE_COVER_READS) continue;
       next ??= request;
       if (request.priority) {
         next = request;
@@ -54,14 +74,25 @@ function drainCoverRequests() {
     const request = next;
     request.started = true;
     activeReads++;
-    void HomuraStore.readBookCovers(request.id).then(result => {
+    if (request.remote) activeRemoteReads++;
+    const job = request.remote && remoteCoverLoader && request.book
+      ? remoteCoverLoader(request.book)
+      : HomuraStore.readBookCovers(request.id).then(result => result?.customCoverBlob || result?.coverBlob || null);
+    void job.then(blob => {
       if (requests.get(request.id) !== request) return;
-      publishCover(request.id, result?.customCoverBlob || result?.coverBlob || null);
+      publishCover(request.id, blob || null);
     }).catch(error => {
-      if (requests.get(request.id) === request) console.warn('[HOMURA] 读取书本封面失败', error);
+      if (requests.get(request.id) === request) {
+        console.warn('[HOMURA] 读取书本封面失败', error);
+        if (request.remote) {
+          publishCover(request.id, null);
+          failedRemoteCovers.add(request.id);
+        }
+      }
     }).finally(() => {
       if (requests.get(request.id) === request) requests.delete(request.id);
       activeReads--;
+      if (request.remote) activeRemoteReads--;
       scheduleCoverDrain();
     });
   }
@@ -74,10 +105,11 @@ function scheduleCoverDrain() {
 }
 
 function queueBookCover(book: BookMetadata, priority: boolean) {
-  if (book.cover || !hasStoredBookCover(book) || covers.has(book.id)) return;
+  if (book.cover || !canLoadBookCover(book) || covers.has(book.id)) return;
+  const isRemote = !hasStoredBookCover(book) && book.remote === true && book.remoteShelf === true;
   let request = requests.get(book.id);
   if (!request) {
-    request = { id: book.id, visible: 0, priority: false, started: false };
+    request = { id: book.id, book, remote: isRemote, visible: 0, priority: false, started: false };
     requests.set(book.id, request);
   }
   request.priority ||= priority;
@@ -118,11 +150,16 @@ export function replaceBookCover(id: string, blob: Blob | null, visible: boolean
 
 export function forgetBookCover(id: string) {
   requests.delete(id);
+  failedRemoteCovers.delete(id);
   const previous = covers.get(id);
   if (covers.delete(id)) {
     for (const listener of listeners) listener(id, undefined);
   }
   retireBookCover(previous);
+}
+
+export function retryFailedRemoteCovers() {
+  for (const id of failedRemoteCovers) forgetBookCover(id);
 }
 
 export function forgetBookCovers() {

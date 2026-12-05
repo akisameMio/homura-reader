@@ -24,14 +24,59 @@ import { nativeReferencesOf } from '../services/nativeReference.ts';
 import { forgetSmartReading } from '../services/smartStorageRuntime.ts';
 import type { Book, BookMetadata, BookSource, Collection, ImportEntry, ReadingProgress } from '../types.ts';
 
+const HIDDEN_REMOTE_KEY = 'homura_hidden_remote_books';
+
+function loadHiddenRemoteIds(): string[] {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(HIDDEN_REMOTE_KEY) : null;
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string' && item.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveHiddenRemoteIds(ids: string[]) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (ids.length) localStorage.setItem(HIDDEN_REMOTE_KEY, JSON.stringify(ids));
+    else localStorage.removeItem(HIDDEN_REMOTE_KEY);
+  } catch {
+    // 忽略存储配额或隐私模式写入错误
+  }
+}
+
 export const useShelfStore = defineStore('shelf', () => {
   const library = shallowRef<BookMetadata[]>([]);
   const sampleSources = new Map<string, () => Book>();
   const progressMap = shallowRef<Record<string, ReadingProgress>>({});
   const collections = shallowRef<Collection[]>([]);
+  const hiddenRemoteIds = ref<string[]>(loadHiddenRemoteIds());
+  const hiddenRemoteCount = computed(() => hiddenRemoteIds.value.length);
   const activeCollectionId = ref<string | null>(null);
   const sortKey = ref('title');
   const error = ref('');
+
+  function hideRemoteBook(id: string) {
+    if (hiddenRemoteIds.value.includes(id)) return;
+    hiddenRemoteIds.value = [...hiddenRemoteIds.value, id];
+    saveHiddenRemoteIds(hiddenRemoteIds.value);
+  }
+
+  function unhideRemoteBook(id: string) {
+    if (!hiddenRemoteIds.value.includes(id)) return;
+    hiddenRemoteIds.value = hiddenRemoteIds.value.filter(item => item !== id);
+    saveHiddenRemoteIds(hiddenRemoteIds.value);
+  }
+
+  function restoreHiddenRemoteBooks() {
+    const count = hiddenRemoteIds.value.length;
+    if (!count) return 0;
+    hiddenRemoteIds.value = [];
+    saveHiddenRemoteIds([]);
+    return count;
+  }
   let collectionQueue: Promise<unknown> = Promise.resolve();
   let favoriteQueue: Promise<unknown> = Promise.resolve();
   let coverOptimizationQueued = false;
@@ -177,11 +222,59 @@ export const useShelfStore = defineStore('shelf', () => {
       if (!book.remote || book.id !== await remoteBookId(reference)) throw new Error('云端书籍引用无效');
       const existing = library.value.find(item => item.id === book.id);
       if (existing) {
+        unhideRemoteBook(book.id);
         if (book.cover?.startsWith('blob:')) URL.revokeObjectURL(book.cover);
         return existing;
       }
       await addBook(book, reference, { coverThumb: book.coverBlob || null });
+      unhideRemoteBook(book.id);
       return book;
+    });
+  }
+
+  // 目录刷新只添加新引用，保留未扫到的书及其本地阅读记录。
+  function syncRemoteBooks(
+    items: Array<{ book: BookMetadata; source: BookSource }>,
+    root: string,
+    username: string,
+    isCurrent = () => true
+  ) {
+    return runShelfMutation(async () => {
+      const empty = { added: 0, total: 0, hidden: 0 };
+      if (!isCurrent()) return empty;
+      const activeIds = new Set<string>();
+      const hiddenSet = new Set(hiddenRemoteIds.value);
+      const toAdd: ImportEntry[] = [];
+      const existingIds = new Set(library.value.map(book => book.id));
+      let hidden = 0;
+      for (const item of items) {
+        const reference = normalizeRemoteBookSource(item.source);
+        if (reference.root !== root || reference.username !== username) continue;
+        if (!item.book.remote || !item.book.remoteShelf || item.book.id !== await remoteBookId(reference)
+          || activeIds.has(item.book.id)) continue;
+        if (hiddenSet.has(item.book.id)) {
+          hidden++;
+          continue;
+        }
+        activeIds.add(item.book.id);
+        if (!existingIds.has(item.book.id)) {
+          toAdd.push({ book: item.book, source: reference, coverThumb: item.book.coverBlob || null });
+        }
+      }
+      if (!isCurrent()) return empty;
+      let added = 0;
+      if (toAdd.length) {
+        const result = await persistBooks(toAdd);
+        if (result.saved.length) {
+          added = result.saved.length;
+          library.value = [
+            ...result.saved.slice().reverse().map(book => toBookMetadata({ ...book, restored: true })),
+            ...library.value
+          ];
+        }
+        if (result.failed.length) throw new Error(t('部分远程书籍未能加入书架，请重试'));
+      }
+      return { added, total: activeIds.size, hidden };
     });
   }
 
@@ -213,8 +306,12 @@ export const useShelfStore = defineStore('shelf', () => {
   async function removeBook(id: string) {
     try {
       await runShelfMutation(() => runCollectionMutation(async () => {
+        const existing = library.value.find(b => b.id === id);
         const previous = await HomuraStore.getSource(id).catch(() => null) as BookSource | null;
         await HomuraStore.deleteBook(id);
+        if (previous?.kind === 'webdav' || existing?.remote) {
+          hideRemoteBook(id);
+        }
         sampleSources.delete(id);
         library.value = library.value.filter(b => b.id !== id);
         collections.value = moveCollectionBooks(collections.value, [id], null);
@@ -475,6 +572,10 @@ export const useShelfStore = defineStore('shelf', () => {
     moveBooks,
     addBook,
     addRemoteBook,
+    syncRemoteBooks,
+    hiddenRemoteIds,
+    hiddenRemoteCount,
+    restoreHiddenRemoteBooks,
     addBooks,
     addSampleBook,
     sampleSourceFor,

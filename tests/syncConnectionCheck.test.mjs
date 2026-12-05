@@ -14,6 +14,7 @@ const source = await readFile(new URL('../src/components/SyncSettings.vue', impo
 let compiled = compileScript(parse(source).descriptor, { id: 'connection-check-test' }).content;
 compiled = compiled.replaceAll("from 'vue'", `from '${pathToFileURL(require.resolve('vue')).href}'`);
 compiled = compiled.replace(/import \{ useSyncStore \} from '[^']+';/, 'const useSyncStore = () => globalThis.connectionTestStore;');
+compiled = compiled.replace(/import \{ useShelfStore \} from '[^']+';/, 'const useShelfStore = () => ({ library: [] });');
 compiled = compiled.replace(/import \{ useI18n \} from '[^']+';/, "const useI18n = () => ({ t: value => value, locale: { value: 'zh-CN' } });");
 compiled = compiled.replace(/import \{ WebDavBooksClient \} from '[^']+';/, 'const WebDavBooksClient = globalThis.connectionTestClient;');
 compiled = compiled.replace(/import (\w+) from '[^']+\.vue';/g, 'const $1 = {};');

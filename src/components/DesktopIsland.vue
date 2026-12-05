@@ -1094,15 +1094,24 @@ onBeforeUnmount(() => {
 .island-body :deep(.md-mobile-sheet-label:first-child) { margin-top: 3px; }
 .island-body :deep(.md-mobile-sheet-row) {
   min-height: 62px;
-  gap: 11px;
-  padding: 10px 14px;
+  gap: 12px;
+  padding: 10px 16px;
 }
-.island-body :deep(.md-mobile-sheet-row + .md-mobile-sheet-row::before) { inset-inline: 63px 14px; }
+.island-body :deep(.md-mobile-sheet-row + .md-mobile-sheet-row::before) { inset-inline: 52px 16px; }
 .island-body :deep(.md-mobile-sheet-icon) {
-  width: 38px;
-  height: 38px;
-  flex-basis: 38px;
-  border-radius: 13px;
+  width: 24px;
+  height: 24px;
+  flex-basis: 24px;
+  border-radius: 0;
+  background: transparent;
+}
+.island-body :deep(.md-mobile-sheet-icon.is-accent) {
+  background: transparent;
+  color: var(--md-primary);
+}
+.island-body :deep(.md-mobile-sheet-icon.is-danger) {
+  background: transparent;
+  color: var(--md-error);
 }
 .island-body :deep(.md-mobile-sheet-field) {
   height: 46px;

@@ -55,6 +55,32 @@ test('目录仅发只读 PROPFIND，带 Depth 1；Range 读取锁定版本且不
   assert.equal(calls.length, 3);
 });
 
+test('Range 探针兼容大小写 Content-Range 与未知总长回退目录大小', async () => {
+  globalThis.fetch = async (_url, options) => {
+    const match = options.headers.Range.match(/bytes=(\d+)-(\d+)/);
+    const start = Number(match[1]), end = Number(match[2]);
+    return new Response(new Uint8Array(end - start + 1).fill(7), {
+      status: 206,
+      headers: { 'Content-Range': `Bytes ${start}-${end}/*` }
+    });
+  };
+  const source = await new WebDavBooksClient(config).open({ href: root + 'book.epub', name: 'book.epub', directory: false, size: 512, etag: null });
+  assert.equal(source.size, 512);
+  assert.deepEqual([...await source.read(10, 12)], [7, 7]);
+});
+
+test('远端返回 206 但缺少 Content-Range 时拒绝探针和后续分块', async () => {
+  const entry = { href: root + 'book.epub', name: 'book.epub', directory: false, size: 512 };
+  globalThis.fetch = async () => new Response(new Uint8Array(1), { status: 206 });
+  await assert.rejects(new WebDavBooksClient(config).open(entry), { code: 'INVALID_DATA' });
+
+  globalThis.fetch = async (_url, options) => options.headers.Range === 'bytes=0-0'
+    ? new Response(new Uint8Array(1), { status: 206, headers: { 'Content-Range': 'bytes 0-0/512' } })
+    : new Response(new Uint8Array(1), { status: 206 });
+  const source = await new WebDavBooksClient(config).open(entry);
+  await assert.rejects(source.read(10, 11), { code: 'CHANGED' });
+});
+
 test('服务器忽略 Range 时立即取消响应，不接收整本；坏范围、版本变化与流式超限停止读取', async () => {
   const entry = { href: root + 'book.cbz', name: 'book.cbz', directory: false };
   let cancelled = false;
