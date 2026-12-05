@@ -37,7 +37,8 @@ export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry,
     const sourceRef = makeRemoteBookSource({ url: client.root, username, password: '' }, entry);
     const id = await remoteBookId(sourceRef);
     if (!canReadRemote(entry)) throw new Error('此格式暂不支持远程阅读');
-    const original = await client.open(entry);
+    const isText = /\.(txt|md)$/i.test(entry.name);
+    const original = await client.open(entry, { cacheBookId: isText ? undefined : id });
     const source: typeof original = {
       size: original.size,
       get closed() { return original.closed; },
@@ -53,7 +54,7 @@ export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry,
       destroyPdf = pdf.destroy;
       const outline = await readPdfOutline(pdf.document);
       book = { id, type: 'manga', format: 'pdf', title: entry.name.replace(/\.pdf$/i, ''), pdfDoc: pdf.document, outline, pageItems: createPdfPageItems(pdf.document, pdf.document.numPages), pageCount: pdf.document.numPages };
-    } else if (/\.(txt|md)$/i.test(entry.name)) {
+    } else if (isText) {
       // 文本格式需完整正文才能分页，只进内存，不保存原文件；避免超大文本耗尽 WebView。
       if (source.size > 8 * 1024 * 1024) throw new Error('远程文本超过 8 MiB 上限');
       const bytes = await source.read(0, source.size);
@@ -66,17 +67,7 @@ export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry,
           kind: 'remote', zipContent: zip,
           hasPath: path => !!zip.file(path),
           resolvePath: paths => paths.find(path => !!zip.file(path)) || null,
-          readTexts: async paths => {
-            let total = 0;
-            const texts: (string | null)[] = [];
-            for (const path of paths) {
-              const text = await zip.file(path)?.async('text') ?? null;
-              total += text ? new TextEncoder().encode(text).length : 0;
-              if (total > 32 * 1024 * 1024) throw new Error('远端压缩包无效、已加密或超过安全限制');
-              texts.push(text);
-            }
-            return texts;
-          },
+          readTexts: paths => zip.readTexts(paths, 32 * 1024 * 1024),
           readBlobByPath: async path => await zip.file(path)?.async('blob') ?? null,
           makePageItem: (path, url) => ({ zipEntry: zip.file(path), url }),
           bookFields: () => ({ zipContent: zip })

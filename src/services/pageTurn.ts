@@ -351,8 +351,18 @@ export function createPageTurn(options: PageTurnOptions): PageTurnController {
       if (destroyed) return;
       cancelFinishAnimation();
       const motion = forward ? -side : side;
-      progress = clampTurnProgress(dx * motion / (width * 2.25));
-      lift = Math.max(-height * 0.6 - originY, Math.min(height * 1.6 - originY, dy));
+      progress = clampTurnProgress(dx * motion / (width * 1.1));
+      const phase = turnPhase(progress, forward);
+      const pullX = width * 2.25 * phase;
+      const maxCornerLift = Math.min(height * 0.55, pullX * 0.9);
+      if (originY <= height * 0.28) {
+        lift = Math.max(0, Math.min(maxCornerLift, dy));
+      } else if (originY >= height * 0.72) {
+        lift = Math.max(-maxCornerLift, Math.min(0, dy));
+      } else {
+        const maxMiddleLift = Math.min(height * 0.32, pullX * 0.5);
+        lift = Math.max(-maxMiddleLift, Math.min(maxMiddleLift, dy * 0.45));
+      }
       if (!moveRaf) {
         moveRaf = requestAnimationFrame(() => {
           moveRaf = 0;

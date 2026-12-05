@@ -48,9 +48,22 @@ export function shouldCommitCoverSlide(dx: number, vx: number, width: number) {
   return Math.abs(dx) > width * 0.3 || (Math.abs(vx) > 0.35 && dx * vx > 0);
 }
 
+/** 卷页松手提交判定：支持足够位移或同向快甩提交，回拉甩手一律取消弹回。 */
+export function shouldCommitCurlTurn(signedDx: number, signedVx: number, width: number) {
+  const safeWidth = Math.max(1, width);
+  if (signedDx <= 0 || signedVx < -0.25) return false;
+  if (signedDx > safeWidth * 0.32) return true;
+  return signedVx > 0.45 && signedDx > Math.max(36, safeWidth * 0.08);
+}
+
 export function curlGeometry(width: number, originY: number, phase: number, lift: number, side: TurnSide): CurlGeometry | null {
+  const pullX = width * 2.25 * clampTurnProgress(phase);
+  // 锁死侧边翻页：无横向拉出量时纸面保持平整，绝不允许仅靠纵向位移上下翻页。
+  if (pullX < 0.35) return null;
+  const maxLift = pullX * 0.85;
+  const clampedLift = Math.max(-maxLift, Math.min(maxLift, Number.isFinite(lift) ? lift : 0));
   const corner = { x: side === 1 ? width : 0, y: originY };
-  const finger = { x: corner.x - side * width * 2.25 * clampTurnProgress(phase), y: originY + lift };
+  const finger = { x: corner.x - side * pullX, y: originY + clampedLift };
   const dx = corner.x - finger.x;
   const dy = corner.y - finger.y;
   const length = Math.hypot(dx, dy);

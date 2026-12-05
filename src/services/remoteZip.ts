@@ -16,12 +16,26 @@ export interface RemoteZipEntry {
 export interface RemoteZip {
   entries: RemoteZipEntry[];
   file(path: string): RemoteZipEntry | null;
+  readTexts(paths: string[], maxTotalBytes?: number): Promise<(string | null)[]>;
+}
+interface InternalZipEntry {
+  entry: RemoteZipEntry;
+  localOffset: number;
+  nameLength: number;
+  extraLength: number;
+  method: number;
+  crc: number;
+  compressed: number;
+  uncompressed: number;
 }
 const MAX_ENTRIES = 20_000;
 const MAX_DIRECTORY = 16 * 1024 * 1024;
 const MAX_COMPRESSED = 64 * 1024 * 1024;
 const MAX_IMAGE = 256 * 1024 * 1024;
 const MAX_TEXT = 8 * 1024 * 1024;
+const COALESCE_GAP = 64 * 1024;
+const COALESCE_CHUNK = 1024 * 1024;
+const LOCAL_HEADER_SLACK = 64;
 const fail = () => new Error('远端压缩包无效、已加密或超过安全限制');
 const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 function u64(bytes: DataView, offset: number) {
@@ -104,7 +118,48 @@ export async function openRemoteZip(source: RangeSource): Promise<RemoteZip> {
   const central = await read(source, offset, length);
   const data = view(central);
   const entries: RemoteZipEntry[] = [];
-  const byName = new Map<string, RemoteZipEntry>();
+  const byName = new Map<string, InternalZipEntry>();
+
+  async function unpackPacked(meta: InternalZipEntry, packed: Uint8Array, type: 'blob' | 'text') {
+    // 将单个条目封装为最小 ZIP，让现有 JSZip 执行解压与 CRC 校验。
+    const archive = new Uint8Array(30 + 5 + meta.compressed + 46 + 5 + 22);
+    const synthetic = view(archive);
+    synthetic.setUint32(0, 0x04034b50, true);
+    synthetic.setUint16(4, 20, true); synthetic.setUint16(8, meta.method, true);
+    synthetic.setUint32(14, meta.crc, true); synthetic.setUint32(18, meta.compressed, true); synthetic.setUint32(22, meta.uncompressed, true); synthetic.setUint16(26, 5, true);
+    archive.set(new TextEncoder().encode('entry'), 30); archive.set(packed, 35);
+    const c = 35 + meta.compressed;
+    synthetic.setUint32(c, 0x02014b50, true); synthetic.setUint16(c + 4, 20, true); synthetic.setUint16(c + 6, 20, true); synthetic.setUint16(c + 10, meta.method, true);
+    synthetic.setUint32(c + 16, meta.crc, true); synthetic.setUint32(c + 20, meta.compressed, true); synthetic.setUint32(c + 24, meta.uncompressed, true); synthetic.setUint16(c + 28, 5, true);
+    archive.set(new TextEncoder().encode('entry'), c + 46);
+    const e = c + 51;
+    synthetic.setUint32(e, 0x06054b50, true); synthetic.setUint16(e + 8, 1, true); synthetic.setUint16(e + 10, 1, true); synthetic.setUint32(e + 12, 51, true); synthetic.setUint32(e + 16, c, true);
+    const zip = await JSZip.loadAsync(archive);
+    const item = zip.file('entry');
+    if (!item) throw fail();
+    const unpacked = await unpack(item, meta.uncompressed, meta.crc, type);
+    if (source.closed) throw new Error('远程读取已取消');
+    return unpacked;
+  }
+
+  function estimatedSpanEnd(meta: InternalZipEntry) {
+    return Math.min(offset, meta.localOffset + 30 + meta.nameLength + meta.extraLength + meta.compressed + LOCAL_HEADER_SLACK);
+  }
+
+  async function readEntryFromWindow(meta: InternalZipEntry, windowStart: number, windowBytes: Uint8Array, type: 'blob' | 'text') {
+    const rel = meta.localOffset - windowStart;
+    if (rel < 0 || rel + 30 > windowBytes.length) throw fail();
+    const header = view(windowBytes.subarray(rel, rel + 30));
+    if (header.getUint32(0, true) !== 0x04034b50 || header.getUint16(8, true) !== meta.method || (header.getUint16(6, true) & 1)) throw fail();
+    const dataRel = rel + 30 + header.getUint16(26, true) + header.getUint16(28, true);
+    const start = windowStart + dataRel;
+    if (start + meta.compressed > offset) throw fail();
+    const packed = dataRel + meta.compressed <= windowBytes.length
+      ? windowBytes.subarray(dataRel, dataRel + meta.compressed)
+      : await read(source, start, meta.compressed);
+    return unpackPacked(meta, packed, type);
+  }
+
   let cursor = 0;
   for (let index = 0; index < count; index++) {
     if (cursor + 46 > length || data.getUint32(cursor, true) !== 0x02014b50) throw fail();
@@ -151,37 +206,60 @@ export async function openRemoteZip(source: RangeSource): Promise<RemoteZip> {
       extra += size;
     }
     if ((!hasZip64 && [compressed, uncompressed, localOffset].includes(0xffffffff)) || disk !== 0 || localOffset + 30 > offset || compressed > MAX_COMPRESSED || uncompressed > MAX_IMAGE) throw fail();
+    const meta: InternalZipEntry = {
+      entry: null as unknown as RemoteZipEntry,
+      localOffset, nameLength, extraLength, method, crc, compressed, uncompressed
+    };
     const entry: RemoteZipEntry = {
       name, dir: name.endsWith('/'),
       async: (async (type: 'blob' | 'text') => {
-        if (type === 'text' && uncompressed > MAX_TEXT) throw fail();
-        const header = view(await read(source, localOffset, 30));
-        if (header.getUint32(0, true) !== 0x04034b50 || header.getUint16(8, true) !== method || (header.getUint16(6, true) & 1)) throw fail();
-        const start = localOffset + 30 + header.getUint16(26, true) + header.getUint16(28, true);
-        if (start + compressed > offset) throw fail();
-        const packed = await read(source, start, compressed);
-        // 将单个条目封装为最小 ZIP，让现有 JSZip 执行解压与 CRC 校验。
-        const archive = new Uint8Array(30 + 5 + compressed + 46 + 5 + 22);
-        const synthetic = view(archive);
-        synthetic.setUint32(0, 0x04034b50, true);
-        synthetic.setUint16(4, 20, true); synthetic.setUint16(8, method, true);
-        synthetic.setUint32(14, crc, true); synthetic.setUint32(18, compressed, true); synthetic.setUint32(22, uncompressed, true); synthetic.setUint16(26, 5, true);
-        archive.set(new TextEncoder().encode('entry'), 30); archive.set(packed, 35);
-        const c = 35 + compressed;
-        synthetic.setUint32(c, 0x02014b50, true); synthetic.setUint16(c + 4, 20, true); synthetic.setUint16(c + 6, 20, true); synthetic.setUint16(c + 10, method, true);
-        synthetic.setUint32(c + 16, crc, true); synthetic.setUint32(c + 20, compressed, true); synthetic.setUint32(c + 24, uncompressed, true); synthetic.setUint16(c + 28, 5, true);
-        archive.set(new TextEncoder().encode('entry'), c + 46);
-        const e = c + 51;
-        synthetic.setUint32(e, 0x06054b50, true); synthetic.setUint16(e + 8, 1, true); synthetic.setUint16(e + 10, 1, true); synthetic.setUint32(e + 12, 51, true); synthetic.setUint32(e + 16, c, true);
-        const zip = await JSZip.loadAsync(archive);
-        const item = zip.file('entry');
-        if (!item) throw fail();
-        const unpacked = await unpack(item, uncompressed, crc, type);
-        if (source.closed) throw new Error('远程读取已取消');
-        return unpacked;
+        if (type === 'text' && meta.uncompressed > MAX_TEXT) throw fail();
+        const spanEnd = estimatedSpanEnd(meta);
+        const windowBytes = await read(source, meta.localOffset, spanEnd - meta.localOffset);
+        return readEntryFromWindow(meta, meta.localOffset, windowBytes, type);
       }) as RemoteZipEntry['async']
     };
-    byName.set(name, entry); entries.push(entry); cursor = next;
+    meta.entry = entry;
+    byName.set(name, meta); entries.push(entry); cursor = next;
   }
-  return { entries, file: path => byName.get(path) || null };
+
+  async function readTexts(paths: string[], maxTotalBytes = 32 * 1024 * 1024): Promise<(string | null)[]> {
+    const unique = new Map<InternalZipEntry, number>();
+    let declaredTotal = 0;
+    for (const path of paths) {
+      const meta = byName.get(path);
+      if (!meta || meta.entry.dir) continue;
+      declaredTotal += meta.uncompressed;
+      if (meta.uncompressed > MAX_TEXT || declaredTotal > maxTotalBytes) throw fail();
+      unique.set(meta, (unique.get(meta) ?? 0) + 1);
+    }
+    const sorted = [...unique.keys()].sort((a, b) => a.localOffset - b.localOffset);
+    const batches: Array<{ start: number; end: number; items: InternalZipEntry[] }> = [];
+    for (const meta of sorted) {
+      const itemStart = meta.localOffset;
+      const itemEnd = estimatedSpanEnd(meta);
+      const last = batches[batches.length - 1];
+      if (last && itemStart - last.end <= COALESCE_GAP && Math.max(last.end, itemEnd) - last.start <= COALESCE_CHUNK) {
+        last.end = Math.max(last.end, itemEnd);
+        last.items.push(meta);
+      } else {
+        batches.push({ start: itemStart, end: itemEnd, items: [meta] });
+      }
+    }
+    const resolved = new Map<string, string>();
+    let total = 0;
+    const encoder = new TextEncoder();
+    for (const batch of batches) {
+      const windowBytes = await read(source, batch.start, batch.end - batch.start);
+      for (const meta of batch.items) {
+        const text = await readEntryFromWindow(meta, batch.start, windowBytes, 'text') as string;
+        total += encoder.encode(text).length * unique.get(meta)!;
+        if (total > maxTotalBytes) throw fail();
+        resolved.set(meta.entry.name, text);
+      }
+    }
+    return paths.map(path => resolved.get(path) ?? null);
+  }
+
+  return { entries, file: path => byName.get(path)?.entry || null, readTexts };
 }

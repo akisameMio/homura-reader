@@ -85,3 +85,32 @@ test('ZIP64 尾部定位支持安全整数范围，不依赖完整文件载入',
   view.setBigUint64(end + 64, 2n ** 54n, true);
   await assert.rejects(openRemoteZip(source(result)));
 });
+
+test('单条目仅发 1 次 Range 请求，readTexts 合并连续小文本条目为单次请求', async () => {
+  const archive = new JSZip();
+  const paths = [];
+  for (let i = 1; i <= 25; i++) {
+    const path = `OEBPS/page-${String(i).padStart(3, '0')}.xhtml`;
+    paths.push(path);
+    archive.file(path, `<html><body>page ${i}</body></html>`);
+  }
+  const bytes = await archive.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  const remote = source(bytes);
+  const zip = await openRemoteZip(remote);
+  const afterOpen = remote.calls.length;
+  const single = await zip.file(paths[0]).async('text');
+  assert.equal(single, '<html><body>page 1</body></html>');
+  assert.equal(remote.calls.length - afterOpen, 1);
+
+  const beforeBatch = remote.calls.length;
+  const texts = await zip.readTexts([...paths, 'missing.xhtml']);
+  assert.equal(texts.length, paths.length + 1);
+  assert.equal(texts[0], '<html><body>page 1</body></html>');
+  assert.equal(texts[24], '<html><body>page 25</body></html>');
+  assert.equal(texts[25], null);
+  assert.equal(remote.calls.length - beforeBatch, 1);
+  const repeated = [paths[0], paths[0]];
+  const beforeRejected = remote.calls.length;
+  await assert.rejects(zip.readTexts(repeated, single.length));
+  assert.equal(remote.calls.length, beforeRejected, '重复路径计入正文总量，超限时不发请求');
+});

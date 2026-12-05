@@ -2234,6 +2234,18 @@ onBeforeUnmount(() => {
   scroll-padding-top: var(--settings-detail-topbar-height);
 }
 
+@media (min-width: 900px) {
+  .has-detail > .settings-topbar {
+    inset-inline-end: var(--md-scrollbar-size);
+  }
+
+  @supports selector(::-webkit-scrollbar) {
+    .settings-detail-scroll {
+      overflow-y: scroll;
+    }
+  }
+}
+
 .settings-transition-layer.is-settled .settings-transition-clip > .settings-page {
   opacity: 1;
   visibility: visible;

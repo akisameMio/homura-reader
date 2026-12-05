@@ -7,6 +7,7 @@
 
 import { canUseNativeBridge, invokeNativeCommand, NativeBridgeError, NativeErrorCode } from './nativeRuntime.ts';
 import { WebDavClient, WebDavError, normalizeWebDavUrl, type WebDavConfig } from './webdav.ts';
+import { remoteRangeCache } from './remoteRangeCache.ts';
 
 export interface DavEntry {
   href: string;
@@ -98,10 +99,141 @@ interface ReadResponse {
   contentRange: string | null;
   etag: string | null;
   lastModified: string | null;
+  retryAfter?: string | null;
+}
+
+const MAX_CONCURRENT_PER_ORIGIN = 3;
+const MIN_REQUEST_INTERVAL_MS = 80;
+const RETRY_DELAYS_MS = [1000, 2200, 4500];
+const MIN_RETRY_AFTER_MS = 250;
+const MAX_RETRY_AFTER_MS = 15_000;
+
+export function parseRetryAfterMs(raw: string | null | undefined, now = Date.now()): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (!Number.isFinite(seconds)) return null;
+    return Math.min(MAX_RETRY_AFTER_MS, Math.max(MIN_RETRY_AFTER_MS, seconds * 1000));
+  }
+  const timestamp = Date.parse(trimmed);
+  if (!Number.isFinite(timestamp)) return null;
+  return Math.min(MAX_RETRY_AFTER_MS, Math.max(MIN_RETRY_AFTER_MS, timestamp - now));
+}
+
+interface OriginQueueState {
+  active: number;
+  lastDispatchAt: number;
+  cooldownUntil: number;
+  waiters: Array<() => void>;
+  cleanupTimer?: ReturnType<typeof setTimeout>;
+}
+
+const originQueues = new Map<string, OriginQueueState>();
+
+function getOriginQueue(origin: string): OriginQueueState {
+  let state = originQueues.get(origin);
+  if (!state) {
+    state = { active: 0, lastDispatchAt: 0, cooldownUntil: 0, waiters: [] };
+    originQueues.set(origin, state);
+  }
+  return state;
+}
+
+function isLoopbackOrigin(origin: string) {
+  try {
+    const host = new URL(origin).hostname;
+    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+function releaseIdleOrigin(origin: string, state: OriginQueueState, interval: number) {
+  clearTimeout(state.cleanupTimer);
+  if (state.active || state.waiters.length) return;
+  const remaining = Math.max(state.cooldownUntil, state.lastDispatchAt + interval) - Date.now();
+  if (remaining > 0) {
+    state.cleanupTimer = setTimeout(() => releaseIdleOrigin(origin, state, interval), remaining);
+  } else if (originQueues.get(origin) === state) {
+    originQueues.delete(origin);
+  }
+}
+
+function sleepAbortable(ms: number, signal: AbortSignal) {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new WebDavError('CANCELLED', '远程读取已取消'));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new WebDavError('CANCELLED', '远程读取已取消'));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function acquireOriginSlot(origin: string, signal: AbortSignal): Promise<() => void> {
+  const minInterval = isLoopbackOrigin(origin) ? 0 : MIN_REQUEST_INTERVAL_MS;
+  while (true) {
+    if (signal.aborted) throw new WebDavError('CANCELLED', '远程读取已取消');
+    const state = getOriginQueue(origin);
+    if (state.active >= MAX_CONCURRENT_PER_ORIGIN) {
+      await new Promise<void>((resolve, reject) => {
+        const wake = () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        };
+        const onAbort = () => {
+          const index = state.waiters.indexOf(wake);
+          if (index >= 0) state.waiters.splice(index, 1);
+          reject(new WebDavError('CANCELLED', '远程读取已取消'));
+        };
+        state.waiters.push(wake);
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+      continue;
+    }
+    const now = Date.now();
+    const waitUntil = Math.max(state.cooldownUntil, state.lastDispatchAt + minInterval);
+    if (waitUntil > now) {
+      await sleepAbortable(waitUntil - now, signal);
+      continue;
+    }
+    state.active++;
+    state.lastDispatchAt = Date.now();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      state.active = Math.max(0, state.active - 1);
+      const next = state.waiters.shift();
+      if (next) next();
+      releaseIdleOrigin(origin, state, minInterval);
+    };
+  }
+}
+
+function recordOriginCooldown(origin: string, delayMs: number) {
+  const state = getOriginQueue(origin);
+  state.cooldownUntil = Math.max(state.cooldownUntil, Date.now() + delayMs);
+}
+
+export function resetWebDavRateLimiter() {
+  for (const state of originQueues.values()) clearTimeout(state.cleanupTimer);
+  originQueues.clear();
 }
 
 export class WebDavBooksClient {
   readonly root: string;
+  private origin: string;
   private config: WebDavConfig;
   private controller = new AbortController();
 
@@ -109,6 +241,7 @@ export class WebDavBooksClient {
     // 复用同步客户端的账号、密码和 HTTPS 校验。
     new WebDavClient(config);
     this.root = normalizeWebDavUrl(config.url);
+    this.origin = new URL(this.root).origin;
     this.config = { ...config, url: this.root };
   }
 
@@ -117,69 +250,96 @@ export class WebDavBooksClient {
   private async request(href: string, method: 'PROPFIND' | 'GET', range: string | null = null, validator: string | null = null, modified: string | null = null): Promise<ReadResponse> {
     if (this.controller.signal.aborted) throw new WebDavError('CANCELLED', '远程读取已取消');
     const url = scopedDavUrl(this.root, href);
-    try {
+    for (let attempt = 0; ; attempt++) {
+      const release = await acquireOriginSlot(this.origin, this.controller.signal);
       let result: ReadResponse;
-      if (canUseNativeBridge()) {
-        const response = await invokeNativeCommand(null, 'webdav_read', {
-          root: this.root, url, username: this.config.username, password: this.config.password,
-          method, range, validator, modified
-        }) as { status: number; body: string; contentRange: string | null; etag: string | null; lastModified: string | null };
-        const binary = atob(response.body);
-        result = { ...response, body: Uint8Array.from(binary, char => char.charCodeAt(0)) };
-      } else {
-        const controller = new AbortController();
-        const abort = () => controller.abort();
-        this.controller.signal.addEventListener('abort', abort, { once: true });
-        const timer = setTimeout(abort, 30_000);
-        try {
-          const headers: Record<string, string> = {};
-          if (this.config.username || this.config.password) {
-            const bytes = new TextEncoder().encode(`${this.config.username}:${this.config.password}`);
-            headers.Authorization = `Basic ${btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''))}`;
-          }
-          if (method === 'PROPFIND') { headers.Depth = '1'; headers['Content-Type'] = 'application/xml; charset=utf-8'; }
-          if (range) headers.Range = range;
-          if (validator) headers['If-Match'] = validator;
-          else if (modified) headers['If-Unmodified-Since'] = modified;
-          const response = await fetch(url, { method, headers, body: method === 'PROPFIND' ? PROPFIND : null,
-            signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
-          // Range 不可用时立即停止，绝不悄悄接收整本书。
-          if (range && response.status === 200) { await response.body?.cancel(); throw new WebDavError('UNSUPPORTED', '服务器不支持按需读取（HTTP Range）'); }
-          if (Number(response.headers.get('content-length')) > MAX_RESPONSE) { await response.body?.cancel(); throw new WebDavError('LIMIT_EXCEEDED', '单次远程读取超过 8 MiB 上限'); }
-          const chunks: Uint8Array[] = [];
-          let length = 0;
-          const reader = response.body?.getReader();
-          if (reader) try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              length += value.byteLength;
-              if (length > MAX_RESPONSE) { await reader.cancel(); throw new WebDavError('LIMIT_EXCEEDED', '单次远程读取超过 8 MiB 上限'); }
-              chunks.push(value);
+      try {
+        if (canUseNativeBridge()) {
+          const response = await invokeNativeCommand(null, 'webdav_read', {
+            root: this.root, url, username: this.config.username, password: this.config.password,
+            method, range, validator, modified
+          }) as { status: number; body: string; contentRange: string | null; etag: string | null; lastModified: string | null; retryAfter?: string | null };
+          const binary = atob(response.body);
+          result = { ...response, body: Uint8Array.from(binary, char => char.charCodeAt(0)) };
+        } else {
+          const controller = new AbortController();
+          const abort = () => controller.abort();
+          this.controller.signal.addEventListener('abort', abort, { once: true });
+          const timer = setTimeout(abort, 30_000);
+          try {
+            const headers: Record<string, string> = {};
+            if (this.config.username || this.config.password) {
+              const bytes = new TextEncoder().encode(`${this.config.username}:${this.config.password}`);
+              headers.Authorization = `Basic ${btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''))}`;
             }
-          } finally { reader.releaseLock(); }
-          const body = new Uint8Array(length);
-          let offset = 0;
-          for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.length; }
-          result = { status: response.status, body, contentRange: response.headers.get('content-range'), etag: response.headers.get('etag'), lastModified: response.headers.get('last-modified') };
-        } finally {
-          clearTimeout(timer);
-          this.controller.signal.removeEventListener('abort', abort);
+            if (method === 'PROPFIND') { headers.Depth = '1'; headers['Content-Type'] = 'application/xml; charset=utf-8'; }
+            if (range) headers.Range = range;
+            if (validator) headers['If-Match'] = validator;
+            else if (modified) headers['If-Unmodified-Since'] = modified;
+            const response = await fetch(url, { method, headers, body: method === 'PROPFIND' ? PROPFIND : null,
+              signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+            // Range 不可用时立即停止，绝不悄悄接收整本书。
+            if (range && response.status === 200) { await response.body?.cancel(); throw new WebDavError('UNSUPPORTED', '服务器不支持按需读取（HTTP Range）'); }
+            const readBody = response.status === (method === 'PROPFIND' ? 207 : 206);
+            if (!readBody) await response.body?.cancel();
+            if (readBody && Number(response.headers.get('content-length')) > MAX_RESPONSE) { await response.body?.cancel(); throw new WebDavError('LIMIT_EXCEEDED', '单次远程读取超过 8 MiB 上限'); }
+            const chunks: Uint8Array[] = [];
+            let length = 0;
+            const reader = readBody ? response.body?.getReader() : null;
+            if (reader) try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                length += value.byteLength;
+                if (length > MAX_RESPONSE) { await reader.cancel(); throw new WebDavError('LIMIT_EXCEEDED', '单次远程读取超过 8 MiB 上限'); }
+                chunks.push(value);
+              }
+            } finally { reader.releaseLock(); }
+            const body = new Uint8Array(length);
+            let offset = 0;
+            for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.length; }
+            result = {
+              status: response.status,
+              body,
+              contentRange: response.headers.get('content-range'),
+              etag: response.headers.get('etag'),
+              lastModified: response.headers.get('last-modified'),
+              retryAfter: response.headers.get('retry-after')
+            };
+          } finally {
+            clearTimeout(timer);
+            this.controller.signal.removeEventListener('abort', abort);
+          }
         }
+      } catch (error) {
+        release();
+        if (error instanceof WebDavError) throw error;
+        if (error instanceof NativeBridgeError && error.code === NativeErrorCode.LIMIT_EXCEEDED) {
+          throw new WebDavError('LIMIT_EXCEEDED', '单次远程读取超过 8 MiB 上限');
+        }
+        if (this.controller.signal.aborted) throw new WebDavError('CANCELLED', '远程读取已取消');
+        throw new WebDavError('NETWORK', '无法读取 WebDAV，请检查网络、地址和跨域配置');
       }
+      if (result.status === 429 || result.status === 503) {
+        const headerDelay = parseRetryAfterMs(result.retryAfter);
+        const fallbackDelay = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)] + Math.floor(Math.random() * 220);
+        const delayMs = headerDelay ?? fallbackDelay;
+        recordOriginCooldown(this.origin, delayMs);
+        release();
+        if (this.controller.signal.aborted) throw new WebDavError('CANCELLED', '远程读取已取消');
+        if (attempt < RETRY_DELAYS_MS.length) {
+          await sleepAbortable(delayMs, this.controller.signal);
+          continue;
+        }
+        throw new WebDavError('RATE_LIMITED', '服务器请求过于频繁，请稍后再试');
+      }
+      release();
       if (this.controller.signal.aborted) throw new WebDavError('CANCELLED', '远程读取已取消');
       if (result.status === 401 || result.status === 403) throw new WebDavError('AUTH', 'WebDAV 认证失败或没有访问权限');
       if (result.status === 412) throw new WebDavError('CHANGED', '远端书籍已变化，请重新打开');
       if (range && result.status === 200) throw new WebDavError('UNSUPPORTED', '服务器不支持按需读取（HTTP Range）');
       if (result.status < 200 || result.status >= 300) throw new WebDavError('HTTP', '远端读取失败，请检查文件是否存在及访问权限');
       return result;
-    } catch (error) {
-      if (error instanceof WebDavError) throw error;
-      if (error instanceof NativeBridgeError && error.code === NativeErrorCode.LIMIT_EXCEEDED) {
-        throw new WebDavError('LIMIT_EXCEEDED', '单次远程读取超过 8 MiB 上限');
-      }
-      if (this.controller.signal.aborted) throw new WebDavError('CANCELLED', '远程读取已取消');
-      throw new WebDavError('NETWORK', '无法读取 WebDAV，请检查网络、地址和跨域配置');
     }
   }
 
@@ -191,7 +351,7 @@ export class WebDavBooksClient {
     return parseDavDirectory(new TextDecoder('utf-8', { fatal: true }).decode(response.body), this.root, url);
   }
 
-  async open(entry: DavEntry): Promise<RangeSource> {
+  async open(entry: DavEntry, options: { cacheBookId?: string } = {}): Promise<RangeSource> {
     if (entry.directory) throw invalid('open_directory');
     const probe = await this.request(entry.href, 'GET', 'bytes=0-0');
     const parsedRange = parseContentRange(probe.contentRange);
@@ -208,6 +368,9 @@ export class WebDavBooksClient {
     }
     const etag = probe.etag && /^"[^"\r\n]*"$/.test(probe.etag) ? probe.etag : null;
     const modified = probe.lastModified && Number.isFinite(Date.parse(probe.lastModified)) ? probe.lastModified : null;
+    // 目录快照、修改时间和大小均无法确认跨会话缓存与当前文件字节一致。
+    const cacheBookId = etag ? options.cacheBookId : undefined;
+    const cacheVersion = etag ? `${size}:${etag}` : '';
     const signal = this.controller.signal;
     return {
       size,
@@ -215,6 +378,11 @@ export class WebDavBooksClient {
       read: async (start, end) => {
         if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > size || end - start > MAX_RESPONSE) {
           throw invalid('read_bounds_invalid', { start, end, size });
+        }
+        if (cacheBookId) {
+          const cached = await remoteRangeCache.get(cacheBookId, cacheVersion, start, end);
+          if (signal.aborted) throw new WebDavError('CANCELLED', '远程读取已取消');
+          if (cached) return cached;
         }
         const response = await this.request(entry.href, 'GET', `bytes=${start}-${end - 1}`, etag, modified);
         const parsed = parseContentRange(response.contentRange);
@@ -229,6 +397,9 @@ export class WebDavBooksClient {
             bodyLength: response.body.length
           });
           throw new WebDavError('CHANGED', '远端书籍已变化，请重新打开');
+        }
+        if (cacheBookId) {
+          void remoteRangeCache.put(cacheBookId, cacheVersion, start, end, response.body);
         }
         return response.body;
       }

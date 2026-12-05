@@ -5,6 +5,7 @@
       v-if="isManga"
       ref="scrollRoot"
       data-reader-scroll
+      :data-webtoon-fit="reader.layoutConfig.webtoonFit"
       class="no-scrollbar w-full h-full overscroll-contain touch-pan-y flex flex-col items-center py-2 gap-2"
       style="overflow-y: auto; scroll-padding-top: calc(3.5rem + env(safe-area-inset-top)); scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));"
     >
@@ -12,6 +13,7 @@
         v-for="(p, idx) in reader.activePages"
         :key="idx"
         :id="'webtoon-page-' + idx"
+        :data-page-label="t('第 {0} 页', { 0: p.pageNumber })"
         class="webtoon-page w-full flex flex-col items-center justify-center shrink-0"
         :style="webtoonPageStyle(p)"
       >
@@ -259,6 +261,7 @@ function releaseFarWebtoonPages(currentIdx: number) {
 }
 
 function cancelMangaDecode(index: number) {
+  mangaImages[index]?.parentElement?.classList.remove('is-page-loading', 'is-page-revealing');
   mangaDecodeQueue.delete(index);
   // 原生解压无法真正中止；删掉 token 让迟到结果不再写回 img。
   mangaDecoding.delete(index);
@@ -429,8 +432,12 @@ function enqueueMangaDecode(index: number, options: { force?: boolean } = {}) {
   const pageData = reader.activePages[index];
   if (!imgEl || !pageData) return;
   if (hasUsablePixels(imgEl)) {
+    imgEl.parentElement?.classList.remove('is-page-loading');
     markMangaImageLoaded(index, imgEl);
     return;
+  }
+  if (mountedBook?.remote) {
+    imgEl.parentElement?.classList.add('is-page-loading');
   }
   if (mangaDecoding.has(index)) return;
   const pending = mangaDecodeQueue.get(index);
@@ -465,6 +472,7 @@ function pumpMangaDecodeQueue() {
   const current = reader.currentIndex;
   for (const [index, task] of mangaDecodeQueue) {
     if (!props.opening && !task.force && Math.abs(index - current) > MANGA_QUEUE_WINDOW) {
+      task.imgEl.parentElement?.classList.remove('is-page-loading');
       mangaDecodeQueue.delete(index);
     }
   }
@@ -483,6 +491,10 @@ function pumpMangaDecodeQueue() {
     const token = ++mangaDecodeToken;
     mangaDecoding.set(best.index, token);
     mangaDecodeActive++;
+    const pageWrapper = mountedBook?.remote ? best.imgEl.parentElement : null;
+    if (pageWrapper && !hasUsablePixels(best.imgEl)) {
+      pageWrapper.classList.add('is-page-loading');
+    }
     decodePageImage(best.imgEl, best.pageData.itemRef as MangaPageItem, {
       preserveSrcOnEmpty: true,
       requireDecode: props.opening
@@ -500,7 +512,16 @@ function pumpMangaDecodeQueue() {
       })
       .finally(() => {
         if (disposed) return;
-        if (mangaDecoding.get(best.index) === token) mangaDecoding.delete(best.index);
+        if (mangaDecoding.get(best.index) === token) {
+          mangaDecoding.delete(best.index);
+          if (pageWrapper?.classList.contains('is-page-loading')) {
+            pageWrapper.classList.remove('is-page-loading');
+            if (hasUsablePixels(best.imgEl)) {
+              pageWrapper.classList.add('is-page-revealing');
+              window.setTimeout(() => pageWrapper.classList.remove('is-page-revealing'), 230);
+            }
+          }
+        }
         mangaDecodeActive--;
         if (!props.opening) releaseFarMangaImages();
         pumpMangaDecodeQueue();

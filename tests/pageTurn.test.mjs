@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { COVER_SLIDE, COVER_SLIDE_OVERSCAN, shouldCommitCoverSlide, curlGeometry, curlInverseSample, curlLighting, curlPoint, pageTurnTarget, slideGeometry, turnPhase } from '../src/services/pageTurnGeometry.ts';
+import { COVER_SLIDE, COVER_SLIDE_OVERSCAN, shouldCommitCoverSlide, shouldCommitCurlTurn, curlGeometry, curlInverseSample, curlLighting, curlPoint, pageTurnTarget, slideGeometry, turnPhase } from '../src/services/pageTurnGeometry.ts';
 import { createPageTurn } from '../src/services/pageTurn.ts';
 import { captureNativeStageSnapshot, computeStageUvRect, createPageSnapshotCache, decodeRgbaSnapshotPacket } from '../src/services/pageSnapshot.ts';
 
@@ -61,10 +61,17 @@ test('逆圆柱逐像素映射与正变换 curlPoint 精确互逆，拱顶与卷
   }
 });
 
-test('跟手卷曲角度由二维拖点决定；整张纸翻出后不会残留在画布上', () => {
+test('跟手卷曲角度由二维拖点决定；锁死侧边翻页且整张纸翻出后不会残留在画布上', () => {
   const upper = curlGeometry(390, 0, 0.35, 140, 1);
   const lower = curlGeometry(390, 800, 0.35, -140, 1);
   assert.ok(upper.normal.y < 0 && lower.normal.y > 0);
+  // 无横向拉出量时即使纵向拖动很大也必须保持平整，不能上下翻页
+  assert.equal(curlGeometry(390, 400, 0, 400, 1), null);
+  assert.equal(curlGeometry(390, 400, 0, -400, -1), null);
+  // 纵向偏移极大时法线仍以侧边横向为主，不会翻成上下卷页
+  const clamped = curlGeometry(390, 800, 0.1, -600, 1);
+  assert.ok(clamped);
+  assert.ok(Math.abs(clamped.normal.x) > Math.abs(clamped.normal.y));
   for (const side of [1, -1]) {
     const geometry = curlGeometry(390, 400, 1, 0, side);
     for (const x of [0, 195, 390]) {
@@ -72,6 +79,17 @@ test('跟手卷曲角度由二维拖点决定；整张纸翻出后不会残留�
       assert.ok(side === 1 ? point.x < 0 : point.x > 390);
     }
   }
+});
+
+test('卷页松手提交需要足够横向位移或同向快甩，短拖与回拉甩手一律弹回', () => {
+  assert.equal(shouldCommitCurlTurn(0, 0.8, 390), false);
+  assert.equal(shouldCommitCurlTurn(60, 0, 390), false);
+  assert.equal(shouldCommitCurlTurn(120, 0, 390), false);
+  assert.equal(shouldCommitCurlTurn(126, 0, 390), true);
+  assert.equal(shouldCommitCurlTurn(40, 0.5, 390), true);
+  assert.equal(shouldCommitCurlTurn(30, 0.6, 390), false);
+  // 拖过半屏但松手瞬间往回推取消，应弹回原页
+  assert.equal(shouldCommitCurlTurn(200, -0.35, 390), false);
 });
 
 test('相邻页预览处理首页单排、末页不足一屏与书本边界', () => {
@@ -182,6 +200,11 @@ test('WebGL 卷页复用单 Pass 渲染器，合并高频 move 不饿死 rAF，�
   assert.equal(calls.draw.length, 2);
   assert.ok(calls.draw[1].geometry);
   assert.ok(calls.draw[1].geometry.length > 0);
+
+  // 拖到页面左边缘附近时，书页折痕应能翻到左边缘而不是卡在屏幕中间
+  controller.move(-350, 0);
+  flush();
+  assert.ok(calls.draw.at(-1).geometry.axis.x <= 12);
 
   const cancelled = controller.finish(false);
   flush();
@@ -400,60 +423,103 @@ test('快照服务解析 RGBA 数据包、视口子区 UV 并正确维护 LRU �
   assert.deepEqual(released, ['b', 'a', 'c', 'a2']);
 });
 
-test('原生截屏支持临时覆盖旧页页码并在捕获后立即还原底栏与截屏类名', () => fixture(async ({ stage, a, flush }) => {
+test('原生截屏不隐藏屏幕 UI，离屏擦除浮动覆层像素并保留正文区域', () => fixture(async ({ stage, a }) => {
+  a.className = 'stage-buffer-layer';
+  const flow = document.createElement('div');
+  flow.className = 'reader-page-flow';
+  a.appendChild(flow);
+
+  const topbar = document.createElement('div');
+  topbar.className = 'md-reader-topbar';
+  stage.appendChild(topbar);
+
+  const arrow = document.createElement('button');
+  arrow.className = 'reader-page-arrow';
+  stage.appendChild(arrow);
+
   const label = document.createElement('div');
   label.className = 'md-reader-footer-pages';
   label.style.opacity = '0.75';
   label.textContent = '6 / 12';
   stage.appendChild(label);
-  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 390, height: 800 });
-  label.getBoundingClientRect = () => ({ left: 170, top: 745, width: 50, height: 14 });
 
-  const packet = new Uint8Array(12 + 2 * 2 * 4);
+  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 });
+  topbar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 16 });
+  // 箭头与正文在 x=20..24 轻微重叠，验证正文保护区不被擦除
+  arrow.getBoundingClientRect = () => ({ left: 4, top: 40, width: 20, height: 20 });
+  flow.getBoundingClientRect = () => ({ left: 20, top: 25, width: 60, height: 50 });
+  label.getBoundingClientRect = () => ({ left: 30, top: 86, width: 40, height: 10 });
+
+  const w = 100, h = 100;
+  const packet = new Uint8Array(12 + w * h * 4);
   packet.set([0x52, 0x47, 0x42, 0x41], 0);
   const view = new DataView(packet.buffer);
-  view.setUint32(4, 2, true);
-  view.setUint32(8, 2, true);
+  view.setUint32(4, w, true);
+  view.setUint32(8, h, true);
+  const pixels = packet.subarray(12);
+  // 全屏铺纸色 (248, 245, 240)
+  for (let i = 0; i < w * h; i++) {
+    pixels[i * 4] = 248;
+    pixels[i * 4 + 1] = 245;
+    pixels[i * 4 + 2] = 240;
+    pixels[i * 4 + 3] = 255;
+  }
+  const setPixel = (x, y, r, g, b) => {
+    const o = (y * w + x) * 4;
+    pixels[o] = r; pixels[o + 1] = g; pixels[o + 2] = b; pixels[o + 3] = 255;
+  };
+  const getPixel = (data, x, y) => {
+    const o = (y * w + x) * 4;
+    return [data[o], data[o + 1], data[o + 2], data[o + 3]];
+  };
+  // 顶栏墨色像素、箭头留白侧像素、箭头与正文重叠侧像素、正文内部像素
+  setPixel(50, 8, 20, 30, 40);
+  setPixel(10, 50, 15, 25, 35);
+  setPixel(22, 50, 11, 22, 33);
+  setPixel(50, 50, 10, 10, 10);
 
   let duringCapture = null;
   window.__TAURI__ = {
     core: {
-      invoke: async (cmd) => {
+      invoke: async (cmd, payload) => {
         assert.equal(cmd, 'capture_page_snapshot');
         duringCapture = {
           capturingClass: document.documentElement.classList.contains('reader-curl-capturing'),
           labelOpacity: label.style.opacity,
-          overrideText: a.querySelector('.reader-turn-page-number')?.textContent
+          tempNodes: a.querySelectorAll('.reader-turn-page-number').length,
+          afterScreenUpdates: payload?.args?.afterScreenUpdates
         };
         return packet.buffer;
       }
     }
   };
 
-  const pending = captureNativeStageSnapshot(stage, {
+  const snap = await captureNativeStageSnapshot(stage, {
     overridePageNumbers: {
       paper: a,
       info: { label, folios: [{ pageNumber: 5, position: 'center' }], total: 12, showTotal: true }
     }
   });
-  flush();
-  const snap = await pending;
   assert.ok(snap);
   assert.equal(snap.kind, 'rgba');
-  assert.equal(snap.width, 2);
-  assert.equal(snap.height, 2);
+  assert.equal(snap.width, w);
+  assert.equal(snap.height, h);
   assert.equal(snap.hasPageNumbers, true);
   assert.deepEqual(duringCapture, {
-    capturingClass: true,
-    labelOpacity: '0',
-    overrideText: '5 / 12'
+    capturingClass: false,
+    labelOpacity: '0.75',
+    tempNodes: 0,
+    afterScreenUpdates: false
   });
-  assert.equal(document.documentElement.classList.contains('reader-curl-capturing'), false);
-  assert.equal(label.style.opacity, '0.75');
-  assert.equal(a.querySelector('.reader-turn-page-number'), null);
+  // 顶栏和箭头非正文区被擦成采样纸色
+  assert.deepEqual(getPixel(snap.data, 50, 8), [248, 245, 240, 255]);
+  assert.deepEqual(getPixel(snap.data, 10, 50), [248, 245, 240, 255]);
+  // 正文保护区（含与箭头重叠边缘）像素保持不变
+  assert.deepEqual(getPixel(snap.data, 22, 50), [11, 22, 33, 255]);
+  assert.deepEqual(getPixel(snap.data, 50, 50), [10, 10, 10, 255]);
 }));
 
-test('原生截屏超时会恢复浮层，且未结束的请求不会并行叠加', () => fixture(async ({ stage }) => {
+test('原生截屏超时后不阻塞且未结束的请求不会并行叠加', () => fixture(async ({ stage }) => {
   stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 390, height: 800 });
   const pendingNative = Promise.withResolvers();
   let calls = 0;
@@ -463,10 +529,9 @@ test('原生截屏超时会恢复浮层，且未结束的请求不会并行叠�
   } } };
   try {
     const pending = captureNativeStageSnapshot(stage);
-    assert.equal(document.documentElement.classList.contains('reader-curl-capturing'), true);
+    assert.equal(document.documentElement.classList.contains('reader-curl-capturing'), false);
     assert.equal(await captureNativeStageSnapshot(stage), null);
     assert.equal(await pending, null);
-    assert.equal(document.documentElement.classList.contains('reader-curl-capturing'), false);
     assert.equal(await captureNativeStageSnapshot(stage), null);
     assert.equal(calls, 1);
   } finally {

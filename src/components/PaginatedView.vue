@@ -96,7 +96,7 @@ import { logRuntimeOperation } from '../services/runtimeLogs.ts';
 import { createPageTurn, type PageTurnController } from '../services/pageTurn.ts';
 import { captureMangaSnapshot, captureNativeStageSnapshot, createPageSnapshotCache, type PageSnapshotTexture, type SnapshotPageNumbers } from '../services/pageSnapshot.ts';
 import { disposeWebGLCurlRenderer } from '../services/pageTurnWebGL.ts';
-import { pageTurnTarget, shouldCommitCoverSlide, type TurnSide } from '../services/pageTurnGeometry.ts';
+import { pageTurnTarget, shouldCommitCoverSlide, shouldCommitCurlTurn, type TurnSide } from '../services/pageTurnGeometry.ts';
 import { prefersReducedMotion } from '../services/spring.ts';
 import { decodeVisibleReaderImages, standaloneCover } from '../services/readerTransition.ts';
 import NovelCard from './NovelCard.vue';
@@ -170,14 +170,60 @@ let previewGeneration = 0;
 let activePaperTurn: PageTurnController | null = null;
 let finishBufferFade: (() => void) | null = null;
 const bufferQueue = createPriorityQueue();
-const snapshotCache = createPageSnapshotCache(isAndroid ? 3 : 6);
+const snapshotCache = createPageSnapshotCache(isAndroid ? 6 : 10);
 let snapshotGeneration = 0;
+let lastStageVisualChangeAt = 0;
 let turnOriginY: number | null = null;
 // 覆盖滑动依次处理已接收的落点，卷页仍合并到最后一次请求。
 let renderRunId = 0;
 let renderBusy = false;
 const queuedTurns: { direction: string; index: number }[] = [];
 let settlingCover = false;
+let loadingIndicatorTimer: number | null = null;
+let loadingFadeAnim: Animation | null = null;
+let skeletonRevealTimer: number | null = null;
+function clearLoadingIndicatorTimer() {
+  if (loadingIndicatorTimer !== null) {
+    window.clearTimeout(loadingIndicatorTimer);
+    loadingIndicatorTimer = null;
+  }
+  if (loadingFadeAnim) {
+    try { loadingFadeAnim.cancel(); } catch {}
+    loadingFadeAnim = null;
+  }
+}
+function clearSkeletonReveal() {
+  if (skeletonRevealTimer !== null) {
+    window.clearTimeout(skeletonRevealTimer);
+    skeletonRevealTimer = null;
+  }
+  stageEls.forEach(el => el?.classList.remove('is-cover-revealing'));
+}
+function revealFromSkeleton(slot: number) {
+  clearLoadingIndicatorTimer();
+  clearSkeletonReveal();
+  const el = stageEls[slot];
+  if (!el || prefersReducedMotion()) {
+    showSlot(slot);
+    return;
+  }
+  const isDouble = el.classList.contains('is-cover-loading-double');
+  stageEls.forEach((stage, index) => {
+    if (!stage) return;
+    stage.classList.remove('is-cover-loading', 'is-cover-revealing', 'is-cover-loading-double');
+    stage.style.opacity = index === slot ? '1' : '0';
+    stage.style.transform = 'translate3d(0,0,0)';
+    stage.style.zIndex = index === slot ? '20' : '10';
+    stage.classList.toggle('pointer-events-none', index !== slot);
+  });
+  el.classList.add('is-cover-revealing');
+  if (isDouble) el.classList.add('is-cover-loading-double');
+  if (isManga.value) emit('page-shown', el);
+  skeletonRevealTimer = window.setTimeout(() => {
+    skeletonRevealTimer = null;
+    el.classList.remove('is-cover-revealing', 'is-cover-loading-double');
+  }, 230);
+}
 const coverEnabled = () => theme.transitionStyle === 'slide' && !prefersReducedMotion();
 const mobileCover = () => isCompact.value || isAndroid;
 interface GesturePreview {
@@ -323,9 +369,11 @@ function prepareSlot(
 }
 
 function showSlot(slot: number, settled = true) {
+  clearSkeletonReveal();
+  lastStageVisualChangeAt = performance.now();
   stageEls.forEach((element, index) => {
     if (!element) return;
-    element.classList.remove('is-cover-loading');
+    element.classList.remove('is-cover-loading', 'is-cover-revealing', 'is-cover-loading-double');
     element.style.opacity = index === slot ? '1' : '0';
     element.style.transform = 'translate3d(0,0,0)';
     element.style.zIndex = index === slot ? '20' : '10';
@@ -367,6 +415,7 @@ function fadeBuffer(outgoing: HTMLElement, incoming: HTMLElement, slot: number) 
 }
 
 function stopPaperTurn() {
+  clearLoadingIndicatorTimer();
   cancelBufferAnimations();
   previewGeneration++;
   gesturePreview = null;
@@ -441,49 +490,69 @@ function toSnapshotFolios(
   };
 }
 
+interface ResolvedCurlSnapshot {
+  snapshot: PageSnapshotTexture | null;
+  peelCurrent: boolean;
+}
+
 async function resolveCurlSnapshot(options: {
   forward: boolean;
-  topSlot: number;
-  topIndex: number;
-  pageNumbers?: SnapshotPageNumbers;
+  outgoingSlot: number;
+  outgoingIndex: number;
+  incomingSlot: number;
+  targetIndex: number;
+  pageNumbers?: ReturnType<typeof paperTurnPageNumbers>;
   overridePageNumbers?: boolean;
   valid: () => boolean;
-}): Promise<PageSnapshotTexture | null> {
+}): Promise<ResolvedCurlSnapshot> {
   const stage = pageStage.value;
-  const slotEl = stageEls[options.topSlot];
-  if (!stage || !slotEl) return null;
+  const topSlot = options.forward ? options.outgoingSlot : options.incomingSlot;
+  const topIndex = options.forward ? options.outgoingIndex : options.targetIndex;
+  const slotEl = stageEls[topSlot];
+  if (!stage || !slotEl) return { snapshot: null, peelCurrent: false };
 
-  const key = snapshotKey(options.topIndex);
+  const key = snapshotKey(topIndex);
   const cached = snapshotCache.get(key);
-  if (cached) return cached;
+  if (cached) return { snapshot: cached, peelCurrent: false };
 
   const snapGen = snapshotGeneration;
   if (isManga.value) {
-    const snap = captureMangaSnapshot(stage, slotEl, options.pageNumbers);
+    const snap = captureMangaSnapshot(stage, slotEl, toSnapshotFolios(options.pageNumbers, options.forward));
     if (snap && options.valid() && snapshotGeneration === snapGen) {
       snapshotCache.set(key, snap);
-      return snap;
+      return { snapshot: snap, peelCurrent: false };
     }
     snap?.release?.();
-    return null;
+    return { snapshot: null, peelCurrent: false };
   }
 
-  // 非漫画翻向下一页时，当前页正在屏幕前端展示，可以直接原生截屏并缓存；
-  // 冷回翻且未命中缓存时不闪烁切换显示层，交由上层无缝回退覆盖滑动。
-  if (!options.forward) return null;
+  // 非漫画冷回翻（上一页未命中缓存）时不再退化成覆盖滑动：
+  // 直接复用或零闪烁捕获当前可见页快照，从对侧把当前页卷走露出底下的上一页。
+  const peelCurrent = !options.forward;
+  const captureIndex = options.outgoingIndex;
+  const captureKey = snapshotKey(captureIndex);
+  if (peelCurrent) {
+    const cachedCurrent = snapshotCache.get(captureKey);
+    if (cachedCurrent) return { snapshot: cachedCurrent, peelCurrent: true };
+  }
+  const captureSlotEl = stageEls[options.outgoingSlot];
+  if (!captureSlotEl) return { snapshot: null, peelCurrent: false };
 
+  const waitForPaint = performance.now() - lastStageVisualChangeAt < (isAndroid ? 80 : 34);
+  const outgoingFolios = toSnapshotFolios(options.pageNumbers, true);
   const snap = await captureNativeStageSnapshot(stage, {
     valid: () => options.valid() && snapshotGeneration === snapGen,
-    overridePageNumbers: options.overridePageNumbers && options.pageNumbers
-      ? { paper: slotEl, info: options.pageNumbers }
+    waitForPaint,
+    overridePageNumbers: options.overridePageNumbers && outgoingFolios
+      ? { paper: captureSlotEl, info: outgoingFolios }
       : undefined
   });
-  if (snap && options.valid() && snapshotGeneration === snapGen) {
-    snapshotCache.set(key, snap);
-    return snap;
+  if (snap && options.valid() && snapshotGeneration === snapGen && captureKey === snapshotKey(captureIndex)) {
+    snapshotCache.set(captureKey, snap);
+    return { snapshot: snap, peelCurrent };
   }
   snap?.release?.();
-  return null;
+  return { snapshot: null, peelCurrent: false };
 }
 
 async function renderReaderViewport(transitionDir: string, targetIndex: number) {
@@ -545,12 +614,68 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
         if (!isSlotReadyForPair(nextSlot, pair)) pendingPreviewReady = preview.ready;
         gesturePreview = null;
       } else {
+        preview.commitToken = myToken;
+        gesturePreview = null;
         if (await preview.ready) controller = preview.controller;
         if (!valid()) return;
-        gesturePreview = null;
       }
     }
-    if (!controller && !await prepareSlot(nextSlot, pair, total, valid)) return;
+    let shownLoadingPlaceholder = false;
+    clearLoadingIndicatorTimer();
+    if (!controller) {
+      const shouldShowWait = Boolean(isManga.value) && !isSlotReadyForPair(nextSlot, pair);
+      if (shouldShowWait) {
+        loadingIndicatorTimer = window.setTimeout(() => {
+          loadingIndicatorTimer = null;
+          if (!valid()) return;
+          const outStage = stageEls[prevSlot];
+          const inStage = stageEls[nextSlot];
+          if (!inStage) return;
+          shownLoadingPlaceholder = true;
+          clearSkeletonReveal();
+          inStage.classList.add('is-cover-loading');
+          inStage.classList.toggle('is-cover-loading-double', pair.length === 2);
+          inStage.classList.remove('pointer-events-none');
+          inStage.style.transform = 'translate3d(0,0,0)';
+          inStage.style.zIndex = '20';
+          if (!prefersReducedMotion() && typeof inStage.animate === 'function') {
+            if (outStage) {
+              outStage.style.opacity = '1';
+              outStage.style.zIndex = '10';
+              outStage.classList.add('pointer-events-none');
+            }
+            inStage.style.opacity = '1';
+            const anim = inStage.animate([{ opacity: 0 }, { opacity: 1 }], {
+              duration: 180,
+              easing: 'cubic-bezier(0.2, 0, 0, 1)'
+            });
+            loadingFadeAnim = anim;
+            anim.onfinish = () => {
+              if (loadingFadeAnim !== anim) return;
+              loadingFadeAnim = null;
+              if (outStage) outStage.style.opacity = '0';
+            };
+            anim.oncancel = () => {
+              if (loadingFadeAnim === anim) loadingFadeAnim = null;
+            };
+          } else {
+            inStage.style.opacity = '1';
+            if (outStage) {
+              outStage.style.opacity = '0';
+              outStage.style.zIndex = '10';
+              outStage.classList.add('pointer-events-none');
+            }
+          }
+        }, 120);
+      }
+      const prepared = await prepareSlot(nextSlot, pair, total, valid);
+      if (!valid()) return;
+      clearLoadingIndicatorTimer();
+      if (!prepared) {
+        if (shownLoadingPlaceholder) showSlot(prevSlot);
+        return;
+      }
+    }
     if (!valid()) return;
     const commitSlot = () => {
       reader.activeBufferSlot = nextSlot;
@@ -559,19 +684,36 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
     };
     const outEl = stageEls[prevSlot]!;
     const inEl = stageEls[nextSlot]!;
+    if (shownLoadingPlaceholder) {
+      commitSlot();
+      revealFromSkeleton(nextSlot);
+      if (isManga.value) releaseDistantPageUrls(book, targetIndex, isAndroid ? 3 : 5);
+      if (!drag.active) scheduleIdlePreload();
+      return;
+    }
     const shouldCreateTurn = !controller && isDirectionalTurn(transitionDir) && (style === 'slide' || style === 'curl') && !prefersReducedMotion();
     const pageNumbers = shouldCreateTurn ? paperTurnPageNumbers(prevSlot, nextSlot) : undefined;
+    const baseSide: TurnSide = reader.layoutConfig.direction === 'rtl' ? -1 : 1;
     let snapshot: PageSnapshotTexture | null = null;
+    let turnForward = forward;
+    let turnSide: TurnSide = baseSide;
     if (shouldCreateTurn && style === 'curl') {
-      snapshot = await resolveCurlSnapshot({
+      const resolved = await resolveCurlSnapshot({
         forward,
-        topSlot: forward ? prevSlot : nextSlot,
-        topIndex: forward ? outgoingIndex : targetIndex,
-        pageNumbers: toSnapshotFolios(pageNumbers, forward),
+        outgoingSlot: prevSlot,
+        outgoingIndex,
+        incomingSlot: nextSlot,
+        targetIndex,
+        pageNumbers,
         overridePageNumbers: true,
         valid
       });
       if (!valid()) return;
+      snapshot = resolved.snapshot;
+      if (resolved.peelCurrent && snapshot) {
+        turnForward = true;
+        turnSide = (-baseSide) as TurnSide;
+      }
     }
     if (!pendingPreviewReady) commitSlot();
     if (shouldCreateTurn) {
@@ -580,8 +722,8 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
         outgoing: outEl,
         incoming: inEl,
         style,
-        forward,
-        side: reader.layoutConfig.direction === 'rtl' ? -1 : 1,
+        forward: turnForward,
+        side: turnSide,
         originY,
         compact: isCompact.value,
         lowPower: isAndroid,
@@ -620,8 +762,10 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
     console.warn('翻页准备失败', error);
     stopPaperTurn();
     if (!initialized) emit('first-frame', book, false);
+    else showSlot(reader.activeBufferSlot);
   } finally {
     if (pendingRender === myToken) {
+      clearLoadingIndicatorTimer();
       pendingRender = 0;
     }
   }
@@ -675,10 +819,10 @@ function slideDragOffset(dx: number) {
 function prepareGestureTurn() {
   const style = drag.style;
   if (style !== 'slide' && style !== 'curl') return false;
-  const forward = drag.dx === 0 && gesturePreview
+  const forward = (style === 'curl' || drag.dx === 0) && gesturePreview
     ? gesturePreview.forward
     : (drag.dx < 0) !== reader.isNavigationInverted();
-  const visualDx = style === 'slide' ? slideDragOffset(drag.dx) : drag.dx;
+  const visualDx = (style === 'slide' || style === 'curl') ? slideDragOffset(drag.dx) : drag.dx;
   if (gesturePreview?.forward === forward) {
     gesturePreview.dx = visualDx;
     gesturePreview.dy = drag.dy;
@@ -708,25 +852,29 @@ function prepareGestureTurn() {
     : gesturePreview === preview && generation === previewGeneration)
     && reader.currentBook?.id === bookId;
   const pair = reader.getSpreadPair(targetIndex);
+  const outgoingSlot = reader.activeBufferSlot;
   const outgoingIndex = displayedIndex;
-  const topSlot = forward ? reader.activeBufferSlot : nextSlot;
+  const topSlot = forward ? outgoingSlot : nextSlot;
   const topIndex = forward ? outgoingIndex : targetIndex;
-  const createController = (pendingContent: boolean, snapshot: PageSnapshotTexture | null = null) => {
+  const createController = (pendingContent: boolean, snapshot: PageSnapshotTexture | null = null, peelCurrent = false) => {
     resetStageTransform();
     const incoming = stageEls[nextSlot]!;
     incoming.classList.toggle('is-cover-loading', pendingContent);
+    incoming.classList.toggle('is-cover-loading-double', pendingContent && pair.length === 2);
+    const turnForward = peelCurrent && snapshot ? true : forward;
+    const turnSide: TurnSide = peelCurrent && snapshot ? (-side as TurnSide) : side;
     const controller = createPageTurn({
       stage: pageStage.value!,
       outgoing: activeStageEl()!,
       incoming,
       style,
-      forward,
-      side,
+      forward: turnForward,
+      side: turnSide,
       originY,
       compact: isCompact.value,
       lowPower: isAndroid,
       snapshot,
-      pageNumbers: paperTurnPageNumbers(reader.activeBufferSlot, nextSlot, pendingContent ? pair : undefined)
+      pageNumbers: paperTurnPageNumbers(outgoingSlot, nextSlot, pendingContent ? pair : undefined)
     });
     activePaperTurn = controller;
     preview.controller = controller;
@@ -738,24 +886,46 @@ function prepareGestureTurn() {
   }
   if (alreadyReady) {
     if (style !== 'slide') {
-      const pageNumbers = paperTurnPageNumbers(reader.activeBufferSlot, nextSlot);
+      const pageNumbers = paperTurnPageNumbers(outgoingSlot, nextSlot);
       const cached = snapshotCache.get(snapshotKey(topIndex));
       if (cached) {
-        createController(false, cached);
+        createController(false, cached, false);
+      } else if (!forward && !isManga.value) {
+        const cachedCurrent = snapshotCache.get(snapshotKey(outgoingIndex));
+        if (cachedCurrent) {
+          createController(false, cachedCurrent, true);
+        } else {
+          preview.ready = resolveCurlSnapshot({
+            forward,
+            outgoingSlot,
+            outgoingIndex,
+            incomingSlot: nextSlot,
+            targetIndex,
+            pageNumbers,
+            valid
+          }).then(resolved => {
+            if (!valid()) return false;
+            createController(false, resolved.snapshot, resolved.peelCurrent);
+            return true;
+          });
+          return true;
+        }
       } else if (isManga.value) {
         const snap = captureMangaSnapshot(pageStage.value!, stageEls[topSlot]!, toSnapshotFolios(pageNumbers, forward));
         if (snap) snapshotCache.set(snapshotKey(topIndex), snap);
-        createController(false, snap);
+        createController(false, snap, false);
       } else {
         preview.ready = resolveCurlSnapshot({
           forward,
-          topSlot,
-          topIndex,
-          pageNumbers: toSnapshotFolios(pageNumbers, forward),
+          outgoingSlot,
+          outgoingIndex,
+          incomingSlot: nextSlot,
+          targetIndex,
+          pageNumbers,
           valid
-        }).then(snap => {
+        }).then(resolved => {
           if (!valid()) return false;
-          createController(false, snap);
+          createController(false, resolved.snapshot, resolved.peelCurrent);
           return true;
         });
         return true;
@@ -764,36 +934,51 @@ function prepareGestureTurn() {
     preview.ready = Promise.resolve(true);
     return true;
   }
-  const preloadSnapshot = style === 'curl' && forward
+  const preloadSnapshot = style === 'curl' && !isManga.value
     ? resolveCurlSnapshot({
         forward,
-        topSlot,
-        topIndex,
-        pageNumbers: toSnapshotFolios(paperTurnPageNumbers(reader.activeBufferSlot, nextSlot, pair), true),
+        outgoingSlot,
+        outgoingIndex,
+        incomingSlot: nextSlot,
+        targetIndex,
+        pageNumbers: paperTurnPageNumbers(outgoingSlot, nextSlot, pair),
         valid
       })
     : null;
   preview.ready = prepareSlot(nextSlot, pair, reader.activePages.length, valid, Boolean(isManga.value)).then(async ready => {
     if (!ready) {
-      if (style === 'slide' && valid()) stageEls[nextSlot]?.classList.remove('is-cover-loading');
+      if (style === 'slide' && valid()) stageEls[nextSlot]?.classList.remove('is-cover-loading', 'is-cover-loading-double');
       return false;
     }
     if (style === 'slide') {
-      stageEls[nextSlot]?.classList.remove('is-cover-loading');
+      const targetStage = stageEls[nextSlot];
+      if (targetStage?.classList.contains('is-cover-loading') && !prefersReducedMotion()) {
+        targetStage.classList.remove('is-cover-loading');
+        clearSkeletonReveal();
+        targetStage.classList.add('is-cover-revealing');
+        skeletonRevealTimer = window.setTimeout(() => {
+          skeletonRevealTimer = null;
+          targetStage.classList.remove('is-cover-revealing', 'is-cover-loading-double');
+        }, 230);
+      } else {
+        targetStage?.classList.remove('is-cover-loading', 'is-cover-loading-double');
+      }
       return true;
     }
-    const pageNumbers = paperTurnPageNumbers(reader.activeBufferSlot, nextSlot);
-    const snap = preloadSnapshot
+    const pageNumbers = paperTurnPageNumbers(outgoingSlot, nextSlot);
+    const resolved = preloadSnapshot
       ? await preloadSnapshot
       : await resolveCurlSnapshot({
           forward,
-          topSlot,
-          topIndex,
-          pageNumbers: toSnapshotFolios(pageNumbers, forward),
+          outgoingSlot,
+          outgoingIndex,
+          incomingSlot: nextSlot,
+          targetIndex,
+          pageNumbers,
           valid
         });
     if (!valid()) return false;
-    createController(false, snap);
+    createController(false, resolved.snapshot, resolved.peelCurrent);
     return true;
   }).catch(error => {
     if (valid()) {
@@ -885,7 +1070,7 @@ function scheduleIdlePreload() {
       await warmSpareSlot(startIndex, stillIdle);
       if (!stillIdle() || theme.transitionStyle !== 'curl' || prefersReducedMotion()) return;
       reader.preloadTimer = window.setTimeout(async () => {
-        if (!stillIdle() || ui.readerChromeVisible || ui.readerDrawerOpen || reader.openingBook || document.querySelector('dialog[open]')) return;
+        if (!stillIdle() || ui.readerDrawerOpen || reader.openingBook || document.querySelector('dialog[open]')) return;
         const stage = pageStage.value;
         if (!stage) return;
         const key = snapshotKey(startIndex);
@@ -893,7 +1078,7 @@ function scheduleIdlePreload() {
         const snap = await captureNativeStageSnapshot(stage, {
           valid: () => stillIdle() && snapshotGeneration === snapGen
         });
-        if (snap && stillIdle() && snapshotGeneration === snapGen) {
+        if (snap && stillIdle() && snapshotGeneration === snapGen && key === snapshotKey(startIndex)) {
           snapshotCache.set(key, snap);
         } else {
           snap?.release?.();
@@ -992,6 +1177,7 @@ function resetStageTransform() {
 }
 
 function isBoundaryDrag() {
+  if (drag.style === 'curl' && gesturePreview) return false;
   return drag.dx !== 0 && reader.isAtPagedBoundary((drag.dx < 0) !== reader.isNavigationInverted());
 }
 
@@ -1083,7 +1269,7 @@ function onPointerDown(e: PointerEvent) {
 }
 
 function samplePointer(event: PointerEvent) {
-  if (drag.style !== 'slide' || !drag.mobile) return;
+  if (drag.style !== 'curl' && (drag.style !== 'slide' || !drag.mobile)) return;
   const coalesced = event.getCoalescedEvents?.() ?? [];
   for (const point of coalesced.length ? coalesced : [event]) {
     if (point.clientX !== pointerSamples[pointerSamples.length - 1]?.x) {
@@ -1124,11 +1310,20 @@ function onPointerMove(e: PointerEvent) {
       drag.axis = 'x';
       drag.slop = 7;
     }
+  } else if (drag.style === 'curl') {
+    if (!drag.axis && (absX >= 10 || absY >= 10)) {
+      if (absX >= 10 && absX >= absY * 0.75) {
+        drag.axis = 'x';
+        drag.slop = 10;
+      } else if (absY >= 10) {
+        drag.axis = 'y';
+      }
+    }
   } else if (!drag.axis && (absX > 8 || absY > 8)) {
     drag.axis = absX >= absY ? 'x' : 'y';
   }
-  // 手指起始方向常有竖向抖动：横向位移明显占优时改判为横向手势
-  if (drag.axis === 'y' && absX > 16 && absX > absY * 1.4) {
+  // 手指起始方向常有竖向抖动：非卷页模式在横向位移明显占优时改判为横向手势；卷页锁死侧边手势避免竖拖误触发。
+  if (drag.style !== 'curl' && drag.axis === 'y' && absX > 16 && absX > absY * 1.4) {
     drag.axis = 'x';
   }
   // 安卓端不按时间自动隐藏：检测到正文滑动即收起顶栏和底栏
@@ -1170,11 +1365,15 @@ function onPointerUp(e: PointerEvent) {
       result = { type: 'cancel', zone: null };
     }
   } else if (drag.style === 'curl' && drag.axis === 'x') {
-    // 卷页允许斜向拎起书角（带明显纵向 lift），已进入跟手卷页后按横向位移或甩手速度决定提交，避免斜拖松手弹回。
-    const absX = Math.abs(dx);
-    const threshold = Math.max(48, bounds.width * 0.14);
-    result = (absX > threshold || (absX / dt > 0.45 && absX > 24))
-      ? { type: 'swipe', zone: dx > 0 ? 'left' : 'right' }
+    const lockedForward = gesturePreview
+      ? gesturePreview.forward
+      : (dx < 0) !== reader.isNavigationInverted();
+    const inverted = reader.isNavigationInverted();
+    const dirSign = lockedForward !== inverted ? -1 : 1;
+    const signedDx = slideDragOffset(dx) * dirSign;
+    const signedVx = velocity * dirSign;
+    result = shouldCommitCurlTurn(signedDx, signedVx, bounds.width)
+      ? { type: 'swipe', zone: dirSign > 0 ? 'left' : 'right' }
       : { type: 'cancel', zone: null };
   }
   const el = activeStageEl();

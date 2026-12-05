@@ -18,6 +18,7 @@ import { WebDavBooksClient } from '../services/webdavBooks.ts';
 import { WebDavClient, normalizeWebDavUrl } from '../services/webdav.ts';
 import { canUseNativeBridge, invokeNativeCommand } from '../services/nativeRuntime.ts';
 import { runShelfMutation } from '../services/mutationQueue.ts';
+import { remoteRangeCache } from '../services/remoteRangeCache.ts';
 import { useShelfStore } from './shelf.ts';
 import { useReaderStore } from './reader.ts';
 
@@ -45,6 +46,7 @@ export const useSyncStore = defineStore('sync', () => {
   const enabled = ref(false);
   const autoSync = ref(true);
   const syncRemoteBooks = ref(false);
+  const remoteCacheBudgetMb = ref(remoteRangeCache.getBudgetMb());
   const status = ref<'idle' | 'testing' | 'syncing' | 'error'>('idle');
   const error = ref('');
   const remoteSyncStatus = ref<'idle' | 'syncing' | 'error'>('idle');
@@ -441,16 +443,30 @@ export const useSyncStore = defineStore('sync', () => {
       status.value = 'idle';
       remoteSyncStatus.value = 'idle';
       remoteSyncError.value = '';
+      await remoteRangeCache.clear().catch(failure => console.warn('[HOMURA] 清空云端缓存失败', failure));
     } catch (failure) {
       error.value = message(failure);
       throw failure;
     }
   }
 
+  function setRemoteCacheBudget(mb: number) {
+    remoteCacheBudgetMb.value = remoteRangeCache.setBudgetMb(mb);
+  }
+
+  function estimateRemoteCacheBytes() {
+    return remoteRangeCache.estimatePersistentBytes();
+  }
+
+  async function clearRemoteCache() {
+    await remoteRangeCache.clear();
+  }
+
   return {
-    config, password, enabled, autoSync, syncRemoteBooks, status, error,
+    config, password, enabled, autoSync, syncRemoteBooks, remoteCacheBudgetMb, status, error,
     remoteSyncStatus, remoteSyncError, lastSyncAt,
     pendingCount, matchedCount, unmatchedCount, remoteOnlyCount,
-    initialize, saveConfig, testConnection, syncNow, syncRemoteLibrary, clearConfig
+    initialize, saveConfig, testConnection, syncNow, syncRemoteLibrary, clearConfig,
+    setRemoteCacheBudget, estimateRemoteCacheBytes, clearRemoteCache
   };
 });

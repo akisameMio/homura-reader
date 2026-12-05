@@ -19,6 +19,7 @@ pub struct ReadResponse {
     content_range: Option<String>,
     etag: Option<String>,
     last_modified: Option<String>,
+    retry_after: Option<String>,
 }
 
 fn scoped_url(root: &str, raw: &str) -> Result<Url, String> {
@@ -163,6 +164,7 @@ pub async fn webdav_read(
     let content_range = field(header::CONTENT_RANGE);
     let etag = field(header::ETAG);
     let last_modified = field(header::LAST_MODIFIED);
+    let retry_after = field(header::RETRY_AFTER);
     // 非预期状态只返回状态码，尤其不能接收服务器忽略 Range 后返回的整本书。
     let mut bytes = Vec::new();
     if method == "PROPFIND" && status == 207 || method == "GET" && status == 206 {
@@ -185,6 +187,7 @@ pub async fn webdav_read(
         content_range,
         etag,
         last_modified,
+        retry_after,
     })
 }
 

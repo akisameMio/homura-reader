@@ -112,20 +112,348 @@
       opacity: 0;
     }
 
-    .stage-buffer-layer.is-cover-loading::after {
+    /* 扁平化书籍骨架屏：复用顶栏与翻页胶囊的中性墨色半透风格（无主题色、无阴影），用扁平书脊条与内页色块表达书页结构 */
+    .stage-buffer-layer.is-cover-loading::before {
       content: '';
       position: absolute;
       left: 50%;
       top: 50%;
       z-index: 15;
-      width: 24px;
-      height: 24px;
-      margin: -12px 0 0 -12px;
-      border: 2.5px solid color-mix(in oklab, var(--md-primary) 26%, transparent);
-      border-top-color: var(--md-primary);
-      border-radius: 50%;
-      animation: md-reader-spin 720ms linear infinite;
+      width: min(74%, 520px);
+      height: min(76%, 720px);
+      border-radius: 16px;
+      transform: translate3d(-50%, -50%, 0);
+      background-color: color-mix(in oklab, var(--md-reader-ink) 6%, transparent);
+      background-image:
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 12%, transparent), color-mix(in oklab, var(--md-reader-ink) 12%, transparent)),
+        linear-gradient(
+          105deg,
+          transparent 28%,
+          color-mix(in oklab, var(--md-reader-ink) 5%, transparent) 50%,
+          transparent 72%
+        );
+      background-repeat: no-repeat;
+      background-size: 3px 100%, 220% 100%;
+      background-position: 0 0, 120% 0;
+      animation: md-reader-skeleton-shimmer 1.65s ease-in-out infinite;
       pointer-events: none;
+    }
+
+    .stage-buffer-layer.is-cover-loading::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      z-index: 16;
+      width: min(74%, 520px);
+      height: min(76%, 720px);
+      border-radius: 16px;
+      transform: translate3d(-50%, -50%, 0);
+      background-repeat: no-repeat;
+      background-image:
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 9%, transparent), color-mix(in oklab, var(--md-reader-ink) 9%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 9%, transparent), color-mix(in oklab, var(--md-reader-ink) 9%, transparent));
+      background-size:
+        30% 8px,
+        74% 38%,
+        74% 9px,
+        62% 9px,
+        70% 9px,
+        44% 9px,
+        12% 6px;
+      background-position:
+        19% 9%,
+        52% 24%,
+        52% 67%,
+        34% 73%,
+        48% 79%,
+        24% 85%,
+        52% 93%;
+      animation: md-reader-skeleton-pulse 1.65s ease-in-out infinite;
+      pointer-events: none;
+    }
+
+    /* 双页跨页扁平骨架屏：居中扁平书脊 + 左右差异化跨页构图（左页主画幅+双小格，右页章节正文+下画幅，页码落于左右外角） */
+    .stage-buffer-layer.is-cover-loading.is-cover-loading-double::before {
+      width: min(88%, 920px);
+      height: min(76%, 720px);
+      border-radius: 16px;
+      border-left: 0;
+      background-image:
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 12%, transparent), color-mix(in oklab, var(--md-reader-ink) 12%, transparent)),
+        linear-gradient(
+          105deg,
+          transparent 28%,
+          color-mix(in oklab, var(--md-reader-ink) 5%, transparent) 50%,
+          transparent 72%
+        );
+      background-repeat: no-repeat;
+      background-size: 2px 100%, 220% 100%;
+      background-position: 50% 0, 120% 0;
+      animation: md-reader-skeleton-shimmer-double 1.65s ease-in-out infinite;
+    }
+
+    .stage-buffer-layer.is-cover-loading.is-cover-loading-double::after {
+      width: min(88%, 920px);
+      height: min(76%, 720px);
+      border-radius: 16px;
+      background-image:
+        /* 左页：书眉、大主画幅、左下双分镜格、左下外角页码 */
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 9%, transparent), color-mix(in oklab, var(--md-reader-ink) 9%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 9%, transparent), color-mix(in oklab, var(--md-reader-ink) 9%, transparent)),
+        /* 右页：章标题、4 行错落正文、中下宽画幅、图注短行、右下外角页码 */
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 10%, transparent), color-mix(in oklab, var(--md-reader-ink) 10%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 9%, transparent), color-mix(in oklab, var(--md-reader-ink) 9%, transparent));
+      background-size:
+        14% 7px, 38% 46%, 22% 16%, 14% 16%, 5% 6px,
+        20% 10px, 38% 8px, 34% 8px, 37% 8px, 24% 8px, 38% 24%, 28% 8px, 5% 6px;
+      background-position:
+        7% 8%, 9.7% 31.5%, 7.7% 79.8%, 34.9% 79.8%, 6.3% 92%,
+        70% 11%, 90.3% 21%, 84.8% 27%, 88.9% 33%, 73.7% 39%, 90.3% 64.5%, 77.8% 79%, 93.7% 92%;
+    }
+
+    @keyframes md-reader-skeleton-shimmer-double {
+      0% { background-position: 50% 0, 120% 0; }
+      100% { background-position: 50% 0, -120% 0; }
+    }
+
+    [data-webtoon-fit="screen"] {
+      --webtoon-skeleton-width: min(92%, calc((100dvh - 6rem) * 0.707));
+      --webtoon-skeleton-min-height: min(680px, calc(100dvh - 6rem));
+    }
+
+    [data-webtoon-fit="medium"] {
+      --webtoon-skeleton-width: min(100%, 720px);
+      --webtoon-skeleton-min-height: 460px;
+    }
+
+    [data-webtoon-fit="wide"] {
+      --webtoon-skeleton-width: min(100%, 1024px);
+      --webtoon-skeleton-min-height: 540px;
+    }
+
+    .webtoon-page.is-page-loading {
+      position: relative;
+      min-height: var(--webtoon-skeleton-min-height, 460px);
+    }
+
+    .webtoon-page.is-page-loading > .manga-page-img,
+    .webtoon-page > .manga-page-img:not([src]) {
+      opacity: 0;
+    }
+
+    .webtoon-page.is-page-loading::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      margin: auto;
+      width: min(100%, var(--webtoon-skeleton-width, 720px));
+      height: 100%;
+      z-index: 2;
+      border-radius: 14px;
+      background-color: color-mix(in oklab, var(--md-reader-ink) 6%, transparent);
+      background-image:
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 12%, transparent), color-mix(in oklab, var(--md-reader-ink) 12%, transparent)),
+        linear-gradient(
+          105deg,
+          transparent 28%,
+          color-mix(in oklab, var(--md-reader-ink) 5%, transparent) 50%,
+          transparent 72%
+        );
+      background-repeat: no-repeat;
+      background-size: 3px 100%, 220% 100%;
+      background-position: 0 0, 120% 0;
+      animation: md-reader-skeleton-shimmer 1.65s ease-in-out infinite;
+      pointer-events: none;
+    }
+
+    .webtoon-page.is-page-loading::after {
+      content: attr(data-page-label);
+      position: absolute;
+      inset: 0;
+      margin: auto;
+      width: min(100%, var(--webtoon-skeleton-width, 720px));
+      height: 100%;
+      z-index: 3;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 18px;
+      box-sizing: border-box;
+      border-radius: 14px;
+      font-family: var(--font-mono, ui-monospace, monospace);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.14em;
+      font-variant-numeric: tabular-nums;
+      color: color-mix(in oklab, var(--md-reader-ink) 42%, transparent);
+      user-select: none;
+      background-repeat: no-repeat;
+      background-image:
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent));
+      background-size:
+        76% 50%,
+        68% 9px,
+        46% 9px;
+      background-position:
+        50% 20%,
+        42% 72%,
+        29% 79%;
+      animation: md-reader-skeleton-pulse 1.65s ease-in-out infinite;
+      pointer-events: none;
+    }
+
+    /* 骨架屏 → 正文 交叉淡化过渡（220ms） */
+    .stage-buffer-layer.is-cover-revealing > :not(.reader-cover-dimmer) {
+      animation: md-reader-content-in 220ms cubic-bezier(0.2, 0, 0, 1) both;
+    }
+
+    .stage-buffer-layer.is-cover-revealing::before {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      z-index: 15;
+      width: min(74%, 520px);
+      height: min(76%, 720px);
+      border-radius: 16px;
+      transform: translate3d(-50%, -50%, 0);
+      background-color: color-mix(in oklab, var(--md-reader-ink) 6%, transparent);
+      background-image: linear-gradient(color-mix(in oklab, var(--md-reader-ink) 12%, transparent), color-mix(in oklab, var(--md-reader-ink) 12%, transparent));
+      background-repeat: no-repeat;
+      background-size: 3px 100%;
+      background-position: 0 0;
+      animation: md-reader-skeleton-out 220ms cubic-bezier(0.2, 0, 0, 1) forwards;
+      pointer-events: none;
+    }
+
+    .stage-buffer-layer.is-cover-revealing.is-cover-loading-double::before {
+      width: min(88%, 920px);
+      height: min(76%, 720px);
+      border-radius: 16px;
+      background-image: linear-gradient(color-mix(in oklab, var(--md-reader-ink) 12%, transparent), color-mix(in oklab, var(--md-reader-ink) 12%, transparent));
+      background-repeat: no-repeat;
+      background-size: 2px 100%;
+      background-position: 50% 0;
+    }
+
+    .stage-buffer-layer.is-cover-revealing::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      z-index: 16;
+      width: min(74%, 520px);
+      height: min(76%, 720px);
+      border-radius: 16px;
+      transform: translate3d(-50%, -50%, 0);
+      background-repeat: no-repeat;
+      background-image:
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 9%, transparent), color-mix(in oklab, var(--md-reader-ink) 9%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 9%, transparent), color-mix(in oklab, var(--md-reader-ink) 9%, transparent));
+      background-size:
+        30% 8px,
+        74% 38%,
+        74% 9px,
+        62% 9px,
+        70% 9px,
+        44% 9px,
+        12% 6px;
+      background-position:
+        19% 9%,
+        52% 24%,
+        52% 67%,
+        34% 73%,
+        48% 79%,
+        24% 85%,
+        52% 93%;
+      animation: md-reader-skeleton-out 220ms cubic-bezier(0.2, 0, 0, 1) forwards;
+      pointer-events: none;
+    }
+
+    .stage-buffer-layer.is-cover-revealing.is-cover-loading-double::after {
+      width: min(88%, 920px);
+      height: min(76%, 720px);
+      border-radius: 16px;
+      background-image:
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 9%, transparent), color-mix(in oklab, var(--md-reader-ink) 9%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 9%, transparent), color-mix(in oklab, var(--md-reader-ink) 9%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 10%, transparent), color-mix(in oklab, var(--md-reader-ink) 10%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 8%, transparent), color-mix(in oklab, var(--md-reader-ink) 8%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 7%, transparent), color-mix(in oklab, var(--md-reader-ink) 7%, transparent)),
+        linear-gradient(color-mix(in oklab, var(--md-reader-ink) 9%, transparent), color-mix(in oklab, var(--md-reader-ink) 9%, transparent));
+      background-size:
+        14% 7px, 38% 46%, 22% 16%, 14% 16%, 5% 6px,
+        20% 10px, 38% 8px, 34% 8px, 37% 8px, 24% 8px, 38% 24%, 28% 8px, 5% 6px;
+      background-position:
+        7% 8%, 9.7% 31.5%, 7.7% 79.8%, 34.9% 79.8%, 6.3% 92%,
+        70% 11%, 90.3% 21%, 84.8% 27%, 88.9% 33%, 73.7% 39%, 90.3% 64.5%, 77.8% 79%, 93.7% 92%;
+    }
+
+    .webtoon-page.is-page-revealing > .manga-page-img {
+      animation: md-reader-content-in 220ms cubic-bezier(0.2, 0, 0, 1) both;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .stage-buffer-layer.is-cover-loading::before,
+      .stage-buffer-layer.is-cover-loading::after,
+      .stage-buffer-layer.is-cover-loading.is-cover-loading-double::before,
+      .stage-buffer-layer.is-cover-revealing::before,
+      .stage-buffer-layer.is-cover-revealing::after,
+      .stage-buffer-layer.is-cover-revealing > :not(.reader-cover-dimmer),
+      .webtoon-page.is-page-loading::before,
+      .webtoon-page.is-page-loading::after,
+      .webtoon-page.is-page-revealing > .manga-page-img {
+        animation: none;
+      }
+    }
+
+    @keyframes md-reader-content-in {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    @keyframes md-reader-skeleton-out {
+      from { opacity: 1; }
+      to { opacity: 0; }
+    }
+
+    @keyframes md-reader-skeleton-shimmer {
+      0% { background-position: 0 0, 120% 0; }
+      100% { background-position: 0 0, -120% 0; }
+    }
+
+    @keyframes md-reader-skeleton-pulse {
+      0%, 100% { opacity: 0.72; }
+      50% { opacity: 1; }
     }
 
     /* 常驻单 Pass WebGL 卷页画布：覆在双缓冲纸面之上，透明底透出下一页 */
@@ -136,17 +464,6 @@
       width: 100%;
       height: 100%;
       pointer-events: none;
-    }
-
-    /* 捕获当前纸面原生快照时隐藏浮动交互覆层，保留底栏页码一起烘焙进纸面纹理 */
-    html.reader-curl-capturing .reader-page-arrow,
-    html.reader-curl-capturing .reader-running-header,
-    html.reader-curl-capturing .md-reader-topbar,
-    html.reader-curl-capturing .md-reader-footer-side,
-    html.reader-curl-capturing .md-reader-footer-track,
-    html.reader-curl-capturing .md-reader-status {
-      visibility: hidden !important;
-      transition: none !important;
     }
 
     /* 安卓 WebView 对超长小说章节跳过屏外排版，减少滚动时的样式与绘制开销。

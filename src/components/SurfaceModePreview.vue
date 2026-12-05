@@ -105,10 +105,7 @@ function optionDescription(option: PreviewOption) {
 
 function previewMode(option: PreviewOption) {
   if (isReader.value) {
-    if (option.value === 'settings') {
-      return theme.surfaceMode === 'auto' ? 'light' : theme.effectiveSurfaceMode;
-    }
-    return 'light';
+    return option.value === 'settings' ? theme.effectiveSurfaceMode : 'light';
   }
   return option.value === 'auto' ? 'light' : option.value;
 }
@@ -126,7 +123,6 @@ function previewTheme(option: PreviewOption) {
 
 function sheetClass(option: PreviewOption) {
   if (!isReader.value && option.value === 'auto') return 'is-auto-split';
-  if (isReader.value && option.value === 'settings' && theme.surfaceMode === 'auto') return 'is-auto-split';
   if (isReader.value && option.value === 'parchment') return 'is-preview-parchment';
   if (isReader.value && option.value === 'green') return 'is-preview-green';
   return '';
@@ -464,10 +460,6 @@ function selectMode(mode: string, event: MouseEvent) {
 .is-cards .is-preview-green {
   border-color: color-mix(in oklab, var(--md-reader-green-rule) 78%, transparent);
   color: var(--md-reader-green-ink);
-}
-
-.is-cards .surface-mode-sheet.is-auto-split {
-  color: var(--md-on-surface);
 }
 
 .surface-mode-sample-top {

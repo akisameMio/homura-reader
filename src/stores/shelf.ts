@@ -22,6 +22,7 @@ import { runShelfMutation } from '../services/mutationQueue.ts';
 import { releaseUnusedReferences } from '../services/bookStorage.ts';
 import { nativeReferencesOf } from '../services/nativeReference.ts';
 import { forgetSmartReading } from '../services/smartStorageRuntime.ts';
+import { remoteRangeCache } from '../services/remoteRangeCache.ts';
 import type { Book, BookMetadata, BookSource, Collection, ImportEntry, ReadingProgress } from '../types.ts';
 
 const HIDDEN_REMOTE_KEY = 'homura_hidden_remote_books';
@@ -321,7 +322,11 @@ export const useShelfStore = defineStore('shelf', () => {
           delete next[id];
           progressMap.value = next;
         }
-        await Promise.allSettled([forgetSmartReading(id), releaseUnusedReferences(nativeReferencesOf(previous))]);
+        await Promise.allSettled([
+          forgetSmartReading(id),
+          releaseUnusedReferences(nativeReferencesOf(previous)),
+          remoteRangeCache.evictBook(id)
+        ]);
       }));
     } catch (err) {
       error.value = (err as Error).message || t('移除书本失败，请重试');
@@ -342,7 +347,7 @@ export const useShelfStore = defineStore('shelf', () => {
       collections.value = [];
       activeCollectionId.value = null;
       error.value = '';
-      await Promise.allSettled([forgetSmartReading(), releaseUnusedReferences(tokens)]);
+      await Promise.allSettled([forgetSmartReading(), releaseUnusedReferences(tokens), remoteRangeCache.clear()]);
     })).catch(err => {
       error.value = err.message || t('清空书架失败，请重试');
       console.warn('[HOMURA] 清空书架失败', err);

@@ -43,67 +43,6 @@ const CAPTURE_TIMEOUT_MS = 400;
 const HARD_ERRORS: Set<string> = new Set([NativeErrorCode.SECURITY_LIMIT, NativeErrorCode.LIMIT_EXCEEDED]);
 let nativeCaptureActive = false;
 
-function mountSnapshotFolioOverride(
-  stage: HTMLElement,
-  override?: { paper: HTMLElement; info: SnapshotPageNumbers }
-): { applied: boolean; cleanup: () => void } {
-  const info = override?.info;
-  const paper = override?.paper;
-  if (!info || !paper || !info.folios.length) return { applied: false, cleanup: () => {} };
-
-  const bounds = info.label.getBoundingClientRect();
-  if (!bounds.width || !bounds.height) return { applied: false, cleanup: () => {} };
-
-  const stageBounds = stage.getBoundingClientRect();
-  const fontFamily = document.defaultView?.getComputedStyle(info.label).fontFamily ?? '';
-  const originalOpacity = info.label.style.opacity;
-  const originalTransition = info.label.style.transition;
-
-  const numberLayer = document.createElement('div');
-  numberLayer.className = 'reader-turn-page-number';
-  numberLayer.setAttribute('aria-hidden', 'true');
-  Object.assign(numberLayer.style, {
-    position: 'absolute',
-    left: bounds.left - stageBounds.left + 'px',
-    top: bounds.top - stageBounds.top + 'px',
-    width: bounds.width + 'px',
-    height: bounds.height + 'px',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    fontFamily,
-    whiteSpace: 'nowrap',
-    pointerEvents: 'none'
-  });
-  for (const folio of info.folios) {
-    const holder = document.createElement('div');
-    holder.className = `md-reader-footer-folio is-${folio.position}`;
-    holder.dataset.readerFolio = folio.position;
-    const label = document.createElement('span');
-    label.className = 'md-reader-footer-page-label';
-    label.textContent = info.showTotal ? `${folio.pageNumber} / ${info.total}` : String(folio.pageNumber);
-    holder.appendChild(label);
-    numberLayer.appendChild(holder);
-  }
-  paper.appendChild(numberLayer);
-  info.label.style.transition = 'none';
-  info.label.style.opacity = '0';
-
-  let cleaned = false;
-  return {
-    applied: true,
-    cleanup: () => {
-      if (cleaned) return;
-      cleaned = true;
-      numberLayer.remove();
-      info.label.style.transition = 'none';
-      info.label.style.opacity = originalOpacity;
-      void info.label.offsetWidth;
-      info.label.style.transition = originalTransition;
-    }
-  };
-}
-
 export function decodeRgbaSnapshotPacket(input: ArrayBuffer | Uint8Array) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   if (bytes.byteLength < 12) return null;
@@ -138,13 +77,6 @@ export function computeStageUvRect(
   const v1 = Math.max(v0, Math.min(1, (bounds.top + bounds.height) / viewportHeight));
   if (u1 - u0 <= 0.001 || v1 - v0 <= 0.001) return [0, 0, 1, 1];
   return [u0, v0, u1, v1];
-}
-
-function nextAnimationFrame(): Promise<void> {
-  return new Promise(resolve => {
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
-    else setTimeout(resolve, 16);
-  });
 }
 
 function resolvePaperBackground(stage: HTMLElement): string {
@@ -389,11 +321,417 @@ async function decodePngBuffer(buffer: ArrayBuffer): Promise<{
   }
 }
 
+export interface StageRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+const OVERLAY_ERASE_SELECTORS = [
+  '.reader-page-arrow',
+  '.reader-running-header',
+  '.md-reader-topbar',
+  '.md-reader-footer-side',
+  '.md-reader-footer-track',
+  '.md-reader-status'
+] as const;
+
+function intersectStageRect(a: StageRect, b: StageRect): StageRect | null {
+  const left = Math.max(a.left, b.left);
+  const top = Math.max(a.top, b.top);
+  const right = Math.min(a.right, b.right);
+  const bottom = Math.min(a.bottom, b.bottom);
+  return right > left && bottom > top ? { left, top, right, bottom } : null;
+}
+
+function subtractStageRect(base: StageRect, cut: StageRect): StageRect[] {
+  const overlap = intersectStageRect(base, cut);
+  if (!overlap) return [base];
+  const out: StageRect[] = [];
+  if (overlap.top > base.top) {
+    out.push({ left: base.left, top: base.top, right: base.right, bottom: overlap.top });
+  }
+  if (overlap.bottom < base.bottom) {
+    out.push({ left: base.left, top: overlap.bottom, right: base.right, bottom: base.bottom });
+  }
+  if (overlap.left > base.left) {
+    out.push({ left: base.left, top: overlap.top, right: overlap.left, bottom: overlap.bottom });
+  }
+  if (overlap.right < base.right) {
+    out.push({ left: overlap.right, top: overlap.top, right: base.right, bottom: overlap.bottom });
+  }
+  return out;
+}
+
+function subtractStageRects(rects: StageRect[], cuts: StageRect[]): StageRect[] {
+  if (!rects.length || !cuts.length) return rects;
+  let current = rects;
+  for (const cut of cuts) {
+    const next: StageRect[] = [];
+    for (const rect of current) {
+      next.push(...subtractStageRect(rect, cut));
+    }
+    current = next;
+    if (!current.length) break;
+  }
+  return current;
+}
+
+function toLocalStageRect(
+  rect: { left: number; top: number; width: number; height: number },
+  stageBounds: { left: number; top: number },
+  stageW: number,
+  stageH: number,
+  pad = 0
+): StageRect | null {
+  if (!rect.width || !rect.height) return null;
+  const left = Math.max(0, rect.left - stageBounds.left - pad);
+  const top = Math.max(0, rect.top - stageBounds.top - pad);
+  const right = Math.min(stageW, rect.left - stageBounds.left + rect.width + pad);
+  const bottom = Math.min(stageH, rect.top - stageBounds.top + rect.height + pad);
+  return right > left && bottom > top ? { left, top, right, bottom } : null;
+}
+
+function collectVisibleContentRects(
+  stage: HTMLElement,
+  stageBounds: { left: number; top: number },
+  stageW: number,
+  stageH: number
+): StageRect[] {
+  const rects: StageRect[] = [];
+  const layers = stage.querySelectorAll<HTMLElement>('.stage-buffer-layer');
+  for (const layer of Array.from(layers)) {
+    if (!isElementVisuallyShown(layer)) continue;
+    const flows = layer.querySelectorAll<HTMLElement>('.reader-page-flow');
+    for (const flow of Array.from(flows)) {
+      const local = toLocalStageRect(flow.getBoundingClientRect(), stageBounds, stageW, stageH, 0);
+      if (local) rects.push(local);
+    }
+  }
+  return rects;
+}
+
+export function collectOverlayEraseRects(
+  stage: HTMLElement,
+  stageBounds: { left: number; top: number },
+  stageW: number,
+  stageH: number,
+  includeFooterPages = false
+): { eraseRects: StageRect[]; contentRects: StageRect[] } {
+  const root = stage.closest('.reader-dismiss-layer') ?? document;
+  const rawRects: StageRect[] = [];
+
+  for (const selector of OVERLAY_ERASE_SELECTORS) {
+    const elements = root.querySelectorAll<HTMLElement>(selector);
+    for (const el of Array.from(elements)) {
+      if (selector === '.reader-running-header' && el.classList.contains('is-hidden')) continue;
+      if (selector === '.md-reader-footer-track' && el.classList.contains('is-hidden')) continue;
+      if (!isElementVisuallyShown(el)) continue;
+      const pad = selector === '.md-reader-status' ? 12 : 3;
+      const local = toLocalStageRect(el.getBoundingClientRect(), stageBounds, stageW, stageH, pad);
+      if (local) rawRects.push(local);
+    }
+  }
+
+  const bubbles = root.querySelectorAll<HTMLElement>('.md-reader-footer-bubble');
+  for (const bubble of Array.from(bubbles)) {
+    if (!isElementVisuallyShown(bubble)) continue;
+    const local = toLocalStageRect(bubble.getBoundingClientRect(), stageBounds, stageW, stageH, 16);
+    if (local) rawRects.push(local);
+  }
+
+  if (includeFooterPages) {
+    const pagesEl = stage.querySelector<HTMLElement>('.md-reader-footer-pages');
+    if (pagesEl && isElementVisuallyShown(pagesEl)) {
+      const local = toLocalStageRect(pagesEl.getBoundingClientRect(), stageBounds, stageW, stageH, 3);
+      if (local) rawRects.push(local);
+    }
+  }
+
+  const contentRects = collectVisibleContentRects(stage, stageBounds, stageW, stageH);
+  const eraseRects = subtractStageRects(rawRects, contentRects);
+  return { eraseRects, contentRects };
+}
+
+function parseSimpleCssRgb(value: string): [number, number, number] | null {
+  const trimmed = value.trim();
+  const hex = trimmed.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hex) {
+    const raw = hex[1]!;
+    if (raw.length === 3) {
+      return [
+        parseInt(raw[0]! + raw[0]!, 16),
+        parseInt(raw[1]! + raw[1]!, 16),
+        parseInt(raw[2]! + raw[2]!, 16)
+      ];
+    }
+    return [
+      parseInt(raw.slice(0, 2), 16),
+      parseInt(raw.slice(2, 4), 16),
+      parseInt(raw.slice(4, 6), 16)
+    ];
+  }
+  const rgb = trimmed.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
+  if (rgb) {
+    return [
+      Math.max(0, Math.min(255, Math.round(Number(rgb[1])))),
+      Math.max(0, Math.min(255, Math.round(Number(rgb[2])))),
+      Math.max(0, Math.min(255, Math.round(Number(rgb[3]))))
+    ];
+  }
+  return null;
+}
+
+function resolveFallbackPaperRgb(stage: HTMLElement): [number, number, number] {
+  const css = resolvePaperBackground(stage);
+  const parsed = parseSimpleCssRgb(css);
+  if (parsed) return parsed;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (ctx) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = css;
+      ctx.fillRect(0, 0, 1, 1);
+      const pixel = ctx.getImageData(0, 0, 1, 1).data;
+      return [pixel[0]!, pixel[1]!, pixel[2]!];
+    }
+  } catch {}
+  return [255, 255, 255];
+}
+
+function pointInAnyRect(x: number, y: number, rects: StageRect[]): boolean {
+  for (const r of rects) {
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+  }
+  return false;
+}
+
+function medianByte(values: number[]): number {
+  const sorted = values.slice().sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)]!;
+}
+
+function samplePaperRgbFromRgba(
+  data: Uint8Array,
+  texW: number,
+  texH: number,
+  uvRect: [number, number, number, number],
+  stageW: number,
+  stageH: number,
+  excludedRects: StageRect[],
+  fallback: [number, number, number]
+): [number, number, number] {
+  const texX0 = uvRect[0] * texW;
+  const texY0 = uvRect[1] * texH;
+  const scaleX = ((uvRect[2] - uvRect[0]) * texW) / stageW;
+  const scaleY = ((uvRect[3] - uvRect[1]) * texH) / stageH;
+
+  const candidates: Array<[number, number]> = [
+    [4, 4],
+    [stageW - 4, 4],
+    [stageW * 0.25, 4],
+    [stageW * 0.75, 4],
+    [4, stageH * 0.25],
+    [stageW - 4, stageH * 0.25],
+    [4, stageH * 0.75],
+    [stageW - 4, stageH * 0.75],
+    [stageW * 0.5, stageH * 0.5],
+    [stageW * 0.25, stageH - 4],
+    [stageW * 0.75, stageH - 4]
+  ];
+
+  const rs: number[] = [];
+  const gs: number[] = [];
+  const bs: number[] = [];
+  for (const [cx, cy] of candidates) {
+    if (cx < 0 || cy < 0 || cx >= stageW || cy >= stageH) continue;
+    if (pointInAnyRect(cx, cy, excludedRects)) continue;
+    const px = Math.max(0, Math.min(texW - 1, Math.floor(texX0 + cx * scaleX)));
+    const py = Math.max(0, Math.min(texH - 1, Math.floor(texY0 + cy * scaleY)));
+    const offset = (py * texW + px) * 4;
+    if (data[offset + 3]! < 250) continue;
+    rs.push(data[offset]!);
+    gs.push(data[offset + 1]!);
+    bs.push(data[offset + 2]!);
+  }
+  if (!rs.length) return fallback;
+  return [medianByte(rs), medianByte(gs), medianByte(bs)];
+}
+
+function paintRgbaFolioOverride(
+  data: Uint8Array,
+  texW: number,
+  texH: number,
+  uvRect: [number, number, number, number],
+  stage: HTMLElement,
+  stageBounds: { left: number; top: number },
+  stageW: number,
+  stageH: number,
+  paperRgb: [number, number, number],
+  info: SnapshotPageNumbers
+) {
+  if (!info.folios.length) return;
+  const labelBounds = info.label.getBoundingClientRect();
+  if (!labelBounds.width || !labelBounds.height) return;
+
+  const texX0 = uvRect[0] * texW;
+  const texY0 = uvRect[1] * texH;
+  const scaleX = ((uvRect[2] - uvRect[0]) * texW) / stageW;
+  const scaleY = ((uvRect[3] - uvRect[1]) * texH) / stageH;
+
+  const bandCssTop = Math.max(0, labelBounds.top - stageBounds.top - 6);
+  const bandCssBottom = Math.min(stageH, labelBounds.top - stageBounds.top + labelBounds.height + 6);
+  const py0 = Math.max(0, Math.floor(texY0 + bandCssTop * scaleY));
+  const py1 = Math.min(texH, Math.ceil(texY0 + bandCssBottom * scaleY));
+  const px0 = Math.max(0, Math.floor(texX0));
+  const px1 = Math.min(texW, Math.ceil(texX0 + stageW * scaleX));
+  const bandW = px1 - px0;
+  const bandH = py1 - py0;
+  if (bandW <= 0 || bandH <= 0) return;
+
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = bandW;
+    canvas.height = bandH;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+
+    ctx.fillStyle = `rgb(${paperRgb[0]}, ${paperRgb[1]}, ${paperRgb[2]})`;
+    ctx.fillRect(0, 0, bandW, bandH);
+    ctx.save();
+    ctx.translate(texX0 - px0, texY0 - py0);
+    ctx.scale(scaleX, scaleY);
+    drawFoliosOnCanvas(ctx, stage, stageW, stageH, info);
+    ctx.restore();
+
+    const bandData = ctx.getImageData(0, 0, bandW, bandH).data;
+    for (let row = 0; row < bandH; row++) {
+      const dstOffset = ((py0 + row) * texW + px0) * 4;
+      const srcOffset = row * bandW * 4;
+      data.set(bandData.subarray(srcOffset, srcOffset + bandW * 4), dstOffset);
+    }
+    canvas.width = canvas.height = 0;
+  } catch {}
+}
+
+export function cleanRgbaSnapshot(
+  data: Uint8Array,
+  texW: number,
+  texH: number,
+  uvRect: [number, number, number, number],
+  stage: HTMLElement,
+  stageBounds: { left: number; top: number },
+  stageW: number,
+  stageH: number,
+  eraseRects: StageRect[],
+  contentRects: StageRect[],
+  overridePageNumbers?: SnapshotPageNumbers
+) {
+  if (!eraseRects.length && !overridePageNumbers) return;
+  const fallbackRgb = resolveFallbackPaperRgb(stage);
+  const paperRgb = samplePaperRgbFromRgba(
+    data,
+    texW,
+    texH,
+    uvRect,
+    stageW,
+    stageH,
+    eraseRects.concat(contentRects),
+    fallbackRgb
+  );
+  const [r, g, b] = paperRgb;
+  const texX0 = uvRect[0] * texW;
+  const texY0 = uvRect[1] * texH;
+  const scaleX = ((uvRect[2] - uvRect[0]) * texW) / stageW;
+  const scaleY = ((uvRect[3] - uvRect[1]) * texH) / stageH;
+
+  for (const rect of eraseRects) {
+    const x0 = Math.max(0, Math.floor(texX0 + rect.left * scaleX));
+    const y0 = Math.max(0, Math.floor(texY0 + rect.top * scaleY));
+    const x1 = Math.min(texW, Math.ceil(texX0 + rect.right * scaleX));
+    const y1 = Math.min(texH, Math.ceil(texY0 + rect.bottom * scaleY));
+    if (x1 <= x0 || y1 <= y0) continue;
+    for (let y = y0; y < y1; y++) {
+      let offset = (y * texW + x0) * 4;
+      const end = (y * texW + x1) * 4;
+      while (offset < end) {
+        data[offset] = r;
+        data[offset + 1] = g;
+        data[offset + 2] = b;
+        data[offset + 3] = 255;
+        offset += 4;
+      }
+    }
+  }
+
+  if (overridePageNumbers) {
+    paintRgbaFolioOverride(data, texW, texH, uvRect, stage, stageBounds, stageW, stageH, paperRgb, overridePageNumbers);
+  }
+}
+
+function cleanBitmapSnapshot(
+  image: HTMLImageElement | ImageBitmap,
+  texW: number,
+  texH: number,
+  uvRect: [number, number, number, number],
+  stage: HTMLElement,
+  stageW: number,
+  stageH: number,
+  eraseRects: StageRect[],
+  overridePageNumbers?: SnapshotPageNumbers
+): { image: HTMLCanvasElement; release: () => void } | null {
+  if (!eraseRects.length && !overridePageNumbers) return null;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = texW;
+    canvas.height = texH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(image, 0, 0, texW, texH);
+
+    const texX0 = uvRect[0] * texW;
+    const texY0 = uvRect[1] * texH;
+    const scaleX = ((uvRect[2] - uvRect[0]) * texW) / stageW;
+    const scaleY = ((uvRect[3] - uvRect[1]) * texH) / stageH;
+
+    ctx.save();
+    ctx.translate(texX0, texY0);
+    ctx.scale(scaleX, scaleY);
+    ctx.fillStyle = resolvePaperBackground(stage);
+    for (const rect of eraseRects) {
+      ctx.fillRect(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+    }
+    if (overridePageNumbers?.folios?.length) {
+      drawFoliosOnCanvas(ctx, stage, stageW, stageH, overridePageNumbers);
+    }
+    ctx.restore();
+
+    return {
+      image: canvas,
+      release: () => { canvas.width = canvas.height = 0; }
+    };
+  } catch {
+    return null;
+  }
+}
+
+function nextPaintFrame(): Promise<void> {
+  return new Promise(resolve => {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
+    else setTimeout(resolve, 16);
+  });
+}
+
 export async function captureNativeStageSnapshot(
   stage: HTMLElement,
   options: {
     maxDimension?: number;
     valid?: () => boolean;
+    waitForPaint?: boolean;
     overridePageNumbers?: { paper: HTMLElement; info: SnapshotPageNumbers };
   } = {}
 ): Promise<PageSnapshotTexture | null> {
@@ -414,24 +752,20 @@ export async function captureNativeStageSnapshot(
     && Math.abs(height - viewportH) <= 1.5;
   const maxDimension = options.maxDimension ?? (isAndroid ? 1440 : 2048);
 
-  const folioOverride = mountSnapshotFolioOverride(stage, options.overridePageNumbers);
-  const needsOverlayHide = folioOverride.applied || hasVisibleCaptureOverlays(stage);
+  // 直接从当前合成帧截屏，不在屏幕上隐藏任何浮动 UI（避免整页 UI 闪烁），
+  // 捕获完成后在离屏纹理中把浮动 UI 矩形擦除为纸面底色并按需重绘旧页页码。
+  const overrideInfo = options.overridePageNumbers?.info;
+  const { eraseRects, contentRects } = collectOverlayEraseRects(stage, bounds, width, height, Boolean(overrideInfo));
+
   nativeCaptureActive = true;
-  document.documentElement.classList.add('reader-curl-capturing');
   let expired = false;
-  let requestStarted = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const finishVisualOverride = () => {
-    folioOverride.cleanup();
-    document.documentElement.classList.remove('reader-curl-capturing');
-  };
   const request = (async () => {
-    if (needsOverlayHide) {
-      await nextAnimationFrame();
-      if (isAndroid) await nextAnimationFrame();
+    if (options.waitForPaint) {
+      await nextPaintFrame();
+      if (isAndroid) await nextPaintFrame();
+      if (expired || !valid()) return null;
     }
-    if (expired || !valid()) return null;
-    requestStarted = true;
     if (isAndroid) {
       const result = await invokeNativeCommand('android-system-bars', 'captureSnapshot', {
         x: Math.max(0, bounds.left),
@@ -452,7 +786,7 @@ export async function captureNativeStageSnapshot(
         height,
         fullViewport,
         maxDimension,
-        afterScreenUpdates: needsOverlayHide
+        afterScreenUpdates: false
       }
     }, { feature: SNAPSHOT_FEATURE }) as ArrayBuffer | Uint8Array | null;
   })();
@@ -461,17 +795,40 @@ export async function captureNativeStageSnapshot(
       request,
       new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), CAPTURE_TIMEOUT_MS); })
     ]);
-    finishVisualOverride();
     if (!raw || !valid()) return null;
     if (typeof raw === 'string') {
       const img = await decodeImageFromUrl(`data:image/jpeg;base64,${raw}`);
       if (!valid()) return null;
+      const uvRect: [number, number, number, number] = [0, 0, 1, 1];
+      const cleaned = cleanBitmapSnapshot(
+        img,
+        img.naturalWidth,
+        img.naturalHeight,
+        uvRect,
+        stage,
+        width,
+        height,
+        eraseRects,
+        overrideInfo
+      );
+      if (cleaned) {
+        img.removeAttribute('src');
+        return {
+          kind: 'bitmap',
+          image: cleaned.image,
+          width: cleaned.image.width,
+          height: cleaned.image.height,
+          uvRect,
+          hasPageNumbers: true,
+          release: cleaned.release
+        };
+      }
       return {
         kind: 'bitmap',
         image: img,
         width: img.naturalWidth,
         height: img.naturalHeight,
-        uvRect: [0, 0, 1, 1],
+        uvRect,
         hasPageNumbers: true,
         release: () => img.removeAttribute('src')
       };
@@ -480,12 +837,26 @@ export async function captureNativeStageSnapshot(
     const uvRect = fullViewport ? [0, 0, 1, 1] as [number, number, number, number] : computeStageUvRect(bounds, viewportW, viewportH);
     const packet = decodeRgbaSnapshotPacket(raw);
     if (packet) {
+      const effectiveUv: [number, number, number, number] = packet.viewport ? uvRect : [0, 0, 1, 1];
+      cleanRgbaSnapshot(
+        packet.data,
+        packet.width,
+        packet.height,
+        effectiveUv,
+        stage,
+        bounds,
+        width,
+        height,
+        eraseRects,
+        contentRects,
+        overrideInfo
+      );
       return {
         kind: 'rgba',
         data: packet.data,
         width: packet.width,
         height: packet.height,
-        uvRect: packet.viewport ? uvRect : [0, 0, 1, 1],
+        uvRect: effectiveUv,
         hasPageNumbers: true
       };
     }
@@ -497,6 +868,29 @@ export async function captureNativeStageSnapshot(
     if (!valid()) {
       decoded.release();
       return null;
+    }
+    const cleaned = cleanBitmapSnapshot(
+      decoded.image,
+      decoded.width,
+      decoded.height,
+      uvRect,
+      stage,
+      width,
+      height,
+      eraseRects,
+      overrideInfo
+    );
+    if (cleaned) {
+      decoded.release();
+      return {
+        kind: 'bitmap',
+        image: cleaned.image,
+        width: cleaned.image.width,
+        height: cleaned.image.height,
+        uvRect,
+        hasPageNumbers: true,
+        release: cleaned.release
+      };
     }
     return {
       kind: 'bitmap',
@@ -514,10 +908,8 @@ export async function captureNativeStageSnapshot(
   } finally {
     clearTimeout(timer);
     expired = true;
-    finishVisualOverride();
     const releaseCapture = () => { nativeCaptureActive = false; };
-    if (requestStarted) void request.then(releaseCapture, releaseCapture);
-    else releaseCapture();
+    void request.then(releaseCapture, releaseCapture);
   }
 }
 

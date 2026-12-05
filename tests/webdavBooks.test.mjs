@@ -1,12 +1,12 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { WebDavBooksClient, parseDavDirectory, scopedDavUrl } from '../src/services/webdavBooks.ts';
+import { WebDavBooksClient, parseDavDirectory, parseRetryAfterMs, resetWebDavRateLimiter, scopedDavUrl } from '../src/services/webdavBooks.ts';
 
 const originalFetch = globalThis.fetch;
 const dom = new JSDOM();
 globalThis.DOMParser = dom.window.DOMParser;
-afterEach(() => { globalThis.fetch = originalFetch; delete globalThis.window; });
+afterEach(() => { globalThis.fetch = originalFetch; delete globalThis.window; resetWebDavRateLimiter(); });
 const root = 'https://example.com/dav/';
 const config = { url: root, username: '鱼', password: 'secret' };
 const listing = entries => `<multistatus xmlns="DAV:">${entries.map(([href, type = '', status = '200 OK']) => `<response><href>${href}</href><propstat><status>HTTP/1.1 ${status}</status><prop><resourcetype>${type}</resourcetype><getcontentlength>123</getcontentlength></prop></propstat></response>`).join('')}</multistatus>`;
@@ -109,4 +109,38 @@ test('原生 Range 通过有界命令读取，失败不回退浏览器；不向�
   assert.equal(calls[0].args.root, root);
   globalThis.window.__TAURI__.core.invoke = async () => { throw new Error('NATIVE_SECURITY_LIMIT: forbidden'); };
   await assert.rejects(source.read(1, 2), error => error.code === 'NETWORK');
+});
+
+test('Retry-After 解析、429/503 退避重试以及同源并发限制生效', async () => {
+  assert.equal(parseRetryAfterMs('3'), 3000);
+  assert.equal(parseRetryAfterMs('0'), 250);
+  assert.equal(parseRetryAfterMs('999'), 15_000);
+  assert.equal(parseRetryAfterMs('invalid'), null);
+  const baseNow = Date.UTC(2026, 11, 5, 6, 0, 0);
+  assert.equal(parseRetryAfterMs('Sat, 05 Dec 2026 06:00:05 GMT', baseNow), 5000);
+
+  let attempts = 0;
+  globalThis.fetch = async () => {
+    attempts++;
+    if (attempts === 1) return new Response('', { status: 503, headers: { 'Retry-After': '0' } });
+    return new Response(listing([['/dav/ok.epub']]), { status: 207 });
+  };
+  const entries = await new WebDavBooksClient(config).list();
+  assert.equal(attempts, 2);
+  assert.equal(entries[0].name, 'ok.epub');
+
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const dispatches = [];
+  globalThis.fetch = async () => {
+    dispatches.push(Date.now());
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise(resolve => setTimeout(resolve, 40));
+    inFlight--;
+    return new Response(listing([['/dav/a.epub']]), { status: 207 });
+  };
+  await Promise.all(Array.from({ length: 5 }, () => new WebDavBooksClient(config).list()));
+  assert.ok(maxInFlight <= 3, `并发峰值应不超过 3，实际为 ${maxInFlight}`);
+  assert.ok(dispatches.slice(1).every((time, index) => time - dispatches[index] >= 70));
 });

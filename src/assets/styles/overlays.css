@@ -1124,8 +1124,7 @@
       .md-text-button,
       .md-filled-button,
       .md-tonal-button,
-      .md-reader-spinner,
-      .stage-buffer-layer.is-cover-loading::after {
+      .md-reader-spinner {
         transition: none;
         animation: none;
       }
