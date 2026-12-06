@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use tauri::{Manager, WindowEvent};
 
 mod android_proxy;
+mod chm_archive;
 mod cover_thumb;
 mod desktop_archive;
 mod log_export;
@@ -110,6 +111,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(update_downloader::UpdateDownloadState::default())
         .manage(desktop_archive::DesktopArchiveState::default())
+        .manage(chm_archive::ChmArchiveState::default())
         .manage(native_reference::NativeReferenceState::default())
         .manage(metadata_store::MetadataState::default())
         .plugin(tauri_plugin_fs::init())
@@ -167,6 +169,12 @@ pub fn run() {
             desktop_archive::close,
             desktop_archive::clear_book,
             desktop_archive::clear_all,
+            chm_archive::chm_open,
+            chm_archive::chm_read_text_batch,
+            chm_archive::chm_read_binary,
+            chm_archive::chm_close,
+            chm_archive::chm_clear_book,
+            chm_archive::chm_clear_all,
             page_snapshot::capture_page_snapshot,
         ])
         .setup(|app| {

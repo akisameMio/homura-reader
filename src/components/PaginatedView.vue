@@ -1289,7 +1289,9 @@ function onPointerDown(e: PointerEvent) {
   allowMouseClick = false;
   suppressMouseClick = false;
   stopPaperTurn();
-  pressedLink = reader.currentBook?.format === 'epub' ? epubLinkAtPoint(activeStageEl(), e.clientX, e.clientY) : null;
+  pressedLink = (reader.currentBook?.format === 'epub' || reader.currentBook?.format === 'chm')
+    ? epubLinkAtPoint(activeStageEl(), e.clientX, e.clientY)
+    : null;
   cancelIdlePreload();
   drag.active = true;
   drag.pointerId = e.pointerId;
@@ -1483,7 +1485,7 @@ function onContentLink(event: MouseEvent) {
   if (!link) return;
   event.preventDefault();
   event.stopPropagation();
-  if (reader.currentBook?.format !== 'epub') return;
+  if (reader.currentBook?.format !== 'epub' && reader.currentBook?.format !== 'chm') return;
   const chapterIndex = Number(link.closest('[data-chapter-index]')?.getAttribute('data-chapter-index'));
   reader.followEpubLink(link.getAttribute('href') || '', chapterIndex);
 }

@@ -9,7 +9,7 @@ HOMURA 是一个**本地优先**的 ACGN 阅读器：漫画、轻小说、图集
 
 - 当前版本 `2.3.8`
 - 技术栈：Vue 3 + Pinia + Vite 6 + Tauri 2（Rust）
-- **TypeScript**：`src/services/`（77 个）、`src/stores/`（9 个）、`src/composables/`（17 个）三层的逻辑代码已全部迁移为 `.ts`；`components/`（56 个 `.vue`）的 `<script setup>` 除 `App.vue` 与 `ShelfBackdrop.vue` 外均已升级为 `lang="ts"`（保留原有运行时 `defineProps({...})` / `defineEmits([...])` 写法，未改写成泛型语法）；入口 `src/main.ts` 亦已迁移。`tsconfig.json` 开 `allowJs: true` 允许 JS/TS 混存，`strict: true`，且 `noImplicitAny` / `noUnusedLocals` / `noUnusedParameters` 均已开启。`npm run typecheck`（`vue-tsc --noEmit`）已清零 0 报错，可作为门槛使用。没有 ESLint；**有单元测试**（`node:test` + jsdom），没有 E2E
+- **TypeScript**：`src/services/`（98 个）、`src/stores/`（9 个）、`src/composables/`（17 个）三层的逻辑代码已全部迁移为 `.ts`；`components/`（56 个 `.vue`）的 `<script setup>` 除 `App.vue` 与 `ShelfBackdrop.vue` 外均已升级为 `lang="ts"`（保留原有运行时 `defineProps({...})` / `defineEmits([...])` 写法，未改写成泛型语法）；入口 `src/main.ts` 亦已迁移。`tsconfig.json` 开 `allowJs: true` 允许 JS/TS 混存，`strict: true`，且 `noImplicitAny` / `noUnusedLocals` / `noUnusedParameters` 均已开启。`npm run typecheck`（`vue-tsc --noEmit`）已清零 0 报错，可作为门槛使用。没有 ESLint；**有单元测试**（`node:test` + jsdom），没有 E2E
 - 新增 / 迁移文件时，指向已迁移 `.ts` 文件（services / stores / composables）的 import 必须写 `.ts` 后缀（Node `--experimental-strip-types` 不会把 `./x.js` 解析到 `x.ts`，只有 Vite / tsc 会）
 - 数据存本机 IndexedDB（`homura_shelf`，v4，5 个 store：`books` / `sources` / `progress` / `collections` / `metadata`）；WebDAV 同步的工作状态单独存 `homura_sync`；高频冷打开的自动阅读存档与活动样本单独存 `homura_smart_storage`；Tauri 环境额外把书目 / 书库 / 进度镜像到 `$APPDATA/homura-metadata/homura.sqlite3`；原文件按平台写 `$APPDATA/homura-native-sources`、OPFS（`homura-sources`）或 IndexedDB Blob（或开启「原位置入库」保留原生文件引用）；主题与设置偏好写 localStorage
 
@@ -21,6 +21,7 @@ HOMURA 是一个**本地优先**的 ACGN 阅读器：漫画、轻小说、图集
 | CBZ / ZIP | `.cbz`、`.zip` | `src/services/cbzParser.ts`（原生按需解页 + JSZip 回退） |
 | PDF | `.pdf` | `src/services/pdf.ts`（pdf.js，按页懒渲染） |
 | MOBI | `.mobi`、`.prc`、`.azw` | `src/services/mobi.ts`（不支持 DRM / AZW3） |
+| CHM | `.chm` | `src/services/chmParser.ts` + `src-tauri/src/chm_archive.rs`（原生按需读取） |
 | 纯文本 / Markdown | `.txt`、`.md` | `parsers.ts` + `markdown.ts` + `textEncoding.ts`（GB18030 兜底） |
 | 图片文件夹 | jpg/jpeg/png/webp/gif/avif/bmp | `parsers.ts` 的图片文件夹构建 + `collections.ts` 的目录建库 |
 
@@ -31,7 +32,7 @@ CBZ / ZIP 与 EPUB 共用原生 ZIP 通道：漫画压缩包只把图片条目�
 | 命令 | 作用 |
 | --- | --- |
 | `npm install` | 安装前端依赖；Tauri 命令找不到时先跑这个 |
-| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，当前 83 个测试文件、649 条用例全绿（含 1 条需本机 loopback HTTP 的 `webdav.test.mjs` 用例），约 7 秒。`--experimental-strip-types` 让 Node 直接加载测试所引用的 `.ts` service |
+| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，当前 95 个测试文件、742 条用例全绿（含 1 条需本机 loopback HTTP 的 `webdav.test.mjs` 用例），约 7 秒。`--experimental-strip-types` 让 Node 直接加载测试所引用的 `.ts` service |
 | `npm run typecheck` | `vue-tsc --noEmit`，类型检查 |
 | `npm run dev:vite` | 只起 Vite 开发服务器，固定端口 **5173**（strictPort），带 HMR |
 | `npm run build:vite` | `check:dark-glow` + 构建前端到 `dist/`（最常用的快速验证） |
@@ -48,7 +49,7 @@ CBZ / ZIP 与 EPUB 共用原生 ZIP 通道：漫画压缩包只把图片条目�
 | `npm run android:build:debug` | Android arm64 / arm32 debug APK |
 | `npm run tauri` | 直通 Tauri CLI |
 
-环境要求：Node.js 22+、Rust stable ≥ **1.77.2**（`Cargo.toml` 的 `rust-version`），以及对应平台的 Tauri 依赖。
+环境要求：Node.js 22+、Rust stable ≥ **1.87**（`Cargo.toml` 的 `rust-version`），以及对应平台的 Tauri 依赖。
 
 **验证方式**：`npm run build:vite` 必须通过；改动涉及解析 / 存储 / 书库 / 手势时先跑 `npm test`；然后在 `http://localhost:5173` 用浏览器检查控制台无报错，再按改动范围手动验证桌面 / 窄屏 / 各表面模式。`dist/index.html` 不能直接 `file://` 双击打开，必须走开发服务器或静态服务器。
 
@@ -77,21 +78,21 @@ src/
       theme-picker.css     主题色板
       content.css          阅读内容排版（小说正文 / 章节 / Markdown）
   stores/                  9 个 setup store：theme / shelf / reader / ui / settings / importProgress / updates / sync / runtimeLogs
-  services/                77 个：解析、存储、平台、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
+  services/                98 个：解析、存储、平台、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
   composables/             17 个：useImporter / useViewport / useShortcuts / useSheetDrag / useSheetSpring / useShelfDialogs / useI18n /
                            useScrollBounce / useDuplicateImport / useReaderBackDismiss / useAndroidBackExit /
                            useSettingsTransition / useVolumeKeys / usePanelResizeTransition / useSpringExpand /
                            useReaderChromeContrast / useVisibleBookCover
   locales/                 界面文案目录：messages / en / ja（中文原文作 key）
   components/              56 个 SFC（视图与交互）
-tests/                     83 个 .test.mjs（node:test + assert/strict + jsdom）
+tests/                     95 个 .test.mjs（node:test + assert/strict + jsdom）
 scripts/                   6 个：check-dark-glow / free-dev-port / generate-icons / release-notes /
                            sync-android-icons / patch-android-manifest
 references/                6 份规范：homura / md3-component-guide / tokens / desktop-island / bottom-sheet-spec / sync-protocol
 public/homura-boot.js      首帧前的同步引导脚本（CSP 禁止内联脚本，不能挪回 index.html）
 public/vendor/             开发环境运行时 Tailwind；生产构建转静态 CSS 并从 dist 删除
 public/pdfjs/              pdf.js 运行时资源，由 vite 插件生成，已 gitignore
-src-tauri/src/             lib.rs 命令注册 + desktop_archive / native_import / native_reference / metadata_store /
+src-tauri/src/             lib.rs 命令注册 + chm_archive / desktop_archive / native_import / native_reference / metadata_store /
                            mobi_parser / text_decoder / cover_thumb / page_snapshot / update_downloader /
                            window_state / storage_stats / sync_webdav / webdav_books / system_fonts / log_export
 src-tauri/plugins/         6 个本地 Android 插件：android-archive / android-installer /
@@ -102,9 +103,9 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 .github/workflows/         三平台 + Android 自动打包
 ```
 
-`src/services/` 的关键分工（77 个文件，别只看名字猜）：
+`src/services/` 的关键分工（98 个文件，别只看名字猜）：
 
-- **解析与排版**：`parsers.ts`（总入口与调度）、`epubParser.ts`、`epubType.ts`（漫画/小说判定）、`epubColumns.ts`（Shadow DOM + Multi-column 多栏精排）、`epubCss.ts`、`epubLinks.ts`、`cbzParser.ts`（CBZ / ZIP 漫画）、`pdf.ts`、`pdfOutline.ts`、`mobi.ts`、`markdown.ts`、`pagination.ts`（小说智能分页、章节/图片页构建）、`readerLayout.ts`（页宽 / 行高 / 页边距 / 章节刻度度量）、`systemFonts.ts`、`textEncoding.ts`
+- **解析与排版**：`parsers.ts`（总入口与调度）、`epubParser.ts`、`epubType.ts`（漫画/小说判定）、`epubColumns.ts`（Shadow DOM + Multi-column 多栏精排）、`epubCss.ts`、`epubLinks.ts`、`cbzParser.ts`（CBZ / ZIP 漫画）、`pdf.ts`、`pdfOutline.ts`、`mobi.ts`、`chmParser.ts`（CHM 章节与多级目录）、`markdown.ts`、`pagination.ts`（小说智能分页、章节/图片页构建）、`readerLayout.ts`（页宽 / 行高 / 页边距 / 章节刻度度量）、`systemFonts.ts`、`textEncoding.ts`
 - **翻页与阅读交互**：`pageTurn.ts`、`pageTurnGeometry.ts`、`pageTurnWebGL.ts`（WebGL 卷页）、`pageSnapshot.ts`（纸面快照）、`readerTransition.ts`、`readerGestures.ts`、`readerImagePreview.ts`
 - **存储与原位置入库**：`storage.ts`（IndexedDB 完整存档 + SQLite 镜像）、`bookStorage.ts`、`bookMetadata.ts`、`managedBook.ts`、`smartStorage.ts` / `smartStorageRuntime.ts` / `smartStorageSettings.ts`（智能阅读存档）、`nativeMetadata.ts`、`nativeStorage.ts`、`nativeReference.ts`（原位置文件引用）、`opfs.ts`、`restore.ts`、`progress.ts`、`mutationQueue.ts`（串行写队列）、`storageStats.ts`
 - **原生桥**：`nativeRuntime.ts`（错误码与能力探测）、`nativeArchive.ts`（桌面 EPUB 会话）、`nativeImport.ts`、`coverThumb.ts`、`androidSystemBars.ts`、`androidToast.ts`、`updateDownload.ts`

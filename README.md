@@ -44,7 +44,7 @@ HOMURA 是一个**本地优先**的阅读器：漫画、轻小说、PDF 和图�
 
 ## 特性速览
 
-- **多格式书架**：EPUB / KEPUB、CBZ / ZIP 漫画压缩包、PDF、MOBI、TXT、Markdown 与图片文件夹；支持书名与作者拼音搜索（`Cmd/Ctrl + F`）与书本详情页。
+- **多格式书架**：EPUB / KEPUB、CBZ / ZIP 漫画压缩包、PDF、MOBI、CHM、TXT、Markdown 与图片文件夹；支持书名与作者拼音搜索（`Cmd/Ctrl + F`）与书本详情页。
 - **多级书库与收藏**：新建 / 改名 / 删除书库，支持子书库、多选移入与跨库搬移，收藏页平铺展示全部收藏。
 - **多种阅读方式**：小说自动分页（含竖排与 EPUB 原书多栏精排）及长卷原书排版，支持中英文字体独立选择（含桌面系统字体）；漫画单页 / 双页 / 首页单排 / 上下条漫，提供 WebGL 卷页与长卷竖向进度条 / 章节刻度吸附。
 - **本地进度记忆**：按书保存页码、方向、单双页、跟随原书排版、字号、字体、行距、页边距与条漫尺寸，重开自动续读。
@@ -61,6 +61,7 @@ HOMURA 是一个**本地优先**的阅读器：漫画、轻小说、PDF 和图�
 | CBZ / ZIP | `.cbz`、`.zip` | 图片按文件名自然序成页，原生按需解页，回退 JSZip |
 | PDF | `.pdf` | 原生分块读取与按页懒加载渲染，保留原版式，不支持重排 |
 | MOBI | `.mobi`、`.prc`、`.azw` | 解析 PalmDOC，提取正文、封面与内嵌图片，不支持 DRM / AZW3 |
+| CHM | `.chm` | 桌面与 Android 原生按需读取，支持 HHC 多级目录、章节懒加载与内嵌图片解析，不支持 DRM |
 | 纯文本 / Markdown | `.txt`、`.md` | 多编码兼容，按章节标题切分，GFM 安全渲染 |
 | 图片文件夹 | `.jpg`、`.png`、`.webp` 等 | 按子文件夹分组，每组视为一本漫画 |
 
@@ -77,11 +78,16 @@ HOMURA 是一个**本地优先**的阅读器：漫画、轻小说、PDF 和图�
 
 > **macOS**：安装包暂未签名与公证，首次打开可能需右键「打开」，或执行 `xattr -cr /Applications/HOMURA.app`。
 >
-> **Android**：需允许「安装未知来源应用」。debug 与 release 签名不能互相覆盖升级，切换前请先卸载旧版。旧版本安卓（如 Android 10 / EMUI 10）若出现图标卡在左上角或无法打开应用，请尝试更新 **Android System WebView**；无 Google Play 商店的设备（如部分华为机型）可前往 APKMirror 下载安装：[https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)。
+> **Android**：需允许「安装未知来源应用」。debug 与 release 签名不能互相覆盖升级，切换前请先卸载旧版。
+>
+> 如果应用在 Android 10、EMUI 10 等旧版系统上无法打开，或启动图标卡在左上角，请尝试更新系统当前使用的 WebView。若设备提供「开发者选项 → WebView 实现」，可在那里确认。参见 [Chromium 的 WebView 说明](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider)。
+>
+> - 当前使用 Google 版 Android System WebView（`com.google.android.webview`）时，优先通过 Google Play 更新。无法使用 Google Play 时，可在 APKMirror 选择与设备 Android 版本和 CPU 架构匹配的稳定版。[https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
+> - 当前使用 AOSP 或厂商版 WebView，或无法确认系统使用哪一种 WebView 时，请通过设备厂商的系统更新或官方应用商店获取更新。
 
 ## 快速开始
 
-需要 Node.js 22+、Rust stable ≥ 1.77.2 及对应平台的 [Tauri 2 构建依赖](https://v2.tauri.app/start/prerequisites/)。
+需要 Node.js 22+、Rust stable ≥ 1.87 及对应平台的 [Tauri 2 构建依赖](https://v2.tauri.app/start/prerequisites/)。
 
 ```bash
 npm install

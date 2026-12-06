@@ -4,7 +4,7 @@ version = "2.3.8"
 description = "HOMURA — ACGN GO 本地漫画与轻小说阅读器"
 authors = ["HOMURA"]
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.87"
 
 [lib]
 name = "homura_reader_lib"
@@ -19,6 +19,7 @@ base64 = "0.22"
 crc32fast = "1"
 encoding_rs = "0.8"
 flate2 = "1.1"
+libchm = "0.3"
 image = { version = "=0.25.5", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 rusqlite = { version = "0.31.0", features = ["bundled"] }
 tauri-plugin-fs = "2"

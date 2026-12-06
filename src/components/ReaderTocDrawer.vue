@@ -26,24 +26,50 @@
       :aria-labelledby="reader.currentCollection ? 'reader-toc-tab-book' : 'reader-toc-title'"
     >
       <div class="reader-toc-summary">
-        <MdIcon :name="pdfOutline.length || !isManga ? 'toc' : 'auto_stories'" :size="18" />
+        <MdIcon :name="pdfOutline.length || chmOutline.length || !isManga ? 'toc' : 'auto_stories'" :size="18" />
         <div><h3 :title="reader.currentBook?.title">{{ reader.currentBook?.title }}</h3><p>{{ tocSubtitle }}</p></div>
       </div>
-      <nav v-if="pdfOutline.length" class="reader-toc-card reader-toc-list" :aria-label="t('PDF 书签目录')">
+      <nav v-if="pdfOutline.length" ref="bookListRef" class="reader-toc-card reader-toc-list" :aria-label="t('PDF 书签目录')">
+        <div v-if="isVirtualized && virtualRange.topSpacer > 0" :style="{ height: `${virtualRange.topSpacer}px` }" aria-hidden="true"></div>
         <button
-          v-for="(entry, idx) in pdfOutline"
-          :key="idx"
+          v-for="(entry, idx) in visiblePdfEntries"
+          :key="virtualRange.start + idx"
           type="button"
           @click="jumpTo((entry.page || 1) - 1)"
           class="md-drawer-list-item"
-          :class="{ 'is-active': idx === currentPdfEntryIndex }"
+          :class="{ 'is-active': (virtualRange.start + idx) === currentPdfEntryIndex, 'is-virtual-item': isVirtualized }"
           :style="{ paddingInlineStart: `${12 + entry.depth * 16}px` }"
           :title="entry.title"
-          :aria-current="idx === currentPdfEntryIndex ? 'page' : undefined"
+          :aria-current="(virtualRange.start + idx) === currentPdfEntryIndex ? 'page' : undefined"
+          :aria-setsize="isVirtualized ? pdfOutline.length : undefined"
+          :aria-posinset="isVirtualized ? virtualRange.start + idx + 1 : undefined"
         >
           <span class="md-drawer-item-label">{{ entry.title }}</span>
-          <MdIcon v-if="idx === currentPdfEntryIndex" class="reader-toc-current" name="auto_stories" :size="18" />
+          <MdIcon v-if="(virtualRange.start + idx) === currentPdfEntryIndex" class="reader-toc-current" name="auto_stories" :size="18" />
         </button>
+        <div v-if="isVirtualized && virtualRange.bottomSpacer > 0" :style="{ height: `${virtualRange.bottomSpacer}px` }" aria-hidden="true"></div>
+      </nav>
+
+      <nav v-else-if="chmOutline.length" ref="bookListRef" class="reader-toc-card reader-toc-list" :aria-label="t('CHM 目录')">
+        <div v-if="isVirtualized && virtualRange.topSpacer > 0" :style="{ height: `${virtualRange.topSpacer}px` }" aria-hidden="true"></div>
+        <button
+          v-for="(entry, idx) in visibleChmEntries"
+          :key="virtualRange.start + idx"
+          type="button"
+          :disabled="entry.chapterIndex == null"
+          @click="jumpToOutline(entry)"
+          class="md-drawer-list-item"
+          :class="{ 'is-active': (virtualRange.start + idx) === currentChmEntryIndex, 'is-virtual-item': isVirtualized }"
+          :style="{ paddingInlineStart: `${12 + Math.min(entry.depth, 5) * 14}px` }"
+          :title="entry.title"
+          :aria-current="(virtualRange.start + idx) === currentChmEntryIndex ? 'true' : undefined"
+          :aria-setsize="isVirtualized ? chmOutline.length : undefined"
+          :aria-posinset="isVirtualized ? virtualRange.start + idx + 1 : undefined"
+        >
+          <span class="md-drawer-item-label">{{ entry.title }}</span>
+          <MdIcon v-if="(virtualRange.start + idx) === currentChmEntryIndex" class="reader-toc-current" name="auto_stories" :size="18" />
+        </button>
+        <div v-if="isVirtualized && virtualRange.bottomSpacer > 0" :style="{ height: `${virtualRange.bottomSpacer}px` }" aria-hidden="true"></div>
       </nav>
 
       <nav v-else-if="isManga" class="reader-toc-card reader-toc-pages md-toc-grid" :aria-label="t('漫画页码')">
@@ -59,20 +85,22 @@
         >{{ idx + 1 }}</button>
       </nav>
 
-      <nav v-else class="reader-toc-card reader-toc-list" :aria-label="t('章节目录')">
+      <nav v-else ref="bookListRef" class="reader-toc-card reader-toc-list" :aria-label="t('章节目录')">
+        <div v-if="isVirtualized && virtualRange.topSpacer > 0" :style="{ height: `${virtualRange.topSpacer}px` }" aria-hidden="true"></div>
         <button
-          v-for="group in groups"
+          v-for="group in visibleGroups"
           :key="group.key"
           type="button"
           @click="jumpTo(group.index)"
           class="md-drawer-list-item"
-          :class="{ 'is-active': isCurrentChapter(group) }"
+          :class="{ 'is-active': isCurrentChapter(group), 'is-virtual-item': isVirtualized }"
           :title="group.title"
           :aria-current="isCurrentChapter(group) ? 'true' : undefined"
         >
           <span class="md-drawer-item-label">{{ group.title }}</span>
           <MdIcon v-if="isCurrentChapter(group)" class="reader-toc-current" name="auto_stories" :size="18" />
         </button>
+        <div v-if="isVirtualized && virtualRange.bottomSpacer > 0" :style="{ height: `${virtualRange.bottomSpacer}px` }" aria-hidden="true"></div>
         <p v-if="groups.length === 0" class="reader-toc-empty">{{ t('暂无章节信息') }}</p>
       </nav>
     </section>
@@ -114,21 +142,28 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { useReaderStore } from '../stores/reader.ts';
 import { useUiStore } from '../stores/ui.ts';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import ReaderDrawerTabs from './ReaderDrawerTabs.vue';
 import MdIcon from './MdIcon.vue';
-import type { ReaderPage } from '../types.ts';
+import type { ChmOutlineEntry, ReaderPage } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
 
 const { t } = useI18n();
+
+const VIRTUAL_THRESHOLD = 400;
+const VIRTUAL_ITEM_HEIGHT = 52;
+const VIRTUAL_OVERSCAN = 12;
 
 const reader = useReaderStore();
 const ui = useUiStore();
 const tocOpen = computed(() => ui.tocOpen);
 const sheet = useTemplateRef<InstanceType<typeof MobileBottomSheet>>('sheet');
+const bookListRef = shallowRef<HTMLElement | null>(null);
+const virtualScrollTop = ref(0);
+const virtualViewportHeight = ref(600);
 const activeTab = ref('book');
 const tabs = [
   { value: 'book', label: '目录' },
@@ -143,6 +178,11 @@ const pdfOutline = computed(() => {
   return (reader.currentBook.outline || []).filter(entry => entry.page != null);
 });
 
+const chmOutline = computed(() => {
+  const list = reader.currentBook?.chmOutline;
+  return Array.isArray(list) && list.length ? list : [];
+});
+
 const currentPdfEntryIndex = computed(() => {
   const page = reader.currentIndex + 1;
   let current = -1;
@@ -152,9 +192,23 @@ const currentPdfEntryIndex = computed(() => {
   return current;
 });
 
+const currentChmEntryIndex = computed(() => {
+  if (!chmOutline.value.length) return -1;
+  const currentChapter = reader.activePages[reader.currentIndex]?.chapterIndex;
+  if (typeof currentChapter !== 'number') return -1;
+  const exact = chmOutline.value.findIndex(entry => entry.chapterIndex === currentChapter);
+  if (exact >= 0) return exact;
+  let fallback = -1;
+  for (let i = 0; i < chmOutline.value.length; i++) {
+    const idx = chmOutline.value[i].chapterIndex;
+    if (idx != null && idx <= currentChapter) fallback = i;
+  }
+  return fallback;
+});
+
 // 小说分页后同一章节可能跨多页，这里按 chapterIndex 聚合成目录条目
 const groups = computed(() => {
-  if (!reader.currentBook || isManga.value) return [];
+  if (!reader.currentBook || isManga.value || chmOutline.value.length) return [];
   const map = new Map<number, { key: number; title: string; index: number; end: number }>();
   reader.activePages.forEach((page: ReaderPage, idx) => {
     const key = page.chapterIndex != null ? page.chapterIndex : 0;
@@ -171,9 +225,57 @@ const groups = computed(() => {
   return [...map.values()];
 });
 
+const activeBookListCount = computed(() => {
+  if (pdfOutline.value.length) return pdfOutline.value.length;
+  if (chmOutline.value.length) return chmOutline.value.length;
+  if (!isManga.value) return groups.value.length;
+  return 0;
+});
+
+const isVirtualized = computed(() => activeBookListCount.value > VIRTUAL_THRESHOLD);
+
+const activeVirtualIndex = computed(() => {
+  if (pdfOutline.value.length) return currentPdfEntryIndex.value;
+  if (chmOutline.value.length) return currentChmEntryIndex.value;
+  if (!isManga.value) return groups.value.findIndex(isCurrentChapter);
+  return -1;
+});
+
+const virtualRange = computed(() => {
+  const total = activeBookListCount.value;
+  if (total <= VIRTUAL_THRESHOLD) {
+    return { start: 0, end: total, topSpacer: 0, bottomSpacer: 0 };
+  }
+  const listOffset = bookListRef.value ? Math.max(0, bookListRef.value.offsetTop + 8) : 0;
+  const viewportH = virtualViewportHeight.value > 0 ? virtualViewportHeight.value : 600;
+  const relTop = Math.max(0, virtualScrollTop.value - listOffset);
+  const start = Math.max(0, Math.floor(relTop / VIRTUAL_ITEM_HEIGHT) - VIRTUAL_OVERSCAN);
+  const visibleCount = Math.ceil(viewportH / VIRTUAL_ITEM_HEIGHT);
+  const end = Math.min(total, start + visibleCount + VIRTUAL_OVERSCAN * 2);
+  return {
+    start,
+    end,
+    topSpacer: start * VIRTUAL_ITEM_HEIGHT,
+    bottomSpacer: (total - end) * VIRTUAL_ITEM_HEIGHT
+  };
+});
+
+const visiblePdfEntries = computed(() => (
+  isVirtualized.value ? pdfOutline.value.slice(virtualRange.value.start, virtualRange.value.end) : pdfOutline.value
+));
+
+const visibleChmEntries = computed(() => (
+  isVirtualized.value ? chmOutline.value.slice(virtualRange.value.start, virtualRange.value.end) : chmOutline.value
+));
+
+const visibleGroups = computed(() => (
+  isVirtualized.value ? groups.value.slice(virtualRange.value.start, virtualRange.value.end) : groups.value
+));
+
 const tocSubtitle = computed(() => {
   const pages = reader.activePages.length;
   if (pdfOutline.value.length) return t('{0} 条目录 · {1} 页', { 0: pdfOutline.value.length, 1: pages });
+  if (chmOutline.value.length) return t('{0} 条目录 · {1} 页', { 0: chmOutline.value.length, 1: pages });
   if (isManga.value) return t('{0} 页', { 0: pages });
   return t('{0} 章 · {1} 页', { 0: groups.value.length, 1: pages });
 });
@@ -182,11 +284,42 @@ function isCurrentChapter(group: { index: number; end: number }) {
   return reader.currentIndex >= group.index && reader.currentIndex <= group.end;
 }
 
+watch(() => sheet.value?.body, (body, _prev, onCleanup) => {
+  if (!body) return;
+  const syncScrollMetrics = () => {
+    virtualScrollTop.value = body.scrollTop;
+    if (body.clientHeight > 0) virtualViewportHeight.value = body.clientHeight;
+  };
+  syncScrollMetrics();
+  body.addEventListener('scroll', syncScrollMetrics, { passive: true });
+  let observer: ResizeObserver | null = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    observer = new ResizeObserver(syncScrollMetrics);
+    observer.observe(body);
+  }
+  onCleanup(() => {
+    body.removeEventListener('scroll', syncScrollMetrics);
+    observer?.disconnect();
+  });
+}, { immediate: true });
+
 // 打开目录时把当前章 / 当前页滚到可视区中间，省去手动翻找
 function scrollCurrentIntoView() {
   const body = sheet.value?.body;
-  const active = body?.querySelector<HTMLElement>(`#reader-toc-panel-${activeTab.value} [aria-current]`);
-  if (!body || !active) return;
+  if (!body) return;
+  if (activeTab.value === 'book' && isVirtualized.value) {
+    const activeIdx = activeVirtualIndex.value;
+    if (activeIdx < 0) return;
+    const listOffset = bookListRef.value ? Math.max(0, bookListRef.value.offsetTop + 8) : 0;
+    const viewportH = body.clientHeight || virtualViewportHeight.value || 600;
+    const targetTop = listOffset + activeIdx * VIRTUAL_ITEM_HEIGHT - (viewportH - VIRTUAL_ITEM_HEIGHT) / 2;
+    body.scrollTop = Math.max(0, targetTop);
+    virtualScrollTop.value = body.scrollTop;
+    virtualViewportHeight.value = viewportH;
+    return;
+  }
+  const active = body.querySelector<HTMLElement>(`#reader-toc-panel-${activeTab.value} [aria-current]`);
+  if (!active) return;
   const bodyRect = body.getBoundingClientRect();
   const activeRect = active.getBoundingClientRect();
   const offset = body.scrollTop + activeRect.top - bodyRect.top - (bodyRect.height - activeRect.height) / 2;
@@ -201,7 +334,10 @@ watch(activeTab, async () => {
   if (!ui.tocOpen) return;
   await nextTick();
   const body = sheet.value?.body;
-  if (body) body.scrollTop = 0;
+  if (body) {
+    body.scrollTop = 0;
+    virtualScrollTop.value = 0;
+  }
   scrollCurrentIntoView();
 });
 
@@ -211,6 +347,16 @@ watch(() => reader.currentCollection?.id, id => {
 
 function jumpTo(index: number) {
   reader.jumpToPage(index);
+  ui.closeToc();
+}
+
+function jumpToOutline(entry: ChmOutlineEntry) {
+  if (entry.chapterIndex == null) return;
+  if (typeof reader.jumpToOutlineEntry === 'function') {
+    void reader.jumpToOutlineEntry(entry.chapterIndex, entry.fragment);
+  } else {
+    reader.jumpToPage(entry.chapterIndex, entry.fragment);
+  }
   ui.closeToc();
 }
 
@@ -246,7 +392,9 @@ async function openBook(id: string) {
 .reader-toc-card { border-radius: 26px; background: var(--md-surface); color: var(--md-on-surface); }
 .reader-toc-list { padding: 8px; }
 .reader-toc-list .md-drawer-list-item { min-height: 60px; gap: 10px; border-radius: 20px; padding: 14px 12px; }
+.reader-toc-list .md-drawer-list-item.is-virtual-item { height: 52px; min-height: 52px; padding: 0 12px; box-sizing: border-box; }
 .reader-toc-list .md-drawer-item-label { font-weight: 500; line-height: 1.65; overflow-wrap: anywhere; }
+.reader-toc-list .md-drawer-list-item.is-virtual-item .md-drawer-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reader-toc-list .md-drawer-item-index { min-width: 20px; text-align: left; }
 .reader-toc-list .is-active .md-drawer-item-label { font-weight: 600; }
 .reader-toc-current { flex: none; }

@@ -43,7 +43,7 @@ HOMURA is a **local-first** reader: import manga, light novels, PDFs and image g
 
 ## Features
 
-- **Multi-format shelf**: EPUB / KEPUB, CBZ / ZIP manga archives, PDF, MOBI, TXT, Markdown and image folders; supports pinyin search across titles and authors (`Cmd/Ctrl + F`) and a book detail view.
+- **Multi-format shelf**: EPUB / KEPUB, CBZ / ZIP manga archives, PDF, MOBI, CHM, TXT, Markdown and image folders; supports pinyin search across titles and authors (`Cmd/Ctrl + F`) and a book detail view.
 - **Nested libraries & favorites**: create / rename / delete libraries, add sub-libraries, multi-select move and cross-library transfer; the favorites page lays out all favorites flat.
 - **Reading modes**: paginated novels (including vertical text and multi-column EPUB layout) or continuous scroll preserving book styles, with separate CJK and Latin font selection (including desktop system fonts); single-page / double-page / first-page-single / webtoon for manga, with WebGL page curl and a vertical progress bar with chapter tick snapping.
 - **Local progress memory**: per-book page, direction, single/double page, follow-book-layout toggle, font size, typeface, line spacing, page margins and webtoon size — resume automatically.
@@ -60,6 +60,7 @@ HOMURA is a **local-first** reader: import manga, light novels, PDFs and image g
 | CBZ / ZIP | `.cbz`, `.zip` | Images ordered by natural filename into pages; native on-demand extraction, JSZip fallback |
 | PDF | `.pdf` | Native ranged reading and lazy per-page rendering, keeps original layout, no reflow |
 | MOBI | `.mobi`, `.prc`, `.azw` | Parses PalmDOC, extracts text, cover and embedded images; no DRM / AZW3 |
+| CHM | `.chm` | Native on-demand reading on desktop & Android with HHC multi-level TOC, lazy chapter loading and embedded images; no DRM |
 | Plain text / Markdown | `.txt`, `.md` | Multi-encoding support, chapter split by headings, safe GFM rendering |
 | Image folder | `.jpg`, `.png`, `.webp`, etc. | Grouped by subfolder, each group treated as one manga |
 
@@ -76,11 +77,16 @@ Get the right installer from [GitHub Releases](https://github.com/Leon-Ning-san/
 
 > **macOS**: the installer is not yet signed or notarized. On first launch you may need to right-click → "Open", or run `xattr -cr /Applications/HOMURA.app`.
 >
-> **Android**: you must allow "Install unknown apps". Debug and release signatures cannot upgrade over each other — uninstall the old version before switching. On older Android versions (e.g., Android 10 / EMUI 10), if the app fails to open or the launch icon appears stuck in the top-left corner, try updating **Android System WebView**; devices without Google Play Store (such as some Huawei models) can download and install it from APKMirror: [https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/).
+> **Android**: you must allow "Install unknown apps". Debug and release signatures cannot upgrade over each other — uninstall the old version before switching.
+>
+> If the app fails to open or the launch icon gets stuck in the top-left corner on a device running older software such as Android 10 or EMUI 10, try updating the WebView your device currently uses. On devices that offer this setting, check **Developer options → WebView implementation**. See the [Chromium WebView documentation](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider).
+>
+> - If your device uses Google's Android System WebView (`com.google.android.webview`), update it through Google Play when available. If you cannot use Google Play, choose a stable APKMirror release that matches your Android version and CPU architecture. [https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
+> - If your device uses an AOSP or vendor WebView, or you are unsure which WebView it uses, check for updates through your device manufacturer's system updater or official app store.
 
 ## Quick Start
 
-Requires Node.js 22+, Rust stable ≥ 1.77.2, and the [Tauri 2 build prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
+Requires Node.js 22+, Rust stable ≥ 1.87, and the [Tauri 2 build prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
 
 ```bash
 npm install

@@ -8,8 +8,9 @@ import { makeManagedNovelSource } from './managedBook.ts';
 import { HomuraStore } from './storage.ts';
 import { fingerprintSource } from './syncIdentity.ts';
 import { canUseNativeArchive } from './nativeArchive.ts';
+import { canUseNativeChm } from './nativeChm.ts';
 import { parseEpubNativeArchive } from './epubParser.ts';
-import { discardParsedBook, parseCbzNativeArchive, parseMarkdownFile, parseMobiFileLazy, parseTxtFile } from './parsers.ts';
+import { discardParsedBook, parseCbzNativeArchive, parseChmNativeArchive, parseMarkdownFile, parseMobiFileLazy, parseTxtFile } from './parsers.ts';
 import { isAndroid } from './platform.ts';
 import { parseRangeBook } from './rangeBook.ts';
 
@@ -29,6 +30,9 @@ async function validateReplacementSource(source: BookSource & { nativeReference:
     preview = /\.epub$/i.test(name)
       ? await parseEpubNativeArchive(source.nativePath, { id, name }) as Book | null
       : await parseCbzNativeArchive(source.nativePath, { id, name });
+  } else if (/\.chm$/i.test(name)) {
+    if (isAndroid || !canUseNativeChm()) throw new Error('原位置入库暂不支持在当前平台打开 CHM 文件');
+    preview = await parseChmNativeArchive(source.nativePath, { id, name, metadataOnly: true });
   } else if (/\.(epub|cbz|zip|pdf)$/i.test(name)) {
     preview = await parseRangeBook(input, name, id, { metadataOnly: /\.pdf$/i.test(name) });
   } else {

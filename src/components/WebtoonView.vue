@@ -129,7 +129,7 @@ function onContentLink(event: MouseEvent) {
   if (!link) return;
   event.preventDefault();
   event.stopPropagation();
-  if (reader.currentBook?.format !== 'epub') return;
+  if (reader.currentBook?.format !== 'epub' && reader.currentBook?.format !== 'chm') return;
   const rawChapterIndex = link.closest('[data-chapter-index]')?.getAttribute('data-chapter-index')
     ?? (event.currentTarget as HTMLElement | null)?.getAttribute('data-chapter-index');
   const chapterIndex = Number(rawChapterIndex);
@@ -807,6 +807,13 @@ function syncNovelScrollPosition() {
   if (nextIndex === reader.currentIndex) return;
   const previousIndex = reader.currentIndex;
   reader.currentIndex = nextIndex;
+  if (reader.currentBook?.format === 'chm') {
+    const targetPage = reader.activePages[nextIndex];
+    const chapterIndex = typeof targetPage?.chapterIndex === 'number' ? targetPage.chapterIndex : nextIndex;
+    if (reader.currentBook.chapters?.[chapterIndex]?.chmLazy) {
+      void reader.ensureChmChapterReady?.(chapterIndex);
+    }
+  }
   scheduleReadingOperationLog(previousIndex);
   reader.pageIndicator = `${nextIndex + 1} / ${reader.activePages.length}`;
   reader.sliderValue = nextIndex;
@@ -964,7 +971,8 @@ function findAnchorInSection(section: Element | null | undefined, fragment: stri
       .find(element => element.id === fragment);
     if (match) return match;
   }
-  return Array.from(section.querySelectorAll<HTMLElement>('[id]')).find(element => element.id === fragment) ?? null;
+  return Array.from(section.querySelectorAll<HTMLElement>('[id], a[name]'))
+    .find(element => element.id === fragment || element.getAttribute('name') === fragment) ?? null;
 }
 
 onMounted(() => {

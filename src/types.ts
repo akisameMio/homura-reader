@@ -5,7 +5,7 @@
 export type BookType = 'manga' | 'novel';
 
 /** 书籍来源格式 */
-export type BookFormat = 'epub' | 'pdf' | 'mobi' | 'txt' | 'markdown' | 'images' | 'cbz';
+export type BookFormat = 'epub' | 'pdf' | 'mobi' | 'chm' | 'txt' | 'markdown' | 'images' | 'cbz';
 
 /** 阅读页：漫画为图片页，小说为分页后的文本片段，EPUB 为章节片段 */
 export interface ReaderPage {
@@ -35,6 +35,14 @@ export interface PdfOutlineEntry {
   depth: number;
 }
 
+/** CHM 目录条目：chapterIndex 为 0-based 章节下标，depth 从 0 开始 */
+export interface ChmOutlineEntry {
+  title: string;
+  depth: number;
+  chapterIndex: number | null;
+  fragment?: string;
+}
+
 /** PDF 页项：交给 PDF 渲染管道按页懒渲染 */
 export interface PdfPageItem {
   render?: (options?: { priority?: 'high' | 'low' }) => Promise<unknown>;
@@ -56,6 +64,7 @@ export interface ChapterItem {
   stylePaths?: string[];
   inlineStyles?: string[];
   imagesResolved?: boolean;
+  chmLazy?: boolean;
   [key: string]: unknown;
 }
 
@@ -89,6 +98,8 @@ export type BookMetadata = {
 export interface Book extends BookMetadata {
   pageItems?: PdfPageItem[] | null;
   outline?: PdfOutlineEntry[] | null;
+  chmOutline?: ChmOutlineEntry[] | null;
+  chmLoadChapters?: ((indices: number[]) => Promise<number[]>) | null;
   chapters?: ChapterItem[] | null;
   epubStyleSheets?: Record<string, string>;
   pdfDoc?: unknown;

@@ -17,8 +17,9 @@ import { useSettingsStore } from './settings.ts';
 import { TRANSITION_OPTIONS, useThemeStore } from './theme.ts';
 import { readStoredBook } from '../services/restore.ts';
 import { createReadingSession, releaseReadingResources, type ReadingSession } from '../services/readingSession.ts';
-import { buildActivePages, buildActivePageSteps, finishPagination, createNovelPaginator, getNovelPaginationKey } from '../services/pagination.ts';
+import { buildActivePages, buildActivePageSteps, finishPagination, createNovelPaginator, ensureChapterImagesResolved, getNovelPaginationKey } from '../services/pagination.ts';
 import type { NovelPaginatorBase } from '../services/pagination.ts';
+import { hydrateChmChapterWindow } from '../services/chmParser.ts';
 import {
   isValidFontValue,
   isValidLatinFontValue,
@@ -431,6 +432,7 @@ export const useReaderStore = defineStore('reader', () => {
   function shouldUseIncrementalNovelPagination(book: Book, layout: ReaderLayout) {
     if (book.type === 'manga' || layout.direction === 'vertical') return false;
     const chapters = book.chapters || [];
+    if (chapters.some(chap => chap?.chmLazy)) return true;
     if (chapters.length >= NOVEL_INCREMENTAL_MIN_CHAPTERS) return true;
     let chars = 0;
     for (const chap of chapters) {
@@ -647,7 +649,7 @@ export const useReaderStore = defineStore('reader', () => {
     const started = performance.now();
     while (job.cursor < job.order.length) {
       const chapterIndex = job.order[job.cursor];
-      if (job.paginator.hasPaginatedChapter(chapterIndex)) {
+      if (job.paginator.hasPaginatedChapter(chapterIndex) || currentBook.value?.chapters?.[chapterIndex]?.chmLazy) {
         job.cursor++;
         continue;
       }
@@ -665,11 +667,105 @@ export const useReaderStore = defineStore('reader', () => {
         page.provisional && page.chapterIndex !== undefined && job.pendingChapters.has(page.chapterIndex)
       );
       if (job.paginator.isComplete() || visibleChapterReady || job.pendingChapters.size >= NOVEL_PAGINATION_BATCH_SIZE
+        || job.cursor >= job.order.length
         || performance.now() - job.pendingSince >= NOVEL_PAGINATION_BATCH_WAIT_MS) {
         publishNovelPagination(job);
       }
     }
+    if (novelPaginationJob === job && job.cursor >= job.order.length && job.pendingSince === null) {
+      paginationPending.value = false;
+      return;
+    }
     scheduleNovelPagination();
+  }
+
+  let chmHydrationChain: Promise<unknown> = Promise.resolve();
+
+  function hasLazyChmAround(book: Book, centerIndex: number, radiusBefore = 1, radiusAfter = 2) {
+    const chapters = book.chapters || [];
+    const start = Math.max(0, centerIndex - radiusBefore);
+    const end = Math.min(chapters.length - 1, centerIndex + radiusAfter);
+    for (let i = start; i <= end; i++) {
+      if (chapters[i]?.chmLazy) return true;
+    }
+    return false;
+  }
+
+  function ensureChmChapterReady(chapterIndex: number, options: { render?: boolean } = {}): Promise<number[]> {
+    const book = currentBook.value;
+    const session = activeSession;
+    if (!book || book.format !== 'chm' || !book.chapters?.length || book.type === 'manga') return Promise.resolve([]);
+    const isCurrent = () => currentBook.value === book && activeSession === session && !session?.signal.aborted;
+    const chapters = book.chapters;
+    const task = chmHydrationChain.then(async (): Promise<number[]> => {
+      if (!isCurrent()) return [];
+      const clamped = Math.max(0, Math.min(chapters.length - 1, chapterIndex));
+      if (!hasLazyChmAround(book, clamped, 1, 2)) return [];
+      const loadedIndices = await hydrateChmChapterWindow(book, clamped);
+      if (!isCurrent() || !loadedIndices.length) return [];
+      for (const idx of loadedIndices) {
+        const chap = chapters[idx];
+        if (chap && !chap.chmLazy) {
+          await ensureChapterImagesResolved(chap, book, session?.signal);
+          if (!isCurrent()) return [];
+        }
+      }
+      if (layoutConfig.direction === 'vertical') {
+        const nextPages = activePages.value.slice();
+        let updated = false;
+        for (const idx of loadedIndices) {
+          const chap = chapters[idx];
+          const pageIdx = nextPages.findIndex(page => page.chapterIndex === idx);
+          if (chap && pageIdx >= 0) {
+            nextPages[pageIdx] = {
+              ...nextPages[pageIdx],
+              title: chap.title || nextPages[pageIdx].title,
+              html: chap.chmLazy ? '' : chap.htmlContent,
+              provisional: !!chap.chmLazy
+            };
+            updated = true;
+          }
+        }
+        if (updated) activePages.value = nextPages;
+        return loadedIndices;
+      }
+      const job = novelPaginationJob;
+      if (job && job.bookId === book.id) {
+        if (job.chapterSteps) {
+          job.chapterSteps.return(undefined);
+          job.chapterSteps = null;
+        }
+        for (const idx of loadedIndices) {
+          job.paginator.repaginateChapter?.(idx);
+          markNovelChapterPending(job, idx);
+        }
+        publishNovelPagination(job, options.render !== false);
+      }
+      return loadedIndices;
+    }).catch(error => {
+      if (isCurrent()) console.warn('[HOMURA] CHM 章节读取失败', error);
+      return [];
+    });
+    chmHydrationChain = task;
+    return task;
+  }
+
+  function maybeEnsureChmForPageIndex(pageIndex: number) {
+    const book = currentBook.value;
+    if (!book || book.format !== 'chm' || book.type === 'manga') return;
+    const pages = activePages.value;
+    const seen = new Set<number>();
+    const spread = effectiveDouble.value && layoutConfig.direction !== 'vertical'
+      ? visibleNovelSpread(pages, pageIndex)
+      : pages[pageIndex] ? [pages[pageIndex]] : [];
+    for (const page of spread) {
+      const chapterIndex = page?.chapterIndex;
+      if (typeof chapterIndex !== 'number' || seen.has(chapterIndex)) continue;
+      seen.add(chapterIndex);
+      if (hasLazyChmAround(book, chapterIndex, 1, 2)) {
+        void ensureChmChapterReady(chapterIndex);
+      }
+    }
   }
 
   function beginNovelPagination(job: NovelPaginationJob | null) {
@@ -795,6 +891,21 @@ export const useReaderStore = defineStore('reader', () => {
           : undefined;
       options.onPreparing?.();
       if (!isCurrent()) return false;
+      if (book.format === 'chm' && book.chapters?.length && book.type !== 'manga') {
+        const anchor = explicitAnchor ?? novelAnchorFromProgress(book);
+        const targetChapter = Math.min(book.chapters.length - 1, Math.max(0, anchor?.chapterIndex ?? 0));
+        if (hasLazyChmAround(book, targetChapter, 1, 2)) {
+          const loaded = await hydrateChmChapterWindow(book, targetChapter);
+          if (!isCurrent()) return false;
+          for (const idx of loaded) {
+            const chap = book.chapters[idx];
+            if (chap && !chap.chmLazy) {
+              await ensureChapterImagesResolved(chap, book, session.signal);
+              if (!isCurrent()) return false;
+            }
+          }
+        }
+      }
       const sharedMeasurer = measurerEl.value;
       if (activeSession && book.type !== 'manga' && nextLayout.direction !== 'vertical' && sharedMeasurer?.parentElement) {
         openingMeasurer = sharedMeasurer.cloneNode(false) as HTMLElement;
@@ -1135,6 +1246,7 @@ export const useReaderStore = defineStore('reader', () => {
     }
     if (vertical) {
       webtoonScrollBy.value?.(forward ? 1 : -1);
+      maybeEnsureChmForPageIndex(currentIndex.value);
       return;
     }
     if (preservedBounds(currentIndex.value) && isAtPagedBoundary(forward)) return;
@@ -1143,6 +1255,7 @@ export const useReaderStore = defineStore('reader', () => {
     if (target === null) return;
     preservedSpread.value = null;
     currentIndex.value = target;
+    maybeEnsureChmForPageIndex(target);
     requestRender(forward === (layoutConfig.direction !== 'rtl') ? 'enter-from-right' : 'enter-from-left');
   }
 
@@ -1188,21 +1301,12 @@ export const useReaderStore = defineStore('reader', () => {
       : null;
   }
 
-  function followEpubLink(href: string, sourceChapterIndex: number) {
-    const book = currentBook.value;
-    if (!book || book.format !== 'epub' || openingBook.value) return;
-    if (/^https?:\/\//i.test(href.trim())) {
-      void openReadingUrl(href).catch(error => console.warn('[HOMURA] 正文外链打开失败', error));
-      return;
-    }
-    const chapters = book.chapters || [];
-    const source = chapters[sourceChapterIndex];
-    if (!source) return;
-    const target = resolveEpubLink(href, source, chapters);
-    if (!target) return;
+  function resolveChapterLinkPageIndex(
+    targetChapter: number,
+    fragment: string,
+    { fallbackToChapterStart = false } = {}
+  ) {
     const job = novelPaginationJob;
-    const targetChapter = target.chapterIndex;
-    let index = -1;
     if (job && (!job.paginator.hasPaginatedChapter(targetChapter) || job.pendingChapters.has(targetChapter))) {
       let pages;
       if (job.chapterSteps && job.order[job.cursor] === targetChapter) {
@@ -1218,19 +1322,62 @@ export const useReaderStore = defineStore('reader', () => {
         pages = job.paginator.paginateChapter(targetChapter);
       }
       markNovelChapterPending(job, targetChapter);
-      const offset = pages ? findEpubLinkPage(pages, targetChapter, target.fragment) : -1;
-      if (offset >= 0) {
+      const offset = pages ? findEpubLinkPage(pages, targetChapter, fragment) : -1;
+      if (offset >= 0 || fallbackToChapterStart) {
         publishNovelPagination(job, false);
-        index = activePages.value.findIndex(page => page.chapterIndex === targetChapter) + offset;
+        const baseIndex = activePages.value.findIndex(page => page.chapterIndex === targetChapter);
+        if (baseIndex >= 0) return offset >= 0 ? baseIndex + offset : baseIndex;
       }
-    } else {
-      index = findEpubLinkPage(activePages.value, targetChapter, target.fragment);
+      return -1;
     }
+    const exact = findEpubLinkPage(activePages.value, targetChapter, fragment);
+    if (exact >= 0 || !fallbackToChapterStart) return exact;
+    return activePages.value.findIndex(page => page.chapterIndex === targetChapter);
+  }
+
+  async function followEpubLink(href: string, sourceChapterIndex: number) {
+    const book = currentBook.value;
+    if (!book || (book.format !== 'epub' && book.format !== 'chm') || openingBook.value) return;
+    if (/^https?:\/\//i.test(href.trim())) {
+      void openReadingUrl(href).catch(error => console.warn('[HOMURA] 正文外链打开失败', error));
+      return;
+    }
+    const chapters = book.chapters || [];
+    const source = chapters[sourceChapterIndex];
+    if (!source) return;
+    const target = resolveEpubLink(href, source, chapters);
+    if (!target) return;
+    const targetChapter = target.chapterIndex;
+    if (book.format === 'chm' && chapters[targetChapter]?.chmLazy) {
+      await ensureChmChapterReady(targetChapter, { render: false });
+      if (currentBook.value !== book || openingBook.value || chapters[targetChapter]?.chmLazy) return;
+    }
+    const index = resolveChapterLinkPageIndex(targetChapter, target.fragment);
     if (index < 0) {
-      console.warn('[HOMURA] EPUB 链接目标不存在', href);
+      console.warn('[HOMURA] 正文链接目标不存在', href);
       return;
     }
     jumpToPage(index, target.fragment);
+  }
+
+  async function jumpToOutlineEntry(chapterIndex: number, fragment?: string) {
+    const book = currentBook.value;
+    if (!book || openingBook.value) return;
+    const chapters = book.chapters || [];
+    if (chapterIndex < 0 || chapterIndex >= chapters.length) return;
+    if (book.format === 'chm' && chapters[chapterIndex]?.chmLazy) {
+      await ensureChmChapterReady(chapterIndex, { render: false });
+      if (currentBook.value !== book || openingBook.value || chapters[chapterIndex]?.chmLazy) return;
+    }
+    if (layoutConfig.direction === 'vertical') {
+      const index = activePages.value.findIndex(page => page.chapterIndex === chapterIndex);
+      if (index >= 0) jumpToPage(index, fragment || undefined);
+      return;
+    }
+    const index = resolveChapterLinkPageIndex(chapterIndex, fragment || '', { fallbackToChapterStart: true });
+    if (index >= 0) {
+      jumpToPage(index, fragment || undefined);
+    }
   }
 
   // 回到跳读前的那一屏：优先按锚点还原，排版变化后也不会漂到别的章节
@@ -1270,6 +1417,7 @@ export const useReaderStore = defineStore('reader', () => {
   function onSliderInput(val: string | number, fragment?: string) {
     preservedSpread.value = null;
     currentIndex.value = parseInt(String(val), 10) || 0;
+    maybeEnsureChmForPageIndex(currentIndex.value);
     if (layoutConfig.direction === 'vertical') {
       if (webtoonScrollTo.value) webtoonScrollTo.value(currentIndex.value, fragment);
       pageIndicator.value = `${currentIndex.value + 1} / ${activePages.value.length}`;
@@ -1374,6 +1522,8 @@ export const useReaderStore = defineStore('reader', () => {
     previousLocation,
     canReturnToPreviousLocation,
     jumpToPage,
+    jumpToOutlineEntry,
+    ensureChmChapterReady,
     jumpToWebtoonRatio,
     followEpubLink,
     returnToPreviousLocation

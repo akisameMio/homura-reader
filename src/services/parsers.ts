@@ -23,6 +23,7 @@ import {
 import { removeNativeBookDir } from './nativeStorage.ts';
 
 export { parseCbzFileLazy, parseCbzNativeArchive } from './cbzParser.ts';
+export { parseChmFileLazy, parseChmNativeArchive } from './chmParser.ts';
 
 // 同名书被跳过时还未入架，及时释放解析阶段创建的位图 URL 与 PDF worker。
 export async function discardParsedBook(book: Book) {
@@ -36,6 +37,13 @@ export async function discardParsedBook(book: Book) {
   }
   if (book.nativeArchiveStaged) {
     await removeNativeBookDir(book.id).catch(() => {});
+  }
+  try {
+    await book.sourceDispose?.();
+  } catch (err) {
+    console.warn('[HOMURA] 释放跳过的来源会话失败', err);
+  } finally {
+    book.sourceDispose = null;
   }
   try {
     await destroyPdfDocument(book.pdfDoc);

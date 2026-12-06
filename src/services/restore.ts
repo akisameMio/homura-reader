@@ -19,7 +19,8 @@ import {
   removeNativeBookDir,
   removeNativeFile
 } from './nativeStorage.ts';
-import { parseEpubFileLazy, parseCbzFileLazy, parseCbzNativeArchive, parseTxtFile, parseMobiFileLazy, parseMobiRangeLazy, parseMarkdownFile, parsePdfFileLazy, buildImageFolderBooks, isJunkImagePath } from './parsers.ts';
+import { parseEpubFileLazy, parseCbzFileLazy, parseCbzNativeArchive, parseChmFileLazy, parseChmNativeArchive, parseTxtFile, parseMobiFileLazy, parseMobiRangeLazy, parseMarkdownFile, parsePdfFileLazy, buildImageFolderBooks, isJunkImagePath } from './parsers.ts';
+import { canUseNativeChm } from './nativeChm.ts';
 import { NATIVE_MOBI_MAX_BYTES } from './mobi.ts';
 import {
   createNativeMangaManifest,
@@ -582,13 +583,14 @@ function parseStoredFile(file: File, options: { id?: string; signal?: AbortSigna
   if (/\.pdf$/i.test(file.name)) return parsePdfFileLazy(file, options.signal);
   if (/\.(cbz|zip)$/i.test(file.name)) return parseCbzFileLazy(file, options);
   if (/\.(mobi|prc|azw)$/i.test(file.name)) return parseMobiFileLazy(file);
+  if (/\.chm$/i.test(file.name)) return parseChmFileLazy(file, options);
   if (/\.md$/i.test(file.name)) return parseMarkdownFile(file);
   if (/\.txt$/i.test(file.name)) return parseTxtFile(file);
   return null;
 }
 
 function isStoredFileFormatSupported(file: File) {
-  return /\.(epub|pdf|cbz|zip|mobi|prc|azw|md|txt)$/i.test(file.name);
+  return /\.(epub|pdf|cbz|zip|mobi|prc|azw|chm|md|txt)$/i.test(file.name);
 }
 
 async function resolveFolderFiles(source: StoredSource, signal?: AbortSignal) {
@@ -889,6 +891,30 @@ export async function readStoredBook(
       }
     }
 
+    // 原生 CHM 按需打开会话并加载初始章节窗口，避免将整本目录与所有章节一次性解出。
+    if (!parsed && source.nativePath && !(isAndroid && source.nativeReference) && /\.chm$/i.test(source.name || '') && canUseNativeChm()) {
+      let initialChapterIndex = 0;
+      try {
+        const rec = await HomuraStore.getProgress(book.id);
+        if (rec && Number.isInteger(rec.chapterIndex) && (rec.chapterIndex as number) >= 0) {
+          initialChapterIndex = rec.chapterIndex as number;
+        }
+      } catch {}
+      try {
+        parsed = (await parseChmNativeArchive(source.nativePath, {
+          id: book.id,
+          name: source.name,
+          initialChapterIndex
+        })) as unknown as Book;
+      } catch (err) {
+        if (!shouldFallbackNativeArchive(err)) {
+          console.warn('[HOMURA] 原生 CHM 被安全或限额规则拒绝，不再回退', err);
+          return null;
+        }
+        console.warn('[HOMURA] 原生 CHM 恢复失败', err);
+      }
+    }
+
     // 原生 AppData 中的 PDF 直接按字节区间流式打开，不整本读入 WebView 内存。
     if (!parsed && source.nativePath && !source.nativeReference && /\.pdf$/i.test(source.name || '') && canUseNativeStorage()) {
       try {
@@ -981,6 +1007,8 @@ export async function readStoredBook(
   book.sourceDispose = parsed.sourceDispose;
   book.pdfDoc = parsed.pdfDoc;
   book.outline = parsed.outline || null;
+  book.chmOutline = parsed.chmOutline || null;
+  book.chmLoadChapters = parsed.chmLoadChapters || null;
   book.chapters = parsed.chapters;
   book.epubStyleSheets = parsed.epubStyleSheets;
   book.nativeArchiveId = (parsed.nativeArchiveId || undefined) as string | undefined;

@@ -55,6 +55,7 @@ export interface NovelPaginatorBase {
   hasPaginatedChapter(chapterIndex: number): boolean;
   paginateChapter(chapterIndex: number): NovelChapterPage[] | void;
   paginateChapterSteps(chapterIndex: number): Generator<void, NovelChapterPage[] | void>;
+  repaginateChapter?(chapterIndex: number): NovelChapterPage[] | void;
   buildPages(options?: { provisional?: boolean }): NovelPageEntry[];
   isComplete(): boolean;
   commitCache(): NovelPageEntry[];
@@ -364,10 +365,11 @@ function scheduleEpubImageDecode(book: Book & BookImageCache, url: string) {
 }
 
 export async function ensureChapterImagesResolved(chap: ChapterItem | null | undefined, book: Book & BookImageCache, signal?: AbortSignal) {
-  if (!chap || chap.imagesResolved || signal?.aborted || !hasArchiveSource(book)) return;
+  if (!chap || chap.chmLazy || chap.imagesResolved || signal?.aborted || !hasArchiveSource(book)) return;
   const urlCache = book.epubImageUrls instanceof Map ? book.epubImageUrls : (book.epubImageUrls = new Map());
 
   const resolveHtmlField = async (rawHtml: string) => {
+    if (!rawHtml || !rawHtml.includes('data-zip-path')) return rawHtml;
     const wrapper = document.createElement('div');
     wrapper.innerHTML = rawHtml;
     const pendingImgs = wrapper.querySelectorAll('[data-zip-path]');
@@ -425,7 +427,8 @@ export async function ensureChapterImagesResolved(chap: ChapterItem | null | und
     return wrapper.innerHTML;
   };
 
-  const resolvedContent = await resolveHtmlField(chap.htmlContent || '');
+  const rawContent = chap.htmlContent || '';
+  const resolvedContent = rawContent.includes('data-zip-path') ? await resolveHtmlField(rawContent) : rawContent;
   if (resolvedContent === null || signal?.aborted) return;
   chap.htmlContent = resolvedContent;
   if (typeof chap.shadowHtml === 'string' && chap.shadowHtml.includes('data-zip-path')) {
@@ -445,6 +448,7 @@ export async function ensureBookImagesResolved(book: Book & BookImageCache | nul
   const workers = Array.from({ length: Math.min(concurrency, chapters.length) }, async () => {
     while (!signal?.aborted && nextIndex < chapters.length) {
       const chapter = chapters[nextIndex++];
+      if (chapter?.chmLazy) continue;
       await ensureChapterImagesResolved(chapter, book, signal);
     }
   });
@@ -981,6 +985,9 @@ export function createNovelPaginator(book: Book, layoutConfig: ReaderLayoutConfi
       hasPaginatedChapter: chapterIndex => chapterIndex >= 0 && chapterIndex < chapters.length,
       paginateChapter() {},
       *paginateChapterSteps() {},
+      repaginateChapter(chapterIndex) {
+        return cachedPages.filter(page => page.chapterIndex === chapterIndex);
+      },
       buildPages() { return cachedPages; },
       isComplete() { return true; },
       commitCache() { return cachedPages; }
@@ -1006,15 +1013,32 @@ export function createNovelPaginator(book: Book, layoutConfig: ReaderLayoutConfi
   let completedChapters = 0;
 
   function* paginateChapterSteps(chapterIndex: number) {
+    const chap = chapters[chapterIndex];
+    if (!chap || chap.chmLazy) return;
     if (chapterPages[chapterIndex]) return chapterPages[chapterIndex];
     try {
-      const pages = yield* paginateNovelChapter(chapters[chapterIndex] || {}, chapterIndex, measurer, metrics.availableBlockExtent);
+      const pages = yield* paginateNovelChapter(chap, chapterIndex, measurer, metrics.availableBlockExtent);
       chapterPages[chapterIndex] = pages;
       completedChapters++;
       return pages;
     } finally {
       measurer.innerHTML = '';
     }
+  }
+
+  function repaginateChapter(chapterIndex: number) {
+    if (chapterIndex < 0 || chapterIndex >= chapters.length) return;
+    if (chapterPages[chapterIndex]) {
+      chapterPages[chapterIndex] = undefined;
+      completedChapters = Math.max(0, completedChapters - 1);
+    }
+    const cachedEntry = novelPageCache.get(book);
+    if (cachedEntry && cachedEntry.chapters === sourceChapters) {
+      cachedEntry.layouts.delete(metrics.cacheKey);
+    }
+    const chap = chapters[chapterIndex];
+    if (!chap || chap.chmLazy) return;
+    return finishPagination(paginateChapterSteps(chapterIndex));
   }
 
   function buildPages({ provisional = false }: { provisional?: boolean } = {}) {
@@ -1036,7 +1060,7 @@ export function createNovelPaginator(book: Book, layoutConfig: ReaderLayoutConfi
         list.push({
           pageNumber: list.length + 1,
           title: chapterTitle,
-          html: buildChapterOpener(chapterTitle, cIdx) + (chap.htmlContent || '<p>（本章无正文内容）</p>'),
+          html: chap.chmLazy ? '' : buildChapterOpener(chapterTitle, cIdx) + (chap.htmlContent || '<p>（本章无正文内容）</p>'),
           chapterIndex: cIdx,
           provisional: true
         });
@@ -1074,6 +1098,7 @@ export function createNovelPaginator(book: Book, layoutConfig: ReaderLayoutConfi
     hasPaginatedChapter: chapterIndex => Boolean(chapterPages[chapterIndex]),
     paginateChapter: chapterIndex => finishPagination(paginateChapterSteps(chapterIndex)),
     paginateChapterSteps,
+    repaginateChapter,
     buildPages,
     isComplete,
     commitCache
@@ -1098,9 +1123,10 @@ export function* buildActivePageSteps(book: Book, layoutConfig: ReaderLayoutConf
     return (book.chapters || []).map((chap: ChapterItem, idx) => ({
       pageNumber: idx + 1,
       title: chap.title || `第 ${idx + 1} 节`,
-      html: chap.htmlContent,
+      html: chap.chmLazy ? '' : chap.htmlContent,
       ...(typeof chap.shadowHtml === 'string' ? { shadowHtml: chap.shadowHtml } : {}),
-      chapterIndex: idx
+      chapterIndex: idx,
+      ...(chap.chmLazy ? { provisional: true } : {})
     }));
   }
 

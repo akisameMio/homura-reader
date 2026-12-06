@@ -17,6 +17,8 @@ import { formatBytes, isAndroid } from '../services/platform.ts';
 import { parseCbzFileLazy, parseTxtFile, parseMobiFileLazy, parseMobiRangeLazy, parseMarkdownFile, parsePdfFileLazy, buildImageFolderBooks, discardParsedBook, isJunkImagePath } from '../services/parsers.ts';
 import { NATIVE_MOBI_MAX_BYTES } from '../services/mobi.ts';
 import { createNativeMangaManifest, makeEpubId, parseEpubFile } from '../services/epubParser.ts';
+import { makeChmId, parseChmNativeArchive } from '../services/chmParser.ts';
+import { canUseNativeChm } from '../services/nativeChm.ts';
 import {
   buildReferencedImageBook,
   makeFileSource,
@@ -246,6 +248,7 @@ function buildImportTasks(files: File[]) {
   addFileTasks(files.filter((f: File) => /\.pdf$/i.test(f.name)), 'pdf');
   addFileTasks(files.filter((f: File) => /\.(cbz|zip)$/i.test(f.name)), 'archive');
   addFileTasks(files.filter((f: File) => /\.(mobi|prc|azw)$/i.test(f.name)), 'mobi', false);
+  addFileTasks(files.filter((f: File) => /\.chm$/i.test(f.name)), 'chm', false);
   addFileTasks(files.filter((f: File) => /\.md$/i.test(f.name)), 'markdown');
   addFileTasks(files.filter((f: File) => /\.txt$/i.test(f.name)), 'txt');
 
@@ -916,6 +919,68 @@ export function useImporter() {
     return { book, source: stagedSource };
   }
 
+  async function prepareChmTask(task: ImportTask, metrics: ImportMetrics): Promise<Prepared | null> {
+    const file = task.file!;
+    if (!canUseNativeChm()) {
+      markTaskFailure(task, new Error(t('当前环境不支持导入 CHM 文件')));
+      return null;
+    }
+    if (isAndroid && file.nativeReference) {
+      markTaskFailure(task, new Error(t('原位置入库暂不支持在当前平台打开 CHM 文件')));
+      return null;
+    }
+    const bookId = makeChmId();
+    let source: BookSource;
+    let nativePath = '';
+    importProgress.setPhase('read');
+    const started = now();
+    const viaNativePath = isNativeImportFile(file);
+    try {
+      const staged = viaNativePath
+        ? await stageNativePathSource(bookId, file)
+        : await stageNativeFileSource(bookId, file);
+      source = staged as BookSource;
+      nativePath = staged.nativePath || '';
+      if (viaNativePath) metrics.nativeStageMs += now() - started;
+    } catch (err) {
+      if (isAndroidContentUri(file.nativePath) && shouldFallbackNativeImport(err)) {
+        await removeNativeBookDir(bookId).catch(() => {});
+        (err as { nativeImportFallback?: boolean }).nativeImportFallback = true;
+        throw err;
+      }
+      console.warn('[HOMURA] 原生 CHM 暂存失败', err);
+      await removeNativeBookDir(bookId).catch(() => {});
+      markTaskFailure(task, err);
+      return null;
+    } finally {
+      metrics.stageMs += now() - started;
+    }
+
+    const parseStarted = now();
+    let book: Book | null = null;
+    importProgress.setPhase('parse');
+    let parseFailure: unknown = null;
+    try {
+      book = await parseChmNativeArchive(nativePath, {
+        id: bookId,
+        name: file.name,
+        metadataOnly: true
+      });
+    } catch (err) {
+      console.warn('[HOMURA] CHM 解析失败', err);
+      parseFailure = err;
+    } finally {
+      metrics.parseMs += now() - parseStarted;
+    }
+    if (!book) {
+      markTaskFailure(task, parseFailure || new Error(t('无法解析 CHM')));
+      if (nativePath && !file.nativeReference) await removeNativeBookDir(bookId).catch(() => {});
+      return null;
+    }
+    book.nativeArchiveStaged = !!nativePath && !file.nativeReference;
+    return { book, source };
+  }
+
   // 大体积 MOBI（常见于 MOBI 漫画）在原生暂存后走按区间分块解析，避免整本经 IPC 读入内存。
   async function prepareMobiTask(task: ImportTask, metrics: ImportMetrics): Promise<Prepared | null> {
     const file = task.file!;
@@ -994,6 +1059,7 @@ export function useImporter() {
     else if (task.kind === 'archive') prepared = await prepareArchiveTask(task, metrics);
     else if (task.kind === 'pdf') prepared = await preparePdfTask(task, metrics);
     else if (task.kind === 'mobi') prepared = await prepareMobiTask(task, metrics);
+    else if (task.kind === 'chm') prepared = await prepareChmTask(task, metrics);
     else if (task.kind === 'markdown') prepared = await prepareParsedTask(task, parseMarkdownFile, metrics, 'Markdown');
     else if (task.kind === 'txt') prepared = await prepareParsedTask(task, parseTxtFile, metrics, 'TXT');
     else if (task.kind === 'images') {
@@ -1172,6 +1238,8 @@ export function useImporter() {
     book.cover = cover;
     (book as { chapters?: unknown }).chapters = null;
     (book as { pageItems?: unknown }).pageItems = null;
+    (book as { chmOutline?: unknown }).chmOutline = null;
+    (book as { chmLoadChapters?: unknown }).chmLoadChapters = null;
     (book as { resourceUrls?: unknown }).resourceUrls = null;
     book.zipContent = null;
     book.pdfDoc = null;

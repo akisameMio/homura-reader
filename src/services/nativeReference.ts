@@ -7,7 +7,7 @@ import type { RangeSource } from './webdavBooks.ts';
 const CHUNK_BYTES = 1024 * 1024;
 const MAX_BLOB_BYTES = 128 * CHUNK_BYTES;
 const FEATURE = { feature: 'native-reference' };
-const BOOK_EXTENSIONS = /\.(epub|cbz|zip|pdf|mobi|prc|azw|txt|md)$/i;
+const BOOK_EXTENSIONS = /\.(epub|cbz|zip|pdf|mobi|prc|azw|chm|txt|md)$/i;
 
 export type NativeReferenceFile = File & {
   nativePath: string;

@@ -14,10 +14,11 @@ import { escapeHtml } from './utils.ts';
 const MAX_EMBEDDED_ASSET_BYTES = 64 * 1024 * 1024;
 
 export function canStoreManagedNovel(book: Book) {
-  return (book.format === 'txt' || book.format === 'markdown' || book.format === 'mobi' || book.format === 'epub')
+  return (book.format === 'txt' || book.format === 'markdown' || book.format === 'mobi' || book.format === 'epub' || book.format === 'chm')
     && (book.type === 'novel' || book.type === 'epub')
     && book.epubFixedLayout !== true
-    && !!book.chapters?.length;
+    && !!book.chapters?.length
+    && !(book.format === 'chm' && book.chapters.some(chapter => chapter.chmLazy));
 }
 
 export async function buildManagedNovel(book: Book, fingerprint: string | undefined) {
@@ -58,7 +59,7 @@ export async function buildManagedNovel(book: Book, fingerprint: string | undefi
   for (const chapter of book.chapters || []) {
     let content = chapter.htmlContent || '';
     let shadowHtml = typeof chapter.shadowHtml === 'string' ? chapter.shadowHtml : undefined;
-    if (book.format === 'epub' || book.format === 'mobi') {
+    if (book.format === 'epub' || book.format === 'mobi' || book.format === 'chm') {
       const nextContent = await rewriteEmbeddedAssets(content);
       if (nextContent === null) return null;
       content = nextContent;
@@ -83,6 +84,7 @@ export async function buildManagedNovel(book: Book, fingerprint: string | undefi
     sourceFingerprint: fingerprint,
     title: book.title,
     chapters,
+    ...(book.chmOutline?.length ? { chmOutline: book.chmOutline } : {}),
     ...(book.epubStyleSheets && Object.keys(book.epubStyleSheets).length > 0 ? { epubStyleSheets: book.epubStyleSheets } : {}),
     assets: [...assets.values()]
   });
@@ -92,6 +94,7 @@ export function applyManagedNovel(book: Book, value: unknown): ManagedNovelSourc
   const archive = deserializeManagedNovelSource(value);
   book.type = archive.format === 'epub' ? 'epub' : 'novel';
   book.format = archive.format;
+  book.chmOutline = archive.chmOutline ?? null;
   book.chapters = archive.chapters.map(chapter => ({
     title: chapter.title,
     htmlContent: chapter.contentKind === 'text'

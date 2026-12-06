@@ -149,7 +149,7 @@ pub(crate) fn resolve_archive_spec(app: &AppHandle, path: &str) -> Result<Option
 fn is_supported_reference_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     [
-        ".epub", ".cbz", ".zip", ".pdf", ".mobi", ".prc", ".azw", ".txt", ".md",
+        ".epub", ".cbz", ".zip", ".pdf", ".mobi", ".prc", ".azw", ".chm", ".txt", ".md",
     ]
     .iter()
     .any(|extension| lower.ends_with(extension))
@@ -567,7 +567,7 @@ pub async fn pick_native_reference(
             .add_filter(
                 "HOMURA 书籍",
                 &[
-                    "epub", "cbz", "zip", "pdf", "mobi", "prc", "azw", "txt", "md",
+                    "epub", "cbz", "zip", "pdf", "mobi", "prc", "azw", "chm", "txt", "md",
                 ],
             );
         let (sender, receiver) = std::sync::mpsc::channel::<Vec<tauri_plugin_dialog::FilePath>>();
@@ -925,6 +925,7 @@ mod tests {
     #[test]
     fn only_supported_reference_extensions_are_accepted() {
         assert!(is_supported_reference_name("book.kepub.epub"));
+        assert!(is_supported_reference_name("manual.chm"));
         assert!(is_supported_reference_name("BOOK.CBZ"));
         assert!(is_supported_reference_name("notes.md"));
         assert!(!is_supported_reference_name("secret.env"));

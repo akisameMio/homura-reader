@@ -44,7 +44,7 @@ HOMURA は**ローカルファースト**のリーダーです。漫画、ライ
 
 ## 機能概要
 
-- **マルチフォーマット本棚**：EPUB / KEPUB、CBZ / ZIP 漫画アーカイブ、PDF、MOBI、TXT、Markdown、画像フォルダ。書名・著者のピンイン検索（`Cmd/Ctrl + F`）と書籍詳細画面に対応。
+- **マルチフォーマット本棚**：EPUB / KEPUB、CBZ / ZIP 漫画アーカイブ、PDF、MOBI、CHM、TXT、Markdown、画像フォルダ。書名・著者のピンイン検索（`Cmd/Ctrl + F`）と書籍詳細画面に対応。
 - **階層コレクションとお気に入り**：コレクションの作成 / 名前変更 / 削除、サブコレクション、複数選択での移動、コレクション間の移動。お気に入りページでは全お気に入りを並べて表示。
 - **多彩な読み方**：小説は自動ページ分割（縦書き・EPUB 多段組みレイアウトを含む）と原本レイアウト対応の縦スクロール、日英フォントの個別選択（デスクトップシステムフォント対応）。漫画は単ページ / 見開き / 表紙を単独表示 / ウェブトゥーン、WebGL ページめくりと縦型進捗バー・章目盛りスナップに対応。
 - **ローカル進捗記憶**：書籍ごとにページ、方向、単ページ / 見開き、原本レイアウト追従、文字サイズ、フォント、行間、余白、ウェブトゥーンサイズを保存し、開き直すと自動で続きから再開。
@@ -61,6 +61,7 @@ HOMURA は**ローカルファースト**のリーダーです。漫画、ライ
 | CBZ / ZIP | `.cbz`、`.zip` | 画像をファイル名の自然順でページ化。ネイティブで必要時に展開し、JSZip にフォールバック |
 | PDF | `.pdf` | ネイティブ分割読み込みとページ単位の遅延レンダリング、元のレイアウトを維持、リフロー非対応 |
 | MOBI | `.mobi`、`.prc`、`.azw` | PalmDOC を解析し、本文・表紙・埋め込み画像を抽出。DRM / AZW3 非対応 |
+| CHM | `.chm` | デスクトップ・Android ネイティブでのオンデマンド読み込み、HHC 多階層目次、章の遅延読み込み、埋め込み画像に対応（DRM 非対応） |
 | プレーンテキスト / Markdown | `.txt`、`.md` | 複数エンコーディング対応、見出しで章分割、安全な GFM レンダリング |
 | 画像フォルダ | `.jpg`、`.png`、`.webp` など | サブフォルダごとにグループ化し、各グループを 1 冊の漫画として扱う |
 
@@ -77,11 +78,16 @@ HOMURA は**ローカルファースト**のリーダーです。漫画、ライ
 
 > **macOS**：インストーラーはまだ署名・公証されていません。初回起動時に右クリック →「開く」が必要な場合があります。または `xattr -cr /Applications/HOMURA.app` を実行してください。
 >
-> **Android**：「提供元不明のアプリをインストール」を許可する必要があります。debug と release の署名は相互に上書きアップデートできないため、切り替える前に旧バージョンをアンインストールしてください。古い Android（例：Android 10 / EMUI 10）でアプリアイコンが左上に表示されたまま起動できない場合は、**Android System WebView** の更新をお試しください。Google Play ストアがない端末（一部の Huawei 機種など）は APKMirror からダウンロードしてインストールできます：[https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)。
+> **Android**：「提供元不明のアプリをインストール」を許可する必要があります。debug と release の署名は相互に上書きアップデートできないため、切り替える前に旧バージョンをアンインストールしてください。
+>
+> Android 10 や EMUI 10 などを搭載した端末でアプリアイコンが左上に表示されたままになる、またはアプリが起動しない場合は、端末で現在使われている WebView の更新をお試しください。「開発者向けオプション → WebView の実装」がある端末では、そこで確認できます。詳しくは [Chromium の WebView ドキュメント](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider)を参照してください。
+>
+> - Google 版の Android System WebView（`com.google.android.webview`）を使用している場合は、Google Play で更新してください。Google Play を利用できない場合は、APKMirror で端末の Android バージョンと CPU アーキテクチャに合う安定版を選んでください。[https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
+> - AOSP 版や端末メーカー独自の WebView を使用している場合や、使用中の WebView を確認できない場合は、端末メーカーのシステムアップデートか公式アプリストアで更新を確認してください。
 
 ## クイックスタート
 
-Node.js 22+、Rust stable ≥ 1.77.2、および各プラットフォームの [Tauri 2 ビルド依存関係](https://v2.tauri.app/start/prerequisites/) が必要です。
+Node.js 22+、Rust stable ≥ 1.87、および各プラットフォームの [Tauri 2 ビルド依存関係](https://v2.tauri.app/start/prerequisites/) が必要です。
 
 ```bash
 npm install

@@ -15,9 +15,19 @@ export function resolveEpubLink(href: string, source: ChapterItem, chapters: Cha
     const url = new URL(value, base);
     if (url.origin !== base.origin) return null;
     const path = decodeURIComponent(url.pathname.slice(1));
-    const chapterIndex = value.startsWith('#') || value.startsWith('?')
-      ? chapters.indexOf(source)
-      : chapters.findIndex(chapter => chapter.sourcePath === path);
+    let chapterIndex = -1;
+    if (value.startsWith('#') || value.startsWith('?')) {
+      chapterIndex = chapters.indexOf(source);
+    } else {
+      chapterIndex = chapters.findIndex(chapter => chapter.sourcePath === path);
+      if (chapterIndex < 0) {
+        const normalizedTarget = path.replace(/^\/+/, '').toLowerCase();
+        chapterIndex = chapters.findIndex(chapter =>
+          typeof chapter.sourcePath === 'string'
+          && chapter.sourcePath.replace(/^\/+/, '').toLowerCase() === normalizedTarget
+        );
+      }
+    }
     if (chapterIndex < 0) return null;
     return { chapterIndex, fragment: decodeURIComponent(url.hash.slice(1)) };
   } catch {
@@ -37,7 +47,9 @@ export function findEpubLinkPage(pages: ReaderPage[], chapterIndex: number, frag
     }
     const wrapper = document.createElement('div');
     wrapper.innerHTML = page.shadowHtml || page.html || page.htmlContent || '';
-    if (Array.from(wrapper.querySelectorAll('[id]')).some(element => element.id === fragment)) return index;
+    if (Array.from(wrapper.querySelectorAll('[id], a[name]')).some(
+      element => element.id === fragment || element.getAttribute('name') === fragment
+    )) return index;
   }
   return -1;
 }

@@ -1,0 +1,653 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { resolveEpubLink } from '../src/services/epubLinks.ts';
+import { applyManagedNovel, buildManagedNovel } from '../src/services/managedBook.ts';
+
+const { window: jsdomWindow } = new JSDOM('');
+globalThis.DOMParser = jsdomWindow.DOMParser;
+globalThis.NodeFilter = jsdomWindow.NodeFilter;
+
+let mockInvoke = async () => null;
+
+globalThis.window = {
+  __TAURI__: {
+    core: {
+      invoke: (command, args) => mockInvoke(command, args)
+    }
+  }
+};
+
+const {
+  decodeHtmlEntities,
+  extractHomeHtmlLinks,
+  normalizeChmPath,
+  parseChmHhc,
+  planChmChapters
+} = await import('../src/services/chmHhc.ts');
+
+const {
+  base64ToUint8Array,
+  canUseNativeChm,
+  clearAllNativeChm,
+  clearNativeChmBook,
+  closeNativeChm,
+  openNativeChm,
+  readNativeChmBinary,
+  readNativeChmTextBatch
+} = await import('../src/services/nativeChm.ts');
+
+const {
+  CHM_EAGER_MAX_CHAPTERS,
+  CHM_EAGER_MAX_HTML_BYTES,
+  CHM_TEXT_BATCH_SIZE,
+  hydrateChmChapterWindow,
+  makeChmId,
+  parseChmFileLazy,
+  parseChmNativeArchive,
+  sanitizeChmHtml
+} = await import('../src/services/chmParser.ts');
+
+// ---- 1. 路径归一化测试 ----
+
+test('normalizeChmPath 去除 ms-its/its/mk 前缀、反斜杠并做根目录 .. 钳位', () => {
+  assert.deepEqual(
+    normalizeChmPath('ms-its:book.chm::/htmlhelp/About_Doc.html#top?v=1'),
+    { path: 'htmlhelp/About_Doc.html', fragment: 'top?v=1' }
+  );
+  assert.deepEqual(
+    normalizeChmPath('ms-its:book.chm::/html/ch1.htm?foo=bar#sec2'),
+    { path: 'html/ch1.htm', fragment: 'sec2' }
+  );
+  assert.deepEqual(
+    normalizeChmPath('its:archive.chm::\\docs\\intro.htm'),
+    { path: 'docs/intro.htm', fragment: '' }
+  );
+  assert.deepEqual(
+    normalizeChmPath('mk:@MSITStore:C:\\books\\test.chm::/a/b/../c.htm#p1'),
+    { path: 'a/c.htm', fragment: 'p1' }
+  );
+  // 真实样本 bibles_big5.chm：根目录下的 ../B01C001.htm 钳位为 B01C001.htm
+  assert.deepEqual(
+    normalizeChmPath('../B01C001.htm', 'index.hhc'),
+    { path: 'B01C001.htm', fragment: '' }
+  );
+  assert.deepEqual(
+    normalizeChmPath('..\\..\\sub\\page.htm', 'a/index.htm'),
+    { path: 'sub/page.htm', fragment: '' }
+  );
+  assert.deepEqual(
+    normalizeChmPath('./ch2.htm#s1', 'chapters/ch1.htm'),
+    { path: 'chapters/ch2.htm', fragment: 's1' }
+  );
+  assert.deepEqual(
+    normalizeChmPath('#local-sec', 'chapters/ch1.htm'),
+    { path: 'chapters/ch1.htm', fragment: 'local-sec' }
+  );
+});
+
+test('normalizeChmPath 拒绝外部协议与空路径', () => {
+  for (const bad of [
+    '',
+    '   ',
+    'http://example.com/a.htm',
+    'https://example.com/a.htm',
+    'javascript:alert(1)',
+    'data:text/html,<script>1</script>',
+    'mailto:user@example.com',
+    'tel:+1234567',
+    '//evil.example/a.htm',
+    '#only-anchor-no-base'
+  ]) {
+    assert.equal(normalizeChmPath(bad), null, `应拒绝路径: ${bad}`);
+  }
+});
+
+// ---- 2. HHC 解析测试 ----
+
+test('parseChmHhc 支持多层 ul 嵌套、数字/命名实体、无闭合 object 与大小写属性', () => {
+  const htmlPathMap = new Map([
+    ['dir/b01c001.htm', 'Dir/B01C001.htm'],
+    ['dir/ch2.htm', 'Dir/Ch2.htm'],
+    ['sub/leaf.htm', 'Sub/Leaf.htm']
+  ]);
+
+  const hhc = `
+  <!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML//EN">
+  <HTML><BODY>
+  <!-- <OBJECT type="text/sitemap"><param name="Name" value="Commented"></OBJECT> -->
+  <OBJECT type="text/site properties">
+    <param name="ImageType" value="Folder">
+  </OBJECT>
+  <UL>
+    <LI><OBJECT type="text/sitemap">
+      <PARAM NAME="Name" VALUE="第一部分 &amp; &lt;卷一&gt;">
+    </OBJECT>
+    <UL>
+      <LI><OBJECT TYPE='TEXT/SITEMAP'>
+        <param name='name' value='&#21644;&#x548c; &quot;创世记&quot;'>
+        <param name='Local' value='../Dir\\B01C001.htm#v1'>
+      <LI><OBJECT type="text/sitemap">
+        <param name="Name" value="无闭合标签 -> 下章">
+        <param name="Local" value="ms-its:book.chm::/dir/ch2.htm">
+      <UL>
+        <LI><OBJECT type="text/sitemap">
+          <param name="Name" value="三级子节点">
+          <param name="Local" value="Sub/Leaf.htm">
+        </OBJECT>
+      </UL>
+    </UL>
+    <LI><OBJECT type="text/sitemap">
+      <param name="Name" value="空分组">
+    </OBJECT>
+  </UL>
+  </BODY></HTML>`;
+
+  const items = parseChmHhc(hhc, 'toc.hhc', htmlPathMap);
+  assert.deepEqual(items, [
+    { title: '第一部分 & <卷一>', depth: 0, path: null },
+    { title: '和和 "创世记"', depth: 1, path: 'Dir/B01C001.htm', fragment: 'v1' },
+    { title: '无闭合标签 -> 下章', depth: 1, path: 'Dir/Ch2.htm' },
+    { title: '三级子节点', depth: 2, path: 'Sub/Leaf.htm' },
+    { title: '空分组', depth: 0, path: null }
+  ]);
+  assert.equal(decodeHtmlEntities('A &amp; &#21644;&#x548c;'), 'A & 和和');
+  assert.equal(decodeHtmlEntities('&#21644; &#x548c;'), '和 和');
+});
+
+// ---- 3. 首页链接提取与三层章节规划 ----
+
+test('planChmChapters 完整 .hhc 型：保持层级与去重，纯分组节点继承首个有效子节点索引，剩余 HTML 自然序追加', () => {
+  const htmlPathMap = new Map([
+    ['ch1.htm', 'ch1.htm'],
+    ['ch2.htm', 'ch2.htm'],
+    ['ch10.htm', 'ch10.htm']
+  ]);
+  const hhcItems = parseChmHhc(`
+    <UL>
+      <LI><OBJECT type="text/sitemap"><param name="Name" value="卷一"></OBJECT>
+      <UL>
+        <LI><OBJECT type="text/sitemap"><param name="Name" value="子分组"></OBJECT>
+        <UL>
+          <LI><OBJECT type="text/sitemap"><param name="Name" value="第一章 第一节"><param name="Local" value="ch1.htm#s1"></OBJECT>
+          <LI><OBJECT type="text/sitemap"><param name="Name" value="第一章 第二节"><param name="Local" value="ch1.htm#s2"></OBJECT>
+        </UL>
+      </UL>
+      <LI><OBJECT type="text/sitemap"><param name="Name" value="空尾部"></OBJECT>
+    </UL>
+  `, '', htmlPathMap);
+
+  const plan = planChmChapters({
+    hhcItems,
+    htmlEntries: [
+      { path: 'ch10.htm', size: 100 },
+      { path: 'ch2.htm', size: 100 },
+      { path: 'ch1.htm', size: 100 }
+    ]
+  });
+
+  // 1/3 = 33.3% >= 20%，不触发首页链接层；ch10 与 ch2 按自然序追加在 ch1 之后
+  assert.deepEqual(
+    plan.chapters.map((c) => c.path),
+    ['ch1.htm', 'ch2.htm', 'ch10.htm']
+  );
+  assert.deepEqual(plan.outline, [
+    { title: '卷一', depth: 0, chapterIndex: 0, fragment: 's1' },
+    { title: '子分组', depth: 1, chapterIndex: 0, fragment: 's1' },
+    { title: '第一章 第一节', depth: 2, chapterIndex: 0, fragment: 's1' },
+    { title: '第一章 第二节', depth: 2, chapterIndex: 0, fragment: 's2' },
+    { title: '空尾部', depth: 0, chapterIndex: null }
+  ]);
+});
+
+test('planChmChapters yunhai 型：.hhc 覆盖不足 20% 时按首页链接补充，再追加未覆盖 HTML', () => {
+  const htmlEntries = [
+    'index.htm', 'c1.htm', 'c2.htm', 'c3.htm', 'c4.htm', 'c5.htm', 'c6.htm', 'extra10.htm', 'extra2.htm'
+  ];
+  const htmlPathMap = new Map(htmlEntries.map((p) => [p.toLowerCase(), p]));
+  const hhcItems = [
+    { title: '首页', depth: 0, path: 'index.htm' }
+  ]; // 1/9 = 11.1% < 20%
+  const homeHtml = `
+    <html><body>
+      <!-- <a href="c6.htm">隐藏</a> -->
+      <a href="c3.htm"><span>第三回</span></a>
+      <a href="c1.htm#start">第一回 &amp; 序</a>
+      <a href="c2.htm">第二回</a>
+      <a href="https://example.com">外链忽略</a>
+    </body></html>
+  `;
+  const homeLinks = extractHomeHtmlLinks(homeHtml, 'index.htm', htmlPathMap);
+  assert.deepEqual(homeLinks, [
+    { title: '第三回', path: 'c3.htm' },
+    { title: '第一回 & 序', path: 'c1.htm', fragment: 'start' },
+    { title: '第二回', path: 'c2.htm' }
+  ]);
+
+  const plan = planChmChapters({
+    hhcItems,
+    homeLinks,
+    homePath: 'index.htm',
+    htmlEntries
+  });
+
+  assert.deepEqual(
+    plan.chapters.map((c) => c.path),
+    ['index.htm', 'c3.htm', 'c1.htm', 'c2.htm', 'c4.htm', 'c5.htm', 'c6.htm', 'extra2.htm', 'extra10.htm']
+  );
+  assert.equal(plan.stats.hhcCoveredCount, 1);
+  assert.equal(plan.stats.homeCoveredCount, 3);
+  assert.equal(plan.stats.fallbackAddedCount, 5);
+  assert.equal(plan.outline.length, 9);
+  assert.equal(plan.outline[1].title, '第三回');
+  assert.equal(plan.outline[1].chapterIndex, 1);
+});
+
+test('planChmChapters gonglue 型：无 .hhc 与首页链接时全量按自然序建章', () => {
+  const plan = planChmChapters({
+    hhcItems: [],
+    homeLinks: [],
+    htmlEntries: ['page10.htm', 'page2.htm', 'page1.htm']
+  });
+  assert.deepEqual(
+    plan.chapters.map((c) => c.path),
+    ['page1.htm', 'page2.htm', 'page10.htm']
+  );
+});
+
+// ---- 4. 正文净化 sanitizeChmHtml ----
+
+test('sanitizeChmHtml 拦截脚本/框架/危险链接，并转换 a[name]、图片路径与内部链接', () => {
+  const htmlPathMap = new Map([
+    ['dir/ch2.htm', 'Dir/Ch2.htm'],
+    ['root.htm', 'Root.htm']
+  ]);
+  const imagePathMap = new Map([
+    ['images/pic.png', 'Images/Pic.png'],
+    ['dir/inline.jpg', 'Dir/Inline.jpg']
+  ]);
+
+  const raw = `
+    <script>alert(1)</script>
+    <style>body { color: red; }</style>
+    <p onclick="evil()">正文<a name="anchor1"></a></p>
+    <img src="..\\Images\\Pic.png" alt="图1">
+    <img src="missing.png" alt="丢失">
+    <img src="data:image/png;base64,AAAA" alt="内联">
+    <svg viewBox="0 0 10 10"><image xlink:href="Inline.jpg" /></svg>
+    <a href="Ch2.htm#sec">下一章</a>
+    <a href="../Root.htm">回首页</a>
+    <a href="https://example.com/doc">安全外链</a>
+    <a href="javascript:alert(2)">危险脚本链</a>
+    <a href="mailto:test@example.com">邮件忽略</a>
+  `;
+
+  const out = sanitizeChmHtml(raw, 'Dir/Ch1.htm', { htmlPathMap, imagePathMap });
+  assert.ok(!/<script/i.test(out));
+  assert.ok(!/<style/i.test(out));
+  assert.ok(!/onclick=/i.test(out));
+  assert.ok(!/javascript:/i.test(out));
+  assert.ok(!/mailto:/i.test(out));
+  assert.ok(!/missing\.png/i.test(out));
+
+  assert.ok(out.includes('id="anchor1"'), `应补全 id="anchor1": ${out}`);
+  assert.ok(out.includes('data-zip-path="Images/Pic.png"'), `应转为 data-zip-path: ${out}`);
+  assert.ok(!/src="[^"]*Pic\.png"/i.test(out), `命中图片应移除 src: ${out}`);
+  assert.ok(out.includes('data:image/png;base64,AAAA'), `应保留 data:image/: ${out}`);
+  assert.ok(out.includes('data-zip-path="Dir/Inline.jpg"'), `SVG image 应转为 data-zip-path: ${out}`);
+  assert.ok(out.includes('href="/Dir/Ch2.htm#sec"'), `内部链接应归一化: ${out}`);
+  assert.ok(out.includes('href="/Root.htm"'), `根目录钳位链接应归一化: ${out}`);
+  const doc = new DOMParser().parseFromString(out, 'text/html');
+  const href = doc.querySelector('a[href*="Ch2.htm"]').getAttribute('href');
+  const chapters = [{ sourcePath: 'Dir/Ch1.htm' }, { sourcePath: 'Dir/Ch2.htm' }];
+  assert.deepEqual(resolveEpubLink(href, chapters[0], chapters), { chapterIndex: 1, fragment: 'sec' });
+  assert.ok(out.includes('href="https://example.com/doc"'), `应保留 https 外链: ${out}`);
+
+  const framesetOut = sanitizeChmHtml(
+    '<frameset cols="20%,80%"><frame src="nav.htm"><frame src="main.htm"></frameset>',
+    'index.htm',
+    { htmlPathMap, imagePathMap }
+  );
+  assert.ok(!/<frameset|<frame/i.test(framesetOut), `frameset 应被清除: ${framesetOut}`);
+});
+
+// ---- 5. 原生桥接、串行队列、快路径与懒加载窗口 ----
+
+test('nativeChm 按 archiveId 串行化 open/close，透传安全限制错误，支持 base64 解码', async () => {
+  assert.equal(canUseNativeChm(), true);
+  assert.deepEqual(Array.from(base64ToUint8Array('AQID')), [1, 2, 3]);
+
+  const order = [];
+  mockInvoke = async (command, args) => {
+    order.push(`${command}:${args.archiveId}`);
+    if (command === 'chm_open') {
+      await new Promise((r) => setTimeout(r, 15));
+      if (args.path === 'bad-security') {
+        throw 'NATIVE_SECURITY_LIMIT: 路径越界';
+      }
+      if (args.path === 'bad-limit') {
+        throw 'NATIVE_LIMIT_EXCEEDED: 文件过大';
+      }
+      return {
+        archiveId: args.archiveId,
+        title: 'Test',
+        htmlEntries: [],
+        imageEntries: [],
+        cssEntries: []
+      };
+    }
+    if (command === 'chm_close') {
+      await new Promise((r) => setTimeout(r, 5));
+      return null;
+    }
+    if (command === 'chm_read_text_batch') {
+      return { texts: [{ path: args.paths[0], text: '<p>ok</p>', size: 9 }], totalBytes: 9 };
+    }
+    if (command === 'chm_read_binary') {
+      return { path: args.path, mime: 'image/png', size: 3, bytesBase64: 'AQID' };
+    }
+    return null;
+  };
+
+  await Promise.all([
+    openNativeChm('chm-seq', '/safe/a.chm'),
+    closeNativeChm('chm-seq'),
+    openNativeChm('chm-seq', '/safe/a.chm')
+  ]);
+  assert.deepEqual(order, ['chm_open:chm-seq', 'chm_close:chm-seq', 'chm_open:chm-seq']);
+
+  const texts = await readNativeChmTextBatch('chm-seq', ['a.htm']);
+  assert.equal(texts.totalBytes, 9);
+  assert.equal(texts.texts[0].text, '<p>ok</p>');
+
+  const bin = await readNativeChmBinary('chm-seq', 'cover.png');
+  assert.equal(bin.bytesBase64, 'AQID');
+
+  await clearNativeChmBook('chm-seq');
+  await clearAllNativeChm();
+
+  await assert.rejects(
+    () => openNativeChm('chm-sec', 'bad-security'),
+    (err) => err.code === 'NATIVE_SECURITY_LIMIT'
+  );
+  await assert.rejects(
+    () => openNativeChm('chm-lim', 'bad-limit'),
+    (err) => err.code === 'NATIVE_LIMIT_EXCEEDED'
+  );
+});
+
+test('parseChmFileLazy 缺少 nativePath 时抛出含 NATIVE_UNSUPPORTED 的错误', async () => {
+  await assert.rejects(
+    () => parseChmFileLazy({ name: 'book.chm' }),
+    (err) => err.code === 'NATIVE_UNSUPPORTED' && /NATIVE_UNSUPPORTED/.test(err.message)
+  );
+});
+
+test('CHM 自有存档恢复目录深度与章节锚点', async () => {
+  const book = {
+    id: 'chm',
+    type: 'novel',
+    format: 'chm',
+    chapters: [{ sourcePath: 'Dir/Ch1.htm', htmlContent: '<p id="sec">正文</p>' }],
+    chmOutline: [
+      { title: '分组', depth: 0, chapterIndex: null },
+      { title: '小节', depth: 1, chapterIndex: 0, fragment: 'sec' }
+    ]
+  };
+  const archive = await buildManagedNovel(book, 'test-fingerprint');
+  const reopened = { id: 'chm' };
+  applyManagedNovel(reopened, structuredClone(archive));
+  assert.deepEqual(reopened.chmOutline, book.chmOutline);
+  assert.equal(reopened.chapters[0].sourcePath, 'Dir/Ch1.htm');
+  assert.match(reopened.chapters[0].htmlContent, /id="sec"/);
+});
+
+test('parseChmNativeArchive metadataOnly 快路径提取首页 <title> 与封面后关闭会话', async () => {
+  const calls = [];
+  mockInvoke = async (command, args) => {
+    calls.push({ command, args });
+    if (command === 'chm_open') {
+      return {
+        archiveId: args.archiveId,
+        title: '',
+        homePath: 'index.htm',
+        coverPath: 'images/cover.png',
+        htmlEntries: [{ path: 'index.htm', size: 100 }, { path: 'ch1.htm', size: 200 }],
+        imageEntries: [{ path: 'images/cover.png', size: 3, mime: 'image/png' }],
+        cssEntries: []
+      };
+    }
+    if (command === 'chm_read_text_batch') {
+      return {
+        texts: [{ path: 'index.htm', text: '<html><head><title>元数据标题</title></head></html>', size: 50 }],
+        totalBytes: 50
+      };
+    }
+    if (command === 'chm_read_binary') {
+      return { path: 'images/cover.png', mime: 'image/png', size: 3, bytesBase64: 'AQID' };
+    }
+    return null;
+  };
+
+  const meta = await parseChmNativeArchive('/safe/meta.chm', { id: makeChmId(), metadataOnly: true });
+  assert.equal(meta.format, 'chm');
+  assert.equal(meta.title, '元数据标题');
+  assert.equal(meta.metadataOnly, true);
+  assert.equal(meta.chapters, null);
+  assert.equal(meta.pageCount, 2);
+  assert.ok(meta.coverBlob instanceof Blob);
+  assert.equal(calls.at(-1).command, 'chm_close');
+  if (meta.cover?.startsWith('blob:')) URL.revokeObjectURL(meta.cover);
+});
+
+test('parseChmNativeArchive 小型 CHM 全量加载并支持 zipContent 图片读取与 sourceDispose', async () => {
+  const calls = [];
+  mockInvoke = async (command, args) => {
+    calls.push({ command, args });
+    if (command === 'chm_open') {
+      return {
+        archiveId: args.archiveId,
+        title: '小书',
+        homePath: 'ch1.htm',
+        hhcPath: 'toc.hhc',
+        hhcText: '<UL><LI><OBJECT type="text/sitemap"><param name="Name" value="第一章"><param name="Local" value="ch1.htm"></OBJECT></UL>',
+        coverPath: null,
+        htmlEntries: [{ path: 'ch1.htm', size: 40 }],
+        imageEntries: [{ path: 'img/a.png', size: 3, mime: 'image/png' }],
+        cssEntries: []
+      };
+    }
+    if (command === 'chm_read_text_batch') {
+      return {
+        texts: [{ path: 'ch1.htm', text: '<p>内容</p><img src="img\\a.png">', size: 40 }],
+        totalBytes: 40
+      };
+    }
+    if (command === 'chm_read_binary') {
+      return { path: args.path, mime: 'image/png', size: 3, bytesBase64: 'AQID' };
+    }
+    return null;
+  };
+
+  const book = await parseChmNativeArchive('/safe/small.chm', { id: 'chm_small' });
+  assert.equal(book.chapters.length, 1);
+  assert.equal(book.chapters[0].chmLazy, false);
+  assert.ok(book.chapters[0].htmlContent.includes('data-zip-path="img/a.png"'));
+  assert.equal(book.chmLoadChapters, null);
+
+  const blob = await book.zipContent.file('img/a.png').async('blob');
+  assert.equal(blob.size, 3);
+  assert.equal(blob.type, 'image/png');
+
+  await book.sourceDispose();
+  assert.equal(calls.at(-1).command, 'chm_close');
+});
+
+test('parseChmNativeArchive 大型 CHM 走懒加载并通过 hydrateChmChapterWindow 按需加载窗口', async () => {
+  assert.equal(CHM_EAGER_MAX_CHAPTERS, 200);
+  assert.equal(CHM_EAGER_MAX_HTML_BYTES, 24 * 1024 * 1024);
+  assert.equal(CHM_TEXT_BATCH_SIZE, 128);
+
+  const totalChapters = 210;
+  const htmlEntries = Array.from({ length: totalChapters }, (_, i) => ({
+    path: `ch${i}.htm`,
+    size: 50
+  }));
+  const batchCalls = [];
+
+  mockInvoke = async (command, args) => {
+    if (command === 'chm_open') {
+      return {
+        archiveId: args.archiveId,
+        title: '超大 CHM',
+        homePath: 'ch0.htm',
+        hhcPath: '',
+        hhcText: '',
+        coverPath: null,
+        htmlEntries,
+        imageEntries: [],
+        cssEntries: []
+      };
+    }
+    if (command === 'chm_read_text_batch') {
+      batchCalls.push(args.paths);
+      return {
+        texts: args.paths.map((p) => ({
+          path: p,
+          text: `<p>章节 ${p}</p>`,
+          size: 20
+        })),
+        totalBytes: args.paths.length * 20
+      };
+    }
+    return null;
+  };
+
+  const book = await parseChmNativeArchive('/safe/large.chm', {
+    id: 'chm_large',
+    initialChapterIndex: 10
+  });
+
+  assert.equal(book.chapters.length, totalChapters);
+  assert.equal(typeof book.chmLoadChapters, 'function');
+
+  // 默认前 1 后 8 窗口：以 10 为中心，应预加载 9..18 共 10 章
+  for (let i = 0; i < totalChapters; i++) {
+    const inInitialWindow = i >= 9 && i <= 18;
+    assert.equal(book.chapters[i].chmLazy, !inInitialWindow, `chapter ${i} lazy mismatch`);
+    if (inInitialWindow) {
+      assert.ok(book.chapters[i].htmlContent.includes(`章节 ch${i}.htm`));
+    } else {
+      assert.equal(book.chapters[i].htmlContent, '');
+    }
+  }
+  // ch0.htm 曾为首页链接规划预读 1 次，初始窗口 [9..18] 预读 1 次
+  assert.equal(batchCalls.length, 2);
+  assert.deepEqual(batchCalls[0], ['ch0.htm']);
+  assert.equal(batchCalls[1].length, 10);
+
+  // 翻页到第 100 章时触发窗口加载（前 1 后 8 -> 99..108）
+  const loaded = await hydrateChmChapterWindow(book, 100, 1, 8);
+  assert.equal(loaded.length, 10);
+  for (let i = 99; i <= 108; i++) {
+    assert.equal(book.chapters[i].chmLazy, false);
+    assert.ok(book.chapters[i].htmlContent.includes(`章节 ch${i}.htm`));
+  }
+
+  // 重复在同一窗口调用不应再次发 IPC
+  const loadedAgain = await hydrateChmChapterWindow(book, 100, 1, 8);
+  assert.deepEqual(loadedAgain, []);
+  assert.equal(batchCalls.length, 3);
+});
+
+test('parseChmNativeArchive 总 HTML 超过 24 MiB 时即使章节数 <= 200 也启用懒加载', async () => {
+  const htmlEntries = Array.from({ length: 5 }, (_, i) => ({
+    path: `big${i}.htm`,
+    size: 6 * 1024 * 1024
+  }));
+  const batchCalls = [];
+
+  mockInvoke = async (command, args) => {
+    if (command === 'chm_open') {
+      return {
+        archiveId: args.archiveId,
+        title: '大字节 CHM',
+        homePath: null,
+        hhcPath: '',
+        hhcText: '',
+        coverPath: null,
+        htmlEntries,
+        imageEntries: [],
+        cssEntries: []
+      };
+    }
+    if (command === 'chm_read_text_batch') {
+      batchCalls.push(args.paths);
+      return {
+        texts: args.paths.map((p) => ({ path: p, text: `<p>${p}</p>`, size: 12 })),
+        totalBytes: args.paths.length * 12
+      };
+    }
+    return null;
+  };
+
+  const book = await parseChmNativeArchive('/safe/huge-bytes.chm', { id: 'chm_bytes' });
+  assert.equal(typeof book.chmLoadChapters, 'function');
+  assert.equal(batchCalls.length, 1);
+  // 5 章全在前 1 后 8 范围内，初始窗口全部预加载完成
+  assert.ok(book.chapters.every((c) => c.chmLazy === false));
+});
+
+test('chm_read_text_batch 被总量截断时自动二分拆批补读且并发窗口去重', async () => {
+  const htmlEntries = Array.from({ length: 205 }, (_, i) => ({
+    path: `p${i}.htm`,
+    size: 100
+  }));
+  const requestedPaths = [];
+
+  mockInvoke = async (command, args) => {
+    if (command === 'chm_open') {
+      return {
+        archiveId: args.archiveId,
+        title: '分批测试',
+        homePath: null,
+        hhcPath: '',
+        hhcText: '',
+        coverPath: null,
+        htmlEntries,
+        imageEntries: [],
+        cssEntries: []
+      };
+    }
+    if (command === 'chm_read_text_batch') {
+      requestedPaths.push(args.paths);
+      // 模拟单次最多只返回前 2 条，触发递归二分补读
+      const slice = args.paths.slice(0, 2);
+      return {
+        texts: slice.map((p) => ({ path: p, text: `<p>正文:${p}</p>`, size: 20 })),
+        totalBytes: slice.length * 20
+      };
+    }
+    return null;
+  };
+
+  const book = await parseChmNativeArchive('/safe/split.chm', { id: 'chm_split' });
+  // 初始窗口 0..8 共 9 章应全部加载成功
+  for (let i = 0; i <= 8; i++) {
+    assert.equal(book.chapters[i].chmLazy, false);
+    assert.ok(book.chapters[i].htmlContent.includes(`正文:p${i}.htm`));
+  }
+
+  requestedPaths.length = 0;
+  // 并发调用重叠窗口 [20..25] 与 [22..28]，每章只应被读一次
+  const [r1, r2] = await Promise.all([
+    hydrateChmChapterWindow(book, 20, 0, 5),
+    hydrateChmChapterWindow(book, 22, 0, 6)
+  ]);
+  assert.equal(r1.length, 6);
+  assert.equal(r2.length, 7);
+  for (let i = 20; i <= 28; i++) {
+    assert.equal(book.chapters[i].chmLazy, false);
+    assert.ok(book.chapters[i].htmlContent.includes(`正文:p${i}.htm`));
+  }
+});
