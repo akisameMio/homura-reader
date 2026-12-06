@@ -4,8 +4,9 @@
    先读中央目录，再按条目读取压缩数据。JSZip 仅解压单个有界条目并校验 CRC，
    不加载整个远端压缩包。支持 ZIP64，拒绝多卷、加密和越界条目。
    ========================================================================== */
-import JSZip from 'jszip';
 import type { RangeSource } from './webdavBooks.ts';
+import { ZIP_FAIL_MESSAGE, unpackZipEntryBytes, type UnpackZipEntryResult } from './zipUnpackCore.ts';
+import { canUseComputeWorker, isWorkerInfraError, runComputeTask } from './computeWorkerClient.ts';
 
 export interface RemoteZipEntry {
   name: string;
@@ -36,7 +37,8 @@ const MAX_TEXT = 8 * 1024 * 1024;
 const COALESCE_GAP = 64 * 1024;
 const COALESCE_CHUNK = 1024 * 1024;
 const LOCAL_HEADER_SLACK = 64;
-const fail = () => new Error('远端压缩包无效、已加密或超过安全限制');
+const WORKER_ZIP_UNPACK_THRESHOLD_BYTES = 16 * 1024;
+const fail = () => new Error(ZIP_FAIL_MESSAGE);
 const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 function u64(bytes: DataView, offset: number) {
   const value = bytes.getUint32(offset, true) + bytes.getUint32(offset + 4, true) * 2 ** 32;
@@ -53,35 +55,6 @@ async function read(source: RangeSource, start: number, length: number) {
     result.set(chunk, offset);
   }
   return result;
-}
-
-const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
-  let value = index;
-  for (let bit = 0; bit < 8; bit++) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
-  return value >>> 0;
-});
-
-async function unpack(item: JSZip.JSZipObject, expected: number, crc: number, type: 'blob' | 'text') {
-  return new Promise<Blob | string>((resolve, reject) => {
-    const stream = (item as JSZip.JSZipObject & { internalStream(type: 'uint8array'): JSZip.JSZipStreamHelper<Uint8Array> }).internalStream('uint8array');
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    let checksum = 0xffffffff;
-    stream.on('data', (chunk: Uint8Array) => {
-      total += chunk.length;
-      if (total > expected) { stream.pause(); chunks.length = 0; reject(fail()); return; }
-      for (const byte of chunk) checksum = crcTable[(checksum ^ byte) & 255] ^ (checksum >>> 8);
-      chunks.push(chunk);
-    });
-    stream.on('error', reject);
-    stream.on('end', () => {
-      if (total !== expected || ((checksum ^ 0xffffffff) >>> 0) !== crc) { reject(fail()); return; }
-      const blob = new Blob(chunks as BlobPart[]);
-      if (type === 'blob') resolve(blob);
-      else void blob.text().then(resolve, reject);
-    });
-    stream.resume();
-  });
 }
 
 export async function openRemoteZip(source: RangeSource): Promise<RemoteZip> {
@@ -121,25 +94,33 @@ export async function openRemoteZip(source: RangeSource): Promise<RemoteZip> {
   const byName = new Map<string, InternalZipEntry>();
 
   async function unpackPacked(meta: InternalZipEntry, packed: Uint8Array, type: 'blob' | 'text') {
-    // 将单个条目封装为最小 ZIP，让现有 JSZip 执行解压与 CRC 校验。
-    const archive = new Uint8Array(30 + 5 + meta.compressed + 46 + 5 + 22);
-    const synthetic = view(archive);
-    synthetic.setUint32(0, 0x04034b50, true);
-    synthetic.setUint16(4, 20, true); synthetic.setUint16(8, meta.method, true);
-    synthetic.setUint32(14, meta.crc, true); synthetic.setUint32(18, meta.compressed, true); synthetic.setUint32(22, meta.uncompressed, true); synthetic.setUint16(26, 5, true);
-    archive.set(new TextEncoder().encode('entry'), 30); archive.set(packed, 35);
-    const c = 35 + meta.compressed;
-    synthetic.setUint32(c, 0x02014b50, true); synthetic.setUint16(c + 4, 20, true); synthetic.setUint16(c + 6, 20, true); synthetic.setUint16(c + 10, meta.method, true);
-    synthetic.setUint32(c + 16, meta.crc, true); synthetic.setUint32(c + 20, meta.compressed, true); synthetic.setUint32(c + 24, meta.uncompressed, true); synthetic.setUint16(c + 28, 5, true);
-    archive.set(new TextEncoder().encode('entry'), c + 46);
-    const e = c + 51;
-    synthetic.setUint32(e, 0x06054b50, true); synthetic.setUint16(e + 8, 1, true); synthetic.setUint16(e + 10, 1, true); synthetic.setUint32(e + 12, 51, true); synthetic.setUint32(e + 16, c, true);
-    const zip = await JSZip.loadAsync(archive);
-    const item = zip.file('entry');
-    if (!item) throw fail();
-    const unpacked = await unpack(item, meta.uncompressed, meta.crc, type);
+    const input = {
+      packed,
+      method: meta.method,
+      crc: meta.crc,
+      compressed: meta.compressed,
+      uncompressed: meta.uncompressed,
+      type
+    };
+    let result: UnpackZipEntryResult;
+    if (canUseComputeWorker() && meta.uncompressed >= WORKER_ZIP_UNPACK_THRESHOLD_BYTES) {
+      // packed 可能来自多条目共用的 windowBytes 子视图，转移前先独立拷贝，避免连带 detach 后续条目或回退数据。
+      const copy = packed.slice();
+      try {
+        result = await runComputeTask(
+          'zipUnpack',
+          { ...input, packed: copy },
+          { transfer: [copy.buffer] }
+        );
+      } catch (err) {
+        if (!isWorkerInfraError(err)) throw err;
+        result = await unpackZipEntryBytes(input);
+      }
+    } else {
+      result = await unpackZipEntryBytes(input);
+    }
     if (source.closed) throw new Error('远程读取已取消');
-    return unpacked;
+    return result.kind === 'text' ? result.text : result.blob;
   }
 
   function estimatedSpanEnd(meta: InternalZipEntry) {

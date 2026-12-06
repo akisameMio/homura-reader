@@ -2,38 +2,64 @@
    HOMURA · 书名排序与同名识别
    ========================================================================== */
 
-import { pinyin } from 'pinyin-pro';
+import {
+  computeBookSearchKey,
+  computeTitleSortKey,
+  normalizeBookTitle,
+  type SearchKey,
+  type SortKey
+} from './bookTitlesCore.ts';
+import { canUseComputeWorker, runComputeTask } from './computeWorkerClient.ts';
 import type { ReadingProgress } from '../types.ts';
+
+export {
+  computeBookSearchKey,
+  computeTitleSortKey,
+  normalizeBookTitle,
+  type SearchKey,
+  type SortKey
+};
+
+export const MAX_TITLE_CACHE_ENTRIES = 5000;
 
 const titleCollator = new Intl.Collator('en', {
   numeric: true,
   sensitivity: 'base',
   ignorePunctuation: true
 });
-interface SortKey { title: string; phonetic: string; group: number }
-interface SearchKey { title: string; author: string; pinyinFull: string; pinyinInitials: string }
+
 const sortKeys = new WeakMap<object, SortKey>();
 const searchKeys = new WeakMap<object, SearchKey>();
+const sortKeyByTitle = new Map<string, SortKey>();
+const searchKeyByCombined = new Map<string, SearchKey>();
 
-export function normalizeBookTitle(title: unknown) {
-  return String(title || '').normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
+function combinedKey(title: string, author: string): string {
+  return JSON.stringify([title, author]);
 }
 
-function bookSearchKey(book: { title?: unknown; author?: unknown }) {
+function setBounded<V>(map: Map<string, V>, key: string, value: V): void {
+  if (!map.has(key) && map.size >= MAX_TITLE_CACHE_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+function bookSearchKey(book: { title?: unknown; author?: unknown }): SearchKey {
   const title = normalizeBookTitle(book.title);
   const author = normalizeBookTitle(book.author);
   const cached = searchKeys.get(book);
   if (cached && cached.title === title && cached.author === author) return cached;
-  const combined = author ? `${title} ${author}` : title;
-  const pinyinFull = pinyin(combined, { toneType: 'none', type: 'array', nonZh: 'consecutive', v: true })
-    .join('')
-    .replace(/\s+/gu, '')
-    .toLowerCase();
-  const pinyinInitials = pinyin(combined, { pattern: 'first', toneType: 'none', type: 'array', nonZh: 'consecutive', v: true })
-    .join('')
-    .replace(/\s+/gu, '')
-    .toLowerCase();
-  const key = { title, author, pinyinFull, pinyinInitials };
+
+  const combined = combinedKey(title, author);
+  const shared = searchKeyByCombined.get(combined);
+  if (shared) {
+    searchKeys.set(book, shared);
+    return shared;
+  }
+
+  const key = computeBookSearchKey(title, author);
+  setBounded(searchKeyByCombined, combined, key);
   searchKeys.set(book, key);
   return key;
 }
@@ -49,15 +75,19 @@ export function matchesBookQuery(book: { title?: unknown; author?: unknown }, qu
   return key.pinyinFull.includes(compact) || key.pinyinInitials.includes(compact);
 }
 
-function titleSortKey(book: { title?: unknown }) {
+function titleSortKey(book: { title?: unknown }): SortKey {
   const title = normalizeBookTitle(book.title);
   const cached = sortKeys.get(book);
   if (cached && cached.title === title) return cached;
-  // 使用词组读音处理“重庆”等多音词；书名号等开头标点不参与排序。
-  const text = title.replace(/^[\p{P}\p{Z}]+/u, '');
-  const phonetic = pinyin(text, { toneType: 'none', type: 'array', nonZh: 'consecutive', v: true }).join('');
-  const group = /^[0-9]/.test(phonetic) ? 0 : /^[a-z]/i.test(phonetic) ? 1 : 2;
-  const key = { title, phonetic, group };
+
+  const shared = sortKeyByTitle.get(title);
+  if (shared) {
+    sortKeys.set(book, shared);
+    return shared;
+  }
+
+  const key = computeTitleSortKey(title);
+  setBounded(sortKeyByTitle, title, key);
   sortKeys.set(book, key);
   return key;
 }
@@ -81,4 +111,57 @@ export function sortShelfBooks<T extends { id: string; title?: unknown }>(books:
   if (key === 'title') list.sort(compareBookTitles);
   if (key === 'progress') list.sort((a, b) => (progressMap[b.id]?.updatedAt || 0) - (progressMap[a.id]?.updatedAt || 0));
   return list;
+}
+
+export async function prewarmBookTitleKeys(
+  items: Array<{ title?: unknown; author?: unknown }>,
+  options?: { minCount?: number }
+): Promise<number> {
+  const minCount = options?.minCount ?? 24;
+  if (!Array.isArray(items) || items.length === 0 || !canUseComputeWorker()) return 0;
+
+  const entries: Array<{ title: string; author: string }> = [];
+  const seenCombined = new Set<string>();
+
+  for (const item of items) {
+    if (!item) continue;
+    const title = normalizeBookTitle(item.title);
+    const author = normalizeBookTitle(item.author);
+    const combined = combinedKey(title, author);
+    if (seenCombined.has(combined)) continue;
+
+    if (!sortKeyByTitle.has(title) || !searchKeyByCombined.has(combined)) {
+      seenCombined.add(combined);
+      entries.push({ title, author });
+    }
+  }
+
+  if (entries.length === 0 || entries.length < minCount) return 0;
+
+  try {
+    const result = await runComputeTask('buildBookTitleIndex', { entries });
+    let stored = 0;
+    for (const sortKey of result.sortKeys) {
+      if (!sortKeyByTitle.has(sortKey.title)) {
+        setBounded(sortKeyByTitle, sortKey.title, sortKey);
+        stored += 1;
+      }
+    }
+    for (const searchKey of result.searchKeys) {
+      const combined = combinedKey(searchKey.title, searchKey.author);
+      if (!searchKeyByCombined.has(combined)) {
+        setBounded(searchKeyByCombined, combined, searchKey);
+        stored += 1;
+      }
+    }
+    return stored;
+  } catch {
+    // 后台预热失败时静默回退到按需主线程计算，不打断书架加载或导入。
+    return 0;
+  }
+}
+
+export function clearBookTitleCachesForTest(): void {
+  sortKeyByTitle.clear();
+  searchKeyByCombined.clear();
 }

@@ -6,10 +6,12 @@
    ========================================================================== */
 
 import type { Book } from '../types.ts';
-import { escapeHtml } from './utils.ts';
-import { decodeTxtBytesAsync } from './textEncoding.ts';
-import { splitMarkdownChapters } from './markdown.ts';
+import { NATIVE_TEXT_MAX_BYTES, decodeTxtBytesAsync } from './textEncoding.ts';
+import { splitTxtChapters } from './txtParserCore.ts';
+import { resolveMarkdownChapters, splitMarkdownChapters } from './markdown.ts';
 import { parseMobiFileData, parseMobiRangeSource } from './mobi.ts';
+import { canUseNativeBridge } from './nativeRuntime.ts';
+import { canUseComputeWorker, isWorkerInfraError, runComputeTask } from './computeWorkerClient.ts';
 import type { RangeSource } from './webdavBooks.ts';
 import { openPdfDocument, createPdfPageItems, renderPdfCoverBlob, destroyPdfDocument } from './pdf.ts';
 import { readPdfOutline } from './pdfOutline.ts';
@@ -89,55 +91,35 @@ export async function parsePdfFileLazy(file: File, signal?: AbortSignal) {
   }
 }
 
-const MAX_TXT_SINGLE_LINE_CHARS = 16_000;
-
-function splitOversizedLine(line: string): string[] {
-  if (line.length <= MAX_TXT_SINGLE_LINE_CHARS) return [line];
-  const parts: string[] = [];
-  let cursor = 0;
-  while (cursor < line.length) {
-    let end = Math.min(cursor + MAX_TXT_SINGLE_LINE_CHARS, line.length);
-    if (end < line.length) {
-      const slice = line.slice(cursor, end);
-      const breakAt = Math.max(slice.lastIndexOf('。'), slice.lastIndexOf('！'), slice.lastIndexOf('？'), slice.lastIndexOf('. '), slice.lastIndexOf(' '));
-      if (breakAt > MAX_TXT_SINGLE_LINE_CHARS * 0.5) end = cursor + breakAt + 1;
-    }
-    const piece = line.slice(cursor, end).trim();
-    if (piece) parts.push(piece);
-    cursor = end;
-  }
-  return parts;
-}
+const TXT_WORKER_SPLIT_MIN_CHARS = 128 * 1024;
+const MD_WORKER_SPLIT_MIN_CHARS = 64 * 1024;
 
 export async function parseTxtFile(txtFile: File) {
   try {
-    const rawText = await decodeTxtBytesAsync(await txtFile.arrayBuffer());
-    const lines = rawText.split(/\r\n?|\n/).map((l) => l.trim()).filter(Boolean).flatMap(splitOversizedLine);
     const title = txtFile.name.replace(/\.[^.]+$/, '');
-    const chapters: { title: string; htmlContent: string }[] = [];
-    let currentChapTitle = '开始';
-    let currentParagraphs: string[] = [];
-    const chapterRegex = /^(第[0-9零一二三四五六七八九十百千万]+[章节卷回话]|Chapter\s*\d+|序[章言]?|楔子|终章|尾声)/i;
+    let chapters: Array<{ title: string; htmlContent: string }>;
 
-    for (const line of lines) {
-      if (line.length < 40 && chapterRegex.test(line)) {
-        if (currentParagraphs.length > 0) {
-          chapters.push({ title: currentChapTitle, htmlContent: currentParagraphs.map(p => `<p>${escapeHtml(p)}</p>`).join('') });
-          currentParagraphs = [];
+    if (canUseComputeWorker() && (!canUseNativeBridge() || txtFile.size > NATIVE_TEXT_MAX_BYTES)) {
+      try {
+        ({ chapters } = await runComputeTask('parseTxt', { blob: txtFile, title }));
+      } catch (err) {
+        if (!isWorkerInfraError(err)) throw err;
+        const rawText = await decodeTxtBytesAsync(await txtFile.arrayBuffer());
+        chapters = splitTxtChapters(rawText, title);
+      }
+    } else {
+      const rawText = await decodeTxtBytesAsync(await txtFile.arrayBuffer());
+      if (canUseComputeWorker() && rawText.length >= TXT_WORKER_SPLIT_MIN_CHARS) {
+        try {
+          ({ chapters } = await runComputeTask('splitTxt', { rawText, title }));
+        } catch (err) {
+          if (!isWorkerInfraError(err)) throw err;
+          chapters = splitTxtChapters(rawText, title);
         }
-        currentChapTitle = line;
       } else {
-        currentParagraphs.push(line);
-        if (currentParagraphs.length >= 60) {
-          chapters.push({ title: currentChapTitle, htmlContent: currentParagraphs.map(p => `<p>${escapeHtml(p)}</p>`).join('') });
-          currentParagraphs = [];
-        }
+        chapters = splitTxtChapters(rawText, title);
       }
     }
-    if (currentParagraphs.length > 0) {
-      chapters.push({ title: currentChapTitle, htmlContent: currentParagraphs.map(p => `<p>${escapeHtml(p)}</p>`).join('') });
-    }
-    if (chapters.length === 0) chapters.push({ title, htmlContent: '<p>（空文件）</p>' });
 
     return {
       id: 'txt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
@@ -159,9 +141,32 @@ export async function parseTxtFile(txtFile: File) {
 
 export async function parseMarkdownFile(mdFile: File) {
   try {
-    const rawText = (await decodeTxtBytesAsync(await mdFile.arrayBuffer())).replace(/\r\n?/g, '\n');
     const title = mdFile.name.replace(/\.[^.]+$/, '');
-    const chapters = splitMarkdownChapters(rawText, title);
+    let chapters: Array<{ title: string; htmlContent: string }>;
+
+    if (canUseComputeWorker() && (!canUseNativeBridge() || mdFile.size > NATIVE_TEXT_MAX_BYTES)) {
+      try {
+        const draft = await runComputeTask('parseMarkdownBlob', { blob: mdFile });
+        chapters = resolveMarkdownChapters(draft.chapters, title);
+      } catch (err) {
+        if (!isWorkerInfraError(err)) throw err;
+        const rawText = (await decodeTxtBytesAsync(await mdFile.arrayBuffer())).replace(/\r\n?/g, '\n');
+        chapters = splitMarkdownChapters(rawText, title);
+      }
+    } else {
+      const rawText = (await decodeTxtBytesAsync(await mdFile.arrayBuffer())).replace(/\r\n?/g, '\n');
+      if (canUseComputeWorker() && rawText.length >= MD_WORKER_SPLIT_MIN_CHARS) {
+        try {
+          const draft = await runComputeTask('parseMarkdown', { source: rawText });
+          chapters = resolveMarkdownChapters(draft.chapters, title);
+        } catch (err) {
+          if (!isWorkerInfraError(err)) throw err;
+          chapters = splitMarkdownChapters(rawText, title);
+        }
+      } else {
+        chapters = splitMarkdownChapters(rawText, title);
+      }
+    }
 
     return {
       id: 'md_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),

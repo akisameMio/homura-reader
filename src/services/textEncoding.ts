@@ -11,9 +11,18 @@ import {
   canUseNativeBridge,
   runNativeWithFallback
 } from './nativeRuntime.ts';
+import {
+  canUseComputeWorker,
+  isWorkerInfraError,
+  runComputeTask
+} from './computeWorkerClient.ts';
+import { decodeTxtBytes } from './textEncodingCore.ts';
+
+export { decodeTxtBytes };
 
 // TXT 通常远小于这个值；大文件继续交给 JS，避免 base64 和 IPC 先吃掉内存。
 export const NATIVE_TEXT_MAX_BYTES = 8 * 1024 * 1024;
+const WORKER_DECODE_MIN_BYTES = 128 * 1024;
 
 const TEXT_FALLBACK_CODES = [
   NativeErrorCode.UNAVAILABLE,
@@ -22,36 +31,6 @@ const TEXT_FALLBACK_CODES = [
   NativeErrorCode.COMMAND_FAILED,
   NativeErrorCode.INVALID_DATA
 ];
-
-function guessUtf16(bytes: Uint8Array) {
-  const pairs = Math.floor(Math.min(bytes.length, 65536) / 2);
-  if (!pairs) return null;
-  let evenZeros = 0;
-  let oddZeros = 0;
-  for (let i = 0; i < pairs * 2; i += 2) {
-    if (bytes[i] === 0) evenZeros++;
-    if (bytes[i + 1] === 0) oddZeros++;
-  }
-  const minimum = Math.max(1, Math.ceil(pairs * 0.15));
-  if (oddZeros >= minimum && oddZeros > evenZeros * 3) return 'utf-16le';
-  if (evenZeros >= minimum && evenZeros > oddZeros * 3) return 'utf-16be';
-  return null;
-}
-
-export function decodeTxtBytes(input: Uint8Array | ArrayBuffer) {
-  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
-  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return new TextDecoder('utf-8').decode(bytes);
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
-  // 无 BOM 的 UTF-16 英文也是合法 UTF-8 字节，必须先检查交错的零字节。
-  const utf16 = guessUtf16(bytes);
-  if (utf16) return new TextDecoder(utf16).decode(bytes);
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch (err) {
-    return new TextDecoder('gb18030').decode(bytes);
-  }
-}
 
 function textFromNativeResult(result: unknown) {
   if (result && typeof result === 'object' && typeof (result as { text?: unknown }).text === 'string') {
@@ -64,7 +43,22 @@ function textFromNativeResult(result: unknown) {
 // 同步的浏览器解码路径。返回值始终是字符串，调用方不感知后端差异。
 export async function decodeTxtBytesAsync(input: Uint8Array | ArrayBuffer) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
-  if (bytes.length === 0 || bytes.length > NATIVE_TEXT_MAX_BYTES || !canUseNativeBridge()) {
+  if (bytes.length === 0) {
+    return decodeTxtBytes(bytes);
+  }
+  if (bytes.length > NATIVE_TEXT_MAX_BYTES || !canUseNativeBridge()) {
+    if (canUseComputeWorker() && bytes.length >= WORKER_DECODE_MIN_BYTES) {
+      // 复制一份独立缓冲用于零拷贝移交，确保调用方传入的 bytes 不被 detach。
+      const copy = bytes.slice();
+      try {
+        return await runComputeTask('decodeTxt', { bytes: copy }, { transfer: [copy.buffer] });
+      } catch (err) {
+        if (isWorkerInfraError(err)) {
+          return decodeTxtBytes(bytes);
+        }
+        throw err;
+      }
+    }
     return decodeTxtBytes(bytes);
   }
 

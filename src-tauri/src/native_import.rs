@@ -564,6 +564,57 @@ mod tests {
     }
 
     #[test]
+    fn scans_and_stages_paths_with_spaces_and_literal_special_characters() {
+        let data_root = temp_dir("app data 中文");
+        let source_root = temp_dir("source folder 中文");
+        let folder = source_root.join("[作者] 第一 卷");
+        fs::create_dir_all(&folder).unwrap();
+        let name = "正文 %20 # +.txt";
+        let source = folder.join(name);
+        let bytes = "第一章\n带空格路径的导入正文".as_bytes();
+        fs::write(&source, bytes).unwrap();
+
+        for (index, selected) in [folder, source.clone()].into_iter().enumerate() {
+            let scan = scan_import_paths_from(&[selected]).unwrap();
+            assert_eq!(scan.files.len(), 1);
+            assert_eq!(scan.files[0].name, name);
+            let scanned = PathBuf::from(&scan.files[0].path);
+            assert_eq!(scanned, source.canonicalize().unwrap());
+            let staged =
+                stage_import_path_to(&data_root, &format!("book-{index}"), &scanned).unwrap();
+            assert_eq!(staged.name, name);
+            assert_eq!(fs::read(data_root.join(staged.native_path)).unwrap(), bytes);
+        }
+
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+        let _ = fs::remove_dir_all(data_root);
+        let _ = fs::remove_dir_all(source_root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_import_flush_uses_writable_handle_with_or_without_spaces() {
+        let data_root = temp_dir("flush-app-data");
+        let source_root = temp_dir("flush-source");
+        let bytes = b"Windows import flush regression";
+
+        for (index, name) in ["book.txt", "book with spaces.txt"].into_iter().enumerate() {
+            let source = source_root.join(name);
+            fs::write(&source, bytes).unwrap();
+
+            let staged =
+                stage_import_path_to(&data_root, &format!("book-{index}"), &source).unwrap();
+            assert_eq!(staged.name, name);
+            assert_eq!(staged.size, bytes.len() as u64);
+            assert_eq!(fs::read(data_root.join(staged.native_path)).unwrap(), bytes);
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+        }
+
+        let _ = fs::remove_dir_all(data_root);
+        let _ = fs::remove_dir_all(source_root);
+    }
+
+    #[test]
     fn stages_import_inside_native_storage() {
         let data_root = temp_dir("stage");
         let source_root = temp_dir("source");

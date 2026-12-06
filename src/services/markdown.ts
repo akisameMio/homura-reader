@@ -7,9 +7,14 @@
 
 import { Marked } from 'marked';
 import type { Token, Tokens } from 'marked';
+import { decodeTxtBytes } from './textEncodingCore.ts';
 import { escapeHtml, isSafeImageUrl, isSafeLinkUrl } from './utils.ts';
 
 const SAFE_CODE_LANG_RE = /^[a-z0-9_-]{1,32}$/i;
+export interface MarkdownChapterDraft {
+  headingHtml: string | null;
+  htmlContent: string;
+}
 
 const marked = new Marked({
   gfm: true,
@@ -55,11 +60,10 @@ export function renderMarkdown(source: string) {
   return marked.parse(source, { async: false });
 }
 
-export function splitMarkdownChapters(source: string, fallbackTitle: string) {
+export function splitMarkdownChaptersCore(source: string): MarkdownChapterDraft[] {
   // 先解析全文，使跨章节引用定义生效；只按顶层标题切分，代码/列表/引用不拆章。
   const tokens = marked.lexer(source);
-  const chapters: { title: string; htmlContent: string }[] = [];
-  const headingParser = new DOMParser();
+  const chapters: MarkdownChapterDraft[] = [];
   let buffer: Token[] = [];
   let heading: Tokens.Heading | null = null;
 
@@ -67,11 +71,8 @@ export function splitMarkdownChapters(source: string, fallbackTitle: string) {
     const html = marked.parser(buffer).trim();
     buffer = [];
     if (!html && !heading) return;
-    const title = heading
-      ? headingParser.parseFromString(marked.parser([heading]), 'text/html').body.textContent?.trim()
-      : '开始';
     chapters.push({
-      title: title || fallbackTitle,
+      headingHtml: heading ? marked.parser([heading]) : null,
       // 标题由阅读器章首页展示；只有标题的章节也不能丢失。
       htmlContent: html || '<p></p>'
     });
@@ -87,6 +88,25 @@ export function splitMarkdownChapters(source: string, fallbackTitle: string) {
   }
   flush();
 
-  if (!chapters.length) chapters.push({ title: fallbackTitle, htmlContent: '<p>（空文件）</p>' });
   return chapters;
+}
+
+export function resolveMarkdownChapters(chapters: MarkdownChapterDraft[], fallbackTitle: string) {
+  if (!chapters.length) return [{ title: fallbackTitle, htmlContent: '<p>（空文件）</p>' }];
+  const parser = new DOMParser();
+  return chapters.map(({ headingHtml, htmlContent }) => ({
+    title: headingHtml === null
+      ? '开始'
+      : parser.parseFromString(headingHtml, 'text/html').body.textContent?.trim() || fallbackTitle,
+    htmlContent
+  }));
+}
+
+export function splitMarkdownChapters(source: string, fallbackTitle: string) {
+  return resolveMarkdownChapters(splitMarkdownChaptersCore(source), fallbackTitle);
+}
+
+export async function parseMarkdownBlobCore(blob: Blob): Promise<{ chapters: MarkdownChapterDraft[] }> {
+  const rawText = decodeTxtBytes(await blob.arrayBuffer()).replace(/\r\n?/g, '\n');
+  return { chapters: splitMarkdownChaptersCore(rawText) };
 }

@@ -8,6 +8,7 @@
 import JSZip from 'jszip';
 import type { Book } from '../types.ts';
 import { openRemoteZip } from './remoteZip.ts';
+import { canUseComputeWorker } from './computeWorkerClient.ts';
 import {
   canUseNativeArchive,
   clearNativeArchiveBookCache,
@@ -19,8 +20,10 @@ import {
 } from './nativeArchive.ts';
 
 const IMAGE_ENTRY = /\.(jpg|jpeg|jfif|png|webp|gif|avif|bmp)$/i;
-// 非原生环境下超过 64 MiB 的压缩包优先走按需中央目录读取，避免 JSZip 整包载入触发 OOM
+// 非原生环境下超过 64 MiB 的压缩包优先走按需中央目录读取，避免 JSZip 整包载入触发 OOM；
+// 计算 Worker 可用时把阈值降到 2 MiB，按页把解压与 CRC 校验卸载到后台线程。
 const LARGE_BLOB_ZIP_THRESHOLD_BYTES = 64 * 1024 * 1024;
+const WORKER_BLOB_ZIP_THRESHOLD_BYTES = 2 * 1024 * 1024;
 
 // macOS 打包残留不是页面，提前剔掉免得白读内存。
 function isJunkArchivePath(path: string) {
@@ -125,9 +128,13 @@ export async function parseCbzFileLazy(file: File | null | undefined, options: C
     : file;
   if (!fallbackFile) return null;
 
+  const chunkedThreshold = canUseComputeWorker()
+    ? WORKER_BLOB_ZIP_THRESHOLD_BYTES
+    : LARGE_BLOB_ZIP_THRESHOLD_BYTES;
+
   // 浏览器或非原生回退打开大体积 CBZ/ZIP 时，先走 Blob.slice 分块中央目录读取，不整包喂给 JSZip。
   if (typeof fallbackFile.size === 'number'
-    && fallbackFile.size > LARGE_BLOB_ZIP_THRESHOLD_BYTES
+    && fallbackFile.size > chunkedThreshold
     && typeof fallbackFile.slice === 'function') {
     try {
       const size = fallbackFile.size;

@@ -16,9 +16,33 @@ import {
   canUseNativeBridge,
   runNativeWithFallback
 } from './nativeRuntime.ts';
+import {
+  canUseComputeWorker,
+  isWorkerInfraError,
+  runComputeTask
+} from './computeWorkerClient.ts';
+import { WorkerTaskError } from './workerProtocol.ts';
+import {
+  MAX_MOBI_IMAGE_SCAN_RECORDS,
+  MAX_MOBI_TEXT_BYTES,
+  MobiError,
+  NATIVE_MOBI_MAX_BYTES,
+  decodeText,
+  decompressMobiRecordsCore,
+  decompressPalmDoc,
+  imageMime,
+  mergeChunks,
+  parseMobiContainerFromBytes,
+  parseMobiHeaderFromRec0,
+  readU16,
+  readU32,
+  type MobiImageRecord
+} from './mobiContainerCore.ts';
 import { isSafeImageUrl } from './utils.ts';
 import { sanitizeElement } from './sanitize.ts';
 import type { RangeSource } from './webdavBooks.ts';
+
+export { MobiError, NATIVE_MOBI_MAX_BYTES };
 
 const TAG_HEADINGS = 'h1,h2,h3,h4,h5,h6,font,p,div,td,th';
 
@@ -30,12 +54,9 @@ const REC_PLACEHOLDER = /^__homura_rec_(\d+)__$/;
 const MOBI_TEXT_PAGE_MIN_LENGTH = 60;
 const MOBI_TEXT_PAGE_RATIO_LIMIT = 0.15;
 const MOBI_MIN_MANGA_IMAGES = 6;
-// 防止损坏的 MOBI 头声明超大 textLength 触发一次性分配数 GB 导致崩溃
-const MAX_MOBI_TEXT_BYTES = 128 * 1024 * 1024;
-const MAX_MOBI_IMAGE_SCAN_RECORDS = 20_000;
-
-// 大文件继续走 JS，避免 base64 与 IPC 先把内存吃掉；失败时始终有同步兜底。
-export const NATIVE_MOBI_MAX_BYTES = 16 * 1024 * 1024;
+const WORKER_MOBI_MIN_BYTES = 256 * 1024;
+const WORKER_MOBI_DECOMPRESS_MIN_BYTES = 64 * 1024;
+const WORKER_MOBI_RECORD_BUDGET_BYTES = 16 * 1024 * 1024;
 
 const MOBI_NATIVE_FALLBACK_CODES = [
   NativeErrorCode.UNAVAILABLE,
@@ -44,114 +65,6 @@ const MOBI_NATIVE_FALLBACK_CODES = [
   NativeErrorCode.COMMAND_FAILED,
   NativeErrorCode.INVALID_DATA
 ];
-
-class MobiError extends Error {
-  code: string;
-  constructor(code: string, message: string) {
-    super(message);
-    this.name = 'MobiError';
-    this.code = code;
-  }
-}
-
-function readU16(buf: Uint8Array, offset: number) {
-  return buf[offset] * 256 + buf[offset + 1];
-}
-
-function readU32(buf: Uint8Array, offset: number) {
-  return ((buf[offset] << 24) | (buf[offset + 1] << 16) | (buf[offset + 2] << 8) | buf[offset + 3]) >>> 0;
-}
-
-// ---- PalmDOC LZ77 解压：输出恰好 limit 字节，尾部记录附加数据直接忽略 ----
-
-function decompressPalmDoc(src: Uint8Array, limit: number) {
-  const out = new Uint8Array(limit);
-  let i = 0;
-  let o = 0;
-  const end = src.length;
-  while (i < end && o < limit) {
-    const c = src[i++];
-    if (c >= 1 && c <= 8) {
-      // 连续 c 个原文字节
-      for (let k = 0; k < c && i < end && o < limit; k++) out[o++] = src[i++];
-    } else if (c <= 0x7f) {
-      // 单字节原文（含 0x00）
-      out[o++] = c;
-    } else if (c <= 0xbf) {
-      // 两字节回溯：11 位距离 + 3 位长度
-      if (i >= end) break;
-      const c2 = src[i++];
-      const packed = (c << 8) | c2;
-      const distance = (packed >> 3) & 0x07ff;
-      const length = (packed & 0x07) + 3;
-      if (distance === 0 || distance > o) continue;
-      for (let k = 0; k < length && o < limit; k++) {
-        out[o] = out[o - distance];
-        o++;
-      }
-    } else {
-      // 0xC0-0xFF：空格 + 字符的快捷编码
-      if (o < limit) out[o++] = 0x20;
-      if (o < limit) out[o++] = c ^ 0x80;
-    }
-  }
-  return out.subarray(0, o);
-}
-
-// ---- PDB 记录表 ----
-
-function readPdbRecords(buf: Uint8Array) {
-  if (buf.length < 78) throw new MobiError('BAD_FILE', 'MOBI 文件头不完整');
-  const count = readU16(buf, 76);
-  if (count <= 0) throw new MobiError('BAD_FILE', 'MOBI 文件记录表为空');
-  if (78 + count * 8 > buf.length) throw new MobiError('BAD_FILE', 'MOBI 记录表超出文件范围');
-  const starts = new Array<number>(count + 1);
-  for (let i = 0; i < count; i++) starts[i] = readU32(buf, 78 + i * 8);
-  starts[count] = buf.length;
-  return starts;
-}
-
-// ---- 图片：按魔数判断 MIME，不信任扩展名 ----
-
-function imageMime(bytes: Uint8Array) {
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
-  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
-  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return 'image/gif';
-  if (bytes[0] === 0x42 && bytes[1] === 0x4d) return 'image/bmp';
-  if (bytes.length >= 12
-    && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
-    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
-    return 'image/webp';
-  }
-  return null;
-}
-
-function imageRecordAt(buf: Uint8Array, starts: number[], recordIndex: number): { start: number; end: number; mime: string } | null {
-  if (recordIndex < 0 || recordIndex + 1 >= starts.length) return null;
-  const start = starts[recordIndex];
-  const end = starts[recordIndex + 1] ?? buf.length;
-  if (start == null || start >= end) return null;
-  const mime = imageMime(buf.subarray(start, end));
-  return mime ? { start, end, mime } : null;
-}
-
-// ---- EXTH 元数据 ----
-
-interface ExthMeta {
-  coverOffset?: number;
-  cdeType?: string;
-  writingMode?: string;
-  pageProgression?: string;
-  title?: string;
-}
-
-/** 图片记录（PDB 记录区间 + 推算的 recindex） */
-interface MobiImageRecord {
-  recindex: number;
-  start: number;
-  end: number;
-  mime: string;
-}
 
 /** 原生/JS 统一的 MOBI 容器 */
 interface MobiContainer {
@@ -176,38 +89,6 @@ interface MobiPage {
   end: number | null;
   mime: string | null;
   recindex?: number;
-}
-
-function readExth(buf: Uint8Array, rec0: number, mobiLength: number): ExthMeta {
-  const base = rec0 + 16 + mobiLength;
-  if (String.fromCharCode(buf[base], buf[base + 1], buf[base + 2], buf[base + 3]) !== 'EXTH') {
-    return {};
-  }
-  const exthLength = readU32(buf, base + 4);
-  const count = readU32(buf, base + 8);
-  const result: ExthMeta = {};
-  let p = base + 12;
-  const limit = Math.min(base + exthLength, buf.length);
-  for (let i = 0; i < count && p + 8 <= limit; i++) {
-    const id = readU32(buf, p);
-    const len = readU32(buf, p + 4);
-    if (len < 8 || p + len > limit) break;
-    if (id === 201) result.coverOffset = readU32(buf, p + 8);
-    if (id === 123) result.cdeType = decodeText(buf.subarray(p + 8, p + len), 'utf-8').toLowerCase();
-    if (id === 525) result.writingMode = decodeText(buf.subarray(p + 8, p + len), 'utf-8').toLowerCase();
-    if (id === 527) result.pageProgression = decodeText(buf.subarray(p + 8, p + len), 'utf-8').toLowerCase();
-    if (id === 503) result.title = decodeText(buf.subarray(p + 8, p + len), 'utf-8');
-    p += len;
-  }
-  return result;
-}
-
-function decodeText(bytes: Uint8Array, encoding: string) {
-  try {
-    return new TextDecoder(encoding).decode(bytes).replace(/\0+$/, '').trim();
-  } catch (err) {
-    return '';
-  }
 }
 
 // ---- 正文净化 + 图片 recindex 解引用 ----
@@ -295,90 +176,20 @@ function pickChapterTitle(body: HTMLElement, fallbackTitle: string, index: numbe
 
 export function parseMobiBuffer(arrayBuffer: ArrayBuffer | Uint8Array, fallbackTitle = 'MOBI') {
   const buf = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
-  if (buf.length < 90) throw new MobiError('BAD_FILE', '文件过小，不是有效的 MOBI');
-
-  const starts = readPdbRecords(buf);
-  const rec0 = starts[0];
-  if (rec0 == null || rec0 + 0x70 > buf.length) {
-    throw new MobiError('BAD_FILE', 'MOBI 文件头超出文件范围');
-  }
-
-  const compression = readU16(buf, rec0);
-  const textLength = Math.min(readU32(buf, rec0 + 4), MAX_MOBI_TEXT_BYTES);
-  const textRecordCount = readU16(buf, rec0 + 8);
-  const recordSize = readU16(buf, rec0 + 10) || 4096;
-  const encryption = readU16(buf, rec0 + 12);
-
-  if (String.fromCharCode(buf[rec0 + 16], buf[rec0 + 17], buf[rec0 + 18], buf[rec0 + 19]) !== 'MOBI') {
-    throw new MobiError('BAD_FILE', '不是 MOBI 格式（可能为 AZW3/KF8 或 EPUB）');
-  }
-  if (encryption !== 0) {
-    throw new MobiError('DRM', '该 MOBI 带有 DRM 加密，暂不支持打开');
-  }
-  if (compression !== 1 && compression !== 2) {
-    throw new MobiError('COMPRESSION', '该 MOBI 使用 Huffman 压缩，暂不支持');
-  }
-
-  const mobiLength = readU32(buf, rec0 + 20);
-  const textEncodingRaw = readU32(buf, rec0 + 28);
-  const encoding = textEncodingRaw === 65001 ? 'utf-8' : 'windows-1252';
-  const firstImage = readU32(buf, rec0 + 0x6c);
-  const fullNameOffset = readU32(buf, rec0 + 0x54);
-  const fullNameLength = readU32(buf, rec0 + 0x58);
-  const exth = readExth(buf, rec0, mobiLength);
-  const headerTitle = fullNameLength > 0 && fullNameOffset > 0 && rec0 + fullNameOffset + fullNameLength <= buf.length
-    ? decodeText(buf.subarray(rec0 + fullNameOffset, rec0 + fullNameOffset + fullNameLength), encoding)
-    : '';
-
-  // 文本记录
-  const chunks: Uint8Array[] = [];
-  let produced = 0;
-  for (let r = 0; r < textRecordCount; r++) {
-    const from = starts[r + 1];
-    const to = Math.min(starts[r + 2] ?? buf.length, buf.length);
-    if (from == null || from >= to || from >= buf.length) break;
-    const want = Math.min(recordSize, textLength - produced);
-    if (want <= 0) break;
-    const out = compression === 1
-      ? buf.subarray(from, Math.min(to, from + want))
-      : decompressPalmDoc(buf.subarray(from, to), want);
-    chunks.push(out);
-    produced += out.length;
-  }
-  if (produced === 0) throw new MobiError('BAD_FILE', 'MOBI 正文为空');
-
-  const rawText = decodeText(mergeChunks(chunks), encoding);
-  if (!rawText) throw new MobiError('BAD_FILE', 'MOBI 正文解码失败');
-
-  // 统一整理成图片记录表：原生路径直接给出文件区间，JS 路径从 PDB 记录表现扫。
-  const imageRecords: MobiImageRecord[] = [];
-  for (let recordIndex = firstImage; recordIndex + 1 < starts.length; recordIndex++) {
-    const record = imageRecordAt(buf, starts, recordIndex);
-    if (!record) continue;
-    imageRecords.push({
-      recindex: recordIndex - firstImage + 1,
-      ...record
-    });
-  }
-
-  // 封面：优先 EXTH 201，失效时退回首张图片
-  const coverIndex = Number.isInteger(exth.coverOffset) ? firstImage + (exth.coverOffset as number) : firstImage;
-  const coverRecord = imageRecordAt(buf, starts, coverIndex)
-    || imageRecordAt(buf, starts, firstImage);
-  const coverBlob = coverRecord
-    ? new Blob([buf.subarray(coverRecord.start, coverRecord.end) as BlobPart], { type: coverRecord.mime })
+  const container = parseMobiContainerFromBytes(buf, fallbackTitle);
+  const coverBlob = container.cover
+    ? new Blob([buf.subarray(container.cover.start, container.cover.end) as BlobPart], { type: container.cover.mime })
     : null;
 
-  const title = (exth.title || '').trim() || headerTitle || fallbackTitle;
   return buildMobiBookData({
-    title,
-    rawText,
-    compression,
-    encoding,
-    cdeType: exth.cdeType || '',
-    writingMode: exth.writingMode || '',
-    pageProgression: exth.pageProgression || '',
-    imageRecords,
+    title: container.title,
+    rawText: container.rawText,
+    compression: container.compression,
+    encoding: container.encoding,
+    cdeType: container.cdeType,
+    writingMode: container.writingMode,
+    pageProgression: container.pageProgression,
+    imageRecords: container.imageRecords,
     coverBlob,
     pageRangeBase: buf.byteOffset,
     createImageBlob: (record: MobiImageRecord) => new Blob(
@@ -554,51 +365,84 @@ export async function parseMobiRangeSource(
     throw new MobiError('BAD_FILE', 'MOBI 文件头超出文件范围');
   }
   const rec0Bytes = await source.read(rec0Start, rec0End);
+  const {
+    compression,
+    textLength,
+    textRecordCount,
+    recordSize,
+    encoding,
+    firstImage,
+    exth,
+    headerTitle
+  } = parseMobiHeaderFromRec0(rec0Bytes);
 
-  const compression = readU16(rec0Bytes, 0);
-  const textLength = Math.min(readU32(rec0Bytes, 4), MAX_MOBI_TEXT_BYTES);
-  const textRecordCount = readU16(rec0Bytes, 8);
-  const recordSize = readU16(rec0Bytes, 10) || 4096;
-  const encryption = readU16(rec0Bytes, 12);
-
-  if (String.fromCharCode(rec0Bytes[16], rec0Bytes[17], rec0Bytes[18], rec0Bytes[19]) !== 'MOBI') {
-    throw new MobiError('BAD_FILE', '不是 MOBI 格式（可能为 AZW3/KF8 或 EPUB）');
+  let rawText: string | undefined;
+  if (compression === 2 && canUseComputeWorker()) {
+    const recordRanges: Array<[number, number]> = [];
+    let totalCompressedBytes = 0;
+    for (let r = 0; r < textRecordCount; r++) {
+      const from = starts[r + 1];
+      const to = Math.min(starts[r + 2] ?? totalSize, totalSize);
+      if (from == null || from >= to || from >= totalSize) break;
+      totalCompressedBytes += to - from;
+      if (totalCompressedBytes > WORKER_MOBI_RECORD_BUDGET_BYTES) break;
+      recordRanges.push([from, to]);
+    }
+    if (totalCompressedBytes >= WORKER_MOBI_DECOMPRESS_MIN_BYTES
+      && totalCompressedBytes <= WORKER_MOBI_RECORD_BUDGET_BYTES) {
+      const compressedRecords: Uint8Array[] = [];
+      for (const [from, to] of recordRanges) compressedRecords.push(await source.read(from, to));
+      // 复制独立缓冲再移交，避免 Worker 崩溃回退主线程时源记录已被 detach。
+      const workerRecords = compressedRecords.map((record) => record.slice());
+      try {
+        rawText = await runComputeTask(
+          'decompressMobiRecords',
+          {
+            records: workerRecords,
+            compression,
+            recordSize,
+            textLength,
+            encoding
+          },
+          { transfer: workerRecords.map((record) => record.buffer) }
+        );
+      } catch (err) {
+        if (err instanceof WorkerTaskError && err.name === 'MobiError') {
+          throw new MobiError(err.code || 'BAD_FILE', err.message);
+        }
+        if (!isWorkerInfraError(err)) throw err;
+        rawText = decompressMobiRecordsCore({
+          records: compressedRecords,
+          compression,
+          recordSize,
+          textLength,
+          encoding
+        });
+      }
+    }
   }
-  if (encryption !== 0) throw new MobiError('DRM', '该 MOBI 带有 DRM 加密，暂不支持打开');
-  if (compression !== 1 && compression !== 2) {
-    throw new MobiError('COMPRESSION', '该 MOBI 使用 Huffman 压缩，暂不支持');
+
+  if (rawText === undefined) {
+    const chunks: Uint8Array[] = [];
+    let produced = 0;
+    for (let r = 0; r < textRecordCount; r++) {
+      const from = starts[r + 1];
+      const to = Math.min(starts[r + 2] ?? totalSize, totalSize);
+      if (from == null || from >= to || from >= totalSize) break;
+      const want = Math.min(recordSize, textLength - produced);
+      if (want <= 0) break;
+      const sliceEnd = compression === 1 ? Math.min(to, from + want) : to;
+      if (sliceEnd - from > MAX_MOBI_TEXT_BYTES) break;
+      const recBytes = await source.read(from, sliceEnd);
+      const out = compression === 1 ? recBytes : decompressPalmDoc(recBytes, want);
+      chunks.push(out);
+      produced += out.length;
+    }
+    if (produced === 0) throw new MobiError('BAD_FILE', 'MOBI 正文为空');
+
+    rawText = decodeText(mergeChunks(chunks), encoding);
+    if (!rawText) throw new MobiError('BAD_FILE', 'MOBI 正文解码失败');
   }
-
-  const mobiLength = readU32(rec0Bytes, 20);
-  const textEncodingRaw = readU32(rec0Bytes, 28);
-  const encoding = textEncodingRaw === 65001 ? 'utf-8' : 'windows-1252';
-  const firstImage = readU32(rec0Bytes, 0x6c);
-  const fullNameOffset = readU32(rec0Bytes, 0x54);
-  const fullNameLength = readU32(rec0Bytes, 0x58);
-  const exth = readExth(rec0Bytes, 0, mobiLength);
-  const headerTitle = fullNameLength > 0 && fullNameOffset > 0 && fullNameOffset + fullNameLength <= rec0Bytes.length
-    ? decodeText(rec0Bytes.subarray(fullNameOffset, fullNameOffset + fullNameLength), encoding)
-    : '';
-
-  const chunks: Uint8Array[] = [];
-  let produced = 0;
-  for (let r = 0; r < textRecordCount; r++) {
-    const from = starts[r + 1];
-    const to = Math.min(starts[r + 2] ?? totalSize, totalSize);
-    if (from == null || from >= to || from >= totalSize) break;
-    const want = Math.min(recordSize, textLength - produced);
-    if (want <= 0) break;
-    const sliceEnd = compression === 1 ? Math.min(to, from + want) : to;
-    if (sliceEnd - from > MAX_MOBI_TEXT_BYTES) break;
-    const recBytes = await source.read(from, sliceEnd);
-    const out = compression === 1 ? recBytes : decompressPalmDoc(recBytes, want);
-    chunks.push(out);
-    produced += out.length;
-  }
-  if (produced === 0) throw new MobiError('BAD_FILE', 'MOBI 正文为空');
-
-  const rawText = decodeText(mergeChunks(chunks), encoding);
-  if (!rawText) throw new MobiError('BAD_FILE', 'MOBI 正文解码失败');
 
   const imageRecords: MobiImageRecord[] = [];
   const imageRecordsByRecordIndex = new Map<number, MobiImageRecord>();
@@ -675,8 +519,24 @@ export async function parseMobiRangeSource(
   });
 }
 
-// Tauri 环境优先让 Rust 解 PDB / PalmDOC；大文件改走分块 Range 读取避免整本吃满内存。
+// Tauri 环境优先让 Rust 解 PDB / PalmDOC；大文件与纯浏览器大中文件优先走计算 Worker 或分块 Range 读取。
 export async function parseMobiFileData(file: File, fallbackTitle = 'MOBI') {
+  const fileSize = typeof file.size === 'number' ? file.size : 0;
+  if (
+    canUseComputeWorker()
+    && (fileSize > NATIVE_MOBI_MAX_BYTES || (!canUseNativeBridge() && fileSize >= WORKER_MOBI_MIN_BYTES))
+  ) {
+    try {
+      const container = await runComputeTask('parseMobiContainer', { blob: file, fallbackTitle });
+      return buildMobiDataFromNative(container, file, fallbackTitle);
+    } catch (err) {
+      if (err instanceof WorkerTaskError && err.name === 'MobiError') {
+        throw new MobiError(err.code || 'BAD_FILE', err.message);
+      }
+      if (!isWorkerInfraError(err)) throw err;
+    }
+  }
+
   if (typeof file.size === 'number' && file.size > NATIVE_MOBI_MAX_BYTES && typeof file.slice === 'function') {
     const size = file.size;
     return parseMobiRangeSource({
@@ -713,17 +573,6 @@ export async function parseMobiFileData(file: File, fallbackTitle = 'MOBI') {
     console.warn('[HOMURA] MOBI 原生解析结果不可用，回退 JS', err);
     return fallback();
   }
-}
-
-function mergeChunks(chunks: Uint8Array[]) {
-  const total = chunks.reduce((sum, c) => sum + c.length, 0);
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    merged.set(c, offset);
-    offset += c.length;
-  }
-  return merged;
 }
 
 function splitMobiParts(rawText: string) {

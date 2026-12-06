@@ -8,6 +8,12 @@
    ========================================================================== */
 
 import {
+  canUseThumbWorker,
+  isWorkerInfraError,
+  runThumbTask
+} from './computeWorkerClient.ts';
+import { COVER_MAX_EDGE, WEBP_QUALITY } from './coverThumbCore.ts';
+import {
   NativeErrorCode,
   bytesToBase64,
   canUseNativeBridge,
@@ -16,8 +22,6 @@ import {
   type NativeErrorCodeValue
 } from './nativeRuntime.ts';
 
-const COVER_MAX_EDGE = 480;
-const WEBP_QUALITY = 0.84;
 const FEATURE = 'cover-thumb';
 const MAX_NATIVE_COVER_BYTES = 20 * 1024 * 1024;
 
@@ -100,10 +104,12 @@ async function createWithNativeArchive(blob: Blob, maxEdge: number, nativeCover:
   }
 }
 
-// 返回 null 表示当前环境无法处理；返回原 Blob 表示无需缩小。
-export async function createCoverThumbnailWithCanvas(blob: Blob | null, maxEdge = COVER_MAX_EDGE) {
-  // JSZip 解出的图片 Blob 常常没有 MIME type，交给 createImageBitmap 按内容判断。
-  if (!blob || typeof blob.size !== 'number' || (blob.type && !String(blob.type).startsWith('image/'))) return null;
+function shouldFallbackToMainThread(err: unknown): boolean {
+  if (isWorkerInfraError(err)) return true;
+  return err instanceof Error && /unavailable/i.test(err.message);
+}
+
+async function createCoverThumbnailWithMainThreadCanvas(blob: Blob, maxEdge: number): Promise<Blob | null> {
   if (typeof createImageBitmap !== 'function') return null;
 
   let bitmap: ImageBitmap | null = null;
@@ -131,13 +137,33 @@ export async function createCoverThumbnailWithCanvas(blob: Blob | null, maxEdge 
     context.drawImage(bitmap, 0, 0, targetWidth, targetHeight);
 
     const thumbnail = await encodeCanvas(canvas);
-    if (!thumbnail || thumbnail.size >= (blob as Blob).size * 0.92) return blob;
+    if (!thumbnail || thumbnail.size >= blob.size * 0.92) return blob;
     return thumbnail;
-  } catch (err) {
+  } catch {
     return null;
   } finally {
     bitmap?.close?.();
   }
+}
+
+// 返回 null 表示当前环境无法处理；返回原 Blob 表示无需缩小。
+export async function createCoverThumbnailWithCanvas(blob: Blob | null, maxEdge = COVER_MAX_EDGE) {
+  // JSZip 解出的图片 Blob 常常没有 MIME type，交给 createImageBitmap 按内容判断。
+  if (!blob || typeof blob.size !== 'number' || (blob.type && !String(blob.type).startsWith('image/'))) return null;
+
+  if (canUseThumbWorker()) {
+    try {
+      const res = await runThumbTask({ blob, maxEdge });
+      if (res.changed && res.blob) return res.blob;
+      if (!res.changed) return blob;
+    } catch (err) {
+      if (!shouldFallbackToMainThread(err)) {
+        return null;
+      }
+    }
+  }
+
+  return createCoverThumbnailWithMainThreadCanvas(blob, maxEdge);
 }
 
 export async function createCoverThumbnail(blob: Blob | null, maxEdge = COVER_MAX_EDGE, nativeCover: { archivePath?: string; entryPath?: string } | null = null) {

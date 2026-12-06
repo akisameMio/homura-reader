@@ -10,6 +10,7 @@ import type { Book } from '../types.ts';
 import { openRemoteZip } from './remoteZip.ts';
 import { sanitizeEpubHtml, sanitizeShadowEpubHtml } from './sanitize.ts';
 import { sanitizeEpubCss } from './epubCss.ts';
+import { canUseComputeWorker, isWorkerInfraError, runComputeTask } from './computeWorkerClient.ts';
 import { shouldReadEpubAsManga, TEXT_CHAPTER_MIN_LENGTH } from './epubType.ts';
 import {
   clearNativeArchiveBookCache,
@@ -26,6 +27,9 @@ const NATIVE_TEXT_BATCH_SIZE = 128;
 const METADATA_SAMPLE_LIMIT = 10;
 const METADATA_MIN_SAMPLE = 8;
 const METADATA_COVER_SCAN_PAGES = 4;
+const LARGE_BLOB_ZIP_THRESHOLD_BYTES = 64 * 1024 * 1024;
+const WORKER_BLOB_ZIP_THRESHOLD_BYTES = 2 * 1024 * 1024;
+const WORKER_EPUB_CSS_THRESHOLD_CHARS = 16_384;
 
 /** EPUB 存档适配层：JSZip 与原生 ZIP 同构 */
 export interface EpubArchive {
@@ -853,8 +857,21 @@ async function parseEpubFull(archive: EpubArchive, pkg: EpubPackage, id: string)
   if (referencedCssPaths.size > 0) {
     const cssPaths = Array.from(referencedCssPaths);
     const rawCssTexts = await archive.readTexts(cssPaths);
+    const styles = rawCssTexts.map(text => text || '');
+    const totalCssChars = styles.reduce((sum, text) => sum + text.length, 0);
+    let cleanedStyles: string[];
+    if (canUseComputeWorker() && totalCssChars >= WORKER_EPUB_CSS_THRESHOLD_CHARS) {
+      try {
+        cleanedStyles = await runComputeTask('sanitizeEpubCssBatch', { styles });
+      } catch (err) {
+        if (!isWorkerInfraError(err)) throw err;
+        cleanedStyles = styles.map(style => sanitizeEpubCss(style));
+      }
+    } else {
+      cleanedStyles = styles.map(style => sanitizeEpubCss(style));
+    }
     cssPaths.forEach((cssPath, index) => {
-      const cleaned = sanitizeEpubCss(rawCssTexts[index] || '');
+      const cleaned = cleanedStyles[index] || '';
       if (cleaned) epubStyleSheets[cssPath] = cleaned;
     });
     for (const chapter of chapters) {
@@ -952,10 +969,14 @@ export async function parseEpubFile(file: Blob & { name?: string }, options: Epu
     ? await options.loadFallbackFile()
     : file) as Blob;
 
+  const chunkedThreshold = canUseComputeWorker()
+    ? WORKER_BLOB_ZIP_THRESHOLD_BYTES
+    : LARGE_BLOB_ZIP_THRESHOLD_BYTES;
+
   // 非原生环境下大体积 EPUB 优先走 Blob.slice 分块中央目录读取，避免 JSZip 整包读入内存导致 OOM。
   if (fallbackFile
     && typeof fallbackFile.size === 'number'
-    && fallbackFile.size > 64 * 1024 * 1024
+    && fallbackFile.size > chunkedThreshold
     && typeof fallbackFile.slice === 'function') {
     try {
       const size = fallbackFile.size;

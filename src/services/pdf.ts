@@ -8,6 +8,11 @@
    ========================================================================== */
 
 import type { PdfPageItem } from '../types.ts';
+import {
+  canUseThumbWorker,
+  isWorkerInfraError,
+  runBitmapEncodeTask
+} from './computeWorkerClient.ts';
 import { isAndroid } from './platform.ts';
 import { createPriorityQueue, type PriorityQueue, type TaskPriority } from './priorityQueue.ts';
 import PdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
@@ -107,6 +112,34 @@ function getPdfRenderQueue(pdfDoc: PdfDocLike): PriorityQueue {
   return queue;
 }
 
+async function encodeRenderedCanvasToJpeg(canvas: HTMLCanvasElement): Promise<Blob> {
+  if (canUseThumbWorker() && typeof createImageBitmap === 'function') {
+    let bitmap: ImageBitmap | null = null;
+    try {
+      bitmap = await createImageBitmap(canvas);
+      return await runBitmapEncodeTask(
+        { bitmap, mimeType: 'image/jpeg', quality: 0.92 },
+        { transfer: [bitmap] }
+      );
+    } catch (err) {
+      try {
+        bitmap?.close?.();
+      } catch {
+        // 忽略已转移或已关闭位图的清理异常
+      }
+      const shouldFallback = bitmap === null
+        || isWorkerInfraError(err)
+        || (err instanceof Error && /unavailable/i.test(err.message));
+      if (!shouldFallback) {
+        throw err;
+      }
+    }
+  }
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+  if (!blob) throw new Error('页面位图生成失败');
+  return blob;
+}
+
 async function renderPageBlob(
   pdfDoc: PdfDocLike,
   pageIndex: number,
@@ -130,9 +163,7 @@ async function renderPageBlob(
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       await page.render({ canvasContext: ctx, viewport }).promise;
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
-      if (!blob) throw new Error('页面位图生成失败');
-      return blob;
+      return await encodeRenderedCanvasToJpeg(canvas);
     } finally {
       page.cleanup();
       canvas.width = 0;

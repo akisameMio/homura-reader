@@ -9,7 +9,7 @@ import { t } from '../composables/useI18n.ts';
 import { defineStore } from 'pinia';
 import { computed, onScopeDispose, shallowReactive, shallowRef, ref } from 'vue';
 import { assignImportedFolders, collectionNameError, moveCollectionBooks, restoreCollections, type ImportFolder } from '../services/collections.ts';
-import { sortShelfBooks } from '../services/bookTitles.ts';
+import { prewarmBookTitleKeys, sortShelfBooks } from '../services/bookTitles.ts';
 import { HomuraStore, type BookCovers } from '../services/storage.ts';
 import { toBookMetadata } from '../services/bookMetadata.ts';
 import { restoreLibrary, persistBook, persistBooks } from '../services/restore.ts';
@@ -296,6 +296,7 @@ export const useShelfStore = defineStore('shelf', () => {
       if (result.saved.length) {
         // 与逐本 unshift 的最终顺序保持一致：后导入的排在前面。
         library.value = [...result.saved.slice().reverse().map(book => toBookMetadata({ ...book, restored: true })), ...library.value];
+        void prewarmBookTitleKeys(result.saved);
       }
       return result;
     } catch (err) {
@@ -547,6 +548,7 @@ export const useShelfStore = defineStore('shelf', () => {
       addSampleBook(createDemoNovel);
       addSampleBook(createDemoManga);
     }
+    void prewarmBookTitleKeys([...library.value, ...collections.value]);
     return restored.length > 0;
   }
 
