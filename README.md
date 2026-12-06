@@ -77,7 +77,7 @@ HOMURA 是一个**本地优先**的阅读器：漫画、轻小说、PDF 和图�
 
 > **macOS**：安装包暂未签名与公证，首次打开可能需右键「打开」，或执行 `xattr -cr /Applications/HOMURA.app`。
 >
-> **Android**：需允许「安装未知来源应用」。debug 与 release 签名不能互相覆盖升级，切换前请先卸载旧版。
+> **Android**：需允许「安装未知来源应用」。debug 与 release 签名不能互相覆盖升级，切换前请先卸载旧版。旧版本安卓（如 Android 10 / EMUI 10）若出现图标卡在左上角或无法打开应用，请尝试更新 **Android System WebView**；无 Google Play 商店的设备（如部分华为机型）可前往 [APKMirror](https://www.apkmirror.com/apk/google-inc/android-system-webview/) 下载安装。
 
 ## 快速开始
 

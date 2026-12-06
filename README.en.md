@@ -76,7 +76,7 @@ Get the right installer from [GitHub Releases](https://github.com/Leon-Ning-san/
 
 > **macOS**: the installer is not yet signed or notarized. On first launch you may need to right-click → "Open", or run `xattr -cr /Applications/HOMURA.app`.
 >
-> **Android**: you must allow "Install unknown apps". Debug and release signatures cannot upgrade over each other — uninstall the old version before switching.
+> **Android**: you must allow "Install unknown apps". Debug and release signatures cannot upgrade over each other — uninstall the old version before switching. On older Android versions (e.g., Android 10 / EMUI 10), if the app fails to open or the launch icon appears stuck in the top-left corner, try updating **Android System WebView**; devices without Google Play Store (such as some Huawei models) can download and install it from [APKMirror](https://www.apkmirror.com/apk/google-inc/android-system-webview/).
 
 ## Quick Start
 
