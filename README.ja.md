@@ -77,7 +77,7 @@ HOMURA は**ローカルファースト**のリーダーです。漫画、ライ
 
 > **macOS**：インストーラーはまだ署名・公証されていません。初回起動時に右クリック →「開く」が必要な場合があります。または `xattr -cr /Applications/HOMURA.app` を実行してください。
 >
-> **Android**：「提供元不明のアプリをインストール」を許可する必要があります。debug と release の署名は相互に上書きアップデートできないため、切り替える前に旧バージョンをアンインストールしてください。古い Android（例：Android 10 / EMUI 10）でアプリアイコンが左上に表示されたまま起動できない場合は、**Android System WebView** の更新をお試しください。Google Play ストアがない端末（一部の Huawei 機種など）は [APKMirror](https://www.apkmirror.com/apk/google-inc/android-system-webview/) からダウンロードしてインストールできます。
+> **Android**：「提供元不明のアプリをインストール」を許可する必要があります。debug と release の署名は相互に上書きアップデートできないため、切り替える前に旧バージョンをアンインストールしてください。古い Android（例：Android 10 / EMUI 10）でアプリアイコンが左上に表示されたまま起動できない場合は、**Android System WebView** の更新をお試しください。Google Play ストアがない端末（一部の Huawei 機種など）は APKMirror からダウンロードしてインストールできます：[https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)。
 
 ## クイックスタート
 
