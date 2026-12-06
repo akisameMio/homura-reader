@@ -97,19 +97,100 @@ test('加载页出现即同步纸面和原生标题栏，数据提前就绪不�
   }
 });
 
-test('加载错误期间跟随阅读纸面，取消后恢复全局外观', () => fixture(async ({ theme, chrome, props }) => {
-  props.visible = true;
-  await nextTick();
-  props.phase = 'error';
-  theme.setReaderSurfaceMode('green');
-  await nextTick();
-  assert.ok(document.querySelector('.rlp-retry'));
-  assert.equal(document.querySelector('.rlp-root').dataset.readerMode, 'green');
-  assert.deepEqual(chrome.at(-1), ['canvas', paperColors['--md-reader-green-paper']]);
-  props.visible = false;
-  await nextTick();
-  assert.equal(document.querySelector('.rlp-root'), null);
-  assert.deepEqual(chrome.slice(-2), [['theme', 'dark'], ['canvas', '#000000']]);
+test('加载错误采用等比封面微缩退场与错误内容柔和浮现，揭幕后接管返回层并同帧恢复标题栏配色', () => fixture(async ({ theme, chrome, props }) => {
+  const originalAnimate = window.HTMLElement.prototype.animate;
+  const originalSetTimeout = window.setTimeout;
+  const originalClearTimeout = window.clearTimeout;
+  const timers = new Map();
+  let timerId = 0;
+  window.setTimeout = callback => { timers.set(++timerId, callback); return timerId; };
+  window.clearTimeout = id => timers.delete(id);
+  const animations = [];
+  window.HTMLElement.prototype.animate = function (keyframes, timing) {
+    let finish;
+    const finished = new Promise(resolve => { finish = resolve; });
+    const anim = { element: this, keyframes, timing, finished, finish, cancel: finish };
+    animations.push(anim);
+    return anim;
+  };
+  try {
+    props.visible = true;
+    await nextTick();
+    assert.equal(document.querySelector('.rlp-error-mask'), null);
+    props.phase = 'error';
+    theme.setReaderSurfaceMode('green');
+    await nextTick();
+    await nextTick();
+    const errorMask = document.querySelector('.rlp-error-mask');
+    const errorSurface = errorMask.querySelector('.rlp-surface.has-error');
+    const cover = document.querySelector('.rlp-cover');
+    assert.ok(errorMask && errorSurface && cover);
+    assert.equal(errorMask.dataset.readerMode, 'green');
+    assert.equal(errorMask.classList.contains('is-opening'), true);
+    assert.equal(errorMask.classList.contains('reader-dismiss-layer'), false);
+    assert.equal(document.querySelector('.rlp-root').dataset.openingMotion, 'clear');
+
+    for (const callback of [...timers.values()]) callback();
+    timers.clear();
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
+
+    assert.equal(document.querySelector('.rlp-root').dataset.openingMotion, 'expand');
+    assert.equal(errorMask.style.opacity, '1');
+    const coverAnim = animations.find(anim => anim.element === cover);
+    const surfaceAnim = animations.find(anim => anim.element === errorSurface);
+    assert.ok(coverAnim && surfaceAnim);
+    assert.equal(coverAnim.keyframes.at(-1).transform, 'translate3d(0px, -10px, 0px) scale(0.92)');
+    assert.equal(coverAnim.keyframes.at(-1).opacity, 0);
+    assert.equal(surfaceAnim.keyframes[0].opacity, 0);
+    assert.equal(surfaceAnim.keyframes.at(-1).opacity, 1);
+
+    animations.forEach(anim => anim.finish());
+    await new Promise(setImmediate);
+    await paintFrame();
+    await paintFrame();
+    await nextTick();
+    assert.equal(document.querySelector('.rlp-root'), null);
+    assert.equal(errorMask.classList.contains('is-opening'), false);
+    assert.equal(errorMask.classList.contains('reader-dismiss-layer'), true);
+    assert.deepEqual(chrome.at(-1), ['canvas', paperColors['--md-reader-green-paper']]);
+
+    // 从失败页点击重新加载时，背景保持不透明（is-instant），避免底下书架透出
+    props.phase = 'loading';
+    await nextTick();
+    assert.equal(document.querySelector('.rlp-error-mask'), null);
+    assert.equal(document.querySelector('.rlp-entry-backdrop').classList.contains('is-instant'), true);
+    assert.equal(document.querySelector('.rlp-cover-stack').classList.contains('is-retry-enter'), true);
+
+    props.phase = 'error';
+    await nextTick();
+    await nextTick();
+    for (const callback of [...timers.values()]) callback();
+    timers.clear();
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
+    animations.forEach(anim => anim.finish());
+    await new Promise(setImmediate);
+    await paintFrame();
+    await paintFrame();
+    await nextTick();
+    const retryErrorMask = document.querySelector('.rlp-error-mask');
+    assert.ok(retryErrorMask);
+
+    props.dismissing = true;
+    await nextTick();
+    assert.equal(retryErrorMask.hasAttribute('inert'), true);
+    assert.deepEqual(chrome.slice(-2), [['theme', 'dark'], ['canvas', '#000000']]);
+    props.visible = false;
+    props.dismissing = false;
+    await nextTick();
+    assert.equal(document.querySelector('.rlp-error-mask'), null);
+    assert.deepEqual(chrome.slice(-2), [['theme', 'dark'], ['canvas', '#000000']]);
+  } finally {
+    window.HTMLElement.prototype.animate = originalAnimate;
+    window.setTimeout = originalSetTimeout;
+    window.clearTimeout = originalClearTimeout;
+  }
 }, { mode: 'dark' }));
 
 test('减少动效时快速重新打开加载页不会被旧离场定时器关闭，卸载后释放标题栏配色', () => fixture(async ({ theme, chrome, props, app }) => {

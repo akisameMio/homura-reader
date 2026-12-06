@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { COVER_SLIDE, COVER_SLIDE_OVERSCAN, shouldCommitCoverSlide, shouldCommitCurlTurn, curlGeometry, curlInverseSample, curlLighting, curlPoint, pageTurnTarget, slideGeometry, turnPhase } from '../src/services/pageTurnGeometry.ts';
 import { createPageTurn } from '../src/services/pageTurn.ts';
-import { captureNativeStageSnapshot, computeStageUvRect, createPageSnapshotCache, decodeRgbaSnapshotPacket } from '../src/services/pageSnapshot.ts';
+import { captureMangaSnapshot, captureNativeStageSnapshot, collectOverlayEraseRects, computeStageUvRect, createPageSnapshotCache, decodeRgbaSnapshotPacket } from '../src/services/pageSnapshot.ts';
 
 const close = (a, b, eps = 1e-7) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 
@@ -581,7 +581,7 @@ test('覆盖滑动收尾在支持 WAAPI 时走合成器线程，完成与打断�
   assert.ok(animations.every(anim => anim.cancelled));
 }));
 
-test('连续翻页时旧 rAF 不会提前恢复底栏页码过渡', () => fixture(async ({ stage, a, b, flush }) => {
+test('翻页结束后跨越首帧绘制再恢复底栏页码过渡，且连续翻页时旧 rAF 不会提前恢复', () => fixture(async ({ stage, a, b, flush, frames }) => {
   const label = document.createElement('div');
   label.className = 'md-reader-footer-pages';
   label.style.opacity = '0.9';
@@ -603,13 +603,130 @@ test('连续翻页时旧 rAF 不会提前恢复底栏页码过渡', () => fixtur
   assert.equal(label.style.opacity, '0.9');
   assert.equal(label.style.transition, 'none');
 
+  // 第一次 rAF 仍在 WAAPI onfinish 同帧的绘制前，此时重新开始下一次翻页应取消待恢复回调
+  flush();
+  assert.equal(label.style.transition, 'none');
   const c2 = createPageTurn({ stage, outgoing: b, incoming: a, style: 'slide', forward: true, side: 1, originY: 400, pageNumbers });
+  assert.equal(frames.size, 0);
   flush();
   assert.equal(label.style.transition, 'none');
   assert.equal(label.style.opacity, '0');
 
   c2.destroy();
+  assert.equal(label.style.opacity, '0.9');
+  assert.equal(label.style.transition, 'none');
+  flush();
+  assert.equal(label.style.transition, 'none');
   flush();
   assert.equal(label.style.opacity, '0.9');
   assert.equal(label.style.transition, 'opacity 200ms ease');
+}));
+
+test('漫画快照页码按实测垂直中心绘制且不重复叠加 -4px 偏移', () => fixture(async ({ stage, a }) => {
+  const img = a.querySelector('img');
+  img.className = 'manga-page-img';
+  Object.defineProperties(img, {
+    naturalWidth: { value: 600 },
+    naturalHeight: { value: 800 }
+  });
+  img.getBoundingClientRect = () => ({ left: 45, top: 0, width: 300, height: 800 });
+
+  const label = document.createElement('div');
+  label.className = 'md-reader-footer-pages';
+  const span = document.createElement('span');
+  span.className = 'md-reader-footer-page-label';
+  span.style.letterSpacing = '0.02em';
+  span.textContent = '127';
+  label.appendChild(span);
+  stage.appendChild(label);
+  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 390, height: 800 });
+  label.getBoundingClientRect = () => ({ left: 0, top: 750, width: 390, height: 30 });
+  span.getBoundingClientRect = () => ({ left: 180, top: 756, width: 30, height: 14 });
+
+  const calls = [];
+  let metrics = null;
+  const origGetContext = window.HTMLCanvasElement.prototype.getContext;
+  window.HTMLCanvasElement.prototype.getContext = function () {
+    const state = {
+      font: '',
+      fillStyle: '',
+      textAlign: '',
+      textBaseline: '',
+      letterSpacing: '',
+      save() {},
+      restore() {},
+      scale() {},
+      fillRect() {},
+      drawImage() {},
+      measureText() { return metrics; },
+      fillText(text, x, y) {
+        calls.push({ text, x, y, textBaseline: state.textBaseline, letterSpacing: state.letterSpacing });
+      }
+    };
+    return state;
+  };
+
+  try {
+    // 1. 无 fontBoundingBoxAscent 时回退 middle 基线，y 精确落在 span 的垂直中心 763（不额外减 4）
+    const snap1 = captureMangaSnapshot(stage, a, {
+      label,
+      folios: [{ pageNumber: 127, position: 'center' }],
+      total: 588,
+      showTotal: false
+    });
+    assert.ok(snap1);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].textBaseline, 'middle');
+    assert.equal(calls[0].y, 763);
+    assert.equal(calls[0].letterSpacing, '0.02em');
+
+    // 2. 提供 fontBoundingBox 时走 alphabetic 基线并按 (ascent - descent) / 2 对齐行盒中心
+    calls.length = 0;
+    metrics = { fontBoundingBoxAscent: 10, fontBoundingBoxDescent: 3 };
+    const snap2 = captureMangaSnapshot(stage, a, {
+      label,
+      folios: [{ pageNumber: 128, position: 'center' }],
+      total: 588,
+      showTotal: true
+    });
+    assert.ok(snap2);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].textBaseline, 'alphabetic');
+    assert.equal(calls[0].y, 763 + (10 - 3) / 2);
+  } finally {
+    window.HTMLCanvasElement.prototype.getContext = origGetContext;
+  }
+}));
+
+test('截屏遮罩擦除跳过整格 footer-side，只擦除历史按钮和剩余页数文本', () => fixture(async ({ stage }) => {
+  const row = document.createElement('div');
+  row.className = 'md-reader-footer-row';
+  const startSide = document.createElement('div');
+  startSide.className = 'md-reader-footer-side is-start';
+  const historyBtn = document.createElement('button');
+  historyBtn.className = 'md-reader-footer-history';
+  startSide.appendChild(historyBtn);
+
+  const endSide = document.createElement('div');
+  endSide.className = 'md-reader-footer-side is-end';
+  const remaining = document.createElement('span');
+  remaining.className = 'md-reader-footer-remaining';
+  remaining.textContent = '本章还剩 2 页';
+  endSide.appendChild(remaining);
+
+  row.append(startSide, endSide);
+  stage.appendChild(row);
+
+  // 整格 is-end 覆盖右半栏 (450..880)，而双页右页页码位于 x=665；
+  // 只有 remaining (790..870) 和 history (24..72) 应被擦除，is-end 本身不应在擦除矩形中。
+  startSide.getBoundingClientRect = () => ({ left: 24, top: 750, width: 410, height: 30 });
+  historyBtn.getBoundingClientRect = () => ({ left: 24, top: 752, width: 48, height: 22 });
+  endSide.getBoundingClientRect = () => ({ left: 466, top: 750, width: 410, height: 30 });
+  remaining.getBoundingClientRect = () => ({ left: 790, top: 756, width: 80, height: 14 });
+
+  const { eraseRects } = collectOverlayEraseRects(stage, { left: 0, top: 0 }, 900, 800, false);
+  const containsPoint = (x, y) => eraseRects.some(r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
+  assert.equal(containsPoint(665, 763), false);
+  assert.equal(containsPoint(48, 763), true);
+  assert.equal(containsPoint(830, 763), true);
 }));

@@ -136,13 +136,28 @@ function drawFoliosOnCanvas(
 
   const padX = parseFloat(stageStyle?.getPropertyValue('--reader-pad-x') || '') || 0;
   const pageWidth = parseFloat(stageStyle?.getPropertyValue('--reader-page-width') || '') || stageW * 0.5;
-  const rowCenterY = labelBounds.top - stageBounds.top + labelBounds.height / 2 - 4;
+  // labelBounds 已包含 .md-reader-footer-pages 的 translateY(-4px)，不能重复偏移。
+  const sampleBounds = sampleSpan !== label ? sampleSpan.getBoundingClientRect() : null;
+  const rowCenterY = sampleBounds && sampleBounds.height > 0
+    ? sampleBounds.top - stageBounds.top + sampleBounds.height / 2
+    : labelBounds.top - stageBounds.top + labelBounds.height / 2;
 
   ctx.save();
   ctx.font = `${fontWeight} ${fontSize} ${fontFamily}`;
+  if ('letterSpacing' in ctx && sampleStyle?.letterSpacing && sampleStyle.letterSpacing !== 'normal') {
+    (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = sampleStyle.letterSpacing;
+  }
   ctx.fillStyle = color;
   ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
+  const metrics = typeof ctx.measureText === 'function' ? ctx.measureText('0') : null;
+  const fontAscent = metrics?.fontBoundingBoxAscent;
+  const fontDescent = metrics?.fontBoundingBoxDescent;
+  const hasFontMetrics = typeof fontAscent === 'number' && typeof fontDescent === 'number'
+    && Number.isFinite(fontAscent) && Number.isFinite(fontDescent)
+    && (fontAscent > 0 || fontDescent > 0);
+  ctx.textBaseline = hasFontMetrics ? 'alphabetic' : 'middle';
+  const clampedCenterY = Math.max(8, Math.min(stageH - 8, rowCenterY));
+  const y = hasFontMetrics ? clampedCenterY + (fontAscent - fontDescent) / 2 : clampedCenterY;
   for (const folio of pageNumbers.folios) {
     const text = pageNumbers.showTotal ? `${folio.pageNumber} / ${pageNumbers.total}` : String(folio.pageNumber);
     const x = folio.position === 'left'
@@ -150,7 +165,6 @@ function drawFoliosOnCanvas(
       : folio.position === 'right'
         ? stageW - padX - pageWidth / 2
         : stageW / 2;
-    const y = Math.max(8, Math.min(stageH - 8, rowCenterY));
     ctx.fillText(text, x, y);
   }
   ctx.restore();
@@ -332,7 +346,8 @@ const OVERLAY_ERASE_SELECTORS = [
   '.reader-page-arrow',
   '.reader-running-header',
   '.md-reader-topbar',
-  '.md-reader-footer-side',
+  '.md-reader-footer-history',
+  '.md-reader-footer-remaining',
   '.md-reader-footer-track',
   '.md-reader-status'
 ] as const;

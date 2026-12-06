@@ -6,11 +6,17 @@ import { prefersReducedMotion } from './spring.ts';
 import { isAndroid } from './platform.ts';
 
 const OPEN_EASE = 'cubic-bezier(0.27, 0.68, 0.42, 1)';
+const EXIT_EASE = 'cubic-bezier(0.4, 0, 0.2, 1)';
 const SHELF_FLIGHT_MS = 610;
+export const READER_BACKDROP_ENTER_MS = 140;
+export const READER_ERROR_SETTLE_MS = 220;
 export const READER_OPEN_SPRINT_MS = 105;
 export const READER_OPEN_FAST_MS = 80;
 export const READER_OPEN_CLEAR_MS = 108;
 const EXPAND_MS = 450;
+const ERROR_COVER_EXIT_MS = 180;
+const ERROR_SURFACE_ENTER_MS = 240;
+const ERROR_SURFACE_DELAY_MS = 70;
 const OPEN_WATCHDOG_MS = 1500;
 const FULL_CLIP = 'inset(0px round 0px)';
 
@@ -479,6 +485,124 @@ export function playReaderOpening({
     if (paint.signal.aborted) return;
     setStyle(mask, 'clip-path', FULL_CLIP);
     setStyle(mask, 'opacity', '1');
+    await waitForOpeningPaint(paint.signal);
+    if (!paint.signal.aborted) onFinish();
+  });
+  return { cancel: stop };
+}
+
+export function playReaderErrorReveal({
+  backdrop, face, shadow, meta, errorMask, errorSurface, flightFinished, minDelay = 0, onReveal, onFinish
+}: {
+  backdrop: HTMLElement;
+  face: HTMLElement;
+  shadow: HTMLElement;
+  meta: HTMLElement;
+  errorMask: HTMLElement;
+  errorSurface: HTMLElement;
+  flightFinished?: Promise<void>;
+  minDelay?: number;
+  onReveal: () => void;
+  onFinish: () => void;
+}) {
+  if (!errorMask.isConnected || typeof face.animate !== 'function' || prefersReducedMotion()) return null;
+  const animations: Animation[] = [];
+  const restore: Array<() => void> = [];
+  const paint = new AbortController();
+  let releaseWaits!: () => void;
+  const interrupted = new Promise<void>(resolve => { releaseWaits = resolve; });
+  let forced = false;
+  let delayTimer: number | undefined;
+
+  function setStyle(element: HTMLElement, property: string, value: string) {
+    const original = element.style.getPropertyValue(property);
+    element.style.setProperty(property, value);
+    restore.push(() => element.style.setProperty(property, original));
+  }
+
+  function animate(element: HTMLElement, keyframes: Keyframe[], options: KeyframeAnimationOptions) {
+    const animation = element.animate(keyframes, {
+      ...options,
+      duration: forced ? 0 : options.duration,
+      delay: forced ? 0 : (options.delay ?? 0),
+      fill: 'both'
+    });
+    animation.finished.catch(() => {});
+    animations.push(animation);
+    return animation;
+  }
+
+  function forceEnd() {
+    forced = true;
+    window.clearTimeout(delayTimer);
+    for (const animation of animations) animation.finish();
+    releaseWaits();
+  }
+
+  const timer = window.setTimeout(forceEnd, OPEN_WATCHDOG_MS);
+  window.addEventListener('resize', forceEnd, { once: true });
+
+  function stop() {
+    if (paint.signal.aborted) return;
+    paint.abort();
+    releaseWaits();
+    window.clearTimeout(delayTimer);
+    window.clearTimeout(timer);
+    window.removeEventListener('resize', forceEnd);
+    animations.forEach(animation => animation.cancel());
+    restore.reverse().forEach(reset => reset());
+  }
+
+  function waitDelay(ms: number) {
+    if (ms <= 0 || forced) return Promise.resolve();
+    return new Promise<void>(resolve => {
+      delayTimer = window.setTimeout(resolve, ms);
+    });
+  }
+
+  async function run() {
+    const metaStyle = getComputedStyle(meta);
+    const metaVisible = parseFloat(metaStyle.opacity) > 0.01;
+    const clearMeta = metaVisible
+      ? animate(meta, [
+          { opacity: metaStyle.opacity, transform: metaStyle.transform },
+          { opacity: 0, transform: 'translate(-50%, 7px)' }
+        ], { duration: READER_OPEN_CLEAR_MS, easing: EXIT_EASE }).finished
+      : Promise.resolve();
+
+    await Promise.race([
+      Promise.all([clearMeta, flightFinished, waitDelay(minDelay)]),
+      interrupted
+    ]);
+    if (paint.signal.aborted) return;
+
+    onReveal();
+    // 加载页与失败页共用同一纸面背景：同帧显露失败层并隐藏加载层背景，避免双层渐变叠加或闪白。
+    setStyle(errorMask, 'opacity', '1');
+    setStyle(backdrop, 'visibility', 'hidden');
+    setStyle(face, 'transform-origin', 'center center');
+    setStyle(shadow, 'transform-origin', 'center center');
+
+    const start = animations.length;
+    const coverExit: Keyframe[] = [
+      { opacity: 1, transform: 'translate3d(0px, 0px, 0px) scale(1)' },
+      { opacity: 0, transform: 'translate3d(0px, -10px, 0px) scale(0.92)' }
+    ];
+    animate(face, coverExit, { duration: ERROR_COVER_EXIT_MS, easing: EXIT_EASE });
+    animate(shadow, coverExit, { duration: ERROR_COVER_EXIT_MS, easing: EXIT_EASE });
+    animate(errorSurface, [
+      { opacity: 0, transform: 'translate3d(0px, 10px, 0px) scale(0.96)' },
+      { opacity: 1, transform: 'translate3d(0px, 0px, 0px) scale(1)' }
+    ], { duration: ERROR_SURFACE_ENTER_MS, delay: ERROR_SURFACE_DELAY_MS, easing: OPEN_EASE });
+
+    await Promise.all(animations.slice(start).map(animation => animation.finished));
+    await waitForOpeningPaint(paint.signal);
+    if (!paint.signal.aborted) onFinish();
+  }
+
+  void run().catch(async () => {
+    if (paint.signal.aborted) return;
+    setStyle(errorMask, 'opacity', '1');
     await waitForOpeningPaint(paint.signal);
     if (!paint.signal.aborted) onFinish();
   });

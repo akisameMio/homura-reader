@@ -673,7 +673,14 @@ test('条漫模式键盘上下方向键按从上到下步进页码', async () =>
   }
 });
 
-test('鼠标悬浮在章节刻度线上时直接显示章节卡片，不移动滑块且不改变阅读位置', async () => {
+test('鼠标悬浮在章节刻度线上时直接显示章节卡片，不移动滑块且不改变阅读位置', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const finishLeave = async () => {
+    await nextTick();
+    t.mock.timers.tick(1);
+    t.mock.timers.tick(1);
+    await nextTick();
+  };
   const chapters = [{ title: '第 1 章' }, { title: '第 2 章' }, { title: '第 3 章' }];
   const ctx = await mountFooter({ currentIndex: 0, chapters });
   try {
@@ -694,9 +701,7 @@ test('鼠标悬浮在章节刻度线上时直接显示章节卡片，不移动�
 
     // 移到空白轨道区域时收起章节卡片
     dispatchPointer(ctx.track, 'pointermove', { clientX: 500, clientY: 15 });
-    await nextTick();
-    await new Promise(resolve => setTimeout(resolve, 20));
-    await nextTick();
+    await finishLeave();
     assert.equal(document.querySelector('.md-reader-footer-bubble'), null);
 
     // 悬停到第 3 章刻度 (60% -> clientX=700) 再次弹出，离开轨道后收起
@@ -708,9 +713,7 @@ test('鼠标悬浮在章节刻度线上时直接显示章节卡片，不移动�
     assert.equal(nextBubble.style.getPropertyValue('--reader-footer-bubble-progress'), '60%');
 
     dispatchPointer(ctx.track, 'pointerleave', { clientX: 700, clientY: 50 });
-    await nextTick();
-    await new Promise(resolve => setTimeout(resolve, 20));
-    await nextTick();
+    await finishLeave();
     assert.equal(document.querySelector('.md-reader-footer-bubble'), null);
   } finally {
     ctx.cleanup();

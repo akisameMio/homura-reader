@@ -7,10 +7,12 @@ use tauri::{
 use tauri::Manager;
 
 #[cfg(target_os = "android")]
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Deserialize)]
 pub struct SystemProxy {
     pub host: String,
     pub port: u16,
+    #[serde(default)]
+    pub exclusions: Vec<String>,
 }
 
 #[cfg(target_os = "android")]

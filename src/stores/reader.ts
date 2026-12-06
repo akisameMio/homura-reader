@@ -41,6 +41,8 @@ import { readSmartStorageConfig } from '../services/smartStorageSettings.ts';
 import { SMART_STORAGE_DEFAULTS } from '../services/smartStorage.ts';
 import { canStoreManagedNovel } from '../services/managedBook.ts';
 import { hasEpubShadowContent } from '../services/epubColumns.ts';
+import { IMAGE_ENHANCE_ENABLED, isValidImageEnhanceMode, type ImageEnhanceMode } from '../services/anime4kShaders.ts';
+import { clearImageEnhanceCache } from '../services/imageUpscaler.ts';
 import type { Book, ReaderPage } from '../types.ts';
 
 /** 长篇小说增量分页任务对象（内部仅 reader store 使用） */
@@ -72,6 +74,7 @@ interface ReaderLayout {
   latinFontFamily: string;
   lineHeight: number | string;
   pageMargin: number | string;
+  imageEnhance: ImageEnhanceMode;
   rtlInvertButtons?: boolean;
   [key: string]: unknown;
 }
@@ -405,6 +408,9 @@ export const useReaderStore = defineStore('reader', () => {
     if (saved.latinFontFamily) next.latinFontFamily = resolveLatinFontValue(saved.latinFontFamily);
     if (LINE_HEIGHTS.includes(saved.lineHeight as string)) next.lineHeight = saved.lineHeight;
     if (PAGE_MARGINS.includes(saved.pageMargin as string)) next.pageMargin = saved.pageMargin;
+    next.imageEnhance = IMAGE_ENHANCE_ENABLED && isValidImageEnhanceMode(saved.imageEnhance)
+      ? saved.imageEnhance
+      : 'off';
     // 旧版把 comic MOBI 当小说读过，ltr 只是当时的默认值；转成漫画后按书里的方向来。
     if (book.type === 'manga' && book.readingDirection === 'rtl' && next.direction === 'ltr' && rec.type !== 'manga') {
       next.direction = 'rtl';
@@ -811,6 +817,7 @@ export const useReaderStore = defineStore('reader', () => {
       }
       if (!isCurrent()) return false;
       resetRenderWork();
+      if (IMAGE_ENHANCE_ENABLED) clearImageEnhanceCache();
       const restoredIdx = pagePlan.incremental
         ? pagePlan.restoredIndex
         : applyRestoredProgress(book, pages, shelf.progressMap);
@@ -903,6 +910,7 @@ export const useReaderStore = defineStore('reader', () => {
     collectionOrderIds.value = [];
     previousLocation.value = null;
     resetRenderWork();
+    if (IMAGE_ENHANCE_ENABLED) clearImageEnhanceCache();
     activeNovelPaginationKey = '';
     void flushProgress(snapshot, shelf);
     readingClock = null;
@@ -1021,6 +1029,16 @@ export const useReaderStore = defineStore('reader', () => {
   function setWebtoonFit(fit: string) {
     if (!WEBTOON_FITS.includes(fit) || layoutConfig.webtoonFit === fit) return;
     layoutConfig.webtoonFit = fit;
+    touchProgress();
+  }
+
+  function setImageEnhance(mode: string) {
+    if (!IMAGE_ENHANCE_ENABLED) {
+      if (layoutConfig.imageEnhance !== 'off') layoutConfig.imageEnhance = 'off';
+      return;
+    }
+    if (!isValidImageEnhanceMode(mode) || layoutConfig.imageEnhance === mode) return;
+    layoutConfig.imageEnhance = mode;
     touchProgress();
   }
 
@@ -1338,6 +1356,7 @@ export const useReaderStore = defineStore('reader', () => {
     setSpreadCount,
     toggleCoverOffset,
     setWebtoonFit,
+    setImageEnhance,
     changeFontSize,
     setFontSize,
     setFontFamily,

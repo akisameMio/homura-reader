@@ -12,15 +12,96 @@ import { registerReaderBackHandler, type NativeBackEvent } from './useAndroidBac
 const COMMIT_RATIO = 0.28;
 const FLING_VELOCITY = 0.52;
 const MIN_FLING_DISTANCE = 24;
-const SETTLE_DURATION = 300;
+export const READER_BACK_SETTLE_DURATION = 300;
+const SETTLE_DURATION = READER_BACK_SETTLE_DURATION;
 const READER_SCALE_DELTA = 0.055;
 const READER_RADIUS = 26;
 const LIBRARY_MAX_OFFSET = 28;
 const SCRIM_OPACITY = 1;
 const READER_BACK_DIRECTION = 1;
+const READER_BACK_CSS_VARS = [
+  '--homura-back-reader-x',
+  '--homura-back-reader-scale',
+  '--homura-back-reader-radius',
+  '--homura-back-library-x',
+  '--homura-back-scrim-opacity'
+] as const;
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
+}
+
+export function applyReaderBackProgress(progress: number, direction = READER_BACK_DIRECTION) {
+  const p = clamp(progress, 0, 1);
+  const width = window.innerWidth || 375;
+  const side = direction < 0 ? -1 : 1;
+  const rootStyle = document.documentElement.style;
+
+  rootStyle.setProperty('--homura-back-reader-x', `${side * p * width}px`);
+  rootStyle.setProperty('--homura-back-reader-scale', `${1 - READER_SCALE_DELTA * p}`);
+  rootStyle.setProperty('--homura-back-reader-radius', `${READER_RADIUS * p}px`);
+  rootStyle.setProperty(
+    '--homura-back-library-x',
+    `${side * Math.min(LIBRARY_MAX_OFFSET, width * 0.06) * (1 - p)}px`
+  );
+  rootStyle.setProperty('--homura-back-scrim-opacity', `${SCRIM_OPACITY * (1 - p)}`);
+  return p > 0;
+}
+
+export function resetReaderBackVisuals() {
+  const root = document.documentElement;
+  root.classList.remove('reader-back-active', 'reader-back-settling');
+  for (const name of READER_BACK_CSS_VARS) {
+    root.style.removeProperty(name);
+  }
+}
+
+export function createReaderBackExit() {
+  const dismissing = ref(false);
+  let token = 0;
+  let timer = 0;
+
+  function cancel() {
+    token++;
+    if (timer) {
+      window.clearTimeout(timer);
+      timer = 0;
+    }
+    if (dismissing.value) {
+      dismissing.value = false;
+      resetReaderBackVisuals();
+    }
+  }
+
+  function start(onBeforeStart: () => void, onCommit: () => void) {
+    if (dismissing.value) return;
+    onBeforeStart();
+    const reduceMotion = window.matchMedia
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMotion) {
+      resetReaderBackVisuals();
+      onCommit();
+      return;
+    }
+
+    dismissing.value = true;
+    const current = ++token;
+    document.documentElement.classList.remove('reader-back-active');
+    document.documentElement.classList.add('reader-back-settling');
+    applyReaderBackProgress(1, READER_BACK_DIRECTION);
+
+    timer = window.setTimeout(async () => {
+      timer = 0;
+      if (current !== token) return;
+      onCommit();
+      await nextTick();
+      if (current !== token) return;
+      resetReaderBackVisuals();
+      dismissing.value = false;
+    }, READER_BACK_SETTLE_DURATION);
+  }
+
+  return { dismissing, start, cancel };
 }
 
 interface ReaderLike {
@@ -65,19 +146,7 @@ export function useReaderBackDismiss(
   function applyProgress(progress: number, direction = activeDirection) {
     const p = clamp(progress, 0, 1);
     if (p === 0 && !visualsDirty) return;
-    const width = window.innerWidth || 375;
-    const side = direction < 0 ? -1 : 1;
-    const rootStyle = document.documentElement.style;
-
-    rootStyle.setProperty('--homura-back-reader-x', `${side * p * width}px`);
-    rootStyle.setProperty('--homura-back-reader-scale', `${1 - READER_SCALE_DELTA * p}`);
-    rootStyle.setProperty('--homura-back-reader-radius', `${READER_RADIUS * p}px`);
-    rootStyle.setProperty(
-      '--homura-back-library-x',
-      `${side * Math.min(LIBRARY_MAX_OFFSET, width * 0.06) * (1 - p)}px`
-    );
-    rootStyle.setProperty('--homura-back-scrim-opacity', `${SCRIM_OPACITY * (1 - p)}`);
-    visualsDirty = p > 0;
+    visualsDirty = applyReaderBackProgress(p, direction);
   }
 
   function queueProgress(progress: number, direction = activeDirection) {
@@ -96,8 +165,8 @@ export function useReaderBackDismiss(
     pendingProgress = 0;
     pendingDirection = 1;
     activeDirection = 1;
-    document.documentElement.classList.remove('reader-back-active', 'reader-back-settling');
-    if (visualsDirty) applyProgress(0, activeDirection);
+    visualsDirty = false;
+    resetReaderBackVisuals();
   }
 
   function releasePointer(e: PointerEvent) {

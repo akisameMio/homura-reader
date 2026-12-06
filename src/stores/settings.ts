@@ -12,6 +12,7 @@ import { extractInstalledFontName, LATIN_FONT_FOLLOW, resolveFontValue, resolveL
 import { configureRuntimeLogs, RUNTIME_LOG_LEVELS, type RuntimeLogLevel } from '../services/runtimeLogs.ts';
 import { readSmartStorageConfig, writeSmartStorageConfig } from '../services/smartStorageSettings.ts';
 import { TRANSITION_OPTIONS, useThemeStore } from './theme.ts';
+import { IMAGE_ENHANCE_ENABLED, isValidImageEnhanceMode } from '../services/anime4kShaders.ts';
 
 const READER_DEFAULTS_KEY = 'homura_reader_defaults';
 const PINNED_FONTS_KEY = 'homura_pinned_fonts';
@@ -43,7 +44,8 @@ export const DEFAULT_READER_SETTINGS = Object.freeze({
   fontFamily: 'song',
   latinFontFamily: LATIN_FONT_FOLLOW,
   lineHeight: 'normal',
-  pageMargin: 'normal'
+  pageMargin: 'normal',
+  imageEnhance: 'off'
 });
 
 function normalizeReaderDefaults(value: unknown) {
@@ -79,7 +81,10 @@ function normalizeReaderDefaults(value: unknown) {
       : DEFAULT_READER_SETTINGS.lineHeight,
     pageMargin: PAGE_MARGINS.includes(source.pageMargin as string)
       ? (source.pageMargin as string)
-      : DEFAULT_READER_SETTINGS.pageMargin
+      : DEFAULT_READER_SETTINGS.pageMargin,
+    imageEnhance: IMAGE_ENHANCE_ENABLED && isValidImageEnhanceMode(source.imageEnhance)
+      ? source.imageEnhance
+      : DEFAULT_READER_SETTINGS.imageEnhance
   };
 }
 

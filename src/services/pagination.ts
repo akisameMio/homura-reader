@@ -263,6 +263,7 @@ export async function decodeImgIntoElement(imgEl: HTMLImageElement, url: string,
     if (!options.preserveSrcOnEmpty) {
       imgEl.removeAttribute('src');
       imgEl.setAttribute('data-current-src', '');
+      imgEl.removeAttribute('data-enhanced-key');
     }
     return false;
   }
@@ -272,6 +273,7 @@ export async function decodeImgIntoElement(imgEl: HTMLImageElement, url: string,
     return true;
   }
   if (!sameSource) {
+    imgEl.removeAttribute('data-enhanced-key');
     imgEl.src = url;
     imgEl.setAttribute('data-current-src', url);
   }

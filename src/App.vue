@@ -8,7 +8,7 @@
   <div
     class="library-back-layer flex min-h-0"
     :class="{
-      'is-under-reader': !!reader.currentBook && !readerOpening,
+      'is-under-reader': readerBackLayerActive,
       'has-contained-shelf-scroll': containedShelfScroll,
       'has-contained-settings-scroll': containedSettingsScroll,
       'flex-1': !containedShelfScroll && !containedSettingsScroll
@@ -132,6 +132,7 @@
     :rendering="readerPreparing"
     :frame="readerOpeningFrame"
     :phase="readerLoadingPhase"
+    :dismissing="readerErrorDismissing"
     :title="readerLoadingBook?.title || ''"
     :cover="shelf.coverFor(readerLoadingBook) || ''"
     :message="relinkError || readerLoadingError || t('无法加载这本书，请重试。')"
@@ -140,8 +141,9 @@
     @relink="relinkReaderBook"
     @cancel="cancelReaderOpen"
     @revealed="finishReaderReveal"
+    @error-revealed="readerErrorRevealed = true"
   />
-  <div v-if="reader.currentBook && !readerOpening" class="reader-back-scrim md-scrim" aria-hidden="true"></div>
+  <div v-if="readerBackLayerActive" class="reader-back-scrim md-scrim" aria-hidden="true"></div>
   <div ref="readerRevealMask" class="reader-reveal-mask" :class="{ 'is-opening': readerOpening }">
     <ReaderModal :opening="readerOpening" :native-predictive-back-supported="nativePredictiveBackSupported" @first-frame="onReaderFirstFrame" @cancel-opening="cancelReaderOpen" />
   </div>
@@ -211,6 +213,7 @@ import { useShelfDialogs } from './composables/useShelfDialogs.ts';
 import { collectionNameError, availableCollectionName } from './services/collections.ts';
 import { useViewport } from './composables/useViewport.ts';
 import { useAndroidBackExit } from './composables/useAndroidBackExit.ts';
+import { createReaderBackExit } from './composables/useReaderBackDismiss.ts';
 import { readSettingsSection } from './services/settingsSectionHistory.ts';
 import { useScrollBounce } from './composables/useScrollBounce.ts';
 import SideNav from './components/SideNav.vue';
@@ -318,6 +321,11 @@ const readerOpeningFrame = shallowRef(null);
 const readerPreparing = ref(false);
 const readerLoadingError = ref('');
 const readerLoadingPhase = computed(() => readerLoadingError.value ? 'error' : 'loading');
+const readerErrorVisible = computed(() => readerPhase.value === 'loading' && readerLoadingPhase.value === 'error');
+const readerErrorRevealed = ref(false);
+const readerBackLayerActive = computed(() => (!!reader.currentBook && !readerOpening.value) || (readerErrorVisible.value && readerErrorRevealed.value));
+const readerErrorBack = createReaderBackExit();
+const readerErrorDismissing = readerErrorBack.dismissing;
 const READER_OPEN_TIMEOUT = 15000;
 let loadingGuardTimer;
 let readerOpenController;
@@ -330,7 +338,7 @@ const relinking = ref(false);
 
 async function relinkReaderBook() {
   const book = readerLoadingBook.value;
-  if (!book || relinking.value || importProgress.isRunning || nativeImportPending) return;
+  if (!book || readerErrorDismissing.value || relinking.value || importProgress.isRunning || nativeImportPending) return;
   relinkError.value = '';
   relinking.value = true;
   nativeImportPending = true;
@@ -392,6 +400,7 @@ function failReaderOpen(message) {
   readerOpenController?.abort();
   clearLoadingGuard();
   readerOpeningFrame.value = null;
+  readerErrorRevealed.value = false;
   readerLoadingError.value = message || t('无法加载这本书，请重试。');
   if (reader.currentBook || reader.openingBook) reader.closeReader();
 }
@@ -440,12 +449,14 @@ async function openBookWithTransition(id, coverSource) {
 async function loadReaderBook(coverSource) {
   const book = readerLoadingBook.value;
   if (!book) return;
+  readerErrorBack.cancel();
   readerOpenController?.abort();
   readerOpenController = new AbortController();
   const { signal } = readerOpenController;
   clearLoadingGuard();
   relinkError.value = '';
   readerLoadingError.value = '';
+  readerErrorRevealed.value = false;
   readerOpeningFrame.value = null;
   readerPreparing.value = false;
   readerDataReady = false;
@@ -478,18 +489,35 @@ async function loadReaderBook(coverSource) {
 }
 
 function retryReaderOpen() {
-  if (readerLoadingError.value) return loadReaderBook();
+  if (readerLoadingError.value && !readerErrorDismissing.value) return loadReaderBook();
 }
 
-function cancelReaderOpen() {
+function finishCancelReaderOpen() {
   readerOpenController?.abort();
   clearLoadingGuard();
   readerPhase.value = 'shelf';
   readerOpeningFrame.value = null;
   readerLoadingBook.value = null;
   readerLoadingError.value = '';
+  readerErrorRevealed.value = false;
   if (reader.currentBook || reader.openingBook) reader.closeReader();
   else reader.clearOpenError();
+}
+
+function cancelReaderOpen() {
+  if (readerErrorVisible.value && readerErrorRevealed.value) {
+    readerErrorBack.start(
+      () => {
+        readerOpenController?.abort();
+        clearLoadingGuard();
+        if (!reader.currentBook && !reader.openingBook) reader.clearOpenError();
+      },
+      finishCancelReaderOpen
+    );
+    return;
+  }
+  readerErrorBack.cancel();
+  finishCancelReaderOpen();
 }
 
 // 书架视图状态
@@ -900,6 +928,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   appUnmounted = true;
   window.clearTimeout(startupUpdateTimer);
+  readerErrorBack.cancel();
   readerOpenController?.abort();
   forgetBookCovers();
   uninstallProgressFlushHooks?.();

@@ -169,7 +169,7 @@ fn validate_release_tag(tag: &str) -> Result<String, DownloadCommandError> {
 
 fn build_http_client(
     total_timeout: Duration,
-    proxy_url: Option<&str>,
+    proxy: Option<&crate::android_proxy::ResolvedProxy>,
 ) -> Result<Client, DownloadCommandError> {
     let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() >= 10 {
@@ -186,16 +186,18 @@ fn build_http_client(
         .timeout(total_timeout)
         .redirect(redirect_policy)
         .user_agent(format!("HOMURA/{}", env!("CARGO_PKG_VERSION")));
-    #[cfg(target_os = "android")]
-    let client_builder = match proxy_url {
-        Some(proxy_url) => client_builder.proxy(
-            reqwest::Proxy::all(proxy_url)
+    let client_builder = match proxy {
+        Some(proxy) => client_builder.proxy(
+            proxy
+                .to_reqwest_proxy()
                 .map_err(|error| command_error("NETWORK", error.to_string()))?,
         ),
-        None => client_builder,
+        None => {
+            #[cfg(test)]
+            let client_builder = client_builder.no_proxy();
+            client_builder
+        }
     };
-    #[cfg(not(target_os = "android"))]
-    let _ = proxy_url;
     // Android 的 rustls 平台校验器需要先经 JNI 初始化，否则请求线程会直接 panic。
     // 更新源固定为 GitHub HTTPS，这里改用随包分发的 Mozilla 根证书。
     #[cfg(target_os = "android")]
@@ -206,8 +208,6 @@ fn build_http_client(
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| command_error("NETWORK", error.to_string()))?,
     );
-    #[cfg(test)]
-    let client_builder = client_builder.no_proxy();
     client_builder
         .build()
         .map_err(|error| command_error("NETWORK", error.to_string()))
@@ -218,39 +218,6 @@ fn updates_dir(app: &AppHandle) -> Result<PathBuf, DownloadCommandError> {
         .app_cache_dir()
         .map(|path| path.join(DOWNLOAD_DIR))
         .map_err(|error| command_error("CACHE_UNAVAILABLE", error.to_string()))
-}
-
-#[cfg(target_os = "android")]
-fn format_proxy_url(proxy: tauri_plugin_android_installer::SystemProxy) -> Option<String> {
-    let host = proxy.host.trim();
-    let valid = !host.is_empty()
-        && host.len() <= 255
-        && !host
-            .chars()
-            .any(|character| character.is_control() || matches!(character, '/' | '@' | '#' | '?'));
-    if !valid {
-        return None;
-    }
-
-    let host = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]")
-    } else {
-        host.to_string()
-    };
-    Some(format!("http://{host}:{}", proxy.port))
-}
-
-#[cfg(target_os = "android")]
-fn android_system_proxy(app: &AppHandle) -> Option<String> {
-    let installer =
-        app.try_state::<tauri_plugin_android_installer::AndroidInstaller<tauri::Wry>>()?;
-    match installer.system_proxy() {
-        Ok(proxy) => proxy.and_then(format_proxy_url),
-        Err(error) => {
-            eprintln!("读取 Android 系统代理失败: {error}");
-            None
-        }
-    }
 }
 
 fn progress_payload(
@@ -295,7 +262,7 @@ async fn download_asset<F>(
     url: Url,
     file_name: String,
     expected_size: Option<u64>,
-    proxy_url: Option<String>,
+    proxy: Option<crate::android_proxy::ResolvedProxy>,
     cancelled: Arc<AtomicBool>,
     mut on_progress: F,
 ) -> Result<DownloadedUpdate, DownloadCommandError>
@@ -311,7 +278,7 @@ where
     let partial = dir.join(format!("{file_name}.part"));
     let _ = tokio::fs::remove_file(&partial).await;
 
-    let client = build_http_client(Duration::from_secs(30 * 60), proxy_url.as_deref())?;
+    let client = build_http_client(Duration::from_secs(30 * 60), proxy.as_ref())?;
 
     let mut response = client
         .get(url)
@@ -452,10 +419,7 @@ pub async fn download_update_asset(
     }
 
     let dir = updates_dir(&app)?;
-    #[cfg(target_os = "android")]
-    let proxy_url = android_system_proxy(&app);
-    #[cfg(not(target_os = "android"))]
-    let proxy_url = None;
+    let proxy = crate::android_proxy::resolve_android_system_proxy(&app).await;
     let progress_app = app.clone();
     let result = download_asset(
         dir,
@@ -463,7 +427,7 @@ pub async fn download_update_asset(
         url,
         file_name,
         expected_size,
-        proxy_url,
+        proxy,
         cancelled,
         move |download_id, downloaded_bytes, total_bytes| {
             let _ = progress_app.emit(
@@ -563,9 +527,9 @@ async fn fetch_github_text(
     url: Url,
     accept: &str,
     xhr: bool,
-    proxy_url: Option<String>,
+    proxy: Option<crate::android_proxy::ResolvedProxy>,
 ) -> Result<String, DownloadCommandError> {
-    let client = build_http_client(METADATA_TIMEOUT, proxy_url.as_deref())?;
+    let client = build_http_client(METADATA_TIMEOUT, proxy.as_ref())?;
     let mut request = client.get(url).header(ACCEPT, accept);
     if xhr {
         request = request.header("X-Requested-With", "XMLHttpRequest");
@@ -610,18 +574,12 @@ async fn fetch_github_text(
 pub async fn fetch_release_feed(app: AppHandle) -> Result<String, DownloadCommandError> {
     let url = Url::parse(RELEASE_FEED_URL)
         .map_err(|_| command_error("INVALID_URL", "Release 订阅地址无效。"))?;
-    #[cfg(target_os = "android")]
-    let proxy_url = android_system_proxy(&app);
-    #[cfg(not(target_os = "android"))]
-    let proxy_url = {
-        let _ = &app;
-        None
-    };
+    let proxy = crate::android_proxy::resolve_android_system_proxy(&app).await;
     fetch_github_text(
         url,
         "application/atom+xml, application/xml, text/xml",
         false,
-        proxy_url,
+        proxy,
     )
     .await
 }
@@ -634,14 +592,8 @@ pub async fn fetch_release_assets(
     let tag = validate_release_tag(&tag)?;
     let url = Url::parse(&format!("{RELEASE_ASSETS_BASE_URL}{tag}"))
         .map_err(|_| command_error("INVALID_URL", "Release 安装包列表地址无效。"))?;
-    #[cfg(target_os = "android")]
-    let proxy_url = android_system_proxy(&app);
-    #[cfg(not(target_os = "android"))]
-    let proxy_url = {
-        let _ = &app;
-        None
-    };
-    fetch_github_text(url, "text/html, application/xhtml+xml", true, proxy_url).await
+    let proxy = crate::android_proxy::resolve_android_system_proxy(&app).await;
+    fetch_github_text(url, "text/html, application/xhtml+xml", true, proxy).await
 }
 
 #[cfg(test)]

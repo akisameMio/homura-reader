@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 #[cfg(desktop)]
 use tauri::{Manager, WindowEvent};
 
+mod android_proxy;
 mod cover_thumb;
 mod desktop_archive;
 mod log_export;

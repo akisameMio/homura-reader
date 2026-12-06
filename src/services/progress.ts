@@ -26,6 +26,7 @@ interface ProgressLayout {
   latinFontFamily?: string | unknown;
   lineHeight?: number | unknown;
   pageMargin?: number | unknown;
+  imageEnhance?: string;
 }
 
 interface ProgressRecord extends ReadingProgress {
@@ -90,7 +91,8 @@ function makeRecord(reader: ReaderLike) {
       fontFamily: reader.layoutConfig.fontFamily,
       latinFontFamily: reader.layoutConfig.latinFontFamily,
       lineHeight: reader.layoutConfig.lineHeight,
-      pageMargin: reader.layoutConfig.pageMargin
+      pageMargin: reader.layoutConfig.pageMargin,
+      imageEnhance: reader.layoutConfig.imageEnhance
     },
     updatedAt: Date.now()
   };

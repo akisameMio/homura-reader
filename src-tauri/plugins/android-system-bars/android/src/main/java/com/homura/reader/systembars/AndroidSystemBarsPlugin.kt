@@ -14,6 +14,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -48,8 +49,21 @@ class SnapshotOptions {
 class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity) {
   private var attachedWebView: WebView? = null
   private var lastSafeInsets = Insets.NONE
+  private var lastVisibleHeight = 0
+  private var imeAnimating = false
   private val snapshotExecutor = ThreadPoolExecutor(0, 1, 10L, TimeUnit.SECONDS, LinkedBlockingQueue())
   private val snapshotInFlight = AtomicBoolean(false)
+
+  private fun pushImeVisibleHeight(webView: WebView, visibleHeight: Int) {
+    if (visibleHeight == lastVisibleHeight) return
+    lastVisibleHeight = visibleHeight
+    // 旧 WebView 不会把 IME 遮挡反映到 visualViewport，由抽屉按实际可见高度限位。
+    webView.evaluateJavascript("""
+      document.documentElement.style.setProperty('--homura-android-ime-viewport-height',
+        $visibleHeight ? ($visibleHeight / window.devicePixelRatio) + 'px' : '');
+      window.dispatchEvent(new Event('homura-android-ime-viewport'));
+    """.trimIndent(), null)
+  }
 
   override fun load(webView: WebView) {
     attachedWebView = webView
@@ -57,26 +71,55 @@ class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity)
     webView.settings.setSupportZoom(false)
     webView.settings.builtInZoomControls = false
     webView.settings.displayZoomControls = false
-    var lastVisibleHeight = 0
+    lastVisibleHeight = 0
+    imeAnimating = false
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
       val safeInsets = safeInsetsFrom(insets)
       if (safeInsets != lastSafeInsets) {
         lastSafeInsets = safeInsets
         pushSafeInsets(webView, safeInsets)
       }
-      val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-      val visibleHeight = if (imeBottom > 0) visibleHeightAboveIme(webView, imeBottom) else 0
-      if (visibleHeight != lastVisibleHeight) {
-        lastVisibleHeight = visibleHeight
-        // 旧 WebView 不会把 IME 遮挡反映到 visualViewport，由抽屉按实际可见高度限位。
-        webView.evaluateJavascript("""
-          document.documentElement.style.setProperty('--homura-android-ime-viewport-height',
-            $visibleHeight ? ($visibleHeight / window.devicePixelRatio) + 'px' : '');
-          window.dispatchEvent(new Event('homura-android-ime-viewport'));
-        """.trimIndent(), null)
+      if (!imeAnimating) {
+        val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        val visibleHeight = if (imeBottom > 0) visibleHeightAboveIme(webView, imeBottom) else 0
+        pushImeVisibleHeight(webView, visibleHeight)
       }
       ViewCompat.onApplyWindowInsets(view, insets)
     }
+    // 跟随系统软键盘动画逐帧同步可见高度，让底部面板与输入法平滑联动而非瞬间跳变。
+    ViewCompat.setWindowInsetsAnimationCallback(
+      webView,
+      object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+        override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+          if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
+            imeAnimating = true
+          }
+        }
+
+        override fun onProgress(
+          insets: WindowInsetsCompat,
+          runningAnimations: MutableList<WindowInsetsAnimationCompat>
+        ): WindowInsetsCompat {
+          if (runningAnimations.any { (it.typeMask and WindowInsetsCompat.Type.ime()) != 0 }) {
+            val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            val visibleHeight = if (imeBottom > 0) visibleHeightAboveIme(webView, imeBottom) else 0
+            pushImeVisibleHeight(webView, visibleHeight)
+          }
+          return insets
+        }
+
+        override fun onEnd(animation: WindowInsetsAnimationCompat) {
+          if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
+            imeAnimating = false
+            ViewCompat.getRootWindowInsets(webView)?.let { insets ->
+              val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+              val visibleHeight = if (imeBottom > 0) visibleHeightAboveIme(webView, imeBottom) else 0
+              pushImeVisibleHeight(webView, visibleHeight)
+            }
+          }
+        }
+      }
+    )
     ViewCompat.getRootWindowInsets(webView)?.let { insets ->
       lastSafeInsets = safeInsetsFrom(insets)
       pushSafeInsets(webView, lastSafeInsets)

@@ -62,12 +62,26 @@ fn strong_etag(value: &str) -> bool {
             .all(|byte| *byte == 0x21 || (0x23..=0x7e).contains(byte) || *byte >= 0x80)
 }
 
-pub(crate) fn http_client() -> Result<Client, String> {
+pub(crate) fn http_client(
+    proxy: Option<&crate::android_proxy::ResolvedProxy>,
+) -> Result<Client, String> {
     let builder = Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("HOMURA/", env!("CARGO_PKG_VERSION")));
+    let builder = match proxy {
+        Some(proxy) => builder.proxy(
+            proxy
+                .to_reqwest_proxy()
+                .map_err(|_| "WebDAV 代理配置无效".to_string())?,
+        ),
+        None => {
+            #[cfg(test)]
+            let builder = builder.no_proxy();
+            builder
+        }
+    };
     // 与更新下载器一样，Android 使用随包根证书，避免未初始化 JNI 校验器。
     #[cfg(target_os = "android")]
     let builder = builder.tls_certs_only(
@@ -77,8 +91,6 @@ pub(crate) fn http_client() -> Result<Client, String> {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| "WebDAV TLS 初始化失败".to_string())?,
     );
-    #[cfg(test)]
-    let builder = builder.no_proxy();
     builder
         .build()
         .map_err(|_| "WebDAV 网络初始化失败".to_string())
@@ -91,6 +103,7 @@ async fn request(
     method: String,
     body: Option<String>,
     etag: Option<String>,
+    proxy: Option<&crate::android_proxy::ResolvedProxy>,
 ) -> Result<DavResponse, String> {
     let url = endpoint(&raw_url)?;
     if username.len() > 2048
@@ -108,7 +121,7 @@ async fn request(
         "OPTIONS" if body.is_none() => Method::OPTIONS,
         _ => return Err("WebDAV 请求方法无效".into()),
     };
-    let client = http_client()?;
+    let client = http_client(proxy)?;
     let mut request = client
         .request(method.clone(), url)
         .header(header::ACCEPT, "application/json");
@@ -156,6 +169,7 @@ async fn request(
 
 #[tauri::command]
 pub async fn sync_webdav_request(
+    app: AppHandle,
     url: String,
     username: String,
     password: String,
@@ -163,7 +177,8 @@ pub async fn sync_webdav_request(
     body: Option<String>,
     etag: Option<String>,
 ) -> Result<DavResponse, String> {
-    request(url, username, password, method, body, etag).await
+    let proxy = crate::android_proxy::resolve_android_system_proxy(&app).await;
+    request(url, username, password, method, body, etag, proxy.as_ref()).await
 }
 
 #[derive(Deserialize)]
@@ -487,6 +502,7 @@ mod tests {
                 "PUT".into(),
                 Some("{}".into()),
                 etag,
+                None,
             ))
             .unwrap();
             assert_eq!(result.status, 204);
@@ -498,6 +514,7 @@ mod tests {
             "".into(),
             "PUT".into(),
             Some("x".repeat(MAX_BYTES + 1)),
+            None,
             None
         ))
         .is_err());
@@ -575,12 +592,131 @@ mod tests {
                 loop { let mut line = String::new(); reader.read_line(&mut line).unwrap(); if line == "\r\n" { break; } }
                 stream.write_all(raw.as_bytes()).unwrap();
             });
-            let result = tauri::async_runtime::block_on(request(url, "".into(), "".into(), "GET".into(), None, None));
+            let result = tauri::async_runtime::block_on(request(url, "".into(), "".into(), "GET".into(), None, None, None));
             match result {
                 Ok(response) => assert_eq!(response.status, 302),
                 Err(error) => assert!(error.starts_with("NATIVE_LIMIT_EXCEEDED")),
             }
             worker.join().unwrap();
         }
+    }
+
+    #[test]
+    fn routes_https_through_resolved_proxy_and_bypasses_loopback() {
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_port = proxy_listener.local_addr().unwrap().port();
+        proxy_listener.set_nonblocking(true).unwrap();
+        let stop_proxy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_proxy_worker = stop_proxy.clone();
+        let proxy_worker = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                match proxy_listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream.set_nonblocking(false).unwrap();
+                        let mut reader = BufReader::new(stream.try_clone().unwrap());
+                        let mut request_line = String::new();
+                        reader.read_line(&mut request_line).unwrap();
+                        loop {
+                            let mut line = String::new();
+                            reader.read_line(&mut line).unwrap();
+                            if line == "\r\n" || line.is_empty() {
+                                break;
+                            }
+                        }
+                        stream
+                            .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            .unwrap();
+                        return Some(request_line);
+                    }
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && !stop_proxy_worker.load(std::sync::atomic::Ordering::Relaxed)
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Err(_) => return None,
+                }
+            }
+        });
+
+        let proxy = crate::android_proxy::format_proxy("127.0.0.1", proxy_port, &[]).unwrap();
+        let proxied = tauri::async_runtime::block_on(request(
+            "https://dav.example/homura-sync-v1.json".into(),
+            "".into(),
+            "".into(),
+            "GET".into(),
+            None,
+            None,
+            Some(&proxy),
+        ));
+        assert!(proxied.is_err());
+        stop_proxy.store(true, std::sync::atomic::Ordering::Relaxed);
+        let connect_line = proxy_worker
+            .join()
+            .unwrap()
+            .expect("proxy did not receive CONNECT");
+        assert!(connect_line.starts_with("CONNECT dav.example:443 HTTP/1.1"));
+
+        let origin_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin_url = format!(
+            "http://{}/homura-sync-v1.json",
+            origin_listener.local_addr().unwrap()
+        );
+        origin_listener.set_nonblocking(true).unwrap();
+        let stop_origin = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_origin_worker = stop_origin.clone();
+        let origin_worker = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                match origin_listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream.set_nonblocking(false).unwrap();
+                        let mut reader = BufReader::new(stream.try_clone().unwrap());
+                        loop {
+                            let mut line = String::new();
+                            reader.read_line(&mut line).unwrap();
+                            if line == "\r\n" || line.is_empty() {
+                                break;
+                            }
+                        }
+                        stream
+                            .write_all(
+                                b"HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                            )
+                            .unwrap();
+                        return true;
+                    }
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && !stop_origin_worker.load(std::sync::atomic::Ordering::Relaxed)
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Err(_) => return false,
+                }
+            }
+        });
+
+        let dead_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead_port = dead_listener.local_addr().unwrap().port();
+        drop(dead_listener);
+        let dead_proxy = crate::android_proxy::format_proxy("127.0.0.1", dead_port, &[]).unwrap();
+        let direct = tauri::async_runtime::block_on(request(
+            origin_url,
+            "".into(),
+            "".into(),
+            "GET".into(),
+            None,
+            None,
+            Some(&dead_proxy),
+        ));
+        stop_origin.store(true, std::sync::atomic::Ordering::Relaxed);
+        let direct = direct.unwrap();
+        assert_eq!(direct.status, 200);
+        assert_eq!(direct.body, "{}");
+        assert!(origin_worker.join().unwrap());
     }
 }

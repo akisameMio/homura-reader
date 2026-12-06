@@ -5,6 +5,7 @@
       ref="layerRef"
       :class="[reader ? 'md-reader-sheet-layer' : 'md-mobile-sheet-dialog', {
         'is-keyboard-anchored': keyboardAnchored && compact,
+        'is-keyboard-open': keyboardOpen && compact,
         'is-desktop-side': desktopSide && !compact
       }]"
       :aria-labelledby="reader ? undefined : titleId"
@@ -123,6 +124,7 @@ const dialogRef = computed(() => props.reader ? null : layerRef.value as HTMLDia
 const scrimRef = shallowRef<HTMLElement | null>(null);
 const bodyRef = shallowRef<HTMLElement | null>(null);
 const visible = ref(false);
+const keyboardOpen = ref(false);
 const viewport = useViewport();
 const compact = computed(() => !(props.desktopSide || props.reader) || viewport.isCompact.value);
 const dragEnabled = computed(() => props.draggable && !props.busy);
@@ -296,6 +298,7 @@ function onAfterLeave() {
   }
   trigger = null;
   anchoredViewportHeight = 0;
+  keyboardOpen.value = false;
   stopViewportSync();
   emit('closed');
 }
@@ -334,6 +337,7 @@ function syncViewport() {
   const viewport = window.visualViewport;
   if (!dialog) return;
   if (!compact.value) {
+    keyboardOpen.value = false;
     dialog.style.removeProperty('height');
     dialog.style.removeProperty('top');
     dialog.style.removeProperty('--md-sheet-viewport-height');
@@ -344,6 +348,7 @@ function syncViewport() {
   const top = viewport?.offsetTop || 0;
   const height = viewport?.height || window.innerHeight;
   const visibleHeight = nativeHeight > 0 ? Math.min(height, Math.max(0, nativeHeight - top)) : height;
+  keyboardOpen.value = nativeHeight > 0 || (window.innerHeight > 0 && window.innerHeight - visibleHeight > 120);
   if (props.keyboardAnchored) {
     if (!anchoredViewportHeight || anchoredViewportWidth !== window.innerWidth) {
       anchoredViewportWidth = window.innerWidth;
@@ -362,6 +367,15 @@ function syncViewport() {
   dialog.style.height = `${visibleHeight}px`;
   dialog.style.top = `${top}px`;
   dialog.style.setProperty('--md-sheet-viewport-height', `${visibleHeight}px`);
+  const body = bodyRef.value;
+  const focused = document.activeElement;
+  if (keyboardOpen.value && body && focused && body.contains(focused)
+    && focused.matches('input, textarea, [contenteditable="true"]')) {
+    const bodyRect = body.getBoundingClientRect();
+    const fieldRect = focused.getBoundingClientRect();
+    if (fieldRect.bottom > bodyRect.bottom) body.scrollTop += fieldRect.bottom - bodyRect.bottom;
+    else if (fieldRect.top < bodyRect.top) body.scrollTop -= bodyRect.top - fieldRect.top;
+  }
 }
 
 watch([() => props.keyboardAnchored, compact], ([, isCompact], [, wasCompact]) => {

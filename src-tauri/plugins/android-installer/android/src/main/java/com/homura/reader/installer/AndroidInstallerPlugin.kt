@@ -13,6 +13,7 @@ import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
@@ -30,18 +31,54 @@ class AndroidInstallerPlugin(private val activity: Activity) : Plugin(activity) 
   @Command
   fun getSystemProxy(invoke: Invoke) {
     // 返回 null 表示没有可用的直连代理，调用方会回退到系统网络栈。
-    try {
+    val resolved = try {
       val manager = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-      val proxy = manager?.defaultProxy
-      val host = proxy?.host?.trim().orEmpty()
-      val port = proxy?.port ?: -1
-      if (host.isEmpty() || port !in 1..65535) {
-        invoke.resolve()
-        return
+      if (manager != null) {
+        val proxy = manager.defaultProxy
+          ?: manager.activeNetwork?.let { manager.getLinkProperties(it)?.httpProxy }
+        val host = proxy?.host?.trim().orEmpty()
+        val port = proxy?.port ?: -1
+        if (host.isEmpty() || port !in 1..65535) {
+          null
+        } else {
+          val exclusions = proxy?.exclusionList
+            ?.mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }
+            .orEmpty()
+          Triple(host, port, exclusions)
+        }
+      } else {
+        readJvmProxyProperties()
       }
-      invoke.resolve(JSObject().put("host", host).put("port", port))
     } catch (_: Exception) {
+      readJvmProxyProperties()
+    }
+
+    if (resolved == null) {
       invoke.resolve()
+      return
+    }
+    val (host, port, exclusions) = resolved
+    val result = JSObject().put("host", host).put("port", port)
+    if (exclusions.isNotEmpty()) {
+      result.put("exclusions", JSArray(exclusions))
+    }
+    invoke.resolve(result)
+  }
+
+  private fun readJvmProxyProperties(): Triple<String, Int, List<String>>? {
+    return try {
+      val hostPort = listOf("https", "http").firstNotNullOfOrNull { scheme ->
+        val host = System.getProperty("$scheme.proxyHost")?.trim().orEmpty()
+        val port = System.getProperty("$scheme.proxyPort")?.trim()?.toIntOrNull() ?: -1
+        if (host.isNotEmpty() && port in 1..65535) host to port else null
+      } ?: return null
+      val exclusions = System.getProperty("http.nonProxyHosts")
+        ?.split('|')
+        ?.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+        .orEmpty()
+      Triple(hostPort.first, hostPort.second, exclusions)
+    } catch (_: Exception) {
+      null
     }
   }
 

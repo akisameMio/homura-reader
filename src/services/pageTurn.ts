@@ -32,7 +32,27 @@ export interface PageTurnOptions {
   pageNumbers?: { label: HTMLElement; outgoing: ReaderFolio[]; incoming: ReaderFolio[]; total: number; showTotal: boolean; };
 }
 
-const labelBaselines = new WeakMap<HTMLElement, { opacity: string; transition: string; token: number }>();
+interface LabelBaseline {
+  opacity: string;
+  transition: string;
+  token: number;
+  raf1: number;
+  raf2: number;
+}
+
+const labelBaselines = new WeakMap<HTMLElement, LabelBaseline>();
+
+function cancelBaselineRestore(baseline: LabelBaseline | undefined) {
+  if (!baseline || typeof cancelAnimationFrame !== 'function') return;
+  if (baseline.raf1) {
+    cancelAnimationFrame(baseline.raf1);
+    baseline.raf1 = 0;
+  }
+  if (baseline.raf2) {
+    cancelAnimationFrame(baseline.raf2);
+    baseline.raf2 = 0;
+  }
+}
 
 function placePageNumbers(options: PageTurnOptions, onlyPaper?: HTMLElement) {
   // 页码属于各自纸面；预览和纸背都使用冻结的槽位页码，底栏继续负责交互。
@@ -66,11 +86,14 @@ function placePageNumbers(options: PageTurnOptions, onlyPaper?: HTMLElement) {
     }
     // 禁用 opacity 过渡，确保纸面冻结页码与底栏真实页码在起止帧 0ms 无缝交接，不重影也不闪空。
     const prev = labelBaselines.get(folio.label);
+    cancelBaselineRestore(prev);
     hideToken = (prev?.token ?? 0) + 1;
     labelBaselines.set(folio.label, {
       opacity: prev ? prev.opacity : (folio.label.style.opacity ?? ''),
       transition: prev ? prev.transition : (folio.label.style.transition ?? ''),
-      token: hideToken
+      token: hideToken,
+      raf1: 0,
+      raf2: 0
     });
     folio.label.style.transition = 'none';
     folio.label.style.opacity = '0';
@@ -81,15 +104,23 @@ function placePageNumbers(options: PageTurnOptions, onlyPaper?: HTMLElement) {
     if (folio && hideToken) {
       const baseline = labelBaselines.get(folio.label);
       if (!baseline || baseline.token !== hideToken) return;
+      cancelBaselineRestore(baseline);
       folio.label.style.transition = 'none';
       folio.label.style.opacity = baseline.opacity;
       if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => {
+        // WAAPI onfinish 早于同帧 rAF 与绘制，需跨过当前帧绘制后再恢复 transition，避免触发 opacity 0→1 淡入闪烁。
+        baseline.raf1 = requestAnimationFrame(() => {
           const current = labelBaselines.get(folio.label);
-          if (current?.token === hideToken) {
-            folio.label.style.transition = current.transition;
-            labelBaselines.delete(folio.label);
-          }
+          if (!current || current.token !== hideToken) return;
+          current.raf1 = 0;
+          current.raf2 = requestAnimationFrame(() => {
+            const latest = labelBaselines.get(folio.label);
+            if (latest?.token === hideToken) {
+              latest.raf2 = 0;
+              folio.label.style.transition = latest.transition;
+              labelBaselines.delete(folio.label);
+            }
+          });
         });
       } else {
         folio.label.style.transition = baseline.transition;

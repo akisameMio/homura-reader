@@ -88,6 +88,8 @@ import type { EpubUserOverrideOptions } from '../services/epubCss.ts';
 import { resolveProseStyle } from '../services/readerLayout.ts';
 import { logRuntimeOperation } from '../services/runtimeLogs.ts';
 import { decodeVisibleReaderImages, standaloneCover } from '../services/readerTransition.ts';
+import { enhanceImageElement, IMAGE_ENHANCE_ENABLED, restoreOriginalImageElement } from '../services/imageUpscaler.ts';
+import type { TaskPriority } from '../services/priorityQueue.ts';
 import type { Book, ReaderPage } from '../types.ts';
 import EpubScrollChapter from './EpubScrollChapter.vue';
 import ReaderFooter from './ReaderFooter.vue';
@@ -168,6 +170,7 @@ let disposed = false;
 let boundsObserver: ResizeObserver | null = null;
 let novelContentObserver: ResizeObserver | null = null;
 let lastMangaImage: HTMLImageElement | null = null;
+let enhanceGeneration = 0;
 const mangaHasStableLayout = Boolean(mountedBook?.pageItems?.length && mountedBook.pageItems.every(hasPageSize));
 
 const novelContentStyle = computed(() => ({
@@ -282,6 +285,7 @@ function releaseImageElement(imgEl: HTMLImageElement) {
   imgEl.removeAttribute('src');
   // 下次滚回来必须重新走 decode；只删 src 会命中 data-current-src 的旧判断。
   imgEl.removeAttribute('data-current-src');
+  imgEl.removeAttribute('data-enhanced-key');
   const index = Number(imgEl.getAttribute('data-lazy-index'));
   if (Number.isInteger(index)) {
     mangaLoadedIndexes.delete(index);
@@ -325,6 +329,30 @@ function hasUsablePixels(imgEl: HTMLImageElement | null | undefined) {
   return !!imgEl && !!imgEl.getAttribute('src') && imgEl.complete && imgEl.naturalHeight > 0;
 }
 
+function syncWebtoonImageEnhancement(
+  index: number,
+  imgEl: HTMLImageElement | null | undefined,
+  priority: TaskPriority = 'high'
+) {
+  if (!IMAGE_ENHANCE_ENABLED || disposed || !isManga.value || !imgEl) return;
+  const mode = reader.layoutConfig.imageEnhance;
+  if (mode === 'off') {
+    restoreOriginalImageElement(imgEl);
+    return;
+  }
+  const sourceUrl = imgEl.getAttribute('data-current-src') || '';
+  if (!sourceUrl || !hasUsablePixels(imgEl)) return;
+  const generation = enhanceGeneration;
+  void enhanceImageElement(imgEl, sourceUrl, mode, {
+    priority,
+    page: reader.activePages[index]?.itemRef as MangaPageItem | undefined,
+    isStale: () => disposed
+      || generation !== enhanceGeneration
+      || reader.layoutConfig.imageEnhance !== mode
+      || !mangaLoadedIndexes.has(index)
+  });
+}
+
 function markMangaImageLoaded(index: number, imgEl: HTMLImageElement) {
   mangaLoadedIndexes.add(index);
   const page = reader.activePages[index];
@@ -336,6 +364,9 @@ function markMangaImageLoaded(index: number, imgEl: HTMLImageElement) {
     page.imageHeight = imgEl.naturalHeight;
   }
   restoreImageElement(imgEl);
+  if (IMAGE_ENHANCE_ENABLED && reader.layoutConfig.imageEnhance !== 'off') {
+    syncWebtoonImageEnhancement(index, imgEl, props.opening ? 'low' : 'high');
+  }
 }
 
 function checkOpeningMangaFrame(index: number, ready: boolean) {
@@ -1087,6 +1118,19 @@ watch(
   }
 );
 
+watch(
+  () => reader.layoutConfig.imageEnhance,
+  () => {
+    if (!IMAGE_ENHANCE_ENABLED || !isManga.value || disposed) return;
+    enhanceGeneration++;
+    const visible = getMangaVisibleRange();
+    for (const index of mangaLoadedIndexes) {
+      const priority: TaskPriority = index >= visible.start && index <= visible.end ? 'high' : 'low';
+      syncWebtoonImageEnhancement(index, mangaImages[index], priority);
+    }
+  }
+);
+
 watch(() => props.opening, opening => {
   if (!opening) {
     if (isManga.value) syncMangaScrollPosition();
@@ -1096,6 +1140,7 @@ watch(() => props.opening, opening => {
 
 onBeforeUnmount(() => {
   disposed = true;
+  enhanceGeneration++;
   if (readingOperationTimer) window.clearTimeout(readingOperationTimer);
   boundsObserver?.disconnect();
   novelContentObserver?.disconnect();

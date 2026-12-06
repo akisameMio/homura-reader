@@ -1002,4 +1002,7 @@ export default {
   '底部导航栏': 'ボトムナビゲーションバー',
   '悬浮胶囊': 'フローティングカプセル',
   '标准底栏': '標準バー',
+  '画质增强': '画質強化',
+  '锐化': 'シャープ',
+  'Anime4K': 'Anime4K',
 } satisfies Readonly<Record<string, string>>;

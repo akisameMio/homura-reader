@@ -63,6 +63,8 @@
 
     /* GPU-Accelerated Double-Buffer Stage Layer */
     .stage-buffer-layer {
+      --reader-skeleton-w: min(74%, 520px);
+      --reader-skeleton-h: min(76%, 720px, 126vw);
       position: absolute;
       inset: 0;
       width: 100%;
@@ -75,6 +77,13 @@
       overflow: hidden;
       contain: layout style paint;
       background: var(--md-reader-paper, var(--md-surface));
+    }
+
+    @media (max-width: 767px) {
+      .stage-buffer-layer {
+        --reader-skeleton-w: min(86%, 520px);
+        --reader-skeleton-h: min(66%, 640px, 126vw);
+      }
     }
     .reader-turn-page-number {
       contain: layout style paint;
@@ -119,8 +128,8 @@
       left: 50%;
       top: 50%;
       z-index: 15;
-      width: min(74%, 520px);
-      height: min(76%, 720px);
+      width: var(--reader-skeleton-w);
+      height: var(--reader-skeleton-h);
       border-radius: 16px;
       transform: translate3d(-50%, -50%, 0);
       background-color: color-mix(in oklab, var(--md-reader-ink) 6%, transparent);
@@ -145,8 +154,8 @@
       left: 50%;
       top: 50%;
       z-index: 16;
-      width: min(74%, 520px);
-      height: min(76%, 720px);
+      width: var(--reader-skeleton-w);
+      height: var(--reader-skeleton-h);
       border-radius: 16px;
       transform: translate3d(-50%, -50%, 0);
       background-repeat: no-repeat;
@@ -233,7 +242,7 @@
 
     [data-webtoon-fit="screen"] {
       --webtoon-skeleton-width: min(92%, calc((100dvh - 6rem) * 0.707));
-      --webtoon-skeleton-min-height: min(680px, calc(100dvh - 6rem));
+      --webtoon-skeleton-min-height: min(680px, calc(100dvh - 6rem), 130vw);
     }
 
     [data-webtoon-fit="medium"] {
@@ -330,8 +339,8 @@
       left: 50%;
       top: 50%;
       z-index: 15;
-      width: min(74%, 520px);
-      height: min(76%, 720px);
+      width: var(--reader-skeleton-w);
+      height: var(--reader-skeleton-h);
       border-radius: 16px;
       transform: translate3d(-50%, -50%, 0);
       background-color: color-mix(in oklab, var(--md-reader-ink) 6%, transparent);
@@ -359,8 +368,8 @@
       left: 50%;
       top: 50%;
       z-index: 16;
-      width: min(74%, 520px);
-      height: min(76%, 720px);
+      width: var(--reader-skeleton-w);
+      height: var(--reader-skeleton-h);
       border-radius: 16px;
       transform: translate3d(-50%, -50%, 0);
       background-repeat: no-repeat;

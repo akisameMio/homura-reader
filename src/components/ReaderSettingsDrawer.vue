@@ -163,6 +163,20 @@
           <SettingsSelectRow :label="t('滚动宽度')" :model-value="config.webtoonFit" :disabled="!canSetScrollWidth" :options="isManga ? webtoonFits : novelScrollWidths" @update:model-value="value => reader.setWebtoonFit(String(value))" />
         </div>
       </section>
+      <template v-if="IMAGE_ENHANCE_ENABLED && isManga && imageEnhanceOptions.length > 1">
+        <h3 class="reader-settings-group-label">{{ t('画质增强') }}</h3>
+        <section class="reader-settings-card">
+          <div class="reader-settings-row">
+            <MdSegmentedControl
+              class="reader-settings-segment reader-settings-segment-solo"
+              :model-value="selectedImageEnhance"
+              :options="imageEnhanceOptions"
+              :aria-label="t('画质增强')"
+              @update:model-value="value => reader.setImageEnhance(String(value))"
+            />
+          </div>
+        </section>
+      </template>
     </div>
 
     <div
@@ -221,6 +235,8 @@ import MdInfoHint from './MdInfoHint.vue';
 import { useI18n } from '../composables/useI18n.ts';
 import { hasCustomBookCover, requestBookCover } from '../services/bookCover.ts';
 import { hasEpubShadowContent } from '../services/epubColumns.ts';
+import type { ImageEnhanceMode } from '../services/anime4kShaders.ts';
+import { IMAGE_ENHANCE_ENABLED, probeImageEnhanceSupport } from '../services/imageUpscaler.ts';
 
 const { t, locale } = useI18n();
 
@@ -356,6 +372,27 @@ const novelScrollWidths = [
   { value: 'wide', label: '宽' }
 ];
 
+const enhanceSupport = IMAGE_ENHANCE_ENABLED
+  ? probeImageEnhanceSupport()
+  : { webgl2: false, anime4k: false, maxTextureSize: 0 };
+const imageEnhanceOptions = computed(() => {
+  const options: Array<{ value: ImageEnhanceMode; label: string }> = [
+    { value: 'off', label: '关闭' }
+  ];
+  if (enhanceSupport.webgl2) {
+    options.push({ value: 'cas', label: '锐化' });
+  }
+  if (enhanceSupport.anime4k) {
+    options.push({ value: 'anime4k', label: 'Anime4K' });
+  }
+  return options;
+});
+const selectedImageEnhance = computed(() => {
+  const current = config.imageEnhance;
+  if (imageEnhanceOptions.value.some(opt => opt.value === current)) return current;
+  return current === 'anime4k' && enhanceSupport.webgl2 ? 'cas' : 'off';
+});
+
 // 恢复默认：全部走 store 已有的公开动作，不改动 store API
 function resetDefaults() {
   reader.setDirection('ltr');
@@ -369,6 +406,7 @@ function resetDefaults() {
   reader.setLatinFontFamily(LATIN_FONT_FOLLOW);
   reader.setLineHeight('normal');
   reader.setPageMargin('normal');
+  reader.setImageEnhance('off');
 }
 
 type SettingsTab = 'layout' | 'appearance' | 'cover';
@@ -557,6 +595,7 @@ function selectTab(tab: SettingsTab) {
   --md-segmented-selected-color: var(--md-on-secondary-container);
 }
 .reader-settings-segment { margin-top: 12px; }
+.reader-settings-segment-solo { margin-top: 0; }
 .reader-settings-segment :deep(.md-segmented-option) { min-height: 48px; padding-inline: 4px; font-size: 12px; }
 .reader-settings-direction :deep(.md-segmented-option) { font-size: 14px; }
 .reader-settings-switch { padding-block: var(--md-space-50); font-size: 13px; }

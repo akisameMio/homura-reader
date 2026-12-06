@@ -163,6 +163,7 @@ export interface ReaderLayoutConfig {
   lineHeight?: number | string;
   pageMargin?: number | string;
   coverOffset?: boolean;
+  imageEnhance?: string;
   [key: string]: unknown;
 }
 

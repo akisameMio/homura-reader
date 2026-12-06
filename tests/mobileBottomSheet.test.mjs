@@ -199,16 +199,21 @@ test('旧 Android WebView 使用原生键盘提供的可见高度，并在键盘
   try {
     await flush();
     const dialog = document.querySelector('dialog');
+    assert.equal(dialog.classList.contains('is-keyboard-open'), false);
     rootStyle.setProperty(property, '520px');
     update();
+    await flush();
     assert.equal(dialog.style.height, '520px');
+    assert.equal(dialog.classList.contains('is-keyboard-open'), true);
     viewport.height = 500;
     viewport.dispatchEvent(new window.Event('resize'));
     assert.equal(dialog.style.height, '500px');
     viewport.height = 844;
     rootStyle.removeProperty(property);
     update();
+    await flush();
     assert.equal(dialog.style.height, '844px');
+    assert.equal(dialog.classList.contains('is-keyboard-open'), false);
   } finally {
     rootStyle.removeProperty(property);
     app.unmount();

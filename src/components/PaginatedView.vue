@@ -99,6 +99,7 @@ import { disposeWebGLCurlRenderer } from '../services/pageTurnWebGL.ts';
 import { pageTurnTarget, shouldCommitCoverSlide, shouldCommitCurlTurn, type TurnSide } from '../services/pageTurnGeometry.ts';
 import { prefersReducedMotion } from '../services/spring.ts';
 import { decodeVisibleReaderImages, standaloneCover } from '../services/readerTransition.ts';
+import { enhanceImageElement, IMAGE_ENHANCE_ENABLED, restoreOriginalImageElement } from '../services/imageUpscaler.ts';
 import NovelCard from './NovelCard.vue';
 import ReaderFooter from './ReaderFooter.vue';
 import type { Book, ReaderPage } from '../types.ts';
@@ -182,6 +183,7 @@ let settlingCover = false;
 let loadingIndicatorTimer: number | null = null;
 let loadingFadeAnim: Animation | null = null;
 let skeletonRevealTimer: number | null = null;
+let enhanceGeneration = 0;
 function clearLoadingIndicatorTimer() {
   if (loadingIndicatorTimer !== null) {
     window.clearTimeout(loadingIndicatorTimer);
@@ -218,7 +220,10 @@ function revealFromSkeleton(slot: number) {
   });
   el.classList.add('is-cover-revealing');
   if (isDouble) el.classList.add('is-cover-loading-double');
-  if (isManga.value) emit('page-shown', el);
+  if (isManga.value) {
+    syncSlotEnhancement(slot, 'high');
+    emit('page-shown', el);
+  }
   skeletonRevealTimer = window.setTimeout(() => {
     skeletonRevealTimer = null;
     el.classList.remove('is-cover-revealing', 'is-cover-loading-double');
@@ -248,6 +253,40 @@ function clearSlotImages(slotIndex: number, keepKeys: string[]) {
     if (!el || keepKeys.includes(key) || !el.getAttribute('src')) continue;
     el.removeAttribute('src');
     el.setAttribute('data-current-src', '');
+    el.removeAttribute('data-enhanced-key');
+  }
+}
+
+function syncSlotEnhancement(slotIndex: number, priority: TaskPriority = 'high') {
+  if (!IMAGE_ENHANCE_ENABLED || !isManga.value) return;
+  const vm = slotVMs.value[slotIndex];
+  if (!vm) return;
+  const refs = imgEls[slotIndex];
+  const targets = vm.mode === 'single'
+    ? [[refs.single, vm.single]] as const
+    : [[refs.left, vm.left], [refs.right, vm.right]] as const;
+  const mode = reader.layoutConfig.imageEnhance;
+  const generation = ++enhanceGeneration;
+
+  if (mode === 'off') {
+    let restored = false;
+    for (const [img] of targets) {
+      if (restoreOriginalImageElement(img)) restored = true;
+    }
+    if (restored) invalidateSnapshots();
+    return;
+  }
+
+  for (const [img, page] of targets) {
+    if (!img) continue;
+    const sourceUrl = img.getAttribute('data-current-src') || '';
+    if (!sourceUrl || !img.complete || img.naturalWidth <= 0) continue;
+    void enhanceImageElement(img, sourceUrl, mode, {
+      priority,
+      page: page?.itemRef as MangaPageItem | undefined,
+      isStale: () => generation !== enhanceGeneration || reader.layoutConfig.imageEnhance !== mode,
+      onApplied: () => invalidateSnapshots()
+    });
   }
 }
 
@@ -379,7 +418,10 @@ function showSlot(slot: number, settled = true) {
     element.style.zIndex = index === slot ? '20' : '10';
     element.classList.toggle('pointer-events-none', index !== slot);
   });
-  if (settled && isManga.value) emit('page-shown', stageEls[slot]);
+  if (settled && isManga.value) {
+    syncSlotEnhancement(slot, 'high');
+    emit('page-shown', stageEls[slot]);
+  }
 }
 
 function cancelBufferAnimations() {
@@ -1531,6 +1573,10 @@ onMounted(() => {
     onPointerCancel();
     stopPaperTurn();
   });
+  watch(() => reader.layoutConfig.imageEnhance, () => {
+    if (!IMAGE_ENHANCE_ENABLED) return;
+    syncSlotEnhancement(reader.activeBufferSlot, 'high');
+  });
   applyReaderGeometry();
   // store 动作可能在组件挂载前就已完成分页，这里自检后直接首渲染
   if (reader.activePages.length > 0) {
@@ -1539,6 +1585,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  enhanceGeneration++;
   reader.renderToken++;
   renderRunId++;
   renderBusy = false;

@@ -7,6 +7,7 @@ HOMURA · WebDAV 远程阅读
 use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{header, Method, Url};
 use serde::Serialize;
+use tauri::AppHandle;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const PROPFIND: &str = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/></d:prop></d:propfind>"#;
@@ -97,8 +98,7 @@ fn valid_http_date_header(value: &str) -> bool {
         && value.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
 }
 
-#[tauri::command]
-pub async fn webdav_read(
+async fn read_with_proxy(
     root: String,
     url: String,
     username: String,
@@ -107,6 +107,7 @@ pub async fn webdav_read(
     range: Option<String>,
     validator: Option<String>,
     modified: Option<String>,
+    proxy: Option<&crate::android_proxy::ResolvedProxy>,
 ) -> Result<ReadResponse, String> {
     let url = scoped_url(&root, &url)?;
     if username.len() > 2048
@@ -128,7 +129,7 @@ pub async fn webdav_read(
             .ok_or("WebDAV Range 无效")?,
         _ => return Err("WebDAV 读取方法无效".into()),
     };
-    let client = crate::sync_webdav::http_client()?;
+    let client = crate::sync_webdav::http_client(proxy)?;
     let mut request = client
         .request(
             Method::from_bytes(method.as_bytes()).map_err(|_| "WebDAV 方法无效")?,
@@ -191,6 +192,33 @@ pub async fn webdav_read(
     })
 }
 
+#[tauri::command]
+pub async fn webdav_read(
+    app: AppHandle,
+    root: String,
+    url: String,
+    username: String,
+    password: String,
+    method: String,
+    range: Option<String>,
+    validator: Option<String>,
+    modified: Option<String>,
+) -> Result<ReadResponse, String> {
+    let proxy = crate::android_proxy::resolve_android_system_proxy(&app).await;
+    read_with_proxy(
+        root,
+        url,
+        username,
+        password,
+        method,
+        range,
+        validator,
+        modified,
+        proxy.as_ref(),
+    )
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,11 +279,75 @@ mod tests {
                 stream.write_all(raw.as_bytes()).unwrap();
             });
             let range = (method == "GET").then(|| "bytes=0-0".into());
-            let result = tauri::async_runtime::block_on(webdav_read(root.clone(), root, "user".into(), "pass".into(), method.into(), range, Some("\"v1\"".into()), None)).unwrap();
+            let result = tauri::async_runtime::block_on(read_with_proxy(root.clone(), root, "user".into(), "pass".into(), method.into(), range, Some("\"v1\"".into()), None, None)).unwrap();
             assert_eq!(result.status, expected);
             if expected == 200 || expected == 302 { assert!(result.body.is_empty()); }
             if expected == 206 { assert_eq!(STANDARD.decode(result.body).unwrap(), b"x"); assert_eq!(result.content_range.as_deref(), Some("bytes 0-0/100")); }
             worker.join().unwrap();
         }
+    }
+
+    #[test]
+    fn propfind_https_routes_through_resolved_proxy() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_port = proxy_listener.local_addr().unwrap().port();
+        proxy_listener.set_nonblocking(true).unwrap();
+        let stop_proxy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_proxy_worker = stop_proxy.clone();
+        let proxy_worker = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                match proxy_listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream.set_nonblocking(false).unwrap();
+                        let mut reader = BufReader::new(stream.try_clone().unwrap());
+                        let mut request_line = String::new();
+                        reader.read_line(&mut request_line).unwrap();
+                        loop {
+                            let mut line = String::new();
+                            reader.read_line(&mut line).unwrap();
+                            if line == "\r\n" || line.is_empty() {
+                                break;
+                            }
+                        }
+                        stream
+                            .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            .unwrap();
+                        return Some(request_line);
+                    }
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && !stop_proxy_worker.load(std::sync::atomic::Ordering::Relaxed)
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Err(_) => return None,
+                }
+            }
+        });
+
+        let proxy = crate::android_proxy::format_proxy("127.0.0.1", proxy_port, &[]).unwrap();
+        let root = "https://dav.example/books/".to_string();
+        let result = tauri::async_runtime::block_on(read_with_proxy(
+            root.clone(),
+            root,
+            "user".into(),
+            "pass".into(),
+            "PROPFIND".into(),
+            None,
+            None,
+            None,
+            Some(&proxy),
+        ));
+        assert!(result.is_err());
+        stop_proxy.store(true, std::sync::atomic::Ordering::Relaxed);
+        let connect_line = proxy_worker
+            .join()
+            .unwrap()
+            .expect("proxy did not receive CONNECT");
+        assert!(connect_line.starts_with("CONNECT dav.example:443 HTTP/1.1"));
     }
 }

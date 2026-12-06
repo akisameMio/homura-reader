@@ -3,18 +3,36 @@
     <div class="rlp-backdrop"></div>
   </div>
   <div
-    v-if="shown"
+    v-if="shown && errorMounted"
+    ref="errorMaskEl"
+    class="rlp-error-mask reader-surface fixed inset-0 z-50"
+    :class="{ 'is-opening': !errorRevealed, 'reader-dismiss-layer': errorRevealed }"
+    :data-reader-mode="theme.readerSurfaceMode"
+    :inert="dismissing || !errorRevealed"
+    @wheel.prevent
+  >
+    <div class="rlp-backdrop"></div>
+    <div ref="errorSurfaceEl" class="rlp-surface has-error">
+      <div class="rlp-err-icon" aria-hidden="true">!</div>
+      <p class="rlp-err-msg" role="alert">{{ message }}</p>
+      <button type="button" class="rlp-retry md-hit-target" @click="$emit('retry')">{{ t('重新加载') }}</button>
+      <button v-if="canRelink" type="button" class="rlp-back md-hit-target" @click="$emit('relink')">{{ t('重新定位原文件') }}</button>
+      <button type="button" class="rlp-back font-mono" @click="$emit('cancel')">{{ t('返回书架') }}</button>
+    </div>
+  </div>
+  <div
+    v-if="shown && !errorRevealed"
     ref="rootEl"
     class="rlp-root reader-surface fixed inset-0 z-[55]"
     :data-opening-motion="motion"
     :data-reader-mode="theme.readerSurfaceMode"
     @wheel.prevent
   >
-    <div ref="backdropEl" class="rlp-entry-backdrop">
+    <div ref="backdropEl" class="rlp-entry-backdrop" :class="{ 'is-instant': skipBackdropEnter }">
       <div class="rlp-backdrop"></div>
     </div>
-    <div class="rlp-surface" :class="{ 'has-error': phase === 'error' }">
-      <div v-if="phase !== 'error'" class="rlp-cover-stack">
+    <div class="rlp-surface">
+      <div class="rlp-cover-stack" :class="{ 'is-retry-enter': skipBackdropEnter }">
         <div ref="shadowEl" class="rlp-cover-shadow"></div>
         <div ref="coverEl" class="rlp-cover" :class="{ 'is-art': !cover }" :style="{ '--rlp-cover-ratio': coverRatio }">
           <img v-if="cover" :src="cover" alt="" draggable="false" @load="onCoverLoad" />
@@ -31,14 +49,6 @@
           </div>
         </div>
       </div>
-
-      <template v-else>
-        <div class="rlp-err-icon" aria-hidden="true">!</div>
-        <p class="rlp-err-msg" role="alert">{{ message }}</p>
-        <button type="button" class="rlp-retry md-hit-target" @click="$emit('retry')">{{ t('重新加载') }}</button>
-        <button v-if="canRelink" type="button" class="rlp-back md-hit-target" @click="$emit('relink')">{{ t('重新定位原文件') }}</button>
-        <button type="button" class="rlp-back font-mono" @click="$emit('cancel')">{{ t('返回书架') }}</button>
-      </template>
     </div>
   </div>
 </template>
@@ -49,8 +59,9 @@ import type { PropType } from 'vue';
 import { prefersReducedMotion } from '../services/spring.ts';
 import { retainBookCover } from '../services/bookCover.ts';
 import {
-  advanceReaderProgress, playReaderOpening, playShelfToReaderSplash, sprintReaderProgress,
-  READER_OPEN_CLEAR_MS, READER_OPEN_FAST_MS, READER_OPEN_SPRINT_MS, type ReaderOpeningFrame
+  advanceReaderProgress, playReaderErrorReveal, playReaderOpening, playShelfToReaderSplash, sprintReaderProgress,
+  READER_BACKDROP_ENTER_MS, READER_ERROR_SETTLE_MS, READER_OPEN_CLEAR_MS, READER_OPEN_FAST_MS, READER_OPEN_SPRINT_MS,
+  type ReaderOpeningFrame
 } from '../services/readerTransition.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import { useThemeStore } from '../stores/theme.ts';
@@ -64,18 +75,24 @@ const props = defineProps({
   frame: { type: Object as PropType<ReaderOpeningFrame | null>, default: null },
   rendering: { type: Boolean, default: false },
   phase: { type: String as PropType<'loading' | 'error'>, default: 'loading' },
+  dismissing: { type: Boolean, default: false },
   title: { type: String, default: '' },
   cover: { type: String, default: '' },
   canRelink: { type: Boolean, default: false },
   message: { type: String, default: '无法加载这本书，请重试。' }
 });
 
-const emit = defineEmits(['retry', 'cancel', 'relink', 'revealed']);
+const emit = defineEmits(['retry', 'cancel', 'relink', 'revealed', 'error-revealed']);
 const status = computed(() => props.rendering ? '正在准备首屏…' : '正在解析内容…');
 const shown = ref(false);
+const errorMounted = ref(false);
+const errorRevealed = ref(false);
+const skipBackdropEnter = ref(false);
 const metaVisible = ref(false);
 const motion = ref<'waiting' | 'sprint' | 'clear' | 'expand'>('waiting');
 const rootEl = shallowRef<HTMLElement | null>(null);
+const errorMaskEl = shallowRef<HTMLElement | null>(null);
+const errorSurfaceEl = shallowRef<HTMLElement | null>(null);
 const backdropEl = shallowRef<HTMLElement | null>(null);
 const underlayEl = shallowRef<HTMLElement | null>(null);
 const coverEl = shallowRef<HTMLElement | null>(null);
@@ -85,7 +102,8 @@ const barEl = shallowRef<HTMLElement | null>(null);
 const fillEl = shallowRef<HTMLElement | null>(null);
 const coverRatio = ref(3 / 4);
 let flight: ReturnType<typeof playShelfToReaderSplash> = null;
-let opening: ReturnType<typeof playReaderOpening> = null;
+let opening: ReturnType<typeof playReaderOpening> | ReturnType<typeof playReaderErrorReveal> = null;
+let errorRevealToken = 0;
 let progressFrame: number | undefined;
 let displayProgress = 0;
 let shownAt = 0;
@@ -126,6 +144,7 @@ async function flyCoverFrom(source?: HTMLElement | null) {
 defineExpose({ flyCoverFrom });
 
 function stopMotion() {
+  errorRevealToken++;
   if (progressFrame !== undefined) cancelAnimationFrame(progressFrame);
   progressFrame = undefined;
   metaTop = null;
@@ -139,6 +158,9 @@ function hide() {
   if (rootEl.value) rootEl.value.style.visibility = 'hidden';
   if (underlayEl.value) underlayEl.value.style.visibility = 'hidden';
   stopMotion();
+  errorMounted.value = false;
+  errorRevealed.value = false;
+  skipBackdropEnter.value = false;
   shown.value = false;
   theme.setReaderLoadingActive(false);
 }
@@ -148,6 +170,20 @@ function finishReveal() {
   props.frame?.mask?.classList.remove('is-opening');
   emit('revealed');
   hide();
+}
+
+function finishErrorReveal() {
+  if (!shown.value || !props.visible || props.phase !== 'error') return;
+  errorMaskEl.value?.classList.remove('is-opening');
+  errorMounted.value = true;
+  errorRevealed.value = true;
+  stopMotion();
+  emit('error-revealed');
+  void nextTick(() => {
+    if (props.visible && errorRevealed.value && !props.dismissing) {
+      errorSurfaceEl.value?.querySelector<HTMLElement>('.rlp-retry')?.focus({ preventScroll: true });
+    }
+  });
 }
 
 function clearLoadingContent() {
@@ -172,6 +208,41 @@ function clearLoadingContent() {
     });
   }
   if (!opening) finishReveal();
+}
+
+async function startErrorReveal() {
+  const token = ++errorRevealToken;
+  if (progressFrame !== undefined) {
+    cancelAnimationFrame(progressFrame);
+    progressFrame = undefined;
+  }
+  motion.value = 'clear';
+  // 让起飞中的封面平稳落位，同时不再把失败的进度条假冲到 100%。
+  flight?.settleWithin(READER_ERROR_SETTLE_MS);
+  await nextTick();
+  if (token !== errorRevealToken || !shown.value || !props.visible || props.phase !== 'error') return;
+  const backdrop = backdropEl.value;
+  const face = coverEl.value;
+  const shadow = shadowEl.value;
+  const meta = metaEl.value;
+  const errorMask = errorMaskEl.value;
+  const errorSurface = errorSurfaceEl.value;
+  const settleMinMs = skipBackdropEnter.value ? 180 : READER_BACKDROP_ENTER_MS;
+  const minDelay = Math.max(0, settleMinMs - (performance.now() - shownAt));
+  if (backdrop && face && shadow && meta && errorMask && errorSurface) {
+    opening = playReaderErrorReveal({
+      backdrop, face, shadow, meta, errorMask, errorSurface,
+      flightFinished: flight?.finished,
+      minDelay,
+      onReveal: () => {
+        flight?.cancel();
+        flight = null;
+        motion.value = 'expand';
+      },
+      onFinish: finishErrorReveal
+    });
+  }
+  if (!opening) finishErrorReveal();
 }
 
 function paintProgress() {
@@ -214,14 +285,28 @@ function startProgress() {
   progressFrame = requestAnimationFrame(tickProgress);
 }
 
+// 确认从加载失败页退出时即恢复书架标题栏，与退场动画同帧开始。
+watch([shown, () => props.dismissing], ([active, dismissing]) => {
+  theme.setReaderLoadingActive(active && !dismissing);
+}, { immediate: true, flush: 'sync' });
+
 watch(() => [props.visible, props.reveal, props.phase] as const, ([visible, reveal, phase], previous) => {
   if (visible) {
     shown.value = true;
     if (rootEl.value) rootEl.value.style.visibility = '';
     if (underlayEl.value) underlayEl.value.style.visibility = '';
-    theme.setReaderLoadingActive(true);
-    if (phase === 'error') stopMotion();
-    else if (!previous?.[0] || previous[2] === 'error') {
+    if (phase === 'error') {
+      if (errorRevealed.value) return;
+      errorMounted.value = true;
+      if (!previous?.[0] || prefersReducedMotion()) {
+        finishErrorReveal();
+      } else if (previous[2] !== 'error') {
+        void startErrorReveal();
+      }
+    } else if (!previous?.[0] || previous[2] === 'error') {
+      skipBackdropEnter.value = Boolean(previous?.[0] && previous[2] === 'error');
+      errorMounted.value = false;
+      errorRevealed.value = false;
       stopMotion();
       startProgress();
     }
@@ -241,13 +326,18 @@ onBeforeUnmount(hide);
 </script>
 
 <style scoped>
-.rlp-root {
+.rlp-root,
+.rlp-error-mask {
   --rlp-flight-shadow: drop-shadow(0 7px 15px color-mix(in oklab, var(--md-shadow-color-soft) 22%, transparent));
   --rlp-flight-box-shadow: 0 7px 20px color-mix(in oklab, var(--md-shadow-color-soft) 30%, transparent);
   overflow: hidden;
   overscroll-behavior: none;
   touch-action: none;
   contain: layout style paint;
+}
+.rlp-error-mask.is-opening {
+  opacity: 0;
+  pointer-events: none;
 }
 .rlp-paper {
   position: fixed;
@@ -277,6 +367,10 @@ onBeforeUnmount(hide);
   opacity: 0;
   animation: rlp-backdrop-enter 140ms ease-out both;
 }
+.rlp-entry-backdrop.is-instant > .rlp-backdrop {
+  animation: none;
+  opacity: 1;
+}
 @keyframes rlp-backdrop-enter {
   to { opacity: 1; }
 }
@@ -296,6 +390,19 @@ onBeforeUnmount(hide);
   gap: 24px;
 }
 .rlp-cover-stack { position: relative; }
+.rlp-cover-stack.is-retry-enter {
+  animation: rlp-retry-cover-enter 180ms cubic-bezier(0.27, 0.68, 0.42, 1) both;
+}
+@keyframes rlp-retry-cover-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
 .rlp-cover-shadow {
   position: absolute;
   inset: 0;
@@ -370,6 +477,7 @@ onBeforeUnmount(hide);
 }
 @media (prefers-reduced-motion: reduce) {
   .rlp-entry-backdrop > .rlp-backdrop { animation: none; opacity: 1; }
+  .rlp-cover-stack.is-retry-enter { animation: none; }
   .rlp-meta { transition: none; }
 }
 .rlp-title {

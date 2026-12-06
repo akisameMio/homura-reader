@@ -18,7 +18,7 @@ window.clearTimeout = id => timers.delete(id);
 const { createApp, h, reactive, watch, nextTick } = await import('vue');
 const { createPinia, disposePinia } = await import('pinia');
 const { useThemeStore } = await import('../src/stores/theme.ts');
-const { useReaderBackDismiss } = await import('../src/composables/useReaderBackDismiss.ts');
+const { createReaderBackExit, useReaderBackDismiss } = await import('../src/composables/useReaderBackDismiss.ts');
 
 async function finishTimers() {
   const pending = [...timers.values()];
@@ -118,3 +118,42 @@ test('减少动效时退出立即关书并恢复原生标题栏', () => fixture(
   assert.deepEqual(chrome.at(-1), ['canvas', '#000000']);
   assert.equal(timers.size, 0);
 }, { mode: 'dark', paper: 'green', reduce: true }));
+
+test('加载失败页退场共用阅读器返回动画，300 毫秒后提交关闭并清理视觉状态', async () => {
+  reduced = false;
+  timers.clear();
+  const exit = createReaderBackExit();
+  let prepared = 0;
+  let committed = 0;
+  exit.start(() => { prepared++; }, () => { committed++; });
+  assert.equal(prepared, 1);
+  assert.equal(committed, 0);
+  assert.equal(exit.dismissing.value, true);
+  assert.ok(document.documentElement.classList.contains('reader-back-settling'));
+  assert.equal(document.documentElement.style.getPropertyValue('--homura-back-reader-radius'), '26px');
+  assert.equal(document.documentElement.style.getPropertyValue('--homura-back-scrim-opacity'), '0');
+  // 退场期间重复触发被忽略
+  exit.start(() => { prepared++; }, () => { committed++; });
+  assert.equal(prepared, 1);
+  await finishTimers();
+  assert.equal(committed, 1);
+  assert.equal(exit.dismissing.value, false);
+  assert.equal(document.documentElement.classList.contains('reader-back-settling'), false);
+  assert.equal(document.documentElement.style.getPropertyValue('--homura-back-reader-x'), '');
+
+  // 中途取消立即复位且过期回调不再提交
+  exit.start(() => { prepared++; }, () => { committed++; });
+  exit.cancel();
+  assert.equal(exit.dismissing.value, false);
+  assert.equal(document.documentElement.classList.contains('reader-back-settling'), false);
+  await finishTimers();
+  assert.equal(committed, 1);
+
+  // 减少动效时立即提交且不创建定时器
+  reduced = true;
+  exit.start(() => { prepared++; }, () => { committed++; });
+  assert.equal(committed, 2);
+  assert.equal(exit.dismissing.value, false);
+  assert.equal(timers.size, 0);
+  reduced = false;
+});

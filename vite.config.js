@@ -74,7 +74,10 @@ function tailwindStatic() {
 }
 
 // Tauri 要求相对路径产物；端口固定 5173 与 tauri.conf.json 的 devUrl 对齐
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  define: {
+    __HOMURA_IMAGE_ENHANCE__: JSON.stringify(command === 'serve')
+  },
   plugins: [vue(), pdfjsAssets(), tailwindStatic()],
   base: './',
   clearScreen: false,
@@ -89,4 +92,4 @@ export default defineConfig({
     emptyOutDir: true,
     target: 'es2021'
   }
-});
+}));

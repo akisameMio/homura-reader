@@ -15,7 +15,7 @@
           :aria-expanded="editorOpen" :disabled="editorBusy" @click="openEditor">{{ t(sync.config.url ? '编辑' : '绑定') }}</button>
       </div>
     </section>
-    <MobileBottomSheet :open="editorOpen" desktop-side keyboard-anchored :title="t('WebDAV 配置')"
+    <MobileBottomSheet :open="editorOpen" desktop-side tall :title="t('WebDAV 配置')"
       title-id="webdav-config-title" panel-id="webdav-config-sheet" :busy="editorBusy"
       @close="editorOpen = false" @cancel="editorOpen = false" @closed="finishEditor">
       <form id="webdav-connection-form" class="sync-form" @submit.prevent="save">
@@ -447,9 +447,18 @@ function edit() {
 }
 
 function revealField(event: FocusEvent) {
-  const input = event.target as HTMLInputElement;
-  if (window.matchMedia('(max-width: 899px)').matches) {
-    input.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  const input = event.target as HTMLInputElement | null;
+  if (!input || !window.matchMedia('(max-width: 899px)').matches) return;
+  const body = input.closest<HTMLElement>('.md-mobile-sheet-body');
+  if (!body || body.scrollHeight <= body.clientHeight) return;
+  const field = input.closest<HTMLElement>('.sync-field') || input;
+  const bodyRect = body.getBoundingClientRect();
+  const fieldRect = field.getBoundingClientRect();
+  const pad = 12;
+  if (fieldRect.top < bodyRect.top + pad) {
+    body.scrollTop -= bodyRect.top + pad - fieldRect.top;
+  } else if (fieldRect.bottom > bodyRect.bottom - pad) {
+    body.scrollTop += fieldRect.bottom - (bodyRect.bottom - pad);
   }
 }
 
@@ -740,11 +749,11 @@ async function disconnect() {
   transition: opacity 160ms ease;
 }
 @media (max-width: 899px) {
-  .sync-field { min-height: 48px; padding: 2px 14px; }
+  .sync-field { grid-template-columns: minmax(48px, 18%) minmax(0, 1fr); gap: 8px; min-height: 48px; padding: 2px 14px; }
   .sync-field + .sync-field::before { right: 14px; left: 14px; }
   .sync-input-wrap,
   .sync-input-wrap input { min-height: 44px; }
-  .sync-input-wrap input { font-size: 16px; scroll-margin-block: 80px; }
+  .sync-input-wrap input { font-size: 16px; scroll-margin-block: 16px; }
   .sync-input-wrap input.is-url { font-size: 16px; }
 }
 @container settings (max-width: 599px) {
