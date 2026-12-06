@@ -88,7 +88,7 @@ import type { EpubUserOverrideOptions } from '../services/epubCss.ts';
 import { resolveProseStyle } from '../services/readerLayout.ts';
 import { logRuntimeOperation } from '../services/runtimeLogs.ts';
 import { decodeVisibleReaderImages, standaloneCover } from '../services/readerTransition.ts';
-import { enhanceImageElement, IMAGE_ENHANCE_ENABLED, restoreOriginalImageElement } from '../services/imageUpscaler.ts';
+import { clearOriginalImageSource, enhanceImageElement, getOriginalImageSource, IMAGE_ENHANCE_ENABLED, restoreOriginalImageElement } from '../services/imageUpscaler.ts';
 import type { TaskPriority } from '../services/priorityQueue.ts';
 import type { Book, ReaderPage } from '../types.ts';
 import EpubScrollChapter from './EpubScrollChapter.vue';
@@ -286,6 +286,7 @@ function releaseImageElement(imgEl: HTMLImageElement) {
   // 下次滚回来必须重新走 decode；只删 src 会命中 data-current-src 的旧判断。
   imgEl.removeAttribute('data-current-src');
   imgEl.removeAttribute('data-enhanced-key');
+  clearOriginalImageSource(imgEl);
   const index = Number(imgEl.getAttribute('data-lazy-index'));
   if (Number.isInteger(index)) {
     mangaLoadedIndexes.delete(index);
@@ -336,16 +337,17 @@ function syncWebtoonImageEnhancement(
 ) {
   if (!IMAGE_ENHANCE_ENABLED || disposed || !isManga.value || !imgEl) return;
   const mode = reader.layoutConfig.imageEnhance;
+  const pageItem = reader.activePages[index]?.itemRef as MangaPageItem | undefined;
   if (mode === 'off') {
-    restoreOriginalImageElement(imgEl);
+    restoreOriginalImageElement(imgEl, pageItem?.url);
     return;
   }
-  const sourceUrl = imgEl.getAttribute('data-current-src') || '';
+  const sourceUrl = getOriginalImageSource(imgEl) || pageItem?.url || '';
   if (!sourceUrl || !hasUsablePixels(imgEl)) return;
   const generation = enhanceGeneration;
   void enhanceImageElement(imgEl, sourceUrl, mode, {
     priority,
-    page: reader.activePages[index]?.itemRef as MangaPageItem | undefined,
+    page: pageItem,
     isStale: () => disposed
       || generation !== enhanceGeneration
       || reader.layoutConfig.imageEnhance !== mode

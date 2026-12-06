@@ -22,6 +22,7 @@ import { canUseThumbWorker, runBitmapEncodeTask } from './computeWorkerClient.ts
 import type { MangaPageItem } from './pagination.ts';
 import { isAndroid } from './platform.ts';
 import { createPriorityQueue, type TaskPriority } from './priorityQueue.ts';
+import { isSafeImageUrl } from './utils.ts';
 
 export interface ImageEnhanceSupport {
   webgl2: boolean;
@@ -880,8 +881,43 @@ class WebGL2ImageUpscaler {
 
 const enhanceQueue = createPriorityQueue();
 const enhancedUrlCache = createEnhancedUrlCache(isAndroid ? 3 : 6);
+const originalSourceByElement = new WeakMap<HTMLImageElement, string>();
 let singletonUpscaler: WebGL2ImageUpscaler | null = null;
 let cacheGeneration = 0;
+
+/** 仅放行本地阅读器使用的安全图片来源（blob / Tauri asset / 安全相对路径与位图 data URI） */
+export function isSafeEnhanceImageUrl(url: unknown): url is string {
+  if (typeof url !== 'string' || !url) return false;
+  if (/[\u0000-\u001f\u007f]/.test(url) || url !== url.trim()) return false;
+  if (isSafeImageUrl(url)) return true;
+  if (/^blob:[^\s]+$/i.test(url) && !/^blob:(?:javascript|vbscript|data):/i.test(url)) return true;
+  if (/^(?:asset:\/\/|https?:\/\/asset\.)localhost\//i.test(url) && !/\s/.test(url)) return true;
+  return false;
+}
+
+/** 在内存中登记 <img> 的受信任原图 URL，避免回退时从 DOM 属性回读 */
+export function rememberOriginalImageSource(
+  imgEl: HTMLImageElement | null | undefined,
+  sourceUrl: string
+): boolean {
+  if (!imgEl) return false;
+  if (!isSafeEnhanceImageUrl(sourceUrl)) {
+    originalSourceByElement.delete(imgEl);
+    return false;
+  }
+  originalSourceByElement.set(imgEl, sourceUrl);
+  return true;
+}
+
+/** 读取已登记的原图 URL（仅来自内存映射，不读取 DOM 属性） */
+export function getOriginalImageSource(imgEl: HTMLImageElement | null | undefined): string {
+  return imgEl ? (originalSourceByElement.get(imgEl) || '') : '';
+}
+
+/** 清理 <img> 登记的原图 URL 映射 */
+export function clearOriginalImageSource(imgEl: HTMLImageElement | null | undefined): void {
+  if (imgEl) originalSourceByElement.delete(imgEl);
+}
 
 function getUpscaler(): WebGL2ImageUpscaler {
   if (!singletonUpscaler) singletonUpscaler = new WebGL2ImageUpscaler();
@@ -889,7 +925,7 @@ function getUpscaler(): WebGL2ImageUpscaler {
 }
 
 function loadOffscreenImage(url: string): Promise<HTMLImageElement | null> {
-  if (typeof Image === 'undefined' || !url) return Promise.resolve(null);
+  if (typeof Image === 'undefined' || !url || !isSafeEnhanceImageUrl(url)) return Promise.resolve(null);
   return new Promise(resolve => {
     const img = new Image();
     let settled = false;
@@ -910,7 +946,7 @@ function loadOffscreenImage(url: string): Promise<HTMLImageElement | null> {
 }
 
 async function predecodeUrl(url: string): Promise<boolean> {
-  if (typeof Image === 'undefined' || !url) return false;
+  if (typeof Image === 'undefined' || !url || !isSafeEnhanceImageUrl(url)) return false;
   const probe = new Image();
   let settled = false;
   return await new Promise<boolean>(resolve => {
@@ -939,12 +975,16 @@ export function getLastImageEnhanceStats(): ImageEnhanceStats | null {
   return lastStats;
 }
 
-export function restoreOriginalImageElement(imgEl: HTMLImageElement | null | undefined): boolean {
+export function restoreOriginalImageElement(
+  imgEl: HTMLImageElement | null | undefined,
+  fallbackSourceUrl?: string
+): boolean {
   if (!imgEl) return false;
   const enhancedKey = imgEl.getAttribute('data-enhanced-key');
   if (!enhancedKey) return false;
   imgEl.removeAttribute('data-enhanced-key');
-  const sourceUrl = imgEl.getAttribute('data-current-src');
+  const remembered = originalSourceByElement.get(imgEl);
+  const sourceUrl = remembered || (isSafeEnhanceImageUrl(fallbackSourceUrl) ? fallbackSourceUrl : '');
   if (sourceUrl && imgEl.getAttribute('src') !== sourceUrl) {
     imgEl.src = sourceUrl;
   }
@@ -964,19 +1004,23 @@ export async function enhanceImageElement(
 ): Promise<boolean> {
   if (!IMAGE_ENHANCE_ENABLED) return false;
   if (!imgEl || !sourceUrl) return false;
+  if (!isSafeEnhanceImageUrl(sourceUrl)) return false;
   if (mode === 'off') {
-    restoreOriginalImageElement(imgEl);
+    restoreOriginalImageElement(imgEl, sourceUrl);
     return true;
   }
   const generation = cacheGeneration;
-  const isCurrent = () => generation === cacheGeneration && !options.isStale?.()
-    && imgEl.isConnected && imgEl.getAttribute('data-current-src') === sourceUrl;
+  const isCurrent = () => {
+    if (generation !== cacheGeneration || options.isStale?.() || !imgEl.isConnected) return false;
+    const tracked = originalSourceByElement.get(imgEl);
+    return tracked !== undefined ? tracked === sourceUrl : imgEl.getAttribute('data-current-src') === sourceUrl;
+  };
   if (!isCurrent()) return false;
   const page = options.page;
   const entry = page?.zipEntry as { name?: string } | null | undefined;
   const fileName = (page?.file as File | undefined)?.name;
   if (isAnimatedGifSource(entry?.name || fileName || sourceUrl, page?.mobiMime || page?.file?.type)) {
-    restoreOriginalImageElement(imgEl);
+    restoreOriginalImageElement(imgEl, sourceUrl);
     return false;
   }
 
@@ -986,6 +1030,7 @@ export async function enhanceImageElement(
   const applyEnhancedUrl = async (enhancedUrl: string): Promise<boolean> => {
     const decoded = await predecodeUrl(enhancedUrl);
     if (!decoded || !isCurrent()) return false;
+    originalSourceByElement.set(imgEl, sourceUrl);
     imgEl.src = enhancedUrl;
     imgEl.setAttribute('data-enhanced-key', cacheKey);
     options.onApplied?.();
@@ -1026,7 +1071,7 @@ export async function enhanceImageElement(
 
     return await applyEnhancedUrl(enhancedUrl);
   }, options.priority ?? 'high').catch(() => false);
-  if (!applied && isCurrent()) restoreOriginalImageElement(imgEl);
+  if (!applied && isCurrent()) restoreOriginalImageElement(imgEl, sourceUrl);
   return applied;
 }
 

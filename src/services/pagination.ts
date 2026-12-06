@@ -6,6 +6,7 @@
    ========================================================================== */
 
 import { escapeHtml } from './utils.ts';
+import { clearOriginalImageSource, rememberOriginalImageSource } from './imageUpscaler.ts';
 import { resolveProseStyle, resolveReaderMetrics } from './readerLayout.ts';
 import { hasArchiveSource, readArchiveBlobByPath, readArchivePageBlob } from './archiveAccess.ts';
 import { ensureNativePageAsset } from './nativeArchive.ts';
@@ -264,11 +265,13 @@ export async function decodeImgIntoElement(imgEl: HTMLImageElement, url: string,
       imgEl.removeAttribute('src');
       imgEl.setAttribute('data-current-src', '');
       imgEl.removeAttribute('data-enhanced-key');
+      clearOriginalImageSource(imgEl);
     }
     return false;
   }
   const sameSource = imgEl.getAttribute('data-current-src') === url;
   if (sameSource && !options.requireDecode && imgEl.complete && imgEl.naturalWidth > 0) {
+    rememberOriginalImageSource(imgEl, url);
     if (pageObj?.urlIsAsset) nativeAssetFailureStreak = 0;
     return true;
   }
@@ -276,6 +279,7 @@ export async function decodeImgIntoElement(imgEl: HTMLImageElement, url: string,
     imgEl.removeAttribute('data-enhanced-key');
     imgEl.src = url;
     imgEl.setAttribute('data-current-src', url);
+    rememberOriginalImageSource(imgEl, url);
   }
   if (typeof imgEl.decode === 'function') {
     const outcome = await settleImageDecode(imgEl, url, pageObj?.signal);

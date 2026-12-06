@@ -13,12 +13,15 @@ import {
   isValidImageEnhanceMode
 } from '../src/services/anime4kShaders.ts';
 import {
+  clearOriginalImageSource,
   computeTileGrid,
   createEnhancedUrlCache,
   enhanceImageElement,
   isAnimatedGifSource,
+  isSafeEnhanceImageUrl,
   planImageEnhancement,
   probeImageEnhanceSupport,
+  rememberOriginalImageSource,
   resetImageEnhanceProbeForTest,
   restoreOriginalImageElement
 } from '../src/services/imageUpscaler.ts';
@@ -236,6 +239,7 @@ test('restoreOriginalImageElement 恢复原图 URL 并清除增强标记', () =>
 
     const img = dom.window.document.getElementById('p');
     img.setAttribute('data-current-src', 'blob:orig');
+    assert.equal(rememberOriginalImageSource(img, 'blob:orig'), true);
     img.src = 'blob:enhanced';
     img.setAttribute('data-enhanced-key', 'anime4k|blob:orig');
 
@@ -243,8 +247,69 @@ test('restoreOriginalImageElement 恢复原图 URL 并清除增强标记', () =>
     assert.equal(img.getAttribute('src'), 'blob:orig');
     assert.equal(img.getAttribute('data-enhanced-key'), null);
     assert.equal(restoreOriginalImageElement(img), false);
+    clearOriginalImageSource(img);
   } finally {
     resetImageEnhanceProbeForTest();
     globalThis.document = prevDocument;
+  }
+});
+
+test('isSafeEnhanceImageUrl 仅允许本地安全图片来源并拒绝危险协议', () => {
+  for (const ok of [
+    'blob:http://localhost/page-1',
+    'blob:orig',
+    'asset://localhost/page_01.png',
+    'http://asset.localhost/page_01.webp',
+    'https://asset.localhost/page_01.jpg',
+    'data:image/png;base64,AAAA',
+    'images/01.jpg'
+  ]) {
+    assert.equal(isSafeEnhanceImageUrl(ok), true, `应放行 ${ok}`);
+  }
+
+  for (const bad of [
+    '',
+    '   ',
+    'javascript:alert(1)',
+    'vbscript:msgbox(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'data:image/svg+xml,<svg onload=alert(1)>',
+    'http://evil.tld/x.png',
+    'https://evil.tld/x.png',
+    '//evil.tld/x.png',
+    'file:///etc/passwd',
+    'blob:javascript:alert(1)',
+    'blob:http://localhost/page\n'
+  ]) {
+    assert.equal(isSafeEnhanceImageUrl(bad), false, `应拒绝 ${JSON.stringify(bad)}`);
+  }
+});
+
+test('restoreOriginalImageElement 与 enhanceImageElement 忽略篡改的 DOM 属性及非法 URL', async () => {
+  const { window } = new JSDOM('<!DOCTYPE html><body><img id="a" /><img id="b" /></body>');
+  try {
+    const imgRegistered = window.document.getElementById('a');
+    rememberOriginalImageSource(imgRegistered, 'blob:http://localhost/safe-orig');
+    imgRegistered.setAttribute('data-current-src', 'javascript:alert(1)');
+    imgRegistered.setAttribute('data-enhanced-key', 'cas|blob:http://localhost/safe-orig');
+    imgRegistered.src = 'blob:http://localhost/enhanced';
+
+    assert.equal(restoreOriginalImageElement(imgRegistered), true);
+    assert.equal(imgRegistered.getAttribute('src'), 'blob:http://localhost/safe-orig');
+
+    const imgUntrusted = window.document.getElementById('b');
+    imgUntrusted.setAttribute('data-current-src', 'data:image/svg+xml,<svg onload=alert(1)>');
+    imgUntrusted.setAttribute('data-enhanced-key', 'cas|fake');
+    imgUntrusted.src = 'blob:http://localhost/enhanced';
+
+    assert.equal(restoreOriginalImageElement(imgUntrusted), true);
+    assert.equal(imgUntrusted.getAttribute('src'), 'blob:http://localhost/enhanced');
+    assert.equal(imgUntrusted.hasAttribute('data-enhanced-key'), false);
+
+    assert.equal(await enhanceImageElement(imgUntrusted, 'javascript:alert(1)', 'cas'), false);
+    assert.equal(await enhanceImageElement(imgUntrusted, 'http://evil.tld/a.png', 'anime4k'), false);
+    assert.equal(imgUntrusted.getAttribute('src'), 'blob:http://localhost/enhanced');
+  } finally {
+    window.close();
   }
 });

@@ -99,7 +99,7 @@ import { disposeWebGLCurlRenderer } from '../services/pageTurnWebGL.ts';
 import { pageTurnTarget, shouldCommitCoverSlide, shouldCommitCurlTurn, type TurnSide } from '../services/pageTurnGeometry.ts';
 import { prefersReducedMotion } from '../services/spring.ts';
 import { decodeVisibleReaderImages, standaloneCover } from '../services/readerTransition.ts';
-import { enhanceImageElement, IMAGE_ENHANCE_ENABLED, restoreOriginalImageElement } from '../services/imageUpscaler.ts';
+import { clearOriginalImageSource, enhanceImageElement, getOriginalImageSource, IMAGE_ENHANCE_ENABLED, restoreOriginalImageElement } from '../services/imageUpscaler.ts';
 import NovelCard from './NovelCard.vue';
 import ReaderFooter from './ReaderFooter.vue';
 import type { Book, ReaderPage } from '../types.ts';
@@ -254,6 +254,7 @@ function clearSlotImages(slotIndex: number, keepKeys: string[]) {
     el.removeAttribute('src');
     el.setAttribute('data-current-src', '');
     el.removeAttribute('data-enhanced-key');
+    clearOriginalImageSource(el);
   }
 }
 
@@ -270,8 +271,9 @@ function syncSlotEnhancement(slotIndex: number, priority: TaskPriority = 'high')
 
   if (mode === 'off') {
     let restored = false;
-    for (const [img] of targets) {
-      if (restoreOriginalImageElement(img)) restored = true;
+    for (const [img, page] of targets) {
+      const pageItem = page?.itemRef as MangaPageItem | undefined;
+      if (restoreOriginalImageElement(img, pageItem?.url)) restored = true;
     }
     if (restored) invalidateSnapshots();
     return;
@@ -279,11 +281,12 @@ function syncSlotEnhancement(slotIndex: number, priority: TaskPriority = 'high')
 
   for (const [img, page] of targets) {
     if (!img) continue;
-    const sourceUrl = img.getAttribute('data-current-src') || '';
+    const pageItem = page?.itemRef as MangaPageItem | undefined;
+    const sourceUrl = getOriginalImageSource(img) || pageItem?.url || '';
     if (!sourceUrl || !img.complete || img.naturalWidth <= 0) continue;
     void enhanceImageElement(img, sourceUrl, mode, {
       priority,
-      page: page?.itemRef as MangaPageItem | undefined,
+      page: pageItem,
       isStale: () => generation !== enhanceGeneration || reader.layoutConfig.imageEnhance !== mode,
       onApplied: () => invalidateSnapshots()
     });
