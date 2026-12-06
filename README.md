@@ -109,7 +109,7 @@ npm run build      # tauri build，先构建前端再打包安装包
 
 ## 贡献者
 
-感谢所有参与开发与维护的贡献者，以及协助进行问题排查与代码修复的 **Google Gemini**。
+感谢所有参与开发与维护的贡献者，以及协助进行问题排查与代码修复的 **Google Gemini** 与 **Claude**。
 
 ## Star 趋势
 

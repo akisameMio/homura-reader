@@ -108,7 +108,7 @@ Before committing, run `npm test` (unit tests), `npm run typecheck`, and `npm ru
 
 ## Contributors
 
-Thanks to all contributors involved in developing and maintaining HOMURA, as well as **Google Gemini** for assisting with debugging and bug fixes.
+Thanks to all contributors involved in developing and maintaining HOMURA, as well as **Google Gemini** and **Claude** for assisting with debugging and bug fixes.
 
 ## Star History
 
