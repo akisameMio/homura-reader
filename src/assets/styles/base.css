@@ -134,7 +134,7 @@
       scroll-padding-block-start: var(--library-topbar-height);
     }
 
-    /* macOS Tauri 的书架及桌面设置只在内容区滚动，侧栏、顶栏和背景装饰留在外壳。 */
+    /* 桌面端书架与设置页只在内容区滚动，侧栏、顶栏和背景装饰留在外壳。 */
     html:has(.has-contained-shelf-scroll),
     html:has(.has-contained-settings-scroll) {
       overflow-y: hidden;
@@ -166,6 +166,7 @@
       margin: 0;
     }
 
+    .has-contained-shelf-scroll > .library-main-column,
     .has-contained-settings-scroll > .library-main-column.is-settings {
       width: 100%;
       min-height: 0;
@@ -190,9 +191,20 @@
       scroll-padding-block-start: var(--library-topbar-height);
       overflow-y: auto;
       overscroll-behavior-y: none;
-      /* 阅读期间由 inert 挡住操作。WebKit 切到 hidden 会收走滚动槽位。 */
-      scrollbar-gutter: stable;
       transition: padding-inline-start 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .has-contained-settings-scroll .settings-scroll,
+    .has-contained-shelf-scroll .library-scroll {
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+
+    .has-contained-settings-scroll .settings-scroll::-webkit-scrollbar,
+    .has-contained-shelf-scroll .library-scroll::-webkit-scrollbar {
+      display: none;
+      width: 0;
+      height: 0;
     }
 
     @media (prefers-reduced-motion: reduce) {

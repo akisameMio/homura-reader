@@ -10,6 +10,7 @@
     :title="t('阅读设置')"
     :close-label="t('关闭阅读设置')"
     body-class="reader-settings-panels"
+    :scroll-target="activeScrollPanel"
     @close="ui.closeSettings()"
     @cancel="ui.closeSettings()"
     @opened="restoreFontEntry"
@@ -141,6 +142,7 @@
 
     <div
       id="reader-settings-panel-appearance"
+      ref="appearancePanel"
       class="md-drawer-body reader-settings-scroll"
       :class="{ 'is-active': activeTab === 'appearance' }"
       :inert="activeTab !== 'appearance'"
@@ -181,6 +183,7 @@
 
     <div
       id="reader-settings-panel-cover"
+      ref="coverPanel"
       class="md-drawer-body reader-settings-scroll"
       :class="{ 'is-active': activeTab === 'cover' }"
       :inert="activeTab !== 'cover'"
@@ -292,6 +295,15 @@ const previewTextStyle = computed(() => ({
 const settingsOpen = computed(() => ui.settingsOpen);
 const sheet = useTemplateRef<InstanceType<typeof MobileBottomSheet>>('sheet');
 const layoutPanel = useTemplateRef<HTMLElement>('layoutPanel');
+const appearancePanel = useTemplateRef<HTMLElement>('appearancePanel');
+const coverPanel = useTemplateRef<HTMLElement>('coverPanel');
+const activeScrollPanel = computed(() => (
+  activeTab.value === 'layout'
+    ? layoutPanel.value
+    : activeTab.value === 'appearance'
+      ? appearancePanel.value
+      : coverPanel.value
+));
 const fontEntry = useTemplateRef<HTMLButtonElement>('fontEntry');
 let layoutScrollBeforeFont = 0;
 const expand = useSpringExpand();
@@ -460,12 +472,17 @@ function selectTab(tab: SettingsTab) {
   inset: 0;
   padding: 0 18px max(20px, env(safe-area-inset-bottom));
   overflow-anchor: none;
-  scrollbar-width: thin;
-  scrollbar-color: var(--md-outline-variant) transparent;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   transition: opacity 150ms ease, visibility 0s linear 150ms;
+}
+.reader-settings-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 .reader-settings-scroll.is-active {
   z-index: 1;

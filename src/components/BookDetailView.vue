@@ -94,6 +94,7 @@
             </div>
           </div>
         </div>
+        <DesktopScrollbar :target="pageEl" :disabled="!settled || returning" />
       </div>
     </section>
   </Teleport>
@@ -115,6 +116,7 @@ import { HomuraStore } from '../services/storage.ts';
 import { resolveBookFormat } from '../services/utils.ts';
 import type { Book, BookSource } from '../types.ts';
 import MdIcon from './MdIcon.vue';
+import DesktopScrollbar from './DesktopScrollbar.vue';
 
 const props = defineProps({
   column: Object as PropType<HTMLElement | null>,
@@ -494,6 +496,17 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   overflow: auto;
   overscroll-behavior: contain;
   opacity: 0;
+}
+@media (min-width: 900px) {
+  .book-detail-page {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .book-detail-page::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
 }
 .book-detail-layer.is-settled .book-detail-page { opacity: 1; }
 

@@ -17,6 +17,32 @@ export const IMPORT_PHASE_LABELS = Object.freeze({
   confirm: '等待确认'
 });
 
+export const IMPORT_PHASE_PROGRESS: Readonly<Record<string, number>> = Object.freeze({
+  read: 0.25,
+  parse: 0.58,
+  cover: 0.8,
+  confirm: 0.86,
+  save: 0.92
+});
+
+export const IMPORT_SPRINT_FULL_MS = 520;
+export const IMPORT_SPRINT_MIN_MS = 280;
+export const IMPORT_COMPLETE_HOLD_MS = 110;
+
+export function importRunningTargetFill({ total = 0, done = 0, phase = 'read', elapsedMs = 0 } = {}) {
+  if (total <= 0) return 0;
+  const base = Math.max(0, done) / total;
+  const sub = IMPORT_PHASE_PROGRESS[phase] ?? IMPORT_PHASE_PROGRESS.read;
+  // 即使停在同一阶段，也给微小的渐近爬升，避免进度条显得僵住。
+  const trickle = Math.min(0.06, Math.max(0, elapsedMs) / 18000);
+  return Math.min(0.98, base + Math.min(0.96, sub + trickle) / total);
+}
+
+export function importSprintDuration(fromFill: number) {
+  const remaining = Math.max(0, Math.min(1, 1 - (Number(fromFill) || 0)));
+  return Math.max(IMPORT_SPRINT_MIN_MS, Math.round(IMPORT_SPRINT_FULL_MS * remaining));
+}
+
 export function importPercent({ status = 'idle', total = 0, done = 0 } = {}) {
   if (status === 'idle' || total <= 0) return 0;
   if (status === 'running') return Math.min(99, Math.max(0, Math.floor((done / total) * 100)));

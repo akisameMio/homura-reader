@@ -318,7 +318,9 @@ const updateDisplay = computed<typeof updatePayload.value | undefined>(previous 
 ));
 const updateStatus = computed(() => updateDisplay.value?.status);
 const importStatus = computed<string>(previous => (
-  importSurfaceOpen.value ? importProgress.status : previous ?? importProgress.status
+  importSurfaceOpen.value
+    ? (importPanelRef.value?.displayStatus ?? importProgress.status)
+    : previous ?? importProgress.status
 ));
 const activeSurface = computed(() => {
   if (pendingDuplicate.value) return 'duplicate';

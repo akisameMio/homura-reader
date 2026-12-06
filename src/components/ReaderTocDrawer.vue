@@ -222,7 +222,6 @@ async function openBook(id: string) {
 <style scoped>
 :global(.md-mobile-sheet-body.reader-toc-scroll:last-child) {
   padding: 0 18px max(20px, env(safe-area-inset-bottom));
-  scrollbar-color: var(--md-outline-variant) transparent;
 }
 .reader-toc-summary {
   display: flex;

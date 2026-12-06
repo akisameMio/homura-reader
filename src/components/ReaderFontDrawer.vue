@@ -375,7 +375,6 @@ function onFontMenuKeydown(event: KeyboardEvent) {
 .reader-font-tabs { max-width: 100%; margin-inline-start: auto; }
 :global(.md-mobile-sheet-body.reader-font-body) {
   padding: 0 14px 4px;
-  scrollbar-color: var(--md-outline-variant) transparent;
 }
 .reader-font-default, .reader-font-list { overflow: hidden; border-radius: 24px; background: var(--md-surface); }
 .reader-font-item {

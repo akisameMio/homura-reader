@@ -448,6 +448,7 @@
             </div>
           </header>
           <div
+            ref="detailScrollRef"
             class="settings-detail-scroll"
             :style="isCompact ? { paddingTop: 'calc(var(--settings-detail-topbar-height, 104px) + env(safe-area-inset-top, 0px))' } : null"
           >
@@ -1224,6 +1225,7 @@
             </template>
           </div>
           </div>
+          <DesktopScrollbar :target="detailScrollRef" :disabled="!detailSettled || returningDetail" />
         </div>
       </div>
     </section>
@@ -1309,6 +1311,7 @@ import { useSyncStore } from '../stores/sync.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import { createSettingsTransition, measureSettingsTransition, settingsSelectBackKey } from '../composables/useSettingsTransition.ts';
 import { readSettingsSection, sectionTitles, type SettingsSection } from '../services/settingsSectionHistory.ts';
+import { pageScrollMemory, restoreElementScrollTop } from '../services/pageScrollMemory.ts';
 import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
@@ -1321,6 +1324,7 @@ import ThemeSwatchGrid from './ThemeSwatchGrid.vue';
 import SettingsInterfacePreview from './SettingsInterfacePreview.vue';
 import SettingsSelectRow from './SettingsSelectRow.vue';
 import SyncSettings from './SyncSettings.vue';
+import DesktopScrollbar from './DesktopScrollbar.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
 const { t, locale, localeOptions, setLocale } = useI18n();
@@ -1390,6 +1394,7 @@ const backButtonRef = shallowRef<InstanceType<typeof MdIconButton> | null>(null)
 const clipRef = shallowRef<HTMLElement | null>(null);
 const surfaceRef = shallowRef<HTMLElement | null>(null);
 const detailRef = shallowRef<HTMLElement | null>(null);
+const detailScrollRef = shallowRef<HTMLElement | null>(null);
 const selectBack = shallowRef<(() => void) | null>(null);
 provide(settingsSelectBackKey, selectBack);
 let anchor: ReturnType<typeof measureSettingsTransition>['anchor'] = null;
@@ -1812,6 +1817,15 @@ function startMotion(progress: number) {
   return motion;
 }
 
+function saveDetailScroll(section: SettingsSection | null) {
+  if (!section || !detailScrollRef.value) return;
+  pageScrollMemory.save(`settings:${section}`, detailScrollRef.value.scrollTop);
+}
+
+watch(activeSection, (_next, prev) => {
+  if (prev) saveDetailScroll(prev);
+}, { flush: 'pre' });
+
 function enterSection(section: SettingsSection, animate: boolean) {
   if (!animate) measureSection(section);
   openingAnchor.value = animate ? anchor : null;
@@ -1820,6 +1834,7 @@ function enterSection(section: SettingsSection, animate: boolean) {
   emit('detail-change', true);
   void nextTick(() => {
     if (activeSection.value !== section || readSettingsSection(window.history.state) !== section) return;
+    restoreElementScrollTop(detailScrollRef.value, pageScrollMemory.getTop(`settings:${section}`));
     if (openingAnchor.value) {
       const transition = startMotion(1);
       if (transition) transition.playTo(0, finishSectionMotion);
@@ -2127,6 +2142,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  saveDetailScroll(activeSection.value);
   emit('detail-change', false);
   dataCancelVisibility?.disconnect();
   dataCancelVisibility = null;
@@ -2235,14 +2251,15 @@ onBeforeUnmount(() => {
 }
 
 @media (min-width: 900px) {
-  .has-detail > .settings-topbar {
-    inset-inline-end: var(--md-scrollbar-size);
+  .settings-detail-scroll {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
   }
 
-  @supports selector(::-webkit-scrollbar) {
-    .settings-detail-scroll {
-      overflow-y: scroll;
-    }
+  .settings-detail-scroll::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
   }
 }
 

@@ -2,23 +2,15 @@
   <section ref="panelRef" class="import-progress-content" :class="{ 'is-island': desktop, 'is-all-failed': isAllFailed, 'has-failures': showFailureState }" tabindex="-1">
     <div v-if="display.total > 0" class="md-mobile-sheet-card is-padded">
       <div class="import-overview mobile-import-overview">
-        <div class="import-count"><b>{{ display.done }}<span> / {{ display.total }}</span></b><small>{{ t('部作品已处理') }}</small></div>
-        <div class="import-percent"><b v-if="!isIndeterminate">{{ display.percent }}%</b><span>{{ statusMeta }}</span></div>
+        <div class="import-count"><b>{{ shownDone }}<span> / {{ display.total }}</span></b><small>{{ t('部作品已处理') }}</small></div>
+        <div class="import-percent"><b>{{ shownPercent }}%</b><span>{{ statusMeta }}</span></div>
       </div>
-      <div class="import-track" :class="{ 'is-indeterminate': isIndeterminate, 'is-flowing': display.isRunning && !isIndeterminate, 'is-snapping': isSnapping, 'is-partial-failed': isPartialFailed }" :style="trackStyle" role="progressbar"
-        :aria-label="t('导入进度')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="isIndeterminate ? undefined : display.percent">
-        <i :style="isIndeterminate ? undefined : { '--import-fill': String(visualFill) }"></i>
-      </div>
-      <div v-if="display.isRunning && display.total === 1" class="import-steps" aria-hidden="true">
-        <template v-for="(step, index) in steps" :key="step.key">
-          <span class="import-step" :class="{ 'is-done': stepState(step.key) === 'complete', 'is-active': stepState(step.key) === 'active' }">
-            <MdIcon name="check" :size="12" class="import-step-check" />{{ t(step.label) }}
-          </span>
-          <span v-if="index < steps.length - 1" class="import-step-line"></span>
-        </template>
+      <div class="import-track" :class="{ 'is-flowing': effectiveRunning, 'is-partial-failed': isPartialFailed }" :style="trackStyle" role="progressbar"
+        :aria-label="t('导入进度')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="shownPercent">
+        <i :style="{ '--import-fill': String(visualFill) }"></i>
       </div>
     </div>
-    <div v-if="!display.isRunning && !isAllFailed" class="md-mobile-sheet-card">
+    <div v-if="!effectiveRunning && !isAllFailed" class="md-mobile-sheet-card">
       <div class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon" :class="{ 'is-accent': display.saved > 0 }"><MdIcon :name="display.saved > 0 ? 'check' : 'remove'" /></span>
         <span class="md-mobile-sheet-copy"><b>{{ t('已添加 {0} 本', { 0: display.saved }) }}</b></span>
@@ -28,21 +20,21 @@
         <span class="md-mobile-sheet-copy"><b>{{ t('跳过 {0} 本', { 0: display.skipped }) }}</b><small>{{ t('同名或重复内容没有导入') }}</small></span>
       </div>
     </div>
-    <p v-if="display.hasFailures" class="md-mobile-sheet-label">{{ t('未导入 · {0} 本', { 0: display.failed }) }}</p>
-    <div v-if="display.hasFailures" class="md-mobile-sheet-card" :class="{ 'is-retry-feedback': retryFeedback }">
+    <p v-if="showFailureState" class="md-mobile-sheet-label">{{ t('未导入 · {0} 本', { 0: display.failed }) }}</p>
+    <div v-if="showFailureState" class="md-mobile-sheet-card" :class="{ 'is-retry-feedback': retryFeedback }">
       <div v-for="(failure, index) in display.failures" :key="`${failure.name}-${index}`" class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon is-danger"><MdIcon name="warning" /></span>
         <span class="md-mobile-sheet-copy"><b class="import-failure-name" :title="failure.name">{{ failure.name }}</b><small>{{ t(failure.reason) }}</small></span>
       </div>
     </div>
     <div class="md-mobile-sheet-card">
-      <div v-if="display.status === 'running'" class="md-mobile-sheet-row">
+      <div v-if="effectiveRunning" class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon is-accent"><MdIcon name="upload_file" /></span>
         <span class="md-mobile-sheet-copy">
           <b class="import-current-name" :title="shownCurrentName || undefined">{{ formattedCurrentName || t('准备下一本…') }}</b>
-          <small>{{ desktop || display.total > 1 ? t('当前文件') : t('当前{0}', { 0: shownPhaseLabel }) }}</small>
+          <small>{{ t('当前文件') }}</small>
         </span>
-        <span v-if="display.total > 1" class="import-phase-pill">{{ shownPhaseLabel }}</span>
+        <span class="import-phase-pill">{{ shownPhaseLabel }}</span>
       </div>
       <div class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon"><MdIcon name="folder_open" /></span>
@@ -58,8 +50,12 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import {
   useImportProgressStore,
   importPhaseLabel,
-  formatImportBytes
+  formatImportBytes,
+  importRunningTargetFill,
+  importSprintDuration,
+  IMPORT_COMPLETE_HOLD_MS
 } from '../stores/importProgress.ts';
+import { prefersReducedMotion } from '../services/spring.ts';
 import MdIcon from './MdIcon.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
@@ -98,48 +94,131 @@ function readProgress() {
 const display = computed<ReturnType<typeof readProgress>>(previous => (
   previous && (!store.expanded || store.status === 'idle') ? previous : readProgress()
 ));
-// 单本导入只知道当前阶段，无法按作品数估算未完成时的百分比。
-const isIndeterminate = computed(() => display.value.isRunning && display.value.total === 1);
-const PHASE_SUB_PROGRESS: Record<string, number> = {
-  read: 0.22,
-  parse: 0.55,
-  cover: 0.78,
-  confirm: 0.85,
-  save: 0.92
-};
+
+// 统一走 0% → 100% 确定进度动画；即使导入很快完成，也先顺滑跑满 100% 再切到结果态。
 const visualFill = ref(0);
-const isSnapping = ref(false);
-let snapFrame = 0;
-function triggerSnapReset() {
-  cancelAnimationFrame(snapFrame);
-  isSnapping.value = true;
-  snapFrame = requestAnimationFrame(() => {
-    snapFrame = requestAnimationFrame(() => {
-      snapFrame = 0;
-      isSnapping.value = false;
-    });
-  });
+const completing = ref(false);
+let fillFrame = 0;
+let holdTimer = 0;
+let lastTickAt = 0;
+let runStartedAt = 0;
+let sprintFrom = 0;
+let sprintStartAt = 0;
+let sprintDurationMs = 0;
+let sprintTarget = 1;
+
+function stopFillMotion() {
+  cancelAnimationFrame(fillFrame);
+  fillFrame = 0;
+  window.clearTimeout(holdTimer);
+  holdTimer = 0;
 }
-watch(
-  () => [display.value.startedAt, display.value.status, display.value.total, display.value.done, display.value.percent, display.value.phase, isIndeterminate.value] as const,
-  ([startedAt, status, total, done, percent, phase, indeterminate], previous) => {
-    const previousStart = previous?.[0];
-    if (status === 'running' && (startedAt !== previousStart || previous?.[1] !== 'running')) {
-      visualFill.value = 0;
-      triggerSnapReset();
+
+function tickFill(now: number) {
+  fillFrame = 0;
+  if (completing.value) {
+    const elapsed = Math.max(0, now - sprintStartAt);
+    const progress = sprintDurationMs > 0 ? Math.min(1, elapsed / sprintDurationMs) : 1;
+    const eased = 1 - Math.pow(1 - progress, 3);
+    visualFill.value = sprintFrom + (sprintTarget - sprintFrom) * eased;
+    if (progress < 1) {
+      fillFrame = requestAnimationFrame(tickFill);
+    } else {
+      visualFill.value = sprintTarget;
+      holdTimer = window.setTimeout(() => {
+        holdTimer = 0;
+        completing.value = false;
+      }, IMPORT_COMPLETE_HOLD_MS);
     }
-    if (indeterminate) return;
-    if (status !== 'running' || total <= 0) {
-      visualFill.value = Math.max(0, Math.min(1, percent / 100));
+    return;
+  }
+  if (display.value.status !== 'running' || display.value.total <= 0) return;
+  const dt = Math.min(0.08, Math.max(0, (now - lastTickAt) / 1000));
+  lastTickAt = now;
+  const target = importRunningTargetFill({
+    total: display.value.total,
+    done: display.value.done,
+    phase: display.value.phase,
+    elapsedMs: now - runStartedAt
+  });
+  if (target > visualFill.value) {
+    visualFill.value = Math.min(target, visualFill.value + (target - visualFill.value) * (1 - Math.exp(-7.5 * dt)));
+  }
+  fillFrame = requestAnimationFrame(tickFill);
+}
+
+function startRunningMotion() {
+  stopFillMotion();
+  completing.value = false;
+  visualFill.value = 0;
+  runStartedAt = lastTickAt = performance.now();
+  if (prefersReducedMotion()) {
+    visualFill.value = importRunningTargetFill({
+      total: display.value.total,
+      done: display.value.done,
+      phase: display.value.phase
+    });
+    return;
+  }
+  fillFrame = requestAnimationFrame(tickFill);
+}
+
+function startCompleteSprint(target: number) {
+  stopFillMotion();
+  if (prefersReducedMotion() || visualFill.value >= target - 0.005) {
+    visualFill.value = target;
+    completing.value = false;
+    return;
+  }
+  completing.value = true;
+  sprintFrom = visualFill.value;
+  sprintTarget = target;
+  sprintStartAt = performance.now();
+  sprintDurationMs = importSprintDuration(sprintFrom);
+  fillFrame = requestAnimationFrame(tickFill);
+}
+
+watch(
+  () => [display.value.startedAt, display.value.status, display.value.total, display.value.done, display.value.percent, display.value.phase] as const,
+  ([startedAt, status, total, done, percent, phase], previous) => {
+    const prevStart = previous?.[0];
+    const prevStatus = previous?.[1];
+    if (status === 'running') {
+      if (startedAt !== prevStart || prevStatus !== 'running') {
+        startRunningMotion();
+        return;
+      }
+      if (prefersReducedMotion()) {
+        visualFill.value = Math.max(visualFill.value, importRunningTargetFill({ total, done, phase }));
+      } else if (!fillFrame) {
+        lastTickAt = performance.now();
+        fillFrame = requestAnimationFrame(tickFill);
+      }
       return;
     }
-    const base = done / total;
-    const bonus = (PHASE_SUB_PROGRESS[phase] ?? 0) / total;
-    const candidate = Math.min(0.99, base + bonus);
-    visualFill.value = Math.max(visualFill.value, candidate);
+    const finalTarget = total > 0 ? Math.max(0, Math.min(1, percent / 100)) : 0;
+    const hadSuccess = display.value.saved > 0 || display.value.skipped > 0;
+    if (status === 'done' && prevStatus === 'running' && startedAt === prevStart && finalTarget > 0 && hadSuccess) {
+      startCompleteSprint(finalTarget);
+      return;
+    }
+    stopFillMotion();
+    completing.value = false;
+    visualFill.value = finalTarget;
   },
   { immediate: true }
 );
+
+const effectiveRunning = computed(() => display.value.isRunning || completing.value);
+const displayStatus = computed(() => (completing.value ? 'running' : display.value.status));
+const shownPercent = computed(() => {
+  if (effectiveRunning.value) return Math.min(100, Math.max(0, Math.round(visualFill.value * 100)));
+  return display.value.percent;
+});
+const shownDone = computed(() => {
+  if (completing.value) return visualFill.value >= 0.995 ? display.value.total : Math.min(display.value.done, Math.max(0, display.value.total - 1));
+  return display.value.done;
+});
 const retryFeedback = ref(false);
 let retryFeedbackTimer = 0;
 let retryFeedbackFrame = 0;
@@ -176,7 +255,7 @@ function clearCurrentThrottleTimer() {
   currentThrottleTimer = 0;
 }
 watch(
-  () => [display.value.status, display.value.currentName, display.value.phase, display.value.startedAt] as const,
+  () => [displayStatus.value, display.value.currentName, display.value.phase, display.value.startedAt] as const,
   ([status, name, phase, startedAt], previous) => {
     if (status !== 'running') {
       clearCurrentThrottleTimer();
@@ -185,11 +264,13 @@ watch(
       shownPhase.value = phase;
       return;
     }
+    // 冲刺收尾期间保留最后一条文件名，避免切到“准备下一本…”。
+    if (completing.value && !name) return;
     const elapsed = performance.now() - lastCurrentPaintAt;
     const apply = () => {
       clearCurrentThrottleTimer();
       lastCurrentPaintAt = performance.now();
-      shownCurrentName.value = display.value.currentName;
+      if (display.value.currentName || !completing.value) shownCurrentName.value = display.value.currentName;
       shownPhase.value = display.value.phase;
     };
     if (startedAt !== previous?.[3] || !shownCurrentName.value || elapsed >= 280) {
@@ -214,24 +295,30 @@ function formatDisplayFileName(raw: string) {
 const formattedCurrentName = computed(() => formatDisplayFileName(shownCurrentName.value));
 
 onBeforeUnmount(() => {
-  cancelAnimationFrame(snapFrame);
+  stopFillMotion();
   clearRetryFeedbackTimers();
   clearCurrentThrottleTimer();
 });
 
-const steps = [
-  { key: 'read', label: '读取' },
-  { key: 'parse', label: '解析' },
-  { key: 'save', label: '保存' }
-];
-const phaseLabel = computed(() => importPhaseLabel(display.value.phase));
-const shownPhaseLabel = computed(() => importPhaseLabel(shownPhase.value));
+
+const phaseLabel = computed(() => (
+  completing.value ? importPhaseLabel('save') : importPhaseLabel(display.value.phase)
+));
+const shownPhaseLabel = computed(() => (
+  completing.value ? phaseLabel.value : importPhaseLabel(shownPhase.value)
+));
+const shownBytesDone = computed(() => {
+  if (completing.value && display.value.bytesTotal > 0) {
+    return Math.max(display.value.bytesDone, Math.round(display.value.bytesTotal * visualFill.value));
+  }
+  return display.value.bytesDone;
+});
 const bytesLabel = computed(() => (
   display.value.bytesTotal > 0
-    ? `${formatImportBytes(display.value.bytesDone)} / ${formatImportBytes(display.value.bytesTotal)}`
-    : formatImportBytes(display.value.bytesDone)
+    ? `${formatImportBytes(shownBytesDone.value)} / ${formatImportBytes(display.value.bytesTotal)}`
+    : formatImportBytes(shownBytesDone.value)
 ));
-const showFailureState = computed(() => !display.value.isRunning && display.value.hasFailures);
+const showFailureState = computed(() => !effectiveRunning.value && display.value.hasFailures);
 const isAllFailed = computed(() => (
   showFailureState.value && display.value.saved === 0 && display.value.skipped === 0
 ));
@@ -242,7 +329,7 @@ const trackStyle = computed(() => {
   return { '--import-ok-pct': `${okRatio.toFixed(1)}%` };
 });
 const statusMeta = computed(() => {
-  if (display.value.status === 'running') return display.value.etaLabel ? t('剩余 {0}', { 0: display.value.etaLabel }) : phaseLabel.value;
+  if (effectiveRunning.value) return !completing.value && display.value.etaLabel ? t('剩余 {0}', { 0: display.value.etaLabel }) : phaseLabel.value;
   if (display.value.status === 'cancelled') return t('已停止');
   if (display.value.hasFailures) {
     return retryFeedback.value
@@ -252,12 +339,12 @@ const statusMeta = computed(() => {
   return t('全部完成');
 });
 const primaryAction = computed(() => {
-  if (display.value.status === 'running') {
+  if (effectiveRunning.value) {
     return {
       label: display.value.cancelRequested ? t('正在停止') : t('停止导入'),
       icon: 'stop',
       variant: 'tonal',
-      disabled: display.value.cancelRequested
+      disabled: display.value.cancelRequested || completing.value
     };
   }
   if (display.value.canRetry) {
@@ -279,22 +366,6 @@ const primaryAction = computed(() => {
 const liveMessage = ref('');
 let lastLiveAt = 0;
 let lastLiveDone = 0;
-
-function stepState(key: string) {
-  if (display.value.status === 'done' || display.value.status === 'cancelled') {
-    return display.value.phase === 'save' || display.value.status === 'done' ? 'complete' : 'pending';
-  }
-  if (display.value.phase === 'save') {
-    if (key === 'save') return 'active';
-    return 'complete';
-  }
-  if (display.value.phase === 'parse' || display.value.phase === 'cover' || display.value.phase === 'confirm') {
-    if (key === 'read') return 'complete';
-    if (key === 'parse') return 'active';
-    return 'pending';
-  }
-  return key === 'read' ? 'active' : 'pending';
-}
 
 function close() {
   emit('close');
@@ -337,7 +408,7 @@ function focusInitial(primaryButton?: HTMLButtonElement | null) {
   return !!target;
 }
 
-defineExpose({ primaryAction, runPrimaryAction, focusInitial });
+defineExpose({ primaryAction, runPrimaryAction, focusInitial, displayStatus });
 </script>
 
 <style scoped>
@@ -426,12 +497,6 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial });
   transform-origin: left center;
   transform: scaleX(var(--import-fill, 0));
   will-change: transform;
-  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.import-track.is-snapping i,
-.import-track.is-indeterminate i {
-  transition: none;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -457,9 +522,6 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial });
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .import-track i {
-    transition: none;
-  }
   .import-track.is-flowing i::after {
     display: none;
   }
@@ -507,67 +569,6 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial });
   }
 }
 
-.import-track.is-indeterminate i {
-  width: 30%;
-  transform: translateX(116.67%);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .import-track.is-indeterminate i {
-    animation: import-progress-sweep 1.4s linear infinite;
-  }
-
-  @keyframes import-progress-sweep {
-    from { transform: translateX(-100%); }
-    to { transform: translateX(333.34%); }
-  }
-}
-
-.import-steps {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 13px;
-}
-
-.import-step {
-  display: inline-flex;
-  min-height: 26px;
-  align-items: center;
-  gap: 5px;
-  padding: 0 8px;
-  border-radius: 999px;
-  color: var(--md-on-surface-variant);
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.import-step-check {
-  flex: none;
-  visibility: hidden;
-}
-
-.import-step.is-done {
-  color: var(--md-primary);
-}
-
-.import-step.is-done .import-step-check {
-  visibility: visible;
-}
-
-.import-step.is-active {
-  background: var(--md-primary-container);
-  color: var(--md-on-primary-container);
-}
-
-.import-step-line {
-  width: 12px;
-  height: 0.5px;
-  flex: none;
-  background: color-mix(in oklab, var(--md-outline-variant) 82%, transparent);
-}
-
-
 .is-island .import-overview { align-items: center; }
 .is-island .import-count b,
 .is-island .import-percent b { font-family: inherit; font-variant-numeric: tabular-nums; }
@@ -584,7 +585,4 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial });
   line-height: 1.25;
   white-space: nowrap;
 }
-
-.is-island .import-step { padding-inline: 0; }
-.is-island .import-step.is-active { background: transparent; color: var(--md-primary); }
 </style>

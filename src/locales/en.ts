@@ -1,4 +1,5 @@
 export default {
+  '滚动条': 'Scrollbar',
   '图片预览': 'Image preview',
   '关闭图片预览': 'Close image preview',
   '{0}的说明': 'About {0}',

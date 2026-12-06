@@ -8,6 +8,10 @@ import {
   importFailureReason,
   importPercent,
   importPhaseLabel,
+  importRunningTargetFill,
+  importSprintDuration,
+  IMPORT_SPRINT_FULL_MS,
+  IMPORT_SPRINT_MIN_MS,
   isImportFailureRetryable,
   useImportProgressStore
 } from '../src/stores/importProgress.ts';
@@ -194,4 +198,13 @@ test('dismiss 只能在完成或取消后清空状态', () => {
   assert.equal(store.total, 0);
   assert.equal(store.expanded, false);
   assert.equal(store.failures.length, 0);
+});
+
+test('运行目标进度随阶段单调递增，完成冲刺时长保证从 0 到 100 完整播放', () => {
+  const read = importRunningTargetFill({ total: 1, done: 0, phase: 'read', elapsedMs: 0 });
+  const parse = importRunningTargetFill({ total: 1, done: 0, phase: 'parse', elapsedMs: 200 });
+  const save = importRunningTargetFill({ total: 1, done: 0, phase: 'save', elapsedMs: 400 });
+  assert.ok(read > 0 && read < parse && parse < save && save <= 0.98);
+  assert.equal(importSprintDuration(0), IMPORT_SPRINT_FULL_MS);
+  assert.equal(importSprintDuration(0.95), IMPORT_SPRINT_MIN_MS);
 });

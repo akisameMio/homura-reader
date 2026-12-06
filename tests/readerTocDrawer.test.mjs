@@ -38,6 +38,7 @@ const iconButton = await compile('MdIconButton', [
 const header = await compile('ReaderDrawerHeader', [iconStub, ["'./MdIconButton.vue'", `'${iconButton}'`]]);
 const tabs = await compile('ReaderDrawerTabs');
 const sheet = await compile('MobileBottomSheet', [
+  ["import DesktopScrollbar from './DesktopScrollbar.vue';", 'const DesktopScrollbar = { render: () => null };'],
   ["'./ReaderDrawerHeader.vue'", `'${header}'`],
   ...['composables/useViewport.ts', 'composables/useSheetDrag.ts', 'composables/useSheetSpring.ts',
     'composables/usePanelResizeTransition.ts', 'services/settingsSelectScrollLock.ts', 'services/sheetDialogs.ts'].map(file => (

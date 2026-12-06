@@ -177,9 +177,6 @@ watch(() => props.open, open => {
   white-space: nowrap;
 }
 
-:global(.md-mobile-sheet-body.changelog-scroll) {
-  scrollbar-color: var(--md-outline-variant) transparent;
-}
 .changelog-entry {
   margin-bottom: 12px;
   padding: 18px;

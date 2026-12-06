@@ -491,9 +491,6 @@ const sortOptions = [
     transition: none;
   }
 }
-.has-contained-shelf-scroll .library-header-bar::before {
-  inset-inline-end: var(--md-scrollbar-size);
-}
 
 .library-toolbar {
   --library-toolbar-inset: 28px;

@@ -71,8 +71,17 @@
           >
             <template #status><slot name="status" /></template>
           </ReaderDrawerHeader>
-          <div :key="resizePage" ref="bodyRef" class="md-mobile-sheet-body" :class="[bodyClass, { 'md-drawer-tab-panel': resizePage }]">
-            <slot />
+          <div class="md-mobile-sheet-body-shell">
+            <DesktopScrollbar
+              v-if="desktopSideMode"
+              :target="scrollbarTarget"
+              :inset-top="4"
+              :inset-bottom="10"
+              :disabled="!open"
+            />
+            <div :key="resizePage" ref="bodyRef" class="md-mobile-sheet-body" :class="[bodyClass, { 'md-drawer-tab-panel': resizePage }]">
+              <slot />
+            </div>
           </div>
           <footer v-if="$slots.footer" class="md-mobile-sheet-footer" :class="footerClass"><slot name="footer" /></footer>
         </section>
@@ -82,13 +91,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type PropType } from 'vue';
 import { useViewport } from '../composables/useViewport.ts';
 import { useSheetDrag } from '../composables/useSheetDrag.ts';
 import { useSheetSpring } from '../composables/useSheetSpring.ts';
 import { usePanelResizeTransition } from '../composables/usePanelResizeTransition.ts';
 import { lockSettingsSelectScroll as lockBackgroundScroll } from '../services/settingsSelectScrollLock.ts';
 import { registerSheetDialog } from '../services/sheetDialogs.ts';
+import DesktopScrollbar from './DesktopScrollbar.vue';
 import ReaderDrawerHeader from './ReaderDrawerHeader.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
@@ -116,7 +126,8 @@ const props = defineProps({
   keyboardAnchored: { type: Boolean, default: false },
   autoHeight: { type: Boolean, default: false },
   tall: { type: Boolean, default: false },
-  resizePage: { type: String, default: undefined }
+  resizePage: { type: String, default: undefined },
+  scrollTarget: { type: Object as PropType<HTMLElement | null | undefined>, default: undefined }
 });
 const emit = defineEmits(['close', 'back', 'cancel', 'opened', 'closed', 'panel-keydown']);
 const layerRef = shallowRef<HTMLElement | null>(null);
@@ -127,6 +138,8 @@ const visible = ref(false);
 const keyboardOpen = ref(false);
 const viewport = useViewport();
 const compact = computed(() => !(props.desktopSide || props.reader) || viewport.isCompact.value);
+const desktopSideMode = computed(() => !compact.value && (props.desktopSide || props.reader));
+const scrollbarTarget = computed(() => props.scrollTarget === undefined ? bodyRef.value : props.scrollTarget);
 const dragEnabled = computed(() => props.draggable && !props.busy);
 const handleVisible = computed(() => compact.value && dragEnabled.value);
 const isOpen = computed(() => props.open);

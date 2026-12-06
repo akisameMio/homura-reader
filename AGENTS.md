@@ -165,7 +165,8 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 - `useViewport` 还暴露 `isPhone(≤767)`、`isTablet(768–1023)`、`isDesktop(≥1024)`，只用于细节，不要拿它替代 900 主断点。
 - 桌面窗口 `minWidth` 是 900，所以桌面端基本不会进入 compact；compact 主要服务于 Android / 浏览器窄屏调试。
 - 桌面骨架：浮动圆角侧栏（展开 220px / 折叠 104px，`SideNav.vue`）→ 主列 → 64px sticky 顶栏（手机 56px）。侧栏展开/折叠只跟随用户手动偏好（`homura_sidenav_collapsed`），不按窗口宽度强制折叠。
-- macOS Tauri 的书架使用内容区内部滚动（`.has-contained-shelf-scroll`）：侧栏、顶栏和背景装饰留在外壳，只有 `main.library-scroll` 滚动；`LibraryHeader` 的 `contained-scroll`、滚轮转发与回到顶部都要跟这层判定同步，其他桌面平台继续使用窗口滚动。
+- 桌面端书架与设置页均使用内容区内部滚动（`.has-contained-shelf-scroll` / `.has-contained-settings-scroll`）：侧栏、顶栏和背景装饰留在外壳，只有 `main.library-scroll` / `.settings-scroll` 滚动；`LibraryHeader` 的滚轮转发与回到顶部都跟这层判定同步，主页面（书架、设置主页/子页、书本详情）以及基于 `MobileBottomSheet.vue` 的桌面侧边栏卡片均使用独立的 `DesktopScrollbar.vue` 浮层滚动条。
+- **新组件默认不显示浏览器自带滚动条**：新增可滚动容器应默认隐藏原生滚动条（`scrollbar-width: none` + `::-webkit-scrollbar { display: none; width: 0; height: 0; }` 或使用 `.no-scrollbar`）；桌面端确需显示滚动条时统一接入 `DesktopScrollbar.vue`（基于 `MobileBottomSheet.vue` 的桌面侧栏已内置），不要新增原生 `scrollbar-width` / `::-webkit-scrollbar` 样式。
 - 侧栏展开/折叠使用 `280ms` 宽度与内部位置过渡；`prefers-reduced-motion: reduce` 时直接切换。
 - 展开侧栏在 `900–1079px` 时，书架顶栏搜索框独占一行；`>=1080px` 才嵌入顶栏中段，避免压住标题和右侧按钮。
 - 手机底部导航由 `SideNav.vue` 管理。默认使用可横向拖动的悬浮胶囊，可在外观设置中切换到标准贴底导航栏。两种样式都要为内容区保留 `.md-bottom-nav-space`（`5.5rem + safe-area`）。
@@ -176,6 +177,7 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
   | 层 | z-index | 位置 |
   | --- | --- | --- |
   | sticky 顶栏 | 20 | `LibraryHeader.vue`、`SettingsView.vue` |
+  | 桌面浮层滚动条 | 25 | `DesktopScrollbar.vue` |
   | 浮层菜单 / 阅读器顶栏 / 阅读手势层 / 浮动侧栏 | 30 | `overlays.css:142`、`PaginatedView.vue` 手势层（必须高于翻页舞台的 20） |
   | 阅读器返回边缘 | 31 | `.reader-back-edge` |
   | 阅读状态条 | 35 | `.md-reader-status` |

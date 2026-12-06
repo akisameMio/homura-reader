@@ -41,6 +41,20 @@ compiled = compiled.replace(/from ["']vue["']/g, `from '${pathToFileURL(require.
 compiled = compiled.replace("import ReaderDrawerHeader from './ReaderDrawerHeader.vue';", `const ReaderDrawerHeader = {
   emits: ['close'], setup(_, { emit }) { return () => h('header', { class: 'md-drawer-header' }, [h('button', { onClick: () => emit('close') }, '关闭')]); }
 };`);
+compiled = compiled.replace("import DesktopScrollbar from './DesktopScrollbar.vue';", `const DesktopScrollbar = {
+  props: ['target', 'insetTop', 'insetBottom', 'disabled'],
+  setup(props) {
+    return () => {
+      globalThis.__lastMobileSheetScrollbar = {
+        target: props.target,
+        insetTop: props.insetTop,
+        insetBottom: props.insetBottom,
+        disabled: props.disabled
+      };
+      return h('div', { class: 'desktop-scrollbar-stub', 'data-disabled': String(!!props.disabled) });
+    };
+  }
+};`);
 compiled = "import { h } from '" + pathToFileURL(require.resolve('vue')).href + "';\n" + compiled;
 for (const file of ['composables/useViewport.ts', 'composables/useSheetDrag.ts', 'composables/useSheetSpring.ts', 'composables/usePanelResizeTransition.ts', 'services/settingsSelectScrollLock.ts', 'services/sheetDialogs.ts']) {
   compiled = compiled.replaceAll(`'../${file}'`, `'${new URL(`../src/${file}`, import.meta.url).href}'`);
@@ -386,5 +400,37 @@ test('桌面阅读侧栏拖出关闭后，遮罩离场期间保持透明不闪�
   } finally {
     app.unmount();
     window.innerWidth = 390;
+  }
+});
+
+test('桌面侧栏模式下挂载 DesktopScrollbar，紧凑模式不挂载且支持自定义滚动目标', async () => {
+  globalThis.__lastMobileSheetScrollbar = null;
+  const compactMount = mount({ desktopSide: true });
+  try {
+    await flush();
+    await advance();
+    assert.equal(document.querySelector('.desktop-scrollbar-stub'), null);
+  } finally {
+    compactMount.app.unmount();
+  }
+
+  window.innerWidth = 1440;
+  const sideMount = mount({ desktopSide: true });
+  try {
+    await flush();
+    await advance();
+    const stub = document.querySelector('.desktop-scrollbar-stub');
+    assert.ok(stub);
+    assert.equal(globalThis.__lastMobileSheetScrollbar?.target, document.querySelector('.md-mobile-sheet-body'));
+    assert.equal(globalThis.__lastMobileSheetScrollbar?.disabled, false);
+
+    const customTarget = document.createElement('div');
+    sideMount.state.scrollTarget = customTarget;
+    await flush();
+    assert.equal(globalThis.__lastMobileSheetScrollbar?.target, customTarget);
+  } finally {
+    sideMount.app.unmount();
+    window.innerWidth = 390;
+    globalThis.__lastMobileSheetScrollbar = null;
   }
 });

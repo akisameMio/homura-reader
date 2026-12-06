@@ -233,7 +233,18 @@ const displayCollections = computed(() => {
 });
 const canSelect = computed(() => displayBooks.value.length > 0 || displayCollections.value.length > 0);
 
-defineExpose({ canSelect, selecting, startSelection, closeSelection });
+function getRenderLimit() {
+  return renderLimit.value;
+}
+
+function ensureRenderLimit(limit: number) {
+  if (Number.isFinite(limit) && limit > renderLimit.value) {
+    renderLimit.value = Math.round(limit);
+    nextTick(observeLoadMore);
+  }
+}
+
+defineExpose({ canSelect, selecting, startSelection, closeSelection, getRenderLimit, ensureRenderLimit });
 
 function booksForCollection(collection: Collection) {
   return shelf.branchBooks.get(collection.id) ?? [];

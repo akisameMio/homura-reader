@@ -26,18 +26,20 @@
       data-app-scroll
       @keydown.esc="onShelfEscape"
     >
-      <div
-        v-if="activeNav === 'settings'"
-        ref="settingsScrollRef"
-        class="settings-scroll relative isolate flex-1 min-h-0 w-full flex flex-col"
-        data-app-scroll
-      >
-        <SettingsView ref="settingsViewRef" @detail-change="settingsDetailOpen = $event">
-          <template #status>
-            <ImportStatusBar v-if="isCompact && !isAndroid" @retry="retryFailedImport" />
-          </template>
-        </SettingsView>
-      </div>
+      <template v-if="activeNav === 'settings'">
+        <div
+          ref="settingsScrollRef"
+          class="settings-scroll relative isolate flex-1 min-h-0 w-full flex flex-col"
+          data-app-scroll
+        >
+          <SettingsView ref="settingsViewRef" @detail-change="settingsDetailOpen = $event">
+            <template #status>
+              <ImportStatusBar v-if="isCompact && !isAndroid" @retry="retryFailedImport" />
+            </template>
+          </SettingsView>
+        </div>
+        <DesktopScrollbar :target="settingsScrollRef" :disabled="settingsDetailOpen" />
+      </template>
       <template v-else>
         <LibraryHeader
           ref="libraryHeaderRef"
@@ -92,6 +94,7 @@
           />
           <EmptyShelf v-else @pick-files="pickFiles" @pick-folder="openFolderPicker" />
         </main>
+        <DesktopScrollbar :target="libraryScrollRef" />
         <ShelfBackdrop v-if="activeNav === 'shelf'" />
       </template>
     </div>
@@ -203,6 +206,7 @@ import {
   shouldFallbackNativeImport
 } from './services/nativeImport.ts';
 import { resolveBookFormat, scrollAppToTop } from './services/utils.ts';
+import { pageScrollMemory, resolveMainPageScrollKey, restoreElementScrollTop } from './services/pageScrollMemory.ts';
 import { matchesBookQuery, sortShelfBooks } from './services/bookTitles.ts';
 import { bookShelfCategory, shelfFormatFilters } from './services/shelfSections.ts';
 import { installProgressFlushHooks } from './services/progress.ts';
@@ -221,6 +225,7 @@ import LibraryHeader from './components/LibraryHeader.vue';
 import LibraryImportActions from './components/LibraryImportActions.vue';
 import ImportProgressSheet from './components/ImportProgressSheet.vue';
 import DesktopIsland from './components/DesktopIsland.vue';
+import DesktopScrollbar from './components/DesktopScrollbar.vue';
 import ImportStatusBar from './components/ImportStatusBar.vue';
 import BookShelf from './components/BookShelf.vue';
 import BookDetailView from './components/BookDetailView.vue';
@@ -266,7 +271,7 @@ const importMenuOpen = ref(false);
 const importMode = computed(() => settings.importInPlace ? 'reference' : 'copy');
 const shelfFilterOpen = ref(false);
 const activeNav = ref(readSettingsSection(window.history.state) ? 'settings' : 'shelf');
-const containedShelfScroll = computed(() => isMacOSTauri && !isCompact.value && activeNav.value !== 'settings');
+const containedShelfScroll = computed(() => !isCompact.value && activeNav.value !== 'settings');
 const containedSettingsScroll = computed(() => !isCompact.value && activeNav.value === 'settings');
 const settingsViewRef = shallowRef(null);
 
@@ -287,11 +292,46 @@ if (isMacOSTauri) {
   }, { immediate: true, flush: 'sync' });
 }
 
-watch(containedSettingsScroll, active => {
-  if (active && window.scrollY > 0) window.scrollTo(0, 0);
-}, { flush: 'sync' });
+const currentScrollKey = computed(() =>
+  resolveMainPageScrollKey(activeNav.value, activeNav.value === 'shelf' ? shelf.activeCollectionId : null)
+);
+let scrollRestoreToken = 0;
 
-// macOS 桌面书架及桌面设置把滚动收进内容区后，侧栏不再有可滚动祖先；
+function scrollerForKey(key) {
+  return key === 'settings' ? settingsScrollRef.value : libraryScrollRef.value;
+}
+
+function savePageScroll(key) {
+  const scroller = scrollerForKey(key);
+  if (!scroller) return;
+  const renderLimit = key === 'settings' ? undefined : bookShelfRef.value?.getRenderLimit?.();
+  pageScrollMemory.save(key, scroller.scrollTop, renderLimit);
+}
+
+async function restorePageScroll(key) {
+  const token = ++scrollRestoreToken;
+  const saved = pageScrollMemory.get(key);
+  await nextTick();
+  if (token !== scrollRestoreToken) return;
+  if (key !== 'settings' && saved?.renderLimit) {
+    const currentLimit = bookShelfRef.value?.getRenderLimit?.() ?? 0;
+    if (saved.renderLimit > currentLimit) {
+      bookShelfRef.value?.ensureRenderLimit?.(saved.renderLimit);
+      await nextTick();
+      if (token !== scrollRestoreToken) return;
+    }
+  }
+  const scroller = scrollerForKey(key);
+  if (!scroller) return;
+  restoreElementScrollTop(scroller, saved?.top ?? 0);
+}
+
+watch(currentScrollKey, (nextKey, prevKey) => {
+  savePageScroll(prevKey);
+  void restorePageScroll(nextKey);
+}, { flush: 'pre' });
+
+// 桌面书架及桌面设置把滚动收进内容区后，侧栏不再有可滚动祖先；
 // 指针停在侧栏或书架顶栏时把竖向滚轮转给对应内容区，避免出现滚不动的死区。
 function onLibraryWheel(event) {
   if ((!containedShelfScroll.value && !containedSettingsScroll.value) || event.ctrlKey) return;
@@ -575,7 +615,6 @@ const nativePredictiveBackSupported = useAndroidBackExit(reader, () => {
   if (activeNav.value === 'settings') {
     if (settingsViewRef.value?.dismissBack()) return true;
     activeNav.value = 'shelf';
-    scrollAppToTop('smooth');
     return true;
   }
   if (importMenuOpen.value) {
@@ -785,16 +824,20 @@ function onRailNav(key) {
   if (!['shelf', 'recent', 'favorite', 'settings'].includes(key)) return;
   if (bookDetailRef.value?.leaveDetail(() => onRailNav(key))) return;
   if (activeNav.value === 'settings') {
-    if (key === 'settings') return;
+    if (key === 'settings') {
+      if (!settingsDetailOpen.value) {
+        pageScrollMemory.save('settings', 0);
+        scrollAppToTop('smooth');
+      }
+      return;
+    }
     if (settingsViewRef.value?.leaveDetail(() => onRailNav(key))) return;
   }
+  const isSameDestination = key === activeNav.value && (key !== 'shelf' || !shelf.activeCollectionId);
   importMenuOpen.value = false;
   shelfFilterOpen.value = false;
   activeNav.value = key;
-  if (key === 'settings') {
-    scrollAppToTop('smooth');
-    return;
-  }
+  if (key === 'settings') return;
   libraryView.value = key;
   shelfHomeRequest.value++;
   shelf.activeCollectionId = null;
@@ -802,7 +845,10 @@ function onRailNav(key) {
   typeFilter.value = 'all';
   if (key === 'recent') sortKey.value = 'progress';
   else sortKey.value = 'title';
-  scrollAppToTop('smooth');
+  if (isSameDestination) {
+    pageScrollMemory.save(currentScrollKey.value, 0);
+    scrollAppToTop('smooth');
+  }
 }
 
 // 全屏：F 快捷键与阅读器顶栏按钮共用 ui.toggleFullscreen()

@@ -41,7 +41,9 @@ const resultButton = shallowRef<HTMLButtonElement | null>(null);
 const open = computed(() => store.status !== 'idle' && store.expanded);
 const primaryAction = computed(() => panelRef.value?.primaryAction);
 const displayProgress = shallowRef<{ status: string; canRetry: boolean } | null>(null);
-const isRunning = computed(() => displayProgress.value?.status === 'running');
+const isRunning = computed(() => (
+  (panelRef.value?.displayStatus ?? displayProgress.value?.status) === 'running'
+));
 const sheetTitle = computed(() => {
   if (isRunning.value) return t('导入进度');
   if (displayProgress.value?.status === 'cancelled') return t('导入已停止');
@@ -75,7 +77,7 @@ function runPrimaryAction() {
 function closeSheet() {
   if (!open.value) return;
   const { status, startedAt, finishedAt } = store;
-  dismissOnClosed = store.isRunning ? null : { status, startedAt, finishedAt };
+  dismissOnClosed = isRunning.value ? null : { status, startedAt, finishedAt };
   store.toggleExpanded(false);
 }
 
