@@ -192,11 +192,19 @@ export async function parseMarkdownFile(mdFile: File) {
   }
 }
 
-// ---- MOBI：PalmDOC 解压 + 正文净化，输出小说管道可用的章节 ----
+// ---- MOBI / AZW3 (KF8)：PalmDOC 解压 + 正文净化，输出小说或漫画管道 ----
+
+const MOBI_LIKE_EXT_RE = /\.(mobi|prc|azw|azw3|kf8)$/i;
+const AZW3_EXT_RE = /\.(azw3|kf8)$/i;
+
+function resolveMobiFormat(fileName: string): 'azw3' | 'mobi' {
+  return AZW3_EXT_RE.test(fileName) ? 'azw3' : 'mobi';
+}
 
 export async function parseMobiRangeLazy(source: RangeSource, fileName: string) {
   try {
-    const fallbackTitle = fileName.replace(/\.(mobi|prc|azw)$/i, '');
+    const format = resolveMobiFormat(fileName);
+    const fallbackTitle = fileName.replace(MOBI_LIKE_EXT_RE, '');
     const data = await parseMobiRangeSource(source, fallbackTitle);
     let coverBlob = data.coverBlob;
     if (!coverBlob && data.type === 'manga') {
@@ -221,9 +229,9 @@ export async function parseMobiRangeLazy(source: RangeSource, fileName: string) 
         url: null
       }));
       return {
-        id: 'mobi_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        id: `${format}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         type: 'manga',
-        format: 'mobi',
+        format,
         title: data.title,
         cover: coverUrl,
         coverBlob,
@@ -235,13 +243,14 @@ export async function parseMobiRangeLazy(source: RangeSource, fileName: string) 
     }
 
     return {
-      id: 'mobi_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      id: `${format}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       type: 'novel',
-      format: 'mobi',
+      format,
       title: data.title,
       cover: coverUrl,
       coverBlob,
       chapters: data.chapters,
+      ...(data.epubStyleSheets && Object.keys(data.epubStyleSheets).length > 0 ? { epubStyleSheets: data.epubStyleSheets } : {}),
       resourceUrls: data.resourceUrls,
       pageCount: data.chapters.length
     };
@@ -253,7 +262,8 @@ export async function parseMobiRangeLazy(source: RangeSource, fileName: string) 
 
 export async function parseMobiFileLazy(file: File) {
   try {
-    const fallbackTitle = file.name.replace(/\.(mobi|prc|azw)$/i, '');
+    const format = resolveMobiFormat(file.name);
+    const fallbackTitle = file.name.replace(MOBI_LIKE_EXT_RE, '');
     const data = await parseMobiFileData(file, fallbackTitle);
     let coverBlob = data.coverBlob;
     if (!coverBlob && data.type === 'manga') {
@@ -271,9 +281,9 @@ export async function parseMobiFileLazy(file: File) {
         url: null
       }));
       return {
-        id: 'mobi_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        id: `${format}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         type: 'manga',
-        format: 'mobi',
+        format,
         title: data.title,
         cover: coverUrl,
         coverBlob,
@@ -285,13 +295,14 @@ export async function parseMobiFileLazy(file: File) {
     }
 
     return {
-      id: 'mobi_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      id: `${format}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       type: 'novel',
-      format: 'mobi',
+      format,
       title: data.title,
       cover: coverUrl,
       coverBlob,
       chapters: data.chapters,
+      ...(data.epubStyleSheets && Object.keys(data.epubStyleSheets).length > 0 ? { epubStyleSheets: data.epubStyleSheets } : {}),
       resourceUrls: data.resourceUrls,
       pageCount: data.chapters.length
     };

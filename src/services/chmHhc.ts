@@ -323,7 +323,7 @@ function stripHtmlComments(input: string): string {
 }
 
 function stripCommentsAndIgnoredElementsOnce(input: string): string {
-  const lower = input.toLowerCase();
+  const lower = input.replace(/[A-Z]/g, ch => ch.toLowerCase());
   let out = '';
   let pos = 0;
   while (pos < input.length) {

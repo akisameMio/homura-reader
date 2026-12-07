@@ -10,6 +10,7 @@ import type { Book } from '../types.ts';
 import { openRemoteZip } from './remoteZip.ts';
 import { sanitizeEpubHtml, sanitizeShadowEpubHtml } from './sanitize.ts';
 import { sanitizeEpubCss } from './epubCss.ts';
+import { splitOversizedShadowChapters } from './shadowSplit.ts';
 import { canUseComputeWorker, isWorkerInfraError, runComputeTask } from './computeWorkerClient.ts';
 import { shouldReadEpubAsManga, TEXT_CHAPTER_MIN_LENGTH } from './epubType.ts';
 import {
@@ -895,19 +896,23 @@ async function parseEpubFull(archive: EpubArchive, pkg: EpubPackage, id: string)
       }
     }
   }
+  const epubFixedLayout = [...elementsByLocalName(pkg.opfDoc, 'meta'), ...elementsByLocalName(pkg.opfDoc, 'itemref')].some(node =>
+    (node.getAttribute('property') === 'rendition:layout' && node.textContent?.trim() === 'pre-paginated')
+      || (node.getAttribute('properties') || '').split(/\s+/).includes('rendition:layout-pre-paginated'));
+  const finalChapters = epubFixedLayout
+    ? chapters
+    : splitOversizedShadowChapters(chapters, sanitizeEpubHtml).chapters;
   return {
     id,
     type: 'epub',
     format: 'epub',
-    epubFixedLayout: [...elementsByLocalName(pkg.opfDoc, 'meta'), ...elementsByLocalName(pkg.opfDoc, 'itemref')].some(node =>
-      (node.getAttribute('property') === 'rendition:layout' && node.textContent?.trim() === 'pre-paginated')
-        || (node.getAttribute('properties') || '').split(/\s+/).includes('rendition:layout-pre-paginated')),
+    epubFixedLayout,
     title: pkg.bookTitle,
     author: pkg.bookAuthor,
     ...coverFields,
-    chapters,
+    chapters: finalChapters,
     epubStyleSheets,
-    pageCount: chapters.length,
+    pageCount: finalChapters.length,
     ...archive.bookFields()
   };
 }

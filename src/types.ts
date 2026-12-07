@@ -5,7 +5,7 @@
 export type BookType = 'manga' | 'novel';
 
 /** 书籍来源格式 */
-export type BookFormat = 'epub' | 'pdf' | 'mobi' | 'chm' | 'txt' | 'markdown' | 'images' | 'cbz';
+export type BookFormat = 'epub' | 'pdf' | 'mobi' | 'azw3' | 'chm' | 'txt' | 'markdown' | 'images' | 'cbz';
 
 /** 阅读页：漫画为图片页，小说为分页后的文本片段，EPUB 为章节片段 */
 export interface ReaderPage {
@@ -65,6 +65,7 @@ export interface ChapterItem {
   inlineStyles?: string[];
   imagesResolved?: boolean;
   chmLazy?: boolean;
+  sourceChapterIndex?: number;
   [key: string]: unknown;
 }
 

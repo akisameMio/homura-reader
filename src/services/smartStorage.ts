@@ -33,13 +33,14 @@ export const SMART_STORAGE_LIMITS = Object.freeze({
   archiveSummaryStoreName: 'archiveSummaries'
 });
 
-export type ManagedNovelFormat = 'txt' | 'markdown' | 'epub' | 'mobi' | 'chm';
+export type ManagedNovelFormat = 'txt' | 'markdown' | 'epub' | 'mobi' | 'azw3' | 'chm';
 
 export interface ManagedNovelChapter {
   title?: string;
   content: string;
   contentKind: 'text' | 'html';
   sourcePath?: string;
+  sourceChapterIndex?: number;
   shadowHtml?: string;
   stylePaths?: string[];
   inlineStyles?: string[];
@@ -252,6 +253,8 @@ function normalizedChapter(chapter: ManagedNovelChapter): ManagedNovelChapter {
   if (typeof chapter.content !== 'string') throw new Error('章节内容必须是字符串');
   if (chapter.title !== undefined && typeof chapter.title !== 'string') throw new Error('章节标题必须是字符串');
   if (chapter.sourcePath !== undefined && typeof chapter.sourcePath !== 'string') throw new Error('章节来源路径必须是字符串');
+  if (chapter.sourceChapterIndex !== undefined
+    && (!Number.isSafeInteger(chapter.sourceChapterIndex) || chapter.sourceChapterIndex < 0)) throw new Error('来源章节索引无效');
   if (chapter.shadowHtml !== undefined && typeof chapter.shadowHtml !== 'string') throw new Error('章节 Shadow HTML 必须是字符串');
   const stylePaths = normalizedStringArray(chapter.stylePaths);
   const inlineStyles = normalizedStringArray(chapter.inlineStyles);
@@ -260,6 +263,7 @@ function normalizedChapter(chapter: ManagedNovelChapter): ManagedNovelChapter {
     content: chapter.content,
     contentKind: chapter.contentKind,
     ...(chapter.sourcePath !== undefined ? { sourcePath: chapter.sourcePath } : {}),
+    ...(chapter.sourceChapterIndex !== undefined ? { sourceChapterIndex: chapter.sourceChapterIndex } : {}),
     ...(chapter.shadowHtml !== undefined ? { shadowHtml: chapter.shadowHtml } : {}),
     ...(stylePaths ? { stylePaths } : {}),
     ...(inlineStyles ? { inlineStyles } : {})
@@ -298,7 +302,7 @@ function utf8Bytes(value: string) {
  */
 export function serializeManagedNovelSource(input: ManagedNovelSourceInput, now = Date.now()): ManagedNovelSourcePayloadV1 {
   if (!input || typeof input !== 'object') throw new Error('小说存档格式无效');
-  if (!['txt', 'markdown', 'epub', 'mobi', 'chm'].includes(input.format)) throw new Error('不支持的小说格式');
+  if (!['txt', 'markdown', 'epub', 'mobi', 'azw3', 'chm'].includes(input.format)) throw new Error('不支持的小说格式');
   const sourceFingerprint = normalizeText(input.sourceFingerprint, '内容指纹');
   if (!Array.isArray(input.chapters) || input.chapters.length === 0) throw new Error('小说至少需要一个章节');
   const chapters = input.chapters.map(normalizedChapter);
@@ -334,7 +338,7 @@ function assertManagedNovelSource(value: unknown): ManagedNovelSourcePayloadV1 {
   if (archive.kind !== 'homura-managed-novel' || archive.schemaVersion !== 1 || archive.serializerVersion !== 1) {
     throw new Error('小说存档版本不受支持');
   }
-  if (!['txt', 'markdown', 'epub', 'mobi', 'chm'].includes(String(archive.format))) throw new Error('小说存档格式无效');
+  if (!['txt', 'markdown', 'epub', 'mobi', 'azw3', 'chm'].includes(String(archive.format))) throw new Error('小说存档格式无效');
   if (typeof archive.sourceFingerprint !== 'string' || !archive.sourceFingerprint.trim()) throw new Error('小说存档缺少内容指纹');
   if (!Array.isArray(archive.chapters) || archive.chapters.length === 0) throw new Error('小说存档缺少章节');
   if (!Array.isArray(archive.assets)) throw new Error('小说存档资源列表无效');

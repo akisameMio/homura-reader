@@ -72,6 +72,7 @@ const badgeText = computed(() => {
   if (format === 'pdf') return 'PDF';
   if (format === 'cbz') return 'CBZ';
   if (format === 'mobi') return 'MOBI';
+  if (format === 'azw3') return 'AZW3';
   if (format === 'chm') return 'CHM';
   if (format === 'markdown') return 'MD';
   if (format === 'txt') return 'TXT';

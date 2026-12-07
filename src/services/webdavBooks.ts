@@ -85,7 +85,7 @@ export function parseDavDirectory(xml: string, root: string, directory: string):
     if (directory && !href.endsWith('/')) href += '/';
     const name = decodeURIComponent(suffix);
     if (name.startsWith('.') || name === '__MACOSX') continue;
-    if (!directory && !/\.(epub|cbz|zip|pdf|txt|md|mobi|prc|azw)$/i.test(name)) continue;
+    if (!directory && !/\.(epub|cbz|zip|pdf|txt|md|mobi|prc|azw|azw3|kf8)$/i.test(name)) continue;
     const rawSize = props.map(prop => text(prop, 'getcontentlength')).find(Boolean) || '';
     const size = /^\d+$/.test(rawSize) && Number.isSafeInteger(Number(rawSize)) ? Number(rawSize) : null;
     entries.set(href, { href, name, directory, size, etag: props.map(prop => text(prop, 'getetag')).find(Boolean) || null });

@@ -231,6 +231,8 @@ fn is_supported_import_name(name: &str) -> bool {
                 | "mobi"
                 | "prc"
                 | "azw"
+                | "azw3"
+                | "kf8"
                 | "chm"
                 | "cbz"
                 | "zip"

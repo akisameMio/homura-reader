@@ -247,7 +247,7 @@ function buildImportTasks(files: File[]) {
   addFileTasks(files.filter((f: File) => /\.epub$/i.test(f.name)), 'epub', false);
   addFileTasks(files.filter((f: File) => /\.pdf$/i.test(f.name)), 'pdf');
   addFileTasks(files.filter((f: File) => /\.(cbz|zip)$/i.test(f.name)), 'archive');
-  addFileTasks(files.filter((f: File) => /\.(mobi|prc|azw)$/i.test(f.name)), 'mobi', false);
+  addFileTasks(files.filter((f: File) => /\.(mobi|prc|azw|azw3|kf8)$/i.test(f.name)), 'mobi', false);
   addFileTasks(files.filter((f: File) => /\.chm$/i.test(f.name)), 'chm', false);
   addFileTasks(files.filter((f: File) => /\.md$/i.test(f.name)), 'markdown');
   addFileTasks(files.filter((f: File) => /\.txt$/i.test(f.name)), 'txt');

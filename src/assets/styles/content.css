@@ -208,6 +208,40 @@
     .md-reader-prose th {
       background: color-mix(in oklab, var(--md-reader-rule, var(--md-outline-variant)) 20%, var(--md-reader-paper, var(--md-surface)));
     }
+    .md-reader-prose pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      overflow-x: hidden;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+    .md-reader-prose pre code {
+      white-space: inherit;
+      overflow-wrap: inherit;
+      word-break: inherit;
+    }
+    .md-reader-prose table {
+      display: table;
+      width: 100%;
+      max-width: 100%;
+      table-layout: auto;
+      overflow: visible;
+      border-collapse: collapse;
+      font-size: 0.88em;
+    }
+    .md-reader-prose th,
+    .md-reader-prose td {
+      padding: 0.35em 0.5em;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      vertical-align: top;
+    }
+    .md-reader-prose th code,
+    .md-reader-prose td code {
+      overflow-wrap: break-word;
+      word-break: normal;
+    }
     /* 插图按纸页正文流高度收缩。--reader-flow-height 由舞台与测量器同时下发，
        避免 SVG 的百分比高度在两侧解析成不同尺寸，把整页插图撑出纸面。 */
     .md-reader-prose figure {

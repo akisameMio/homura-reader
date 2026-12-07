@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { resolveEpubLink } from '../src/services/epubLinks.ts';
 import { applyManagedNovel, buildManagedNovel } from '../src/services/managedBook.ts';
+import { applyRestoredProgress } from '../src/services/progress.ts';
 
 const { window: jsdomWindow } = new JSDOM('');
 globalThis.DOMParser = jsdomWindow.DOMParser;
@@ -704,6 +705,11 @@ test('extractHomeHtmlLinks 拦截 </script >、嵌套脚本/样式/注释绕过�
   assert.equal(links[0].title, '章节 标题');
   assert.equal(links[1].path, 'ok2.htm');
   assert.ok(!/<script|<|>/.test(links[1].title), `嵌套 script 链接标题不应残留标签或尖括号: ${links[1].title}`);
+  assert.deepEqual(extractHomeHtmlLinks(
+    '<style>p::before { content: "İ"; }</style><a href="ok.htm">Giriş</a>',
+    'index.htm',
+    htmlPathMap
+  ), [{ title: 'Giriş', path: 'ok.htm' }]);
 });
 
 test('stripHtmlTags 与 extractHtmlTitle 正则回退路径清除嵌套 HTML 标签并支持 </title >', async () => {
@@ -755,4 +761,263 @@ test('sanitizeChmHtml 移除 data:image/svg+xml 矢量图载体', () => {
   );
   assert.ok(!/svg\+xml|onload/i.test(out), `不应保留 SVG data URI: ${out}`);
   assert.ok(out.includes('data:image/png;base64,AAAA'), `位图 data URI 应保留: ${out}`);
+});
+
+// ---- 7. CHM 排版规整（空表/嵌套布局表/固定宽高/小说 pre） ----
+
+test('sanitizeChmHtml 清理空占位表格、拆解嵌套布局表格并移除固定宽高属性，同时保留真实数据表格', () => {
+  const raw = `
+    <table width="760" height="24" border="0"><tr><td>&nbsp;</td></tr></table>
+    <table id="outer-layout" width="760" cellpadding="8" cellspacing="0" border="0">
+      <colgroup><col width="180"><col width="580"></colgroup>
+      <tr>
+        <td width="180"><a href="update.htm">更新信息</a><a href="down.htm">软件下载</a></td>
+        <td width="580">
+          <h3>电子文档处理器：</h3>
+          <table id="info-table" width="520" border="1">
+            <thead><tr><th width="120">项目</th><th width="400">说明</th></tr></thead>
+            <tbody>
+              <tr><td width="120">中文名称：</td><td width="400">电子文档处理器</td></tr>
+              <tr><td>最新版本：</td><td>1.0.50</td></tr>
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    </table>
+    <hr width="600">
+  `;
+  const htmlPathMap = new Map([
+    ['update.htm', 'update.htm'],
+    ['down.htm', 'down.htm']
+  ]);
+
+  const out = sanitizeChmHtml(raw, 'about.htm', { htmlPathMap });
+  const doc = new DOMParser().parseFromString(out, 'text/html');
+
+  // 空占位表和外层布局表均已清理/拆解，仅保留内层数据表
+  const tables = doc.querySelectorAll('table');
+  assert.equal(tables.length, 1, `应只保留内层数据表: ${out}`);
+  assert.equal(tables[0].id, 'info-table');
+  assert.equal(tables[0].hasAttribute('width'), false);
+  assert.equal(tables[0].hasAttribute('border'), false);
+  assert.equal(doc.querySelectorAll('col, colgroup').length, 0);
+  assert.equal(doc.querySelector('hr')?.hasAttribute('width'), false);
+  assert.equal(doc.querySelector('td')?.hasAttribute('width'), false);
+  assert.ok(doc.getElementById('outer-layout'), '拆解外层布局表后仍应保留锚点 id');
+  assert.ok(out.includes('更新信息') && out.includes('电子文档处理器') && out.includes('1.0.50'));
+});
+
+test('sanitizeChmHtml 将 eTextWizard 风格中文小说 <pre> 还原为 <p> 段落，同时保留代码 <pre>', () => {
+  const novelRaw = `
+    <h3>第一回 抱恨冰弹御强敌</h3>
+    <pre id="ch1-body">
+  “三月阳天，莺声呖溜圆。问赏心乐事谁家院？
+茫茫大草原，羡五陵公子自翩翩，可记得那佯狂疯丐尚在天边？
+且听那吴市箫声再唱玉弓缘。”
+
+  曲谱“滴滴金”暮春三月，江南草长，杂花生树，群莺乱飞。
+这一位从未到过江南的人，是个二十岁左右的少年，此时正在山坡上游目四顾。
+    </pre>
+  `;
+  const novelOut = sanitizeChmHtml(novelRaw, 'ch1.htm');
+  const novelDoc = new DOMParser().parseFromString(novelOut, 'text/html');
+  assert.equal(novelDoc.querySelectorAll('pre').length, 0, `中文小说 pre 应转为普通段落: ${novelOut}`);
+  const paras = Array.from(novelDoc.querySelectorAll('p')).map((p) => p.textContent);
+  assert.equal(paras.length, 2);
+  assert.equal(novelDoc.querySelector('p')?.id, 'ch1-body');
+  assert.ok(paras[0].startsWith('“三月阳天') && paras[0].endsWith('再唱玉弓缘。”'));
+  assert.ok(paras[1].includes('江南草长') && paras[1].includes('游目四顾'));
+
+  const codeRaw = `
+    <pre>#include &lt;iostream&gt;
+#include &lt;regex&gt;
+void show_matches(const std::string&amp; in, const std::regex&amp; re) {
+    std::smatch m;
+    if (std::regex_search(in, m, re)) {
+        std::cout &lt;&lt; "matched" &lt;&lt; std::endl;
+    }
+}</pre>
+  `;
+  const codeOut = sanitizeChmHtml(codeRaw, 'regex.htm');
+  const codeDoc = new DOMParser().parseFromString(codeOut, 'text/html');
+  assert.equal(codeDoc.querySelectorAll('pre').length, 1, `C++ 代码块应保留 pre 标签: ${codeOut}`);
+  assert.ok(codeOut.includes('show_matches'));
+});
+
+test('已入库的 CHM 自有存档在 applyManagedNovel 恢复时也会同步规整旧式布局表格与小说 pre', async () => {
+  const book = {
+    id: 'chm_legacy',
+    type: 'novel',
+    format: 'chm',
+    chapters: [{
+      sourcePath: 'ch1.htm',
+      htmlContent: '<table width="760"><tr><td>&nbsp;</td></tr></table><pre>  暮春三月，江南草长，杂花生树，群莺乱飞，不知曾迷倒了多少骚人墨客与公子王孙。\n\n  这一位从未到过江南的少年，此时正在山坡上游目四顾，手舞足蹈。</pre>'
+    }]
+  };
+  const archive = await buildManagedNovel(book, 'fp-chm-legacy');
+  const reopened = { id: 'chm_legacy' };
+  applyManagedNovel(reopened, structuredClone(archive));
+  assert.ok(!/<table/i.test(reopened.chapters[0].htmlContent));
+  assert.ok(!/<pre/i.test(reopened.chapters[0].htmlContent));
+  assert.match(reopened.chapters[0].htmlContent, /<p>暮春三月/);
+});
+
+// ---- 8. CHM 原书排版（CSS 提取 / Shadow DOM / 懒加载多栏重分页） ----
+
+test('parseChmNativeArchive 提取清洗外部 CSS、内联 <style> 与 shadowHtml，并支持原书排版开关与存档恢复', async () => {
+  const {
+    hasEpubShadowContent,
+    shouldUseEpubColumns,
+    shouldUseEpubShadow
+  } = await import('../src/services/epubColumns.ts');
+  const { buildEpubUserOverrideCss } = await import('../src/services/epubCss.ts');
+
+  mockInvoke = async (command, args) => {
+    if (command === 'chm_open') {
+      return {
+        archiveId: args.archiveId,
+        title: 'C++ 参考文档',
+        homePath: 'docs/regex.htm',
+        hhcPath: '',
+        hhcText: '',
+        coverPath: null,
+        htmlEntries: [{ path: 'docs/regex.htm', size: 220 }],
+        imageEntries: [],
+        cssEntries: ['styles/cpp.css']
+      };
+    }
+    if (command === 'chm_read_text_batch') {
+      return {
+        texts: args.paths.map((p) => {
+          if (p === 'styles/cpp.css') {
+            return {
+              path: p,
+              text: '@import "evil.css"; .t-dsc { color: #224488; background-image: url(http://evil.example/x.png); }',
+              size: 96
+            };
+          }
+          return {
+            path: p,
+            text: `
+              <html>
+                <head>
+                  <link rel="stylesheet" href="../styles/cpp.css">
+                  <style>.kw { font-weight: bold; position: fixed; }</style>
+                </head>
+                <body>
+                  <table width="760"><tr><td>&nbsp;</td></tr></table>
+                  <div class="t-dsc" style="padding: 8px; width: 900px"><span class="kw">std::regex</span></div>
+                </body>
+              </html>
+            `,
+            size: 220
+          };
+        }),
+        totalBytes: 316
+      };
+    }
+    return null;
+  };
+
+  const book = await parseChmNativeArchive('/safe/cppref.chm', { id: 'chm_cppref' });
+  assert.ok(book.epubStyleSheets?.['styles/cpp.css'], '应读取并清洗外部 CSS');
+  assert.ok(book.epubStyleSheets['styles/cpp.css'].includes('color: #224488'));
+  assert.ok(!/@import|evil\.example/i.test(book.epubStyleSheets['styles/cpp.css']));
+
+  const chap = book.chapters[0];
+  assert.deepEqual(chap.stylePaths, ['styles/cpp.css']);
+  assert.equal(chap.inlineStyles?.length, 1);
+  assert.ok(chap.inlineStyles[0].includes('font-weight: bold'));
+  assert.ok(!/position:\s*fixed/i.test(chap.inlineStyles[0]));
+  assert.ok(chap.shadowHtml?.includes('class="t-dsc"'), 'shadowHtml 应保留安全 class');
+  assert.ok(chap.shadowHtml?.includes('padding: 8px'), 'shadowHtml 应保留清洗后的内联 style');
+  assert.ok(!/<table/i.test(chap.shadowHtml || ''), 'shadowHtml 也应清理无内容占位空表');
+  assert.ok(!/class="t-dsc"/i.test(chap.htmlContent), '统一重排 htmlContent 不应保留原书 class');
+
+  assert.equal(hasEpubShadowContent(book), true);
+  assert.equal(shouldUseEpubShadow(book, { followBookLayout: true }), true);
+  assert.equal(shouldUseEpubColumns(book, { direction: 'ltr', followBookLayout: true }), true);
+  assert.equal(shouldUseEpubColumns(book, { direction: 'ltr', followBookLayout: false }), false);
+
+  const compatCss = buildEpubUserOverrideCss({ chmCompat: true, fontSize: 18 });
+  assert.ok(compatCss.includes('max-width: 100% !important'));
+  assert.ok(compatCss.includes('white-space: pre-wrap !important'));
+  assert.ok(compatCss.includes('tr { break-inside: avoid; }'));
+
+  // 自有存档往返保留 CHM 原书 CSS 与 shadowHtml
+  const archive = await buildManagedNovel(book, 'fp-cppref');
+  const reopened = { id: 'chm_cppref' };
+  applyManagedNovel(reopened, structuredClone(archive));
+  assert.equal(hasEpubShadowContent(reopened), true);
+  assert.ok(reopened.epubStyleSheets?.['styles/cpp.css']?.includes('color: #224488'));
+  assert.deepEqual(reopened.chapters[0].stylePaths, ['styles/cpp.css']);
+  assert.ok(reopened.chapters[0].shadowHtml?.includes('class="t-dsc"'));
+});
+
+test('超长单章 CHM 自动分段并重映射 chmOutline 索引与 #fragment 锚点', async () => {
+  const para = '<p>' + '这是一段超长的技术参考文档正文内容。'.repeat(22) + '</p>';
+  const longHtml = `
+    <html><body>
+      <h1>长篇手册</h1>
+      <div class="doc-body">
+        ${para.repeat(40)}
+        <h2 id="sec-mid" class="page-break">中段锚点</h2>
+        ${para.repeat(45)}
+        <p id="sec-end">尾部锚点</p>
+      </div>
+    </body></html>
+  `;
+  mockInvoke = async (command, args) => {
+    if (command === 'chm_open') {
+      return {
+        archiveId: args.archiveId,
+        title: '长篇手册',
+        homePath: 'manual.htm',
+        hhcPath: 'toc.hhc',
+        hhcText: `
+          <UL>
+            <LI><OBJECT type="text/sitemap"><param name="Name" value="开头"><param name="Local" value="manual.htm"></OBJECT>
+            <LI><OBJECT type="text/sitemap"><param name="Name" value="中段"><param name="Local" value="manual.htm#sec-mid"></OBJECT>
+            <LI><OBJECT type="text/sitemap"><param name="Name" value="尾部"><param name="Local" value="manual.htm#sec-end"></OBJECT>
+            <LI><OBJECT type="text/sitemap"><param name="Name" value="附录"><param name="Local" value="appendix.htm"></OBJECT>
+          </UL>
+        `,
+        coverPath: null,
+        htmlEntries: [
+          { path: 'manual.htm', size: longHtml.length },
+          { path: 'appendix.htm', size: 64 }
+        ],
+        imageEntries: [],
+        cssEntries: []
+      };
+    }
+    if (command === 'chm_read_text_batch') {
+      return {
+        texts: args.paths.map((p) => ({
+          path: p,
+          text: p === 'manual.htm' ? longHtml : '<p>附录内容</p>',
+          size: p === 'manual.htm' ? longHtml.length : 16
+        })),
+        totalBytes: longHtml.length + 16
+      };
+    }
+    return null;
+  };
+
+  const book = await parseChmNativeArchive('/safe/long-manual.chm', { id: 'chm_long_manual' });
+  assert.ok(book.chapters.length >= 4, `超长单章 CHM 应拆分为多段 + 附录，实际 ${book.chapters.length}`);
+  assert.equal(book.chmOutline?.[0].chapterIndex, 0);
+  const midIdx = book.chmOutline?.[1].chapterIndex;
+  const endIdx = book.chmOutline?.[2].chapterIndex;
+  const appIdx = book.chmOutline?.[3].chapterIndex;
+  assert.ok(midIdx > 0 && book.chapters[midIdx].shadowHtml?.includes('id="sec-mid"'));
+  assert.ok(endIdx >= midIdx && book.chapters[endIdx].shadowHtml?.includes('id="sec-end"'));
+  assert.equal(appIdx, book.chapters.length - 1);
+  assert.equal(book.chapters[appIdx].sourcePath, 'appendix.htm');
+  const archive = await buildManagedNovel(book, 'fp-long-manual');
+  const reopened = { id: book.id };
+  applyManagedNovel(reopened, structuredClone(archive));
+  const pages = reopened.chapters.map((ch, chapterIndex) => ({ chapterIndex, html: ch.htmlContent }));
+  const progress = { [book.id]: { chapterIndex: 1, chapterRatio: 0, ratio: 0.5 } };
+  assert.equal(applyRestoredProgress(reopened, pages, progress), appIdx, '原始附录进度仍指向附录');
 });

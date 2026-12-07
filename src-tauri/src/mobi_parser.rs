@@ -34,6 +34,7 @@ pub struct MobiContainer {
 #[derive(Default)]
 struct Exth {
     cover_offset: Option<u32>,
+    kf8_boundary: Option<u32>,
     cde_type: String,
     writing_mode: String,
     page_progression: String,
@@ -169,6 +170,13 @@ fn read_exth(bytes: &[u8], rec0: usize, mobi_length: u32) -> Exth {
         }
         let value = &bytes[offset + 8..record_end];
         match id {
+            121 => {
+                if let Some(boundary) = read_u32(bytes, offset + 8) {
+                    if boundary > 0 && boundary != u32::MAX {
+                        result.kf8_boundary = Some(boundary);
+                    }
+                }
+            }
             201 => result.cover_offset = read_u32(bytes, offset + 8),
             123 => result.cde_type = decode_text(value, UTF_8).to_lowercase(),
             525 => result.writing_mode = decode_text(value, UTF_8).to_lowercase(),
@@ -263,16 +271,21 @@ fn parse_mobi_container_bytes(bytes: &[u8], fallback_title: &str) -> Result<Mobi
         .checked_add(20)
         .ok_or_else(|| "MOBI_BAD_FILE: MOBI 头越界".to_string())?;
     if bytes.get(rec0 + 16..header_end) != Some(b"MOBI") {
-        return Err("MOBI_BAD_FILE: 不是 MOBI 格式（可能为 AZW3/KF8 或 EPUB）".to_string());
+        return Err("MOBI_BAD_FILE: 不是有效的 MOBI / AZW3 格式".to_string());
     }
     if encryption != 0 {
-        return Err("MOBI_DRM: 该 MOBI 带有 DRM 加密，暂不支持打开".to_string());
+        return Err("MOBI_DRM: 该电子书带有 DRM 加密，暂不支持打开".to_string());
     }
     if compression != 1 && compression != 2 {
-        return Err("MOBI_COMPRESSION: 该 MOBI 使用 Huffman 压缩，暂不支持".to_string());
+        return Err("MOBI_COMPRESSION: 该文件使用 Huffman 压缩，暂不支持".to_string());
     }
 
     let mobi_length = read_u32(bytes, rec0 + 20).unwrap_or(0);
+    let mobi_version = read_u32(bytes, rec0 + 36).unwrap_or(0);
+    let exth = read_exth(bytes, rec0, mobi_length);
+    if mobi_version >= 8 || exth.kf8_boundary.is_some() {
+        return Err("NATIVE_UNSUPPORTED: KF8/AZW3 由前端完整解析".to_string());
+    }
     let text_encoding_raw = read_u32(bytes, rec0 + 28).unwrap_or(0);
     let encoding = if text_encoding_raw == 65001 {
         UTF_8
@@ -288,7 +301,6 @@ fn parse_mobi_container_bytes(bytes: &[u8], fallback_title: &str) -> Result<Mobi
     let full_name_offset = read_u32(bytes, rec0 + 0x54).unwrap_or(0) as usize;
     let full_name_length =
         (read_u32(bytes, rec0 + 0x58).unwrap_or(0) as usize).min(MAX_FULL_NAME_BYTES);
-    let exth = read_exth(bytes, rec0, mobi_length);
     let header_title = if full_name_length > 0 && full_name_offset > 0 {
         rec0.checked_add(full_name_offset)
             .and_then(|start| start.checked_add(full_name_length).map(|end| (start, end)))

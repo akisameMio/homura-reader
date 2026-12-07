@@ -325,6 +325,7 @@ export interface EpubUserOverrideOptions {
   inkColor?: string;
   linkColor?: string;
   darkSurface?: boolean;
+  chmCompat?: boolean;
   writingMode?: 'horizontal-tb' | 'vertical-rl';
   forceFontFamily?: boolean;
   forceLineHeight?: boolean;
@@ -339,6 +340,15 @@ export function buildEpubUserOverrideCss(options: EpubUserOverrideOptions = {}):
     `:host { font-size: ${fontSize}px; line-height: ${lineHeight}; writing-mode: ${writingMode}; text-orientation: mixed;${options.fontFamily ? ` font-family: ${options.fontFamily};` : ''}${options.inkColor ? ` color: ${options.inkColor};` : ''}${options.linkColor ? ` --reader-link-color: ${options.linkColor};` : ''} }`,
     '.epub-doc { background-color: transparent !important; color: inherit; font-size: inherit !important; }'
   ];
+  if (options.chmCompat) {
+    // CHM 原书 CSS 面向宽屏 IE 滚动窗口，兜底约束固定宽与长代码/长表分栏防裁切
+    rules.push(
+      '.epub-doc, .epub-doc * { max-width: 100% !important; min-width: 0 !important; }',
+      '.epub-doc pre { white-space: pre-wrap !important; overflow-wrap: anywhere !important; word-break: break-word !important; overflow-x: hidden !important; break-inside: auto !important; }',
+      '.epub-doc table { max-width: 100% !important; break-inside: auto !important; }',
+      '.epub-doc tr { break-inside: avoid; }'
+    );
+  }
   if (options.darkSurface) {
     if (options.inkColor) {
       // 夜间模式下保证正文可读，避免原书硬编码黑字在暗底上消失

@@ -6,6 +6,7 @@ export const shelfFormatFilters = [
   { value: 'cbz', label: 'CBZ' },
   { value: 'pdf', label: 'PDF' },
   { value: 'mobi', label: 'MOBI' },
+  { value: 'azw3', label: 'AZW3' },
   { value: 'chm', label: 'CHM' },
   { value: 'txt', label: 'TXT' },
   { value: 'markdown', label: 'Markdown' }
@@ -15,7 +16,7 @@ export function bookShelfCategory(book: Book) {
   const format = resolveBookFormat(book);
   if (format === 'pdf') return 'other';
   if (book.type === 'manga') return 'manga';
-  if (['epub', 'txt', 'markdown', 'mobi', 'chm'].includes(format as string) || ['novel', 'epub'].includes(book.type as string)) return 'novel';
+  if (['epub', 'txt', 'markdown', 'mobi', 'azw3', 'chm'].includes(format as string) || ['novel', 'epub'].includes(book.type as string)) return 'novel';
   return 'other';
 }
 

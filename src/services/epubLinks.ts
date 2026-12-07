@@ -6,6 +6,24 @@
    ========================================================================== */
 
 import type { ChapterItem, ReaderPage } from '../types.ts';
+import { chapterHtmlContainsFragment } from './shadowSplit.ts';
+
+function matchingChapterIndices(chapters: ChapterItem[], targetPath: string): number[] {
+  const exact: number[] = [];
+  for (let i = 0; i < chapters.length; i++) {
+    if (chapters[i]?.sourcePath === targetPath) exact.push(i);
+  }
+  if (exact.length > 0) return exact;
+  const normalizedTarget = targetPath.replace(/^\/+/, '').toLowerCase();
+  const fuzzy: number[] = [];
+  for (let i = 0; i < chapters.length; i++) {
+    const sp = chapters[i]?.sourcePath;
+    if (typeof sp === 'string' && sp.replace(/^\/+/, '').toLowerCase() === normalizedTarget) {
+      fuzzy.push(i);
+    }
+  }
+  return fuzzy;
+}
 
 export function resolveEpubLink(href: string, source: ChapterItem, chapters: ChapterItem[]) {
   const value = href.replace(/[\u0000-\u001f\u007f]/g, '').trim();
@@ -15,21 +33,33 @@ export function resolveEpubLink(href: string, source: ChapterItem, chapters: Cha
     const url = new URL(value, base);
     if (url.origin !== base.origin) return null;
     const path = decodeURIComponent(url.pathname.slice(1));
-    let chapterIndex = -1;
+    const fragment = decodeURIComponent(url.hash.slice(1));
+
+    let candidates: number[];
+    const sourceIndex = chapters.indexOf(source);
     if (value.startsWith('#') || value.startsWith('?')) {
-      chapterIndex = chapters.indexOf(source);
+      candidates = source.sourcePath
+        ? matchingChapterIndices(chapters, source.sourcePath)
+        : (sourceIndex >= 0 ? [sourceIndex] : []);
+      if (candidates.length === 0 && sourceIndex >= 0) candidates = [sourceIndex];
     } else {
-      chapterIndex = chapters.findIndex(chapter => chapter.sourcePath === path);
-      if (chapterIndex < 0) {
-        const normalizedTarget = path.replace(/^\/+/, '').toLowerCase();
-        chapterIndex = chapters.findIndex(chapter =>
-          typeof chapter.sourcePath === 'string'
-          && chapter.sourcePath.replace(/^\/+/, '').toLowerCase() === normalizedTarget
-        );
+      candidates = matchingChapterIndices(chapters, path);
+    }
+    if (candidates.length === 0) return null;
+
+    let chapterIndex = value.startsWith('#') || value.startsWith('?')
+      ? (sourceIndex >= 0 ? sourceIndex : candidates[0])
+      : candidates[0];
+    if (fragment && candidates.length > 1) {
+      for (const idx of candidates) {
+        const ch = chapters[idx];
+        if (chapterHtmlContainsFragment(ch?.shadowHtml || ch?.htmlContent, fragment)) {
+          chapterIndex = idx;
+          break;
+        }
       }
     }
-    if (chapterIndex < 0) return null;
-    return { chapterIndex, fragment: decodeURIComponent(url.hash.slice(1)) };
+    return { chapterIndex, fragment };
   } catch {
     return null;
   }

@@ -1,13 +1,13 @@
 /* ============================================================================
-   HOMURA · MOBI（PalmDOC / PDB）解析
+   HOMURA · MOBI / AZW3 (KF8) 解析
    ----------------------------------------------------------------------------
-   容器解析优先交给 Rust（src-tauri/src/mobi_parser.rs），本文件保留完整的
-   JS 解析作为兜底，并继续负责所有 DOM 相关的正文净化与章节切分：
-     · PDB 记录表 → 文本记录
-     · PalmDOC LZ77 解压（压缩方式 1/2）
-     · MOBI 头 + EXTH 元数据（书名、封面、图片记录）
-     · 按 <mbp:pagebreak> 切章，正文做白名单净化后交给小说渲染管道
-   不支持：DRM 加密文件、Huffman 压缩（方式 17480）、AZW3/KF8 双头格式。
+   MOBI6 容器解析优先交给 Rust（src-tauri/src/mobi_parser.rs），AZW3/KF8 与双头
+   MOBI 自动由前端/计算 Worker 完整解析（含尾字节剥离、FDST 样式流与 SKEL/FRAG
+   章节重组），本文件统一负责 DOM 净化、图片解引用、漫画判定与章节构建：
+     · MOBI6：按 <mbp:pagebreak> 切章，保留旧式语义排版
+     · AZW3 / KF8：同步产出 htmlContent（统一重排）与 shadowHtml + epubStyleSheets
+       （接入 Shadow DOM「跟随原书排版」引擎）
+   不支持：DRM 加密文件、Huffman 压缩（方式 17480）。
    ========================================================================== */
 
 import {
@@ -23,23 +23,16 @@ import {
 } from './computeWorkerClient.ts';
 import { WorkerTaskError } from './workerProtocol.ts';
 import {
-  MAX_MOBI_IMAGE_SCAN_RECORDS,
-  MAX_MOBI_TEXT_BYTES,
   MobiError,
   NATIVE_MOBI_MAX_BYTES,
-  decodeText,
-  decompressMobiRecordsCore,
-  decompressPalmDoc,
-  imageMime,
-  mergeChunks,
   parseMobiContainerFromBytes,
-  parseMobiHeaderFromRec0,
-  readU16,
-  readU32,
+  parseMobiContainerFromRangeSource,
   type MobiImageRecord
 } from './mobiContainerCore.ts';
 import { isSafeImageUrl } from './utils.ts';
 import { sanitizeElement } from './sanitize.ts';
+import { sanitizeEpubCss } from './epubCss.ts';
+import { splitOversizedBodyIntoChunks } from './shadowSplit.ts';
 import type { RangeSource } from './webdavBooks.ts';
 
 export { MobiError, NATIVE_MOBI_MAX_BYTES };
@@ -49,14 +42,14 @@ const TAG_HEADINGS = 'h1,h2,h3,h4,h5,h6,font,p,div,td,th';
 // recindex 解引用得到的是 blob: URL，会被白名单净化器的 isSafeImageUrl 判为不安全。
 // 所以净化前先换成无协议占位串，净化通过后再写回真实 blob: URL。
 const REC_PLACEHOLDER = /^__homura_rec_(\d+)__$/;
+const KINDLE_EMBED_RE = /^kindle:embed:([0-9a-v]+)(?:\?.*)?$/i;
+const KINDLE_FLOW_RE = /^kindle:flow:([0-9a-v]+)(?:\?.*)?$/i;
 
 // 漫画判定：与图片型 EPUB 同一套思路，有实质正文的轻小说始终走小说管道。
 const MOBI_TEXT_PAGE_MIN_LENGTH = 60;
 const MOBI_TEXT_PAGE_RATIO_LIMIT = 0.15;
 const MOBI_MIN_MANGA_IMAGES = 6;
 const WORKER_MOBI_MIN_BYTES = 256 * 1024;
-const WORKER_MOBI_DECOMPRESS_MIN_BYTES = 64 * 1024;
-const WORKER_MOBI_RECORD_BUDGET_BYTES = 16 * 1024 * 1024;
 
 const MOBI_NATIVE_FALLBACK_CODES = [
   NativeErrorCode.UNAVAILABLE,
@@ -66,7 +59,7 @@ const MOBI_NATIVE_FALLBACK_CODES = [
   NativeErrorCode.INVALID_DATA
 ];
 
-/** 原生/JS 统一的 MOBI 容器 */
+/** 原生/JS 统一的 MOBI / KF8 容器 */
 interface MobiContainer {
   title?: string;
   rawText?: string;
@@ -79,6 +72,9 @@ interface MobiContainer {
   cover?: { start?: number; end?: number; mime?: string } | null;
   coverBlob?: Blob | null;
   pageRangeBase?: number;
+  isKf8?: boolean;
+  kf8Flows?: string[];
+  kf8Parts?: string[];
   createImageBlob?: (record: MobiImageRecord) => Blob | null;
 }
 
@@ -89,6 +85,31 @@ interface MobiPage {
   end: number | null;
   mime: string | null;
   recindex?: number;
+}
+
+export interface MobiChapterOutput {
+  title: string;
+  htmlContent: string;
+  shadowHtml?: string;
+  stylePaths?: string[];
+  inlineStyles?: string[];
+}
+
+function parseKindleBase32(token: string): number | null {
+  const value = parseInt(token, 32);
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
+function extractImageRecindex(node: Element): number | null {
+  const recAttr = node.getAttribute('recindex') || node.getAttribute('mediarecindex') || '';
+  if (recAttr) {
+    const parsed = parseInt(recAttr, 10);
+    if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  }
+  const uri = (node.getAttribute('src') || node.getAttribute('href') || node.getAttribute('xlink:href') || '').trim();
+  const embedMatch = uri.match(KINDLE_EMBED_RE);
+  if (embedMatch) return parseKindleBase32(embedMatch[1]);
+  return null;
 }
 
 // ---- 正文净化 + 图片 recindex 解引用 ----
@@ -108,43 +129,62 @@ function replaceWithMissingPage(dom: Document, node: Element) {
   node.replaceWith(figure);
 }
 
-// 净化前的 MOBI 专有预处理：占位 recindex，并拆掉没有跳转目标的 filepos 锚点。
+// 净化前的 MOBI/KF8 专有预处理：将 recindex 与 kindle:embed: 统一占位，拆掉无目标锚点。
 function prepareMobiBody(body: HTMLElement) {
   for (const node of body.querySelectorAll('*')) {
     if (!node.isConnected) continue;
-    const tag = node.tagName.toLowerCase();
-    if (tag === 'img') {
-      const recAttr = node.getAttribute('recindex') || node.getAttribute('mediarecindex') || '';
-      const recindex = parseInt(recAttr, 10);
+    const tag = (node.localName || node.tagName).toLowerCase();
+    if (tag === 'img' || tag === 'image') {
+      const recindex = extractImageRecindex(node);
       node.removeAttribute('recindex');
       node.removeAttribute('mediarecindex');
-      if (Number.isInteger(recindex) && recindex > 0) {
-        node.setAttribute('src', `__homura_rec_${recindex}__`);
+      if (recindex !== null) {
+        if (tag === 'image') {
+          node.setAttribute('href', `__homura_rec_${recindex}__`);
+          node.removeAttribute('xlink:href');
+        } else {
+          node.setAttribute('src', `__homura_rec_${recindex}__`);
+        }
       }
-    } else if (tag === 'a' && !node.getAttribute('href')) {
-      // MOBI 内部 filepos 锚点没有可跳转目标，拆掉避免渲染成彩色假链接
-      node.replaceWith(...Array.from(node.childNodes));
+    } else if (tag === 'a') {
+      const href = (node.getAttribute('href') || '').trim();
+      if (!href || /^kindle:/i.test(href)) {
+        // MOBI filepos / KF8 kindle:pos 内部链接若无锚点目标，拆掉避免渲染成彩色假链接
+        node.replaceWith(...Array.from(node.childNodes));
+      }
     }
   }
 }
 
-// 净化后的 MOBI 专有后处理：占位串换成 blob URL，其余图片只保留内嵌位图。
+// 净化后的 MOBI/KF8 专有后处理：占位串换成 blob URL，其余图片只保留内嵌位图。
 // 远程 http(s) 图片在此被丢弃——书内 HTML 不该在打开书籍时偷偷发起外部请求。
 // 记录缺失的 recindex 仍保留占位页，维持页码与书里的页序一致。
 function resolveMobiImages(body: HTMLElement, imageUrlFor: (recindex: number) => string | null) {
   const dom = body.ownerDocument;
   let missingImages = 0;
-  for (const img of body.querySelectorAll('img')) {
-    const src = img.getAttribute('src') || '';
+  for (const img of body.querySelectorAll('img, image')) {
+    const tag = (img.localName || img.tagName).toLowerCase();
+    const src = tag === 'image'
+      ? (img.getAttribute('href') || img.getAttribute('xlink:href') || '')
+      : (img.getAttribute('src') || '');
     const recindex = src.match(REC_PLACEHOLDER)?.[1];
     const url = recindex
       ? imageUrlFor(Number(recindex))
       : (/^data:image\//i.test(src) && isSafeImageUrl(src) ? src : null);
     if (url) {
-      img.setAttribute('src', url);
+      if (tag === 'image') {
+        img.setAttribute('href', url);
+        img.setAttribute('xlink:href', url);
+      } else {
+        img.setAttribute('src', url);
+      }
     } else if (recindex) {
-      replaceWithMissingPage(dom, img);
-      missingImages++;
+      if (tag === 'img') {
+        replaceWithMissingPage(dom, img);
+        missingImages++;
+      } else {
+        img.remove();
+      }
     } else {
       img.remove();
     }
@@ -152,10 +192,10 @@ function resolveMobiImages(body: HTMLElement, imageUrlFor: (recindex: number) =>
   return missingImages;
 }
 
-function sanitizeInto(dom: Document, imageUrlFor: (recindex: number) => string | null) {
+function sanitizeInto(dom: Document, imageUrlFor: (recindex: number) => string | null, preserveStyles = false) {
   if (!dom.body) return 0;
   prepareMobiBody(dom.body);
-  sanitizeElement(dom.body);
+  sanitizeElement(dom.body, { preserveStyles });
   return resolveMobiImages(dom.body, imageUrlFor);
 }
 
@@ -170,6 +210,56 @@ function pickChapterTitle(body: HTMLElement, fallbackTitle: string, index: numbe
   const alt = (body.querySelector('img[alt]')?.getAttribute('alt') || '').replace(/\s+/g, ' ').trim();
   if (alt && alt.length <= 60 && /[\u4e00-\u9fa5a-zA-Z0-9]/.test(alt)) return alt;
   return index === 0 ? '开始' : `${fallbackTitle} ${index + 1}`;
+}
+
+function buildKf8StyleSheets(kf8Flows: string[] | undefined): Record<string, string> {
+  const sheets: Record<string, string> = Object.create(null);
+  if (!Array.isArray(kf8Flows) || kf8Flows.length <= 1) return sheets;
+  for (let i = 1; i < kf8Flows.length; i++) {
+    const raw = (kf8Flows[i] || '').trim();
+    if (!raw || raw.startsWith('<') || !raw.includes('{') || !raw.includes('}')) continue;
+    const cleaned = sanitizeEpubCss(raw);
+    if (cleaned) sheets[`flow:${i}`] = cleaned;
+  }
+  return sheets;
+}
+
+function extractKf8DocStyles(
+  doc: Document,
+  allStyleSheets: Record<string, string>
+): { stylePaths?: string[]; inlineStyles?: string[] } {
+  const stylePaths: string[] = [];
+  const seen = new Set<string>();
+  doc.querySelectorAll('link[href]').forEach((link) => {
+    const rel = (link.getAttribute('rel') || '').toLowerCase();
+    const type = (link.getAttribute('type') || '').toLowerCase();
+    if (!rel.split(/\s+/).includes('stylesheet') && type !== 'text/css') return;
+    const href = (link.getAttribute('href') || '').trim();
+    const match = href.match(KINDLE_FLOW_RE);
+    if (!match) return;
+    const flowIdx = parseKindleBase32(match[1]);
+    if (flowIdx === null) return;
+    const key = `flow:${flowIdx}`;
+    if (!allStyleSheets[key] || seen.has(key)) return;
+    seen.add(key);
+    stylePaths.push(key);
+  });
+
+  if (stylePaths.length === 0) {
+    const allKeys = Object.keys(allStyleSheets);
+    if (allKeys.length > 0) stylePaths.push(...allKeys);
+  }
+
+  const inlineStyles: string[] = [];
+  doc.querySelectorAll('style').forEach((styleEl) => {
+    const cleaned = sanitizeEpubCss(styleEl.textContent || '');
+    if (cleaned) inlineStyles.push(cleaned);
+  });
+
+  return {
+    ...(stylePaths.length > 0 ? { stylePaths } : {}),
+    ...(inlineStyles.length > 0 ? { inlineStyles } : {})
+  };
 }
 
 // ---- 主入口：ArrayBuffer → 书籍数据 ----
@@ -192,6 +282,9 @@ export function parseMobiBuffer(arrayBuffer: ArrayBuffer | Uint8Array, fallbackT
     imageRecords: container.imageRecords,
     coverBlob,
     pageRangeBase: buf.byteOffset,
+    isKf8: container.isKf8,
+    kf8Flows: container.kf8Flows,
+    kf8Parts: container.kf8Parts,
     createImageBlob: (record: MobiImageRecord) => new Blob(
       [buf.subarray(record.start, record.end) as BlobPart],
       { type: record.mime }
@@ -199,7 +292,7 @@ export function parseMobiBuffer(arrayBuffer: ArrayBuffer | Uint8Array, fallbackT
   });
 }
 
-// Rust 只负责容器与正文，DOM 解析、漫画判定、章节切分和正文净化仍在这里完成。
+// Rust 只负责 MOBI6 容器与正文，DOM 解析、KF8 样式提取、漫画判定与章节切分统一在此完成。
 export function buildMobiBookData(container: MobiContainer) {
   const {
     title,
@@ -212,6 +305,9 @@ export function buildMobiBookData(container: MobiContainer) {
     imageRecords = [],
     coverBlob = null,
     pageRangeBase = 0,
+    isKf8 = false,
+    kf8Flows,
+    kf8Parts,
     createImageBlob
   } = container || {};
   if (typeof rawText !== 'string' || !rawText.trim()) {
@@ -242,12 +338,13 @@ export function buildMobiBookData(container: MobiContainer) {
     return url;
   };
 
-  const { cleaned, parts } = splitMobiParts(rawText as string);
+  const epubStyleSheets = isKf8 ? buildKf8StyleSheets(kf8Flows) : Object.create(null);
+  const { cleaned, parts } = splitMobiParts(rawText as string, isKf8 ? kf8Parts : undefined, isKf8);
   const docs = parseMobiDocs(parts);
   const isComic = shouldReadMobiAsManga(docs, cdeType);
   const comicPages = isComic ? collectMobiPages(docs) : [];
 
-  let chapters: Array<{ title: string; htmlContent: string }> = [];
+  let chapters: MobiChapterOutput[] = [];
   let pages: MobiPage[] = [];
   if (comicPages.length > 0) {
     pages = comicPages.map(page => {
@@ -264,7 +361,7 @@ export function buildMobiBookData(container: MobiContainer) {
       console.warn(`[HOMURA] MOBI 有 ${missingPages} 页图片记录缺失或损坏，已保留空页以维持页码`);
     }
   } else {
-    chapters = splitChapters(docs, cleaned, title as string, imageUrlFor);
+    chapters = splitChapters(docs, cleaned, title as string, imageUrlFor, isKf8, epubStyleSheets);
   }
 
   const isRtl = writingMode === 'rtl' || writingMode.endsWith('-rl')
@@ -274,6 +371,8 @@ export function buildMobiBookData(container: MobiContainer) {
   return {
     title,
     type: pages.length > 0 ? 'manga' : 'novel',
+    isKf8,
+    ...(Object.keys(epubStyleSheets).length > 0 ? { epubStyleSheets } : {}),
     chapters,
     pages,
     readingDirection,
@@ -334,138 +433,51 @@ function buildMobiDataFromNative(container: MobiContainer, file: File & { size: 
     imageRecords,
     coverBlob: cover ? file.slice(cover.start, cover.end, cover.mime) : null,
     pageRangeBase: 0,
+    isKf8: container.isKf8,
+    kf8Flows: container.kf8Flows,
+    kf8Parts: container.kf8Parts,
     createImageBlob: (record: MobiImageRecord) => file.slice(record.start, record.end, record.mime)
   });
 }
 
-// 按字节区间解析大型 MOBI：只读取 PDB 头、Record 0、文本记录、图片魔数与封面，
-// 不把整本数百 MB 的漫画图片记录一次读入 WebView 内存。
+const WORKER_MOBI_DECOMPRESS_MIN_BYTES = 64 * 1024;
+
+// 按字节区间解析大型 MOBI / AZW3：复用 mobiContainerCore 的完整分块解析（含 KF8）。
 export async function parseMobiRangeSource(
   source: RangeSource,
   fallbackTitle = 'MOBI',
   blobForSlice?: Blob
 ) {
-  const totalSize = source.size;
-  if (!Number.isSafeInteger(totalSize) || totalSize < 90) {
-    throw new MobiError('BAD_FILE', '文件过小，不是有效的 MOBI');
-  }
-  const pdbHeader = await source.read(0, 78);
-  const count = readU16(pdbHeader, 76);
-  if (count <= 0) throw new MobiError('BAD_FILE', 'MOBI 文件记录表为空');
-  const tableEnd = 78 + count * 8;
-  if (tableEnd > totalSize) throw new MobiError('BAD_FILE', 'MOBI 记录表超出文件范围');
-  const tableBytes = await source.read(78, tableEnd);
-  const starts = new Array<number>(count + 1);
-  for (let i = 0; i < count; i++) starts[i] = readU32(tableBytes, i * 8);
-  starts[count] = totalSize;
-
-  const rec0Start = starts[0];
-  const rec0End = Math.min(starts[1] ?? totalSize, totalSize);
-  if (rec0Start == null || rec0End - rec0Start < 0x70) {
-    throw new MobiError('BAD_FILE', 'MOBI 文件头超出文件范围');
-  }
-  const rec0Bytes = await source.read(rec0Start, rec0End);
-  const {
-    compression,
-    textLength,
-    textRecordCount,
-    recordSize,
-    encoding,
-    firstImage,
-    exth,
-    headerTitle
-  } = parseMobiHeaderFromRec0(rec0Bytes);
-
-  let rawText: string | undefined;
-  if (compression === 2 && canUseComputeWorker()) {
-    const recordRanges: Array<[number, number]> = [];
-    let totalCompressedBytes = 0;
-    for (let r = 0; r < textRecordCount; r++) {
-      const from = starts[r + 1];
-      const to = Math.min(starts[r + 2] ?? totalSize, totalSize);
-      if (from == null || from >= to || from >= totalSize) break;
-      totalCompressedBytes += to - from;
-      if (totalCompressedBytes > WORKER_MOBI_RECORD_BUDGET_BYTES) break;
-      recordRanges.push([from, to]);
-    }
-    if (totalCompressedBytes >= WORKER_MOBI_DECOMPRESS_MIN_BYTES
-      && totalCompressedBytes <= WORKER_MOBI_RECORD_BUDGET_BYTES) {
-      const compressedRecords: Uint8Array[] = [];
-      for (const [from, to] of recordRanges) compressedRecords.push(await source.read(from, to));
-      // 复制独立缓冲再移交，避免 Worker 崩溃回退主线程时源记录已被 detach。
-      const workerRecords = compressedRecords.map((record) => record.slice());
+  const container = await parseMobiContainerFromRangeSource(source, fallbackTitle, {
+    async decompressTextRecords({
+      records,
+      compression,
+      recordSize,
+      textLength,
+      encoding,
+      extraDataFlags
+    }) {
+      if (compression !== 2 || !canUseComputeWorker()) return null;
+      const totalBytes = records.reduce((sum, r) => sum + r.byteLength, 0);
+      if (totalBytes < WORKER_MOBI_DECOMPRESS_MIN_BYTES) return null;
+      const transferRecords = records.map((r) => r.slice());
+      const transfer = transferRecords.map((r) => r.buffer);
       try {
-        rawText = await runComputeTask(
+        return await runComputeTask(
           'decompressMobiRecords',
-          {
-            records: workerRecords,
-            compression,
-            recordSize,
-            textLength,
-            encoding
-          },
-          { transfer: workerRecords.map((record) => record.buffer) }
+          { records: transferRecords, compression, recordSize, textLength, encoding, extraDataFlags },
+          { transfer }
         );
       } catch (err) {
         if (err instanceof WorkerTaskError && err.name === 'MobiError') {
           throw new MobiError(err.code || 'BAD_FILE', err.message);
         }
-        if (!isWorkerInfraError(err)) throw err;
-        rawText = decompressMobiRecordsCore({
-          records: compressedRecords,
-          compression,
-          recordSize,
-          textLength,
-          encoding
-        });
+        if (isWorkerInfraError(err)) return null;
+        throw err;
       }
     }
-  }
-
-  if (rawText === undefined) {
-    const chunks: Uint8Array[] = [];
-    let produced = 0;
-    for (let r = 0; r < textRecordCount; r++) {
-      const from = starts[r + 1];
-      const to = Math.min(starts[r + 2] ?? totalSize, totalSize);
-      if (from == null || from >= to || from >= totalSize) break;
-      const want = Math.min(recordSize, textLength - produced);
-      if (want <= 0) break;
-      const sliceEnd = compression === 1 ? Math.min(to, from + want) : to;
-      if (sliceEnd - from > MAX_MOBI_TEXT_BYTES) break;
-      const recBytes = await source.read(from, sliceEnd);
-      const out = compression === 1 ? recBytes : decompressPalmDoc(recBytes, want);
-      chunks.push(out);
-      produced += out.length;
-    }
-    if (produced === 0) throw new MobiError('BAD_FILE', 'MOBI 正文为空');
-
-    rawText = decodeText(mergeChunks(chunks), encoding);
-    if (!rawText) throw new MobiError('BAD_FILE', 'MOBI 正文解码失败');
-  }
-
-  const imageRecords: MobiImageRecord[] = [];
-  const imageRecordsByRecordIndex = new Map<number, MobiImageRecord>();
-  const lastImageRecord = Math.min(starts.length - 1, firstImage + MAX_MOBI_IMAGE_SCAN_RECORDS);
-  for (let recordIndex = firstImage; recordIndex < lastImageRecord; recordIndex++) {
-    const start = starts[recordIndex];
-    const end = Math.min(starts[recordIndex + 1] ?? totalSize, totalSize);
-    if (start == null || start >= end || end - start < 4) continue;
-    const magic = await source.read(start, Math.min(start + 12, end));
-    const mime = imageMime(magic);
-    if (!mime) continue;
-    const record: MobiImageRecord = {
-      recindex: recordIndex - firstImage + 1,
-      start,
-      end,
-      mime
-    };
-    imageRecords.push(record);
-    imageRecordsByRecordIndex.set(recordIndex, record);
-  }
-
-  const coverIndex = Number.isInteger(exth.coverOffset) ? firstImage + (exth.coverOffset as number) : firstImage;
-  const coverRecord = imageRecordsByRecordIndex.get(coverIndex) || imageRecordsByRecordIndex.get(firstImage) || null;
+  });
+  const coverRecord = container.cover;
   let coverBlob: Blob | null = null;
   if (coverRecord) {
     if (blobForSlice) {
@@ -477,17 +489,18 @@ export async function parseMobiRangeSource(
 
   // 非 Blob 场景下，如果正文内嵌了插图（小说模式），仅按需预读被引用的插图记录。
   const preloadedNovelImages = new Map<number, Blob>();
-  if (!blobForSlice && imageRecords.length > 0) {
-    const { parts } = splitMobiParts(rawText);
+  if (!blobForSlice && container.imageRecords.length > 0) {
+    const { parts } = splitMobiParts(container.rawText, container.isKf8 ? container.kf8Parts : undefined, container.isKf8);
     const docs = parseMobiDocs(parts);
-    if (!shouldReadMobiAsManga(docs, exth.cdeType || '')) {
-      const byRec = new Map(imageRecords.map(record => [record.recindex, record]));
+    if (!shouldReadMobiAsManga(docs, container.cdeType || '')) {
+      const byRec = new Map(container.imageRecords.map(record => [record.recindex, record]));
       let loadedBytes = 0;
       const MAX_INLINE_BYTES = 64 * 1024 * 1024;
       for (const doc of docs) {
         if (!doc.body) continue;
-        for (const img of doc.body.querySelectorAll('img[recindex]')) {
-          const recindex = parseInt(img.getAttribute('recindex') || '', 10);
+        for (const img of doc.body.querySelectorAll('img, image')) {
+          const recindex = extractImageRecindex(img);
+          if (recindex === null) continue;
           const record = byRec.get(recindex);
           if (!record || preloadedNovelImages.has(record.start)) continue;
           const len = record.end - record.start;
@@ -499,16 +512,8 @@ export async function parseMobiRangeSource(
     }
   }
 
-  const title = (exth.title || '').trim() || headerTitle || fallbackTitle;
   return buildMobiBookData({
-    title,
-    rawText,
-    compression,
-    encoding,
-    cdeType: exth.cdeType || '',
-    writingMode: exth.writingMode || '',
-    pageProgression: exth.pageProgression || '',
-    imageRecords,
+    ...container,
     coverBlob,
     pageRangeBase: 0,
     createImageBlob: (record: MobiImageRecord) => (
@@ -519,7 +524,7 @@ export async function parseMobiRangeSource(
   });
 }
 
-// Tauri 环境优先让 Rust 解 PDB / PalmDOC；大文件与纯浏览器大中文件优先走计算 Worker 或分块 Range 读取。
+// Tauri 环境优先让 Rust 解 MOBI6；AZW3/KF8 与大文件由计算 Worker 或分块 Range 完整解析。
 export async function parseMobiFileData(file: File, fallbackTitle = 'MOBI') {
   const fileSize = typeof file.size === 'number' ? file.size : 0;
   if (
@@ -575,8 +580,20 @@ export async function parseMobiFileData(file: File, fallbackTitle = 'MOBI') {
   }
 }
 
-function splitMobiParts(rawText: string) {
-  // 去掉 <head>/<guide> 引导信息，只留正文
+function splitMobiParts(rawText: string, kf8Parts?: string[], isKf8 = false) {
+  if (isKf8 && Array.isArray(kf8Parts) && kf8Parts.length > 0) {
+    return { cleaned: rawText, parts: kf8Parts };
+  }
+  if (isKf8) {
+    // 无 SKEL/FRAG 索引的 KF8：优先按完整 <html> 文档边界拆章，保留各章 <head> 中的 <link>/<style>
+    const htmlDocs = rawText.split(/(?=<html[\s>])/i).filter((p) => p && p.trim());
+    if (htmlDocs.length > 1) return { cleaned: rawText, parts: htmlDocs };
+    const byBreak = rawText.split(/<mbp:pagebreak\s*\/?>/i).filter((p) => p && p.trim());
+    if (byBreak.length > 1) return { cleaned: rawText, parts: byBreak };
+    return { cleaned: rawText, parts: [rawText] };
+  }
+
+  // MOBI6：去掉 <head>/<guide> 引导信息，只留正文
   const cleaned = rawText
     .replace(/<head[\s\S]*?<\/head>/gi, '')
     .replace(/<guide[\s\S]*?<\/guide>/gi, '');
@@ -608,7 +625,9 @@ function shouldReadMobiAsManga(docs: Document[], cdeType: string) {
     totalTextChars += text.length;
     if (text.length > maxDocTextChars) maxDocTextChars = text.length;
     if (text.length >= MOBI_TEXT_PAGE_MIN_LENGTH) textPages++;
-    imageCount += doc.body.querySelectorAll('img[recindex], img[mediarecindex]').length;
+    for (const img of doc.body.querySelectorAll('img, image')) {
+      if (extractImageRecindex(img) !== null) imageCount++;
+    }
   }
   if (imageCount < MOBI_MIN_MANGA_IMAGES) return false;
   if (maxDocTextChars >= 600 || totalTextChars >= 2000) return false;
@@ -619,9 +638,9 @@ function collectMobiPages(docs: Document[]) {
   const pages: Array<{ recindex: number; alt: string }> = [];
   for (const doc of docs) {
     if (!doc.body) continue;
-    for (const img of doc.body.querySelectorAll('img[recindex], img[mediarecindex]')) {
-      const recindex = parseInt(img.getAttribute('recindex') || img.getAttribute('mediarecindex') || '', 10);
-      if (!Number.isInteger(recindex) || recindex <= 0) continue;
+    for (const img of doc.body.querySelectorAll('img, image')) {
+      const recindex = extractImageRecindex(img);
+      if (recindex === null) continue;
       pages.push({
         recindex,
         alt: (img.getAttribute('alt') || '').replace(/\s+/g, ' ').trim()
@@ -631,21 +650,67 @@ function collectMobiPages(docs: Document[]) {
   return pages;
 }
 
-function splitChapters(docs: Document[], cleaned: string, bookTitle: string, imageUrlFor: (recindex: number) => string | null) {
-  const chapters: Array<{ title: string; htmlContent: string }> = [];
+
+
+function splitChapters(
+  docs: Document[],
+  cleaned: string,
+  bookTitle: string,
+  imageUrlFor: (recindex: number) => string | null,
+  isKf8 = false,
+  allStyleSheets: Record<string, string> = Object.create(null)
+): MobiChapterOutput[] {
+  const chapters: MobiChapterOutput[] = [];
   let missingImages = 0;
-  docs.forEach((doc, index) => {
-    if (!doc.body) return;
-    const title = pickChapterTitle(doc.body, bookTitle, index);
-    missingImages += sanitizeInto(doc, imageUrlFor);
-    const html = (doc.body.innerHTML || '').trim();
-    const hasText = !!doc.body.textContent.replace(/\s+/g, '').length;
-    const hasImage = !!doc.body.querySelector('img, svg, image, figure.mobi-missing-page');
+
+  const pushProcessedDoc = (
+    partDoc: Document,
+    title: string,
+    kf8Styles: { stylePaths?: string[]; inlineStyles?: string[] }
+  ) => {
+    if (!partDoc.body) return;
+    let shadowHtml: string | undefined;
+    if (isKf8) {
+      const shadowDoc = partDoc.implementation.createHTMLDocument('');
+      for (const child of Array.from(partDoc.body.childNodes)) {
+        shadowDoc.body.appendChild(shadowDoc.importNode(child, true));
+      }
+      sanitizeInto(shadowDoc, imageUrlFor, true);
+      shadowHtml = (shadowDoc.body.innerHTML || '').trim();
+    }
+
+    missingImages += sanitizeInto(partDoc, imageUrlFor, false);
+    const html = (partDoc.body.innerHTML || '').trim();
+    const hasText = !!partDoc.body.textContent.replace(/\s+/g, '').length;
+    const hasImage = !!partDoc.body.querySelector('img, svg, image, figure.mobi-missing-page');
     if (!html || (!hasText && !hasImage)) return;
     chapters.push({
       title,
-      htmlContent: html
+      htmlContent: html,
+      ...(shadowHtml !== undefined ? { shadowHtml } : {}),
+      ...kf8Styles
     });
+  };
+
+  docs.forEach((doc, index) => {
+    if (!doc.body) return;
+    const baseTitle = pickChapterTitle(doc.body, bookTitle, index);
+    const kf8Styles = isKf8 ? extractKf8DocStyles(doc, allStyleSheets) : {};
+
+    if (isKf8) {
+      const chunks = splitOversizedBodyIntoChunks(doc.body);
+      if (chunks) {
+        const parser = new DOMParser();
+        chunks.forEach((chunk, chunkIdx) => {
+          const chunkDoc = parser.parseFromString(chunk.html, 'text/html');
+          const chunkTitle = chunk.headingTitle || (chunkIdx === 0 ? baseTitle : `${baseTitle} (${chunkIdx + 1})`);
+          pushProcessedDoc(chunkDoc, chunkTitle, kf8Styles);
+        });
+        return;
+      }
+    }
+
+    pushProcessedDoc(doc, baseTitle, kf8Styles);
   });
 
   if (missingImages > 0) {
@@ -655,7 +720,7 @@ function splitChapters(docs: Document[], cleaned: string, bookTitle: string, ima
   if (chapters.length === 0) {
     const parser = new DOMParser();
     const doc = parser.parseFromString(cleaned, 'text/html');
-    sanitizeInto(doc, imageUrlFor);
+    sanitizeInto(doc, imageUrlFor, false);
     chapters.push({
       title: bookTitle,
       htmlContent: (doc.body && doc.body.innerHTML) || '<p>（无法解析该 MOBI 的正文）</p>'

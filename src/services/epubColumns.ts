@@ -41,6 +41,7 @@ export interface EpubColumnPaginator {
   hasPaginatedChapter(chapterIndex: number): boolean;
   paginateChapter(chapterIndex: number): EpubColumnPageEntry[] | void;
   paginateChapterSteps(chapterIndex: number): Generator<void, EpubColumnPageEntry[] | void>;
+  repaginateChapter?(chapterIndex: number): EpubColumnPageEntry[] | void;
   buildPages(options?: { provisional?: boolean }): EpubColumnPageEntry[];
   isComplete(): boolean;
   commitCache(): EpubColumnPageEntry[];
@@ -113,9 +114,9 @@ function getBookStyleSheet(book: Book, key: string, cssText: string): CSSStyleSh
   return sheet;
 }
 
-/** 判断书籍是否为具备 Shadow HTML 的流式 EPUB（翻页与纵向滚动共用前置条件）。 */
+/** 判断书籍是否为具备 Shadow HTML 的流式 EPUB / CHM / AZW3(KF8)（翻页与纵向滚动共用前置条件）。 */
 export function hasEpubShadowContent(book: Book | null | undefined): boolean {
-  if (!book || book.type === 'manga' || book.format !== 'epub' || book.epubFixedLayout) return false;
+  if (!book || book.type === 'manga' || (book.format !== 'epub' && book.format !== 'chm' && book.format !== 'azw3' && book.format !== 'mobi') || book.epubFixedLayout) return false;
   const chapters = book.chapters;
   return Array.isArray(chapters) && chapters.some(chap => typeof chap?.shadowHtml === 'string');
 }
@@ -238,6 +239,27 @@ function applyShadowLayerStyles(
   appendStyle('base', buildEpubBaseCss());
 }
 
+const LAYOUT_SHEET_CACHE_LIMIT = 8;
+const layoutSheetCache = new Map<string, CSSStyleSheet>();
+
+function getLayoutStyleSheet(cssText: string): CSSStyleSheet | null {
+  if (!supportsAdoptedStyleSheets()) return null;
+  let sheet = layoutSheetCache.get(cssText);
+  if (sheet) {
+    layoutSheetCache.delete(cssText);
+    layoutSheetCache.set(cssText, sheet);
+    return sheet;
+  }
+  sheet = new CSSStyleSheet();
+  sheet.replaceSync(cssText);
+  layoutSheetCache.set(cssText, sheet);
+  while (layoutSheetCache.size > LAYOUT_SHEET_CACHE_LIMIT) {
+    const oldest = layoutSheetCache.keys().next().value;
+    if (oldest !== undefined) layoutSheetCache.delete(oldest);
+  }
+  return sheet;
+}
+
 /** 将三层样式表（Base + Layout + Book CSS + User Override）应用到指定 ShadowRoot。 */
 export function applyEpubShadowStyles(
   shadowRoot: ShadowRoot,
@@ -249,13 +271,10 @@ export function applyEpubShadowStyles(
   const layoutCss = buildEpubColumnLayoutCss(geometry);
   const userCss = buildEpubUserOverrideCss({
     ...userOptions,
+    chmCompat: book.format === 'chm',
     writingMode: geometry.vertical ? 'vertical-rl' : 'horizontal-tb'
   });
-  let layoutSheet: CSSStyleSheet | null = null;
-  if (supportsAdoptedStyleSheets()) {
-    layoutSheet = new CSSStyleSheet();
-    layoutSheet.replaceSync(layoutCss);
-  }
+  const layoutSheet = getLayoutStyleSheet(layoutCss);
   applyShadowLayerStyles(shadowRoot, book, chapter, layoutCss, layoutSheet, userCss);
 }
 
@@ -269,6 +288,7 @@ export function applyEpubScrollShadowStyles(
   const layoutCss = buildEpubScrollLayoutCss();
   const userCss = buildEpubUserOverrideCss({
     ...userOptions,
+    chmCompat: book.format === 'chm',
     writingMode: 'horizontal-tb'
   });
   applyShadowLayerStyles(shadowRoot, book, chapter, layoutCss, getScrollLayoutStyleSheet(), userCss);
@@ -461,6 +481,9 @@ export function createEpubColumnPaginator(
       hasPaginatedChapter: chapterIndex => chapterIndex >= 0 && chapterIndex < chapters.length,
       paginateChapter() {},
       *paginateChapterSteps() {},
+      repaginateChapter(chapterIndex) {
+        return cachedPages.filter(page => page.chapterIndex === chapterIndex);
+      },
       buildPages() { return cachedPages; },
       isComplete() { return true; },
       commitCache() { return cachedPages; }
@@ -471,9 +494,10 @@ export function createEpubColumnPaginator(
   const chapterPages: Array<EpubColumnPageEntry[] | undefined> = new Array(chapters.length);
   let completedChapters = 0;
 
-  function paginateOneChapter(chapterIndex: number): EpubColumnPageEntry[] {
+  function paginateOneChapter(chapterIndex: number): EpubColumnPageEntry[] | void {
+    const chapter = chapters[chapterIndex];
+    if (!chapter || chapter.chmLazy) return;
     if (chapterPages[chapterIndex]) return chapterPages[chapterIndex]!;
-    const chapter = chapters[chapterIndex] || {};
     const title = chapter.title || `第 ${chapterIndex + 1} 章`;
     const { columnCount, anchorsByColumn } = measureEpubChapterColumns(
       book,
@@ -500,9 +524,26 @@ export function createEpubColumnPaginator(
     return pages;
   }
 
-  function* paginateChapterSteps(chapterIndex: number): Generator<void, EpubColumnPageEntry[]> {
+  function* paginateChapterSteps(chapterIndex: number): Generator<void, EpubColumnPageEntry[] | void> {
+    const chapter = chapters[chapterIndex];
+    if (!chapter || chapter.chmLazy) return;
     if (chapterPages[chapterIndex]) return chapterPages[chapterIndex]!;
     yield;
+    return paginateOneChapter(chapterIndex);
+  }
+
+  function repaginateChapter(chapterIndex: number): EpubColumnPageEntry[] | void {
+    if (chapterIndex < 0 || chapterIndex >= chapters.length) return;
+    if (chapterPages[chapterIndex]) {
+      chapterPages[chapterIndex] = undefined;
+      completedChapters = Math.max(0, completedChapters - 1);
+    }
+    const cachedEntry = epubColumnPageCache.get(book);
+    if (cachedEntry && cachedEntry.chapters === sourceChapters) {
+      cachedEntry.layouts.delete(cacheKey);
+    }
+    const chapter = chapters[chapterIndex];
+    if (!chapter || chapter.chmLazy) return;
     return paginateOneChapter(chapterIndex);
   }
 
@@ -561,6 +602,7 @@ export function createEpubColumnPaginator(
     hasPaginatedChapter: chapterIndex => Boolean(chapterPages[chapterIndex]),
     paginateChapter: paginateOneChapter,
     paginateChapterSteps,
+    repaginateChapter,
     buildPages,
     isComplete,
     commitCache

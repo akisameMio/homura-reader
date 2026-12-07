@@ -19,6 +19,9 @@ export interface MobiWorkerContainer {
   pageProgression: string;
   imageRecords: Array<{ recindex: number; start: number; end: number; mime: string }>;
   cover: { start: number; end: number; mime: string } | null;
+  isKf8?: boolean;
+  kf8Flows?: string[];
+  kf8Parts?: string[];
 }
 
 export interface ComputeTaskMap {
@@ -61,6 +64,7 @@ export interface ComputeTaskMap {
       recordSize: number;
       textLength: number;
       encoding: string;
+      extraDataFlags?: number;
     };
     output: string;
   };

@@ -62,3 +62,16 @@ test('epubLinkAtPoint 穿透 Shadow DOM 命中可见栏链接，并过滤屏外�
   assert.equal(epubLinkAtPoint(root, 50, 50), vis);
   assert.equal(epubLinkAtPoint(root, 400, 50), null);
 });
+
+test('超长单章分段后同 sourcePath 的 #锚点与跨章锚点能精确落到对应分段', () => {
+  globalThis.DOMParser = dom.window.DOMParser;
+  const splitChapters = [
+    { sourcePath: 'OPS/Text/long.xhtml', shadowHtml: '<p id="sec-1">第一段</p>' },
+    { sourcePath: 'OPS/Text/long.xhtml', shadowHtml: '<p id="sec-2">第二段</p>' },
+    { sourcePath: 'OPS/Text/long.xhtml', shadowHtml: '<p id="fn:tail">尾部脚注</p>' },
+    { sourcePath: 'OPS/Text/toc.xhtml', shadowHtml: '<a href="long.xhtml#fn:tail">目录</a>' }
+  ];
+  assert.deepEqual(resolveEpubLink('#fn:tail', splitChapters[0], splitChapters), { chapterIndex: 2, fragment: 'fn:tail' });
+  assert.deepEqual(resolveEpubLink('long.xhtml#sec-2', splitChapters[3], splitChapters), { chapterIndex: 1, fragment: 'sec-2' });
+  assert.deepEqual(resolveEpubLink('long.xhtml', splitChapters[3], splitChapters), { chapterIndex: 0, fragment: '' });
+});

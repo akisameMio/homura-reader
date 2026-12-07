@@ -792,3 +792,113 @@ test('关闭阅读会话时立即停止等待仍在加载的页图', async t => 
 
   assert.equal(await result, false);
 });
+
+test('超长表格可按行安全跨页拆分，续页复现表头且不切断 rowspan 行组', () => {
+  const html = `
+    <table id="regex-table">
+      <colgroup><col span="3"></colgroup>
+      <thead><tr><th>字符类转义</th><th>类名表达式</th><th>含义</th></tr></thead>
+      <tbody>
+        <tr><td>d</td><td>[[:digit:]]</td><td>数字</td></tr>
+        <tr><td>D</td><td>[^[:digit:]]</td><td>非数字</td></tr>
+        <tr><td rowspan="2">s/S</td><td>[[:space:]]</td><td>空白字符</td></tr>
+        <tr><td>[^[:space:]]</td><td>非空白字符</td></tr>
+        <tr><td>w</td><td>[_[:alnum:]]</td><td>字母数字</td></tr>
+        <tr><td>W</td><td>[^_[:alnum:]]</td><td>非字母数字</td></tr>
+      </tbody>
+    </table>
+  `;
+  const measurer = document.createElement('div');
+  Object.defineProperty(measurer, 'scrollHeight', {
+    get() {
+      // 表头 40px，每个数据行 60px
+      const thRows = this.querySelectorAll('thead tr').length;
+      const tbRows = this.querySelectorAll('tbody tr').length;
+      return thRows * 40 + tbRows * 60;
+    }
+  });
+
+  // maxHeight = 200：表头(40) + 2行(120) = 160 <= 200，3行(220)超限
+  const parts = splitLongParagraph(html, measurer, 200);
+  assert.equal(parts.length, 3, '6 行表格应拆成 3 页（每页表头 + 2 行，且不切断 rowspan=2）');
+
+  const parsed = parts.map(part => {
+    const box = document.createElement('div');
+    box.innerHTML = part;
+    return box.firstElementChild;
+  });
+
+  assert.equal(parsed[0].id, 'regex-table');
+  assert.equal(parsed[1].hasAttribute('id'), false);
+  assert.equal(parsed[2].hasAttribute('id'), false);
+
+  for (const table of parsed) {
+    assert.equal(table.tagName, 'TABLE');
+    assert.ok(table.querySelector('colgroup col[span="3"]'));
+    assert.equal(table.querySelectorAll('thead tr').length, 1, '续页应保留表头');
+  }
+  assert.equal(parsed[0].querySelectorAll('tbody tr').length, 2);
+  assert.equal(parsed[1].querySelectorAll('tbody tr').length, 2);
+  assert.ok(parsed[1].innerHTML.includes('rowspan="2"'), 'rowspan 行组应完整留在同一页');
+  assert.equal(parsed[2].querySelectorAll('tbody tr').length, 2);
+  assert.ok(parsed[2].textContent.includes('非字母数字'));
+});
+
+test('超长 pre 代码块可跨页拆分且续页开头不产生多余空行', () => {
+  const lines = Array.from({ length: 12 }, (_, i) => `int line_${i + 1} = ${i + 1};`);
+  const html = `<pre id="code-block"><code>${lines.join('\n')}</code></pre>`;
+  const measurer = document.createElement('div');
+  Object.defineProperty(measurer, 'scrollHeight', {
+    get() {
+      const text = this.textContent || '';
+      const lineCount = text ? text.split('\n').length : 0;
+      return lineCount * 30;
+    }
+  });
+
+  const parts = splitLongParagraph(html, measurer, 120);
+  assert.ok(parts.length >= 3, '12 行代码块按每页 4 行应拆成至少 3 页');
+
+  const extractedLines = [];
+  parts.forEach((part, idx) => {
+    const box = document.createElement('div');
+    box.innerHTML = part;
+    const pre = box.firstElementChild;
+    assert.equal(pre.tagName, 'PRE');
+    if (idx === 0) assert.equal(pre.id, 'code-block');
+    else assert.equal(pre.hasAttribute('id'), false);
+    const text = pre.textContent || '';
+    if (idx > 0) {
+      assert.equal(text.startsWith('\n'), false, `第 ${idx + 1} 页代码块开头不应出现多余换行`);
+    }
+    extractedLines.push(...text.split('\n').filter(Boolean));
+  });
+
+  assert.deepEqual(extractedLines, lines);
+});
+
+test('旧式 CHM 用 center 或 font 包裹整章块级段落时可正确拆分为独立分页块', () => {
+  const html = `
+    <center id="ch7">
+      <font color="red" size="5">第七回 各施手段相争斗</font>
+      <hr>
+      <font size="3">
+        <p>第一段正文。</p>
+        <p>第二段正文。</p>
+      </font>
+    </center>
+  `;
+  const blocks = collectNovelBlocks(html);
+  assert.deepEqual(blocks.map(b => b.type), ['p', 'hr', 'p', 'p']);
+  assert.ok(blocks[0].html.includes('align="center"'), 'center 内直属行内标题应保持居中');
+  assert.ok(blocks[0].html.includes('id="ch7"'), '拆解 center 后应保留原锚点 id');
+  assert.equal(blocks[2].text, '第一段正文。');
+  assert.equal(blocks[3].text, '第二段正文。');
+
+  // 验证 measurer 同步下发 --reader-font-size 等全部正文 CSS 变量，避免大字号章首页高度测偏
+  const measurer = document.createElement('div');
+  const book = { type: 'novel', chapters: [{ title: '第七回', htmlContent: html }] };
+  createNovelPaginator(book, { direction: 'ltr', spread: 2, fontSize: 24, lineHeight: 'loose' }, measurer);
+  assert.equal(measurer.style.getPropertyValue('--reader-font-size'), '24px');
+  assert.equal(measurer.style.getPropertyValue('--reader-line-height'), '1.95');
+});

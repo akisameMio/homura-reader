@@ -29,7 +29,7 @@ import {
   resolveLatinFontValue,
   resolveReaderMetrics
 } from '../services/readerLayout.ts';
-import { applyRestoredProgress, scheduleProgressSave, flushProgress } from '../services/progress.ts';
+import { applyRestoredProgress, scheduleProgressSave, flushProgress, restoreSourceChapterPosition } from '../services/progress.ts';
 import { resolveEpubLink, findEpubLinkPage } from '../services/epubLinks.ts';
 import { openReadingUrl } from '../services/external.ts';
 import { logRuntimeOperation } from '../services/runtimeLogs.ts';
@@ -481,14 +481,14 @@ export const useReaderStore = defineStore('reader', () => {
     if (!chapters.length) return null;
     const savedChapterIndex = rec.chapterIndex;
     let chapterIndex = Number.isInteger(savedChapterIndex) ? (savedChapterIndex as number) : -1;
+    const chapterRatio = Number(rec.chapterRatio);
+    const ratio = Number.isFinite(chapterRatio) ? Math.min(1, Math.max(0, chapterRatio)) : 0;
+    const splitPosition = restoreSourceChapterPosition(chapters, chapterIndex, ratio);
+    if (splitPosition) return splitPosition;
     if (chapterIndex < 0 || chapterIndex >= chapters.length) {
       chapterIndex = Math.min(chapters.length - 1, Math.max(0, Math.floor((Number(rec.ratio) || 0) * chapters.length)));
     }
-    const chapterRatio = Number(rec.chapterRatio);
-    return {
-      chapterIndex,
-      ratio: Number.isFinite(chapterRatio) ? Math.min(1, Math.max(0, chapterRatio)) : 0
-    };
+    return { chapterIndex, ratio };
   }
 
   function findAnchorIndex(pages: ReaderPage[], anchor: { chapterIndex: number; ratio: number } | null) {
@@ -721,6 +721,7 @@ export const useReaderStore = defineStore('reader', () => {
               ...nextPages[pageIdx],
               title: chap.title || nextPages[pageIdx].title,
               html: chap.chmLazy ? '' : chap.htmlContent,
+              ...(typeof chap.shadowHtml === 'string' && !chap.chmLazy ? { shadowHtml: chap.shadowHtml } : {}),
               provisional: !!chap.chmLazy
             };
             updated = true;

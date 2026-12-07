@@ -149,7 +149,8 @@ pub(crate) fn resolve_archive_spec(app: &AppHandle, path: &str) -> Result<Option
 fn is_supported_reference_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     [
-        ".epub", ".cbz", ".zip", ".pdf", ".mobi", ".prc", ".azw", ".chm", ".txt", ".md",
+        ".epub", ".cbz", ".zip", ".pdf", ".mobi", ".prc", ".azw", ".azw3", ".kf8", ".chm", ".txt",
+        ".md",
     ]
     .iter()
     .any(|extension| lower.ends_with(extension))
@@ -567,7 +568,8 @@ pub async fn pick_native_reference(
             .add_filter(
                 "HOMURA 书籍",
                 &[
-                    "epub", "cbz", "zip", "pdf", "mobi", "prc", "azw", "chm", "txt", "md",
+                    "epub", "cbz", "zip", "pdf", "mobi", "prc", "azw", "azw3", "kf8", "chm", "txt",
+                    "md",
                 ],
             );
         let (sender, receiver) = std::sync::mpsc::channel::<Vec<tauri_plugin_dialog::FilePath>>();
@@ -929,7 +931,8 @@ mod tests {
         assert!(is_supported_reference_name("BOOK.CBZ"));
         assert!(is_supported_reference_name("notes.md"));
         assert!(!is_supported_reference_name("secret.env"));
-        assert!(!is_supported_reference_name("book.azw3"));
+        assert!(is_supported_reference_name("book.azw3"));
+        assert!(is_supported_reference_name("book.kf8"));
         assert!(is_supported_folder_reference_name("pages/001.JPG"));
         assert!(is_supported_folder_reference_name("book.epub"));
         assert!(!is_supported_folder_reference_name("script.sh"));

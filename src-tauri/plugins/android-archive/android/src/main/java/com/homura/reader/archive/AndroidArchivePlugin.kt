@@ -1345,7 +1345,7 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun isSupportedImportName(name: String): Boolean {
     return name.substringAfterLast('.', "").lowercase() in setOf(
-      "epub", "pdf", "mobi", "prc", "azw", "chm", "cbz", "zip", "txt", "md",
+      "epub", "pdf", "mobi", "prc", "azw", "azw3", "kf8", "chm", "cbz", "zip", "txt", "md",
       "jpg", "jpeg", "jfif", "png", "webp", "gif", "avif", "bmp"
     )
   }
@@ -1895,6 +1895,7 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     "xml", "opf", "ncx" -> "application/xml"
     "css" -> "text/css"
     "chm" -> "application/vnd.ms-htmlhelp"
+    "azw3", "kf8" -> "application/vnd.amazon.mobi8-ebook"
     else -> "application/octet-stream"
   }
 

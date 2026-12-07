@@ -538,7 +538,117 @@ export function finishPagination<T>(steps: Generator<void, T>): T {
   return result.value;
 }
 
-const SPLITTABLE_BLOCK_TAGS = new Set(['P', 'DIV', 'BLOCKQUOTE', 'LI']);
+const SPLITTABLE_BLOCK_TAGS = new Set(['P', 'DIV', 'BLOCKQUOTE', 'LI', 'PRE']);
+
+function* splitLongTableSteps(table: HTMLTableElement, measurer: HTMLElement, maxHeight: number): Generator<void, string[]> {
+  let caption: Element | null = null;
+  let thead: Element | null = null;
+  let tfoot: Element | null = null;
+  const colgroups: Element[] = [];
+  const bodyRows: HTMLTableRowElement[] = [];
+
+  for (const child of Array.from(table.children)) {
+    const tag = child.tagName.toUpperCase();
+    if (tag === 'CAPTION' && !caption) {
+      caption = child;
+    } else if (tag === 'COLGROUP') {
+      colgroups.push(child);
+    } else if (tag === 'THEAD' && !thead) {
+      thead = child;
+    } else if (tag === 'TFOOT' && !tfoot) {
+      tfoot = child;
+    } else if (tag === 'TR') {
+      bodyRows.push(child as HTMLTableRowElement);
+    } else if (tag === 'TBODY') {
+      for (const row of Array.from(child.children)) {
+        if (row.tagName.toUpperCase() === 'TR') bodyRows.push(row as HTMLTableRowElement);
+      }
+    }
+  }
+
+  let headerSection: Element | null = thead;
+  if (!headerSection && bodyRows.length > 1) {
+    const firstCells = Array.from(bodyRows[0].children);
+    if (firstCells.length > 0 && firstCells.every(cell => cell.tagName.toUpperCase() === 'TH')) {
+      const synthThead = table.ownerDocument.createElement('thead');
+      synthThead.appendChild(bodyRows.shift()!.cloneNode(true));
+      headerSection = synthThead;
+    }
+  }
+
+  if (bodyRows.length <= 1) return [table.outerHTML];
+
+  // 按 rowspan 将跨行单元格绑定为原子行组，避免跨页切断表格网格。
+  const rowGroups: HTMLTableRowElement[][] = [];
+  let spanRemaining = 0;
+  for (const row of bodyRows) {
+    let maxRowSpan = 1;
+    for (const cell of Array.from(row.children)) {
+      const span = parseInt(cell.getAttribute('rowspan') || '1', 10);
+      if (span === 0) return [table.outerHTML];
+      if (Number.isFinite(span) && span > maxRowSpan) maxRowSpan = span;
+    }
+    if (spanRemaining > 0 && rowGroups.length > 0) {
+      rowGroups[rowGroups.length - 1].push(row);
+      spanRemaining = Math.max(spanRemaining - 1, maxRowSpan - 1);
+    } else {
+      rowGroups.push([row]);
+      spanRemaining = maxRowSpan - 1;
+    }
+  }
+
+  if (rowGroups.length <= 1) return [table.outerHTML];
+
+  const buildTableHtml = (
+    groups: HTMLTableRowElement[][],
+    isFirst: boolean,
+    includeHeader: boolean,
+    isLast: boolean
+  ) => {
+    const clone = table.cloneNode(false) as HTMLTableElement;
+    if (!isFirst) clone.removeAttribute('id');
+    if (isFirst && caption) clone.appendChild(caption.cloneNode(true));
+    for (const colgroup of colgroups) clone.appendChild(colgroup.cloneNode(true));
+    if (includeHeader && headerSection) clone.appendChild(headerSection.cloneNode(true));
+    const tbody = table.ownerDocument.createElement('tbody');
+    for (const group of groups) {
+      for (const row of group) tbody.appendChild(row.cloneNode(true));
+    }
+    clone.appendChild(tbody);
+    if (isLast && tfoot) clone.appendChild(tfoot.cloneNode(true));
+    return clone.outerHTML;
+  };
+
+  const parts: string[] = [];
+  let index = 0;
+  let isFirst = true;
+  while (index < rowGroups.length) {
+    let includeHeader = Boolean(headerSection);
+    if (includeHeader && !isFirst) {
+      measurer.innerHTML = buildTableHtml([rowGroups[index]], false, true, index + 1 === rowGroups.length);
+      if (measureBlockExtent(measurer) > maxHeight) includeHeader = false;
+    }
+
+    let low = index + 1;
+    let high = rowGroups.length;
+    let fit = low;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      measurer.innerHTML = buildTableHtml(rowGroups.slice(index, mid), isFirst, includeHeader, mid === rowGroups.length);
+      if (measureBlockExtent(measurer) <= maxHeight) {
+        fit = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    parts.push(buildTableHtml(rowGroups.slice(index, fit), isFirst, includeHeader, fit === rowGroups.length));
+    index = fit;
+    isFirst = false;
+    yield;
+  }
+  return parts;
+}
 
 export function splitLongParagraph(html: string, measurer: HTMLElement, maxHeight: number) {
   return finishPagination(splitLongParagraphSteps(html, measurer, maxHeight));
@@ -548,7 +658,13 @@ function* splitLongParagraphSteps(html: string, measurer: HTMLElement, maxHeight
   const wrapper = document.createElement('div');
   wrapper.innerHTML = html;
   const source = wrapper.firstElementChild;
-  if (!source || !SPLITTABLE_BLOCK_TAGS.has(source.tagName) || source.querySelector('img, svg, image')) return [html];
+  if (!source) return [html];
+
+  if (source.tagName === 'TABLE') {
+    return yield* splitLongTableSteps(source as HTMLTableElement, measurer, maxHeight);
+  }
+
+  if (!SPLITTABLE_BLOCK_TAGS.has(source.tagName) || source.querySelector('img, svg, image')) return [html];
 
   if (source.tagName === 'P' && source.children.length === 0) {
     const plainParts = yield* splitPlainTextParagraph(source.textContent, measurer, maxHeight);
@@ -616,6 +732,15 @@ function* splitLongParagraphSteps(html: string, measurer: HTMLElement, maxHeight
       : { type: 'after', node: last.node };
   }
 
+  function charAtOffset(offset: number) {
+    for (const atom of atoms) {
+      if (offset >= atom.start && offset < atom.end) {
+        return atom.type === 'text' ? ((atom.node as Text).data[offset - atom.start] || '') : '';
+      }
+    }
+    return '';
+  }
+
   function fragment(start: number, end: number) {
     const range = document.createRange();
     const from = locate(start);
@@ -646,13 +771,16 @@ function* splitLongParagraphSteps(html: string, measurer: HTMLElement, maxHeight
       else high = middle - 1;
     }
     parts.push(fragment(offsets[start], offsets[fit]));
-    start = fit;
+    start = source.tagName === 'PRE' && fit < offsets.length - 1 && charAtOffset(offsets[fit]) === '\n'
+      ? fit + 1
+      : fit;
     yield;
   }
   return parts;
 }
 
-const NOVEL_CONTAINER_TAGS = new Set(['body', 'main', 'section', 'article', 'div', 'nav', 'header', 'footer', 'aside']);
+const NOVEL_CONTAINER_TAGS = new Set(['body', 'main', 'section', 'article', 'div', 'center', 'nav', 'header', 'footer', 'aside']);
+const LEGACY_INLINE_WRAPPER_TAGS = new Set(['font', 'span', 'b', 'strong', 'i', 'em', 'u', 'small', 'big']);
 // 纯插图章节（封面 / 彩页 / 插圖）没有正文段落，章名多半来自 XHTML <title>，
 // 再注入章首页只会把图片挤到下一页，留下只有标题的空白页。
 const MEDIA_BLOCK_TAGS = new Set(['img', 'image', 'svg', 'figure', 'picture']);
@@ -692,7 +820,7 @@ function measureBlockExtent(measurer: HTMLElement) {
 }
 
 const BLOCK_CHILD_TAGS = new Set([
-  'body', 'main', 'section', 'article', 'div', 'nav', 'header', 'footer', 'aside',
+  'body', 'main', 'section', 'article', 'div', 'center', 'nav', 'header', 'footer', 'aside',
   'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'ul', 'ol',
   'dl', 'table', 'hr'
 ]);
@@ -710,7 +838,7 @@ export function collectNovelBlocks(html: string) {
     ));
   }
 
-  function pushChildrenWithInlineGrouping(parent: Node, treatMediaAsBlock = false) {
+  function pushChildrenWithInlineGrouping(parent: Node, treatMediaAsBlock = false, centerInline = false) {
     let inlineNodes: Node[] = [];
     const flushInline = () => {
       if (!inlineNodes.length) return;
@@ -745,6 +873,7 @@ export function collectNovelBlocks(html: string) {
       }
 
       const p = document.createElement('p');
+      if (centerInline) p.setAttribute('align', 'center');
       for (const item of inlineNodes) p.appendChild(item.cloneNode(true));
       inlineNodes = [];
       const text = (p.textContent || '').trim();
@@ -754,8 +883,13 @@ export function collectNovelBlocks(html: string) {
       }
     };
     for (const child of Array.from(parent.childNodes)) {
-      const childTag = child.nodeType === Node.ELEMENT_NODE ? (child as Element).tagName.toLowerCase() : '';
-      const isBlockBoundary = !!childTag && (BLOCK_CHILD_TAGS.has(childTag) || (treatMediaAsBlock && MEDIA_BLOCK_TAGS.has(childTag)));
+      const childEl = child.nodeType === Node.ELEMENT_NODE ? (child as Element) : null;
+      const childTag = childEl ? childEl.tagName.toLowerCase() : '';
+      const isBlockBoundary = !!childEl && (
+        BLOCK_CHILD_TAGS.has(childTag)
+        || (LEGACY_INLINE_WRAPPER_TAGS.has(childTag) && hasBlockChild(childEl))
+        || (treatMediaAsBlock && MEDIA_BLOCK_TAGS.has(childTag))
+      );
       if (isBlockBoundary) {
         flushInline();
         pushNode(child);
@@ -766,8 +900,11 @@ export function collectNovelBlocks(html: string) {
     flushInline();
   }
 
-  function hasBlockChild(element: Element) {
-    return Array.from(element.children).some(child => BLOCK_CHILD_TAGS.has(child.tagName.toLowerCase()));
+  function hasBlockChild(element: Element): boolean {
+    return Array.from(element.children).some(child => {
+      const childTag = child.tagName.toLowerCase();
+      return BLOCK_CHILD_TAGS.has(childTag) || (LEGACY_INLINE_WRAPPER_TAGS.has(childTag) && hasBlockChild(child));
+    });
   }
 
   function hasMediaChild(element: Element) {
@@ -786,12 +923,15 @@ export function collectNovelBlocks(html: string) {
     const tag = element.tagName.toLowerCase();
     // 只有包含块级子元素，或无直属文本但包含媒体子元素时才拆开；
     // 像 <div><a>目录项</a></div> 这类纯行内叶容器必须保留块级语义，避免目录链接粘成一行。
-    const shouldUnwrap = NOVEL_CONTAINER_TAGS.has(tag)
+    // 同时拆解旧式 CHM/HTML 中用 <center>/<font> 包裹整章块级段落的外层容器。
+    const shouldUnwrap = (
+      NOVEL_CONTAINER_TAGS.has(tag)
       && element.children.length > 0
-      && (hasBlockChild(element) || (!hasDirectText(node) && hasMediaChild(element)));
+      && (hasBlockChild(element) || (!hasDirectText(node) && hasMediaChild(element)))
+    ) || (LEGACY_INLINE_WRAPPER_TAGS.has(tag) && hasBlockChild(element));
     if (shouldUnwrap) {
       const start = blocks.length;
-      pushChildrenWithInlineGrouping(node, !hasDirectText(node));
+      pushChildrenWithInlineGrouping(node, !hasDirectText(node), tag === 'center');
       if (element.id && blocks[start]) {
         const first = document.createElement('div');
         first.innerHTML = blocks[start].html;
@@ -995,15 +1135,16 @@ export function createNovelPaginator(book: Book, layoutConfig: ReaderLayoutConfi
   }
 
   measurer.style.width = metrics.contentWidth + 'px';
-  measurer.style.fontSize = layoutConfig.fontSize + 'px';
   const proseStyle = resolveProseStyle(layoutConfig as unknown as Parameters<typeof resolveProseStyle>[0], metrics.metrics);
+  for (const [name, value] of Object.entries(proseStyle)) {
+    measurer.style.setProperty(name, value);
+  }
+  measurer.style.fontSize = proseStyle['--reader-font-size'];
   measurer.style.fontFamily = proseStyle['--reader-font-family'];
   measurer.style.lineHeight = proseStyle['--reader-line-height'];
   measurer.style.writingMode = proseStyle['--reader-writing-mode'];
   measurer.style.textOrientation = 'mixed';
-  measurer.style.setProperty('--reader-writing-mode', proseStyle['--reader-writing-mode']);
   measurer.style.letterSpacing = '0.01em';
-  measurer.style.setProperty('--reader-para-gap', proseStyle['--reader-para-gap']);
   // 与纸页正文流同高，保证插图、百分比高度在测量与渲染两侧解析到同一尺寸。
   measurer.style.height = metrics.availableTextHeight + 'px';
   measurer.style.setProperty('--reader-flow-height', metrics.availableTextHeight + 'px');

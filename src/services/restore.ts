@@ -582,7 +582,7 @@ function parseStoredFile(file: File, options: { id?: string; signal?: AbortSigna
   if (/\.epub$/i.test(file.name)) return parseEpubFileLazy(file, options);
   if (/\.pdf$/i.test(file.name)) return parsePdfFileLazy(file, options.signal);
   if (/\.(cbz|zip)$/i.test(file.name)) return parseCbzFileLazy(file, options);
-  if (/\.(mobi|prc|azw)$/i.test(file.name)) return parseMobiFileLazy(file);
+  if (/\.(mobi|prc|azw|azw3|kf8)$/i.test(file.name)) return parseMobiFileLazy(file);
   if (/\.chm$/i.test(file.name)) return parseChmFileLazy(file, options);
   if (/\.md$/i.test(file.name)) return parseMarkdownFile(file);
   if (/\.txt$/i.test(file.name)) return parseTxtFile(file);
@@ -590,7 +590,7 @@ function parseStoredFile(file: File, options: { id?: string; signal?: AbortSigna
 }
 
 function isStoredFileFormatSupported(file: File) {
-  return /\.(epub|pdf|cbz|zip|mobi|prc|azw|chm|md|txt)$/i.test(file.name);
+  return /\.(epub|pdf|cbz|zip|mobi|prc|azw|azw3|kf8|chm|md|txt)$/i.test(file.name);
 }
 
 async function resolveFolderFiles(source: StoredSource, signal?: AbortSignal) {
@@ -932,7 +932,7 @@ export async function readStoredBook(
     }
 
     // 原生 AppData 中的大体积 MOBI 直接按字节区间流式解析，避免整本漫画读入 WebView 内存。
-    if (!parsed && source.nativePath && !source.nativeReference && /\.(mobi|prc|azw)$/i.test(source.name || '') && (source.size || 0) > NATIVE_MOBI_MAX_BYTES && canUseNativeStorage()) {
+    if (!parsed && source.nativePath && !source.nativeReference && /\.(mobi|prc|azw|azw3|kf8)$/i.test(source.name || '') && (source.size || 0) > NATIVE_MOBI_MAX_BYTES && canUseNativeStorage()) {
       try {
         const range = await openNativeStorageRangeSource(source.nativePath, source.size);
         try {

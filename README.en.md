@@ -43,7 +43,7 @@ HOMURA is a **local-first** reader: import manga, light novels, PDFs and image g
 
 ## Features
 
-- **Multi-format shelf**: EPUB / KEPUB, CBZ / ZIP manga archives, PDF, MOBI, CHM, TXT, Markdown and image folders; supports pinyin search across titles and authors (`Cmd/Ctrl + F`) and a book detail view.
+- **Multi-format shelf**: EPUB / KEPUB, CBZ / ZIP manga archives, PDF, MOBI, AZW3 / KF8, CHM, TXT, Markdown and image folders; supports pinyin search across titles and authors (`Cmd/Ctrl + F`) and a book detail view.
 - **Nested libraries & favorites**: create / rename / delete libraries, add sub-libraries, multi-select move and cross-library transfer; the favorites page lays out all favorites flat.
 - **Reading modes**: paginated novels (including vertical text and multi-column EPUB layout) or continuous scroll preserving book styles, with separate CJK and Latin font selection (including desktop system fonts); single-page / double-page / first-page-single / webtoon for manga, with WebGL page curl and a vertical progress bar with chapter tick snapping.
 - **Local progress memory**: per-book page, direction, single/double page, follow-book-layout toggle, font size, typeface, line spacing, page margins and webtoon size — resume automatically.
@@ -59,7 +59,8 @@ HOMURA is a **local-first** reader: import manga, light novels, PDFs and image g
 | EPUB / KEPUB | `.epub`, `.kepub.epub` | Reads the spine and chapter text with multi-column & original-style scroll layout; image-heavy books auto-read as manga |
 | CBZ / ZIP | `.cbz`, `.zip` | Images ordered by natural filename into pages; native on-demand extraction, JSZip fallback |
 | PDF | `.pdf` | Native ranged reading and lazy per-page rendering, keeps original layout, no reflow |
-| MOBI | `.mobi`, `.prc`, `.azw` | Parses PalmDOC, extracts text, cover and embedded images; no DRM / AZW3 |
+| MOBI | `.mobi`, `.prc`, `.azw` | Parses PalmDOC, extracts text, cover and embedded images; no DRM or Huffman compression |
+| AZW3 / KF8 | `.azw3`, `.kf8` | Unencrypted books with embedded images and an option to follow the original layout |
 | CHM | `.chm` | Native on-demand reading on desktop & Android with HHC multi-level TOC, lazy chapter loading and embedded images; no DRM |
 | Plain text / Markdown | `.txt`, `.md` | Multi-encoding support, chapter split by headings, safe GFM rendering |
 | Image folder | `.jpg`, `.png`, `.webp`, etc. | Grouped by subfolder, each group treated as one manga |
@@ -99,7 +100,7 @@ Before committing, run `npm test` (unit tests), `npm run typecheck`, and `npm ru
 ## Status & Limitations
 
 - Version `2.3.8`; both desktop (macOS / Windows / Linux) and Android (arm64 / armv7) are buildable, and the core reading flow is complete and usable.
-- Tags and bookmarks are not implemented yet; DRM, AZW3 / KF8 and encrypted PDF are unsupported, and PDFs cannot reflow.
+- Tags and bookmarks are not implemented yet; DRM, Huffman-compressed MOBI / AZW3 and encrypted PDFs are unsupported, and PDFs cannot reflow.
 - WebDAV requires an existing HTTPS folder, strong ETags and conditional writes; native builds store passwords in a private local credentials file while web builds keep them in session memory only, and passwords are cleared when the connection is removed (never written to `localStorage`). The full sync flow on real NAS servers and Android devices remains untested.
 - Unit tests plus type checking, but no E2E and no ESLint — key flows still need manual regression.
 - The macOS installer is unsigned, so first launch needs manual approval.

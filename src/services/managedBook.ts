@@ -8,13 +8,15 @@ import {
 } from './smartStorage.ts';
 import { readArchiveBlobByPath } from './archiveAccess.ts';
 import { sanitizeEpubHtml, sanitizeShadowEpubHtml } from './sanitize.ts';
+import { normalizeChmHtml } from './chmParser.ts';
+import { remapChmOutlineAfterSplit, splitOversizedShadowChapters } from './shadowSplit.ts';
 import { sanitizeEpubCss } from './epubCss.ts';
 import { escapeHtml } from './utils.ts';
 
 const MAX_EMBEDDED_ASSET_BYTES = 64 * 1024 * 1024;
 
 export function canStoreManagedNovel(book: Book) {
-  return (book.format === 'txt' || book.format === 'markdown' || book.format === 'mobi' || book.format === 'epub' || book.format === 'chm')
+  return (book.format === 'txt' || book.format === 'markdown' || book.format === 'mobi' || book.format === 'azw3' || book.format === 'epub' || book.format === 'chm')
     && (book.type === 'novel' || book.type === 'epub')
     && book.epubFixedLayout !== true
     && !!book.chapters?.length
@@ -59,7 +61,7 @@ export async function buildManagedNovel(book: Book, fingerprint: string | undefi
   for (const chapter of book.chapters || []) {
     let content = chapter.htmlContent || '';
     let shadowHtml = typeof chapter.shadowHtml === 'string' ? chapter.shadowHtml : undefined;
-    if (book.format === 'epub' || book.format === 'mobi' || book.format === 'chm') {
+    if (book.format === 'epub' || book.format === 'mobi' || book.format === 'azw3' || book.format === 'chm') {
       const nextContent = await rewriteEmbeddedAssets(content);
       if (nextContent === null) return null;
       content = nextContent;
@@ -74,6 +76,7 @@ export async function buildManagedNovel(book: Book, fingerprint: string | undefi
       content,
       contentKind: 'html' as const,
       sourcePath: chapter.sourcePath,
+      ...(chapter.sourceChapterIndex !== undefined ? { sourceChapterIndex: chapter.sourceChapterIndex } : {}),
       ...(shadowHtml !== undefined ? { shadowHtml } : {}),
       ...(chapter.stylePaths?.length ? { stylePaths: chapter.stylePaths } : {}),
       ...(chapter.inlineStyles?.length ? { inlineStyles: chapter.inlineStyles } : {})
@@ -95,18 +98,40 @@ export function applyManagedNovel(book: Book, value: unknown): ManagedNovelSourc
   book.type = archive.format === 'epub' ? 'epub' : 'novel';
   book.format = archive.format;
   book.chmOutline = archive.chmOutline ?? null;
-  book.chapters = archive.chapters.map(chapter => ({
-    title: chapter.title,
-    htmlContent: chapter.contentKind === 'text'
-      ? `<p>${escapeHtml(chapter.content)}</p>`
-      : (typeof DOMParser !== 'undefined' ? sanitizeEpubHtml(chapter.content) : chapter.content),
-    ...(typeof chapter.shadowHtml === 'string'
-      ? { shadowHtml: typeof DOMParser !== 'undefined' ? sanitizeShadowEpubHtml(chapter.shadowHtml) : chapter.shadowHtml }
-      : {}),
-    ...(chapter.stylePaths?.length ? { stylePaths: chapter.stylePaths } : {}),
-    ...(chapter.inlineStyles?.length ? { inlineStyles: chapter.inlineStyles.map(sanitizeEpubCss).filter(Boolean) } : {}),
-    sourcePath: chapter.sourcePath
-  }));
+  const restoredChapters = archive.chapters.map(chapter => {
+    let htmlContent: string;
+    if (chapter.contentKind === 'text') {
+      htmlContent = `<p>${escapeHtml(chapter.content)}</p>`;
+    } else if (typeof DOMParser !== 'undefined') {
+      const sanitized = sanitizeEpubHtml(chapter.content);
+      htmlContent = archive.format === 'chm' ? normalizeChmHtml(sanitized) : sanitized;
+    } else {
+      htmlContent = chapter.content;
+    }
+    return {
+      title: chapter.title,
+      htmlContent,
+      ...(typeof chapter.shadowHtml === 'string'
+        ? { shadowHtml: typeof DOMParser !== 'undefined' ? sanitizeShadowEpubHtml(chapter.shadowHtml) : chapter.shadowHtml }
+        : {}),
+      ...(chapter.stylePaths?.length ? { stylePaths: chapter.stylePaths } : {}),
+      ...(chapter.inlineStyles?.length ? { inlineStyles: chapter.inlineStyles.map(sanitizeEpubCss).filter(Boolean) } : {}),
+      sourcePath: chapter.sourcePath,
+      sourceChapterIndex: chapter.sourceChapterIndex
+    };
+  });
+  if (archive.format === 'azw3' || archive.format === 'mobi' || archive.format === 'epub' || archive.format === 'chm') {
+    const sanitizeReflow = archive.format === 'chm'
+      ? (html: string) => normalizeChmHtml(sanitizeEpubHtml(html))
+      : sanitizeEpubHtml;
+    const split = splitOversizedShadowChapters(restoredChapters, sanitizeReflow);
+    book.chapters = split.chapters;
+    if (archive.format === 'chm' && split.changed && book.chmOutline) {
+      book.chmOutline = remapChmOutlineAfterSplit(book.chmOutline, split.indexRanges, split.chapters);
+    }
+  } else {
+    book.chapters = restoredChapters;
+  }
   if (archive.epubStyleSheets) {
     const cleanedSheets: Record<string, string> = Object.create(null);
     for (const [path, css] of Object.entries(archive.epubStyleSheets)) {

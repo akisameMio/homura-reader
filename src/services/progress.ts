@@ -7,7 +7,7 @@
    ========================================================================== */
 
 import { HomuraStore } from './storage.ts';
-import type { Book, ReaderPage, ReadingProgress } from '../types.ts';
+import type { Book, ChapterItem, ReaderPage, ReadingProgress } from '../types.ts';
 
 const SAVE_DEBOUNCE_MS = 600;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -55,6 +55,16 @@ interface ShelfLike {
   setProgressRecord(record: ProgressRecord & { id: string }): void;
 }
 
+export function restoreSourceChapterPosition(chapters: ChapterItem[] | null | undefined, sourceIndex: number, ratio: number) {
+  if (!chapters) return null;
+  const start = chapters.findIndex(chapter => chapter.sourceChapterIndex === sourceIndex);
+  if (start < 0) return null;
+  let end = start + 1;
+  while (chapters[end]?.sourceChapterIndex === sourceIndex) end++;
+  const offset = Math.max(0, Math.min(1, ratio)) * (end - start);
+  const part = Math.min(end - start - 1, Math.floor(offset));
+  return { chapterIndex: start + part, ratio: offset - part };
+}
 
 function makeRecord(reader: ReaderLike) {
   const book = reader.currentBook;
@@ -69,14 +79,23 @@ function makeRecord(reader: ReaderLike) {
   let chapterEnd = index;
   while (chapterStart > 0 && reader.activePages[chapterStart - 1]?.chapterIndex === chapterIndex) chapterStart--;
   while (chapterEnd < lastIdx && reader.activePages[chapterEnd + 1]?.chapterIndex === chapterIndex) chapterEnd++;
+  let chapterRatio = chapterEnd > chapterStart ? (index - chapterStart) / (chapterEnd - chapterStart) : 0;
+  const sourceIndex = book.chapters?.[chapterIndex]?.sourceChapterIndex;
+  if (sourceIndex !== undefined) {
+    let start = chapterIndex;
+    let end = chapterIndex + 1;
+    while (book.chapters?.[start - 1]?.sourceChapterIndex === sourceIndex) start--;
+    while (book.chapters?.[end]?.sourceChapterIndex === sourceIndex) end++;
+    chapterRatio = (chapterIndex - start + chapterRatio) / (end - start);
+  }
   return {
     id: book.id,
     type: book.type,
     index,
     total,
     ratio: lastIdx > 0 ? index / lastIdx : 0,
-    chapterIndex,
-    chapterRatio: chapterEnd > chapterStart ? (index - chapterStart) / (chapterEnd - chapterStart) : 0,
+    chapterIndex: sourceIndex ?? chapterIndex,
+    chapterRatio,
     ...(reader.paginationPending ? { partialPagination: true } : {}),
     // 每本书自己的排版：方向 / 单双页 / 首页单排 / 字号 / 条漫尺寸
     layout: {
@@ -132,6 +151,17 @@ export async function loadProgressMap() {
 export function applyRestoredProgress(book: Book | null | undefined, activePages: ReaderPage[], progressMap: Record<string, ProgressRecord>) {
   const rec = book && progressMap[book.id];
   if (!rec || activePages.length === 0) return -1;
+  if (typeof rec.chapterIndex === 'number') {
+    const chapter = restoreSourceChapterPosition(book?.chapters, rec.chapterIndex, Number(rec.chapterRatio) || 0);
+    if (chapter) {
+      const start = activePages.findIndex(page => page.chapterIndex === chapter.chapterIndex);
+      if (start >= 0) {
+        let end = start;
+        while (activePages[end + 1]?.chapterIndex === chapter.chapterIndex) end++;
+        return start + Math.round(chapter.ratio * (end - start));
+      }
+    }
+  }
   const lastIdx = Math.max(0, activePages.length - 1);
   const ratio = typeof rec.ratio === 'number' ? rec.ratio : 0;
   return Math.min(lastIdx, Math.max(0, Math.round(ratio * lastIdx)));
