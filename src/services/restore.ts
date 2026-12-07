@@ -996,7 +996,7 @@ export async function readStoredBook(
     pageCount: book.pageCount
   };
   book.type = parsed.type;
-  book.author = parsed.author ?? book.author;
+  book.author = book.author ?? parsed.author;
   book.format = parsed.format;
   book.epubFixedLayout = parsed.epubFixedLayout;
   book.pageCount = parsed.pageCount;

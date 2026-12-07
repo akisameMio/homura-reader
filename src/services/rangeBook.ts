@@ -28,7 +28,7 @@ function validName(name: string) {
     && !/[\\/\u0000-\u001f]/.test(name);
 }
 
-function createRangeEpubArchive(zip: RemoteZip): EpubArchive {
+export function createRangeEpubArchive(zip: RemoteZip): EpubArchive {
   const lowerMap = new Map<string, string>();
   for (const entry of zip.entries) {
     if (!entry.dir) {

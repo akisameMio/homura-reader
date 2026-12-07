@@ -582,6 +582,18 @@ export const HomuraStore = (() => {
     );
   }
 
+  async function deleteProgress(id: string) {
+    if (disabled) throw new Error('本地存储不可用，无法重置阅读进度');
+    await writeAndMirror(
+      () => commitMetadata([STORE_PROGRESS], tx => {
+        tx.objectStore(STORE_PROGRESS).delete(id);
+        return () => undefined;
+      }),
+      async () => false,
+      notifyMetadataChanges
+    );
+  }
+
   async function deleteBook(id: string) {
     if (disabled) throw new Error('本地存储不可用，书本无法删除');
     // 书目、来源、进度和归属一起提交，提交后才回收原文件。
@@ -726,6 +738,7 @@ export const HomuraStore = (() => {
     getProgress,
     listProgress,
     clearProgress,
+    deleteProgress,
     deleteBook,
     clear,
     estimateStorage,

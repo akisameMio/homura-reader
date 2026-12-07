@@ -1,0 +1,2665 @@
+<template>
+  <Teleport to="body">
+    <section
+      v-if="collection"
+      ref="layerEl"
+      class="collection-detail-layer"
+      :class="{ 'is-preparing': preparing, 'is-settled': settled }"
+      :inert="blocked || returning || !!pendingShelfDialog"
+      aria-labelledby="collection-detail-title"
+    >
+      <div ref="clipEl" class="collection-detail-clip">
+        <div class="collection-detail-surround" aria-hidden="true"></div>
+        <div ref="surfaceEl" class="collection-detail-surface" aria-hidden="true"></div>
+        <div ref="pageEl" class="collection-detail-page" data-app-scroll @pointerdown="onPagePointerDown">
+          <div class="collection-detail-masthead">
+            <div class="collection-detail-backdrop" aria-hidden="true">
+              <img v-if="leadCoverUrl" :src="leadCoverUrl" class="collection-detail-ambient" alt="" />
+              <svg class="collection-detail-expressive-shape" viewBox="0 0 200 200" focusable="false">
+                <path d="M100 6C116 6 125 22 140 28C155 34 173 27 183 39C193 51 186 68 190 84C194 100 194 100 190 116C186 132 193 149 183 161C173 173 155 166 140 172C125 178 116 194 100 194C84 194 75 178 60 172C45 166 27 173 17 161C7 149 14 132 10 116C6 100 6 100 10 84C14 68 7 51 17 39C27 27 45 34 60 28C75 22 84 6 100 6Z" />
+              </svg>
+            </div>
+
+            <header class="collection-detail-header">
+              <div class="collection-detail-nav">
+                <button
+                  ref="backEl"
+                  class="collection-detail-back"
+                  :class="{ 'is-drop-target': dragOverBack }"
+                  type="button"
+                  data-shelf-home
+                  :aria-label="backLabel"
+                  @click="dismissBack"
+                  @dragover="onBackDragOver"
+                  @dragleave="dragOverBack = false"
+                  @drop="onBackDrop"
+                >
+                  <MdIcon name="arrow_back" :size="20" />
+                  <span>{{ backLabel }}</span>
+                </button>
+
+                <nav v-if="breadcrumbs.length > 1" class="collection-detail-breadcrumbs" :aria-label="t('书库')">
+                  <template v-for="(crumb, index) in breadcrumbs" :key="crumb.id">
+                    <MdIcon name="chevron_right" :size="16" class="collection-detail-crumb-sep" />
+                    <button
+                      v-if="index < breadcrumbs.length - 1"
+                      type="button"
+                      class="collection-detail-crumb-link"
+                      @click="navigateToCollection(crumb.id)"
+                    >{{ crumb.title }}</button>
+                    <span v-else class="collection-detail-crumb-current">{{ crumb.title }}</span>
+                  </template>
+                </nav>
+              </div>
+
+              <div class="collection-detail-tools">
+                <template v-if="selecting">
+                  <div class="collection-detail-batch-host">
+                    <ShelfBatchBar
+                      :count="selectionCount"
+                      :includes-collections="!!selectedCollectionIds.length"
+                      :all-selected="allSelected"
+                      :select-all-disabled="!canSelect || busy"
+                      :move-label="t('移出书库')"
+                      :move-disabled="!selectedIds.length || busy"
+                      :delete-label="t('删除')"
+                      :delete-disabled="(!selectedIds.length && !selectedCollectionIds.length) || busy"
+                      danger-delete
+                      :can-manage-storage="canManageStorage"
+                      @select-all="selectAll"
+                      @move="moveSelectionOut"
+                      @delete="deleteSelected"
+                      @cancel="closeSelection"
+                      @manage-storage="manageSelectedStorage"
+                    />
+                  </div>
+                </template>
+                <template v-else>
+                  <div class="collection-detail-search" :class="{ 'is-open': searchOpen || !!query }">
+                    <button
+                      type="button"
+                      class="collection-detail-tool-btn"
+                      :aria-label="t('搜索')"
+                      :title="t('搜索')"
+                      @click="openSearch"
+                    >
+                      <MdIcon name="search" :size="18" />
+                    </button>
+                    <input
+                      v-if="searchOpen || query"
+                      ref="searchInputEl"
+                      v-model="query"
+                      type="search"
+                      class="collection-detail-search-input"
+                      autocomplete="off"
+                      :placeholder="t('搜索本书库…')"
+                      @keydown.esc.stop="onSearchEsc"
+                      @blur="onSearchBlur"
+                    />
+                    <button
+                      v-if="query"
+                      type="button"
+                      class="collection-detail-search-clear"
+                      :aria-label="t('清空搜索')"
+                      @pointerdown.prevent
+                      @click="clearSearch"
+                    >
+                      <MdIcon name="close" :size="16" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    class="collection-detail-tool-btn"
+                    :class="{ 'is-active': sortKey !== 'title' }"
+                    :aria-label="t('排序方式')"
+                    :title="sortButtonTitle"
+                    @click="cycleSortKey"
+                  >
+                    <MdIcon name="tune" :size="18" />
+                  </button>
+                </template>
+              </div>
+            </header>
+
+            <div class="collection-detail-hero">
+              <div class="collection-detail-cover-stack">
+                <div
+                  v-for="(bgCover, idx) in stackBackCovers"
+                  :key="bgCover.id"
+                  class="collection-detail-cover-ghost"
+                  :class="idx === 0 ? 'is-back-1' : 'is-back-2'"
+                  aria-hidden="true"
+                >
+                  <img v-if="bgCover.url" :src="bgCover.url" alt="" draggable="false" />
+                </div>
+
+                <div ref="heroCoverEl" class="collection-detail-cover">
+                  <img v-if="leadCoverUrl" :src="leadCoverUrl" alt="" draggable="false" />
+                  <div v-else class="collection-detail-cover-fallback" aria-hidden="true">
+                    <MdIcon name="collections_bookmark" :size="44" />
+                    <span v-if="leadBook">{{ leadBook.title }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="collection-detail-identity">
+                <div class="collection-detail-eyebrow">
+                  <span class="collection-detail-source-pill">
+                    <MdIcon name="collections_bookmark" :size="14" />
+                    <span>{{ t('系列书库') }}</span>
+                  </span>
+                  <template v-for="(item, index) in metaItems" :key="index">
+                    <span class="collection-detail-dot" aria-hidden="true">·</span>
+                    <span class="collection-detail-meta-item">{{ item }}</span>
+                  </template>
+                </div>
+
+                <h1 id="collection-detail-title" class="collection-detail-title">{{ collection.title }}</h1>
+                <p v-if="heroSubtitle" class="collection-detail-subtitle">{{ heroSubtitle }}</p>
+
+                <div class="collection-detail-actions">
+                  <button
+                    class="md-filled-button collection-detail-read"
+                    type="button"
+                    :disabled="busy || !resumeTargetBook"
+                    @click="readResumeBook"
+                  >
+                    <span class="collection-detail-read-label">
+                      <MdIcon name="play_arrow" :filled="true" :size="20" />
+                      <span>{{ t(hasAnyReadingProgress ? '继续阅读' : '从第一卷开始') }}</span>
+                    </span>
+                    <span v-if="resumeHint" class="collection-detail-position">{{ resumeHint }}</span>
+                  </button>
+
+                  <div class="collection-detail-secondary-group">
+                    <button
+                      class="collection-detail-tonal-btn"
+                      type="button"
+                      :disabled="busy || importing"
+                      :title="t('导入到此书库')"
+                      @click="importIntoCollection"
+                    >
+                      <MdIcon name="upload_file" :size="18" />
+                      <span>{{ t('导入到此书库') }}</span>
+                    </button>
+
+                    <button
+                      class="collection-detail-icon-btn"
+                      :class="{ 'is-active': selecting }"
+                      type="button"
+                      :disabled="busy || (!canSelect && !selecting)"
+                      :aria-label="t(selecting ? '退出选择' : '批量选择')"
+                      :title="t(selecting ? '退出选择' : '批量选择')"
+                      :aria-pressed="selecting"
+                      @click="selecting ? closeSelection() : startSelection()"
+                    >
+                      <MdIcon name="check_circle" :size="20" />
+                    </button>
+
+                    <button
+                      class="collection-detail-icon-btn"
+                      type="button"
+                      :disabled="busy"
+                      :aria-label="t('新建子书库')"
+                      :title="t('新建子书库')"
+                      @click="createSubCollection"
+                    >
+                      <MdIcon name="create_new_folder" :size="20" />
+                    </button>
+
+                    <div ref="moreMenuWrapEl" class="collection-detail-more-wrap">
+                      <button
+                        ref="moreBtnEl"
+                        class="collection-detail-icon-btn"
+                        :class="{ 'is-open': moreMenuOpen }"
+                        type="button"
+                        :disabled="busy"
+                        :aria-label="t('更多操作')"
+                        :title="t('更多操作')"
+                        aria-haspopup="menu"
+                        :aria-expanded="moreMenuOpen"
+                        @click="moreMenuOpen = !moreMenuOpen"
+                      >
+                        <MdIcon name="more_horiz" :size="20" />
+                      </button>
+
+                      <Transition name="collection-detail-menu">
+                        <div v-if="moreMenuOpen && !isCompact" class="collection-detail-menu" role="menu">
+                          <button
+                            class="collection-detail-menu-item"
+                            type="button"
+                            role="menuitem"
+                            :disabled="busy || importing"
+                            @click="onMenuImport"
+                          >
+                            <MdIcon name="upload_file" :size="18" />
+                            <span class="collection-detail-menu-label">{{ t('导入到此书库') }}</span>
+                          </button>
+                          <button
+                            class="collection-detail-menu-item"
+                            type="button"
+                            role="menuitem"
+                            :disabled="busy"
+                            @click="onMenuRename"
+                          >
+                            <MdIcon name="edit" :size="18" />
+                            <span class="collection-detail-menu-label">{{ t('重命名书库') }}</span>
+                          </button>
+                          <button
+                            class="collection-detail-menu-item"
+                            type="button"
+                            role="menuitem"
+                            :disabled="busy"
+                            @click="onMenuCreateSub"
+                          >
+                            <MdIcon name="create_new_folder" :size="18" />
+                            <span class="collection-detail-menu-label">{{ t('新建子书库') }}</span>
+                          </button>
+                          <div class="collection-detail-menu-divider" role="separator"></div>
+                          <button
+                            class="collection-detail-menu-item is-danger"
+                            type="button"
+                            role="menuitem"
+                            :disabled="busy"
+                            @click="onMenuDelete"
+                          >
+                            <MdIcon name="delete" :size="18" />
+                            <span class="collection-detail-menu-label">{{ t('删除此书库') }}</span>
+                          </button>
+                        </div>
+                      </Transition>
+                    </div>
+                  </div>
+                </div>
+
+                <p v-if="actionError" class="collection-detail-error" role="alert">{{ actionError }}</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="collection-detail-body">
+            <!-- 书库整体阅读进度汇总 -->
+            <section v-if="branchBooks.length" class="collection-detail-section" aria-labelledby="collection-progress-title">
+              <div class="collection-detail-section-head">
+                <h2 id="collection-progress-title">{{ t('阅读进度') }}</h2>
+                <span class="collection-detail-percent">{{ aggregatePercent }}%</span>
+              </div>
+
+              <div
+                class="collection-detail-m3-progress"
+                role="progressbar"
+                :aria-valuenow="aggregatePercent"
+                aria-valuemin="0"
+                aria-valuemax="100"
+              >
+                <div
+                  v-if="aggregatePercent > 0"
+                  class="collection-detail-m3-progress-active"
+                  :style="{ flexGrow: aggregatePercent }"
+                ></div>
+                <div
+                  v-if="aggregatePercent < 100"
+                  class="collection-detail-m3-progress-track"
+                  :style="{ flexGrow: 100 - aggregatePercent }"
+                >
+                  <span class="collection-detail-m3-progress-stop" aria-hidden="true"></span>
+                </div>
+              </div>
+
+              <dl class="collection-detail-metrics">
+                <div class="collection-detail-metric-chip">
+                  <span class="collection-detail-metric-badge" aria-hidden="true">
+                    <MdIcon name="check_circle" :size="18" />
+                  </span>
+                  <div class="collection-detail-metric-text">
+                    <dt>{{ t('已读完') }}</dt>
+                    <dd>{{ t('{0} / {1} 册', { 0: finishedBookCount, 1: branchBooks.length }) }}</dd>
+                  </div>
+                </div>
+                <div class="collection-detail-metric-chip">
+                  <span class="collection-detail-metric-badge is-tertiary" aria-hidden="true">
+                    <MdIcon name="history" :size="18" />
+                  </span>
+                  <div class="collection-detail-metric-text">
+                    <dt>{{ t('累计时长') }}</dt>
+                    <dd>{{ totalReadingDuration }}</dd>
+                  </div>
+                </div>
+                <div class="collection-detail-metric-chip">
+                  <span class="collection-detail-metric-badge" aria-hidden="true">
+                    <MdIcon name="auto_stories" :size="18" />
+                  </span>
+                  <div class="collection-detail-metric-text">
+                    <dt>{{ t('上次阅读') }}</dt>
+                    <dd>{{ lastReadLabel || t('尚未开始') }}</dd>
+                  </div>
+                </div>
+              </dl>
+            </section>
+
+            <!-- 子书库区 -->
+            <section v-if="childCollections.length" class="collection-detail-section" aria-labelledby="collection-sub-title">
+              <div class="collection-detail-section-head">
+                <h2 id="collection-sub-title">{{ t('子书库') }}</h2>
+                <span class="collection-detail-count-pill">{{ t('{0} 个子书库', { 0: childCollections.length }) }}</span>
+              </div>
+
+              <div class="collection-detail-grid md-shelf-grid">
+                <CollectionCard
+                  v-for="child in childCollections"
+                  :key="child.id"
+                  :collection="child"
+                  :books="shelf.branchBooks.get(child.id) ?? []"
+                  :sort-key="sortKey"
+                  :selecting="selecting"
+                  :selected="selectedCollectionIds.includes(child.id)"
+                  @open="openSubCollection"
+                  @toggle="toggleCollectionSelection"
+                  @move="moveDropped"
+                />
+              </div>
+            </section>
+
+            <!-- 分卷作品（网格 / 分卷清单双视图） -->
+            <section
+              class="collection-detail-section"
+              aria-labelledby="collection-books-title"
+              @contextmenu="onGridContextMenu"
+              @keydown="onGridKeydown"
+            >
+              <div class="collection-detail-section-head">
+                <div class="collection-detail-section-title-group">
+                  <h2 id="collection-books-title">{{ t('分卷作品') }}</h2>
+                  <span class="collection-detail-count-pill">{{ t('{0} 册', { 0: displayBooks.length }) }}</span>
+                </div>
+
+                <div class="collection-detail-view-switch" role="group" :aria-label="t('切换视图')">
+                  <button
+                    type="button"
+                    class="collection-detail-view-btn"
+                    :class="{ 'is-active': viewMode === 'grid' }"
+                    :aria-pressed="viewMode === 'grid'"
+                    :aria-label="t('网格视图')"
+                    :title="t('网格视图')"
+                    @click="setViewMode('grid')"
+                  >
+                    <MdIcon name="grid_view" :size="17" />
+                  </button>
+                  <button
+                    type="button"
+                    class="collection-detail-view-btn"
+                    :class="{ 'is-active': viewMode === 'list' }"
+                    :aria-pressed="viewMode === 'list'"
+                    :aria-label="t('清单视图')"
+                    :title="t('清单视图')"
+                    @click="setViewMode('list')"
+                  >
+                    <MdIcon name="view_list" :size="17" />
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="renderedBooks.length" ref="booksStageEl" class="collection-detail-books-stage">
+                <div v-if="viewMode === 'grid'" class="collection-detail-grid md-shelf-grid">
+                  <BookCard
+                    v-for="item in renderedBooks"
+                    :key="item.id"
+                    :book="item"
+                    :progress="shelf.progressInfoFor(item.id) ?? undefined"
+                    :selecting="selecting"
+                    :selected="selectedIds.includes(item.id)"
+                    @open="onBookCardOpen"
+                    @drag="onBookDrag"
+                  />
+                  <div v-if="renderedBooks.length < displayBooks.length" ref="loadMoreSentinel" class="col-span-full h-8" aria-hidden="true"></div>
+                </div>
+
+                <div v-else class="collection-detail-list-card">
+                  <ol class="collection-detail-list">
+                    <li
+                      v-for="(item, index) in renderedBooks"
+                      :key="item.id"
+                      class="collection-detail-list-item"
+                      :class="{ 'is-selected': selecting && selectedIds.includes(item.id) }"
+                      :data-book-id="item.id"
+                      draggable="true"
+                      @dragstart="onBookDrag($event, item.id)"
+                    >
+                      <button
+                        type="button"
+                        class="collection-detail-list-row"
+                        @click="onListRowClick(item.id, $event)"
+                      >
+                        <span class="collection-detail-list-index" aria-hidden="true">
+                          <MdIcon v-if="selecting" :name="selectedIds.includes(item.id) ? 'check_circle' : 'radio_button_unchecked'" :size="19" />
+                          <template v-else>{{ String(index + 1).padStart(2, '0') }}</template>
+                        </span>
+                        <span class="collection-detail-list-cover" data-book-cover>
+                          <img v-if="shelf.coverFor(item)" :src="shelf.coverFor(item)!" alt="" loading="lazy" decoding="async" draggable="false" />
+                          <MdIcon v-else name="auto_stories" :size="18" />
+                        </span>
+                        <span class="collection-detail-list-copy">
+                          <strong class="collection-detail-list-title">{{ item.title }}</strong>
+                          <span class="collection-detail-list-meta">{{ bookRowMeta(item) }}</span>
+                          <span v-if="bookRowPercent(item) !== null" class="collection-detail-list-progress" aria-hidden="true">
+                            <span :style="{ width: `${bookRowPercent(item)}%` }"></span>
+                          </span>
+                        </span>
+                        <span v-if="bookRowPercent(item) !== null" class="collection-detail-list-pct">{{ bookRowPercent(item) }}%</span>
+                      </button>
+                      <button
+                        v-if="!selecting"
+                        type="button"
+                        class="collection-detail-list-detail-btn"
+                        :aria-label="t('书本详情')"
+                        :title="t('书本详情')"
+                        @click="onListDetailClick(item.id, $event)"
+                      >
+                        <MdIcon name="info" :size="18" />
+                      </button>
+                    </li>
+                  </ol>
+                  <div v-if="renderedBooks.length < displayBooks.length" ref="loadMoreSentinel" class="h-8" aria-hidden="true"></div>
+                </div>
+              </div>
+
+              <p v-else class="collection-detail-empty">
+                {{ query.trim() ? t('没有符合条件的作品，换个关键词或筛选试试') : t('书库还是空的，可从主页拖入书本，或多选后移入书库') }}
+              </p>
+            </section>
+          </div>
+        </div>
+        <DesktopScrollbar :target="pageEl" :disabled="!settled || returning" />
+      </div>
+    </section>
+  </Teleport>
+
+  <!-- 移动端/安卓：更多操作走底部抽屉 -->
+  <MobileBottomSheet
+    v-if="isCompact"
+    :open="moreMenuOpen && !!collection"
+    panel-id="mobile-collection-detail-more"
+    :title="t('更多操作')"
+    title-id="mobile-collection-detail-more-title"
+    @close="moreMenuOpen = false"
+    @cancel="moreMenuOpen = false"
+  >
+    <div class="md-mobile-sheet-card">
+      <button class="md-mobile-sheet-row" type="button" :disabled="busy || importing" @click="onMenuImport">
+        <span class="md-mobile-sheet-icon"><MdIcon name="upload_file" :size="22" /></span>
+        <span class="md-mobile-sheet-copy"><b>{{ t('导入到此书库') }}</b></span>
+        <MdIcon name="chevron_right" :size="20" />
+      </button>
+      <button class="md-mobile-sheet-row" type="button" :disabled="busy" @click="onMenuRename">
+        <span class="md-mobile-sheet-icon"><MdIcon name="edit" :size="22" /></span>
+        <span class="md-mobile-sheet-copy"><b>{{ t('重命名书库') }}</b></span>
+        <MdIcon name="chevron_right" :size="20" />
+      </button>
+      <button class="md-mobile-sheet-row" type="button" :disabled="busy" @click="onMenuCreateSub">
+        <span class="md-mobile-sheet-icon"><MdIcon name="create_new_folder" :size="22" /></span>
+        <span class="md-mobile-sheet-copy"><b>{{ t('新建子书库') }}</b></span>
+        <MdIcon name="chevron_right" :size="20" />
+      </button>
+    </div>
+    <div class="md-mobile-sheet-card">
+      <button class="md-mobile-sheet-row is-danger" type="button" :disabled="busy" @click="onMenuDelete">
+        <span class="md-mobile-sheet-icon is-danger"><MdIcon name="delete" :size="22" /></span>
+        <span class="md-mobile-sheet-copy"><b>{{ t('删除此书库') }}</b></span>
+        <MdIcon name="chevron_right" :size="20" />
+      </button>
+    </div>
+    <template #footer>
+      <button type="button" class="md-text-button" @click="moreMenuOpen = false">{{ t('取消') }}</button>
+    </template>
+  </MobileBottomSheet>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type PropType } from 'vue';
+import { useShelfStore } from '../stores/shelf.ts';
+import { useI18n } from '../composables/useI18n.ts';
+import { useShelfDialogs } from '../composables/useShelfDialogs.ts';
+import { useViewport } from '../composables/useViewport.ts';
+import { createSettingsTransition } from '../composables/useSettingsTransition.ts';
+import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
+import { compareBookTitles, matchesBookQuery, normalizeBookTitle, sortShelfBooks } from '../services/bookTitles.ts';
+import { hasStoredBookCover, requestBookCover, retainBookCover } from '../services/bookCover.ts';
+import { availableCollectionName, collectionNameError } from '../services/collections.ts';
+import { canUseNativeImport } from '../services/nativeImport.ts';
+import { formatBytes } from '../services/platform.ts';
+import { playSharedCoverFlight } from '../services/readerTransition.ts';
+import { resolveBookFormat } from '../services/utils.ts';
+import type { Book, Collection } from '../types.ts';
+import BookCard from './BookCard.vue';
+import CollectionCard from './CollectionCard.vue';
+import DesktopScrollbar from './DesktopScrollbar.vue';
+import MdIcon from './MdIcon.vue';
+import MobileBottomSheet from './MobileBottomSheet.vue';
+import ShelfBatchBar from './ShelfBatchBar.vue';
+
+const props = defineProps({
+  blocked: Boolean,
+  importing: Boolean,
+  manageStorageAction: { type: Function as PropType<(id: string) => Promise<string | undefined>>, required: true }
+});
+
+const emit = defineEmits<{
+  'detail-change': [open: boolean];
+  read: [id: string, cover: HTMLElement | null];
+  'book-detail': [id: string, cover: HTMLElement | null, trigger: HTMLElement | null];
+  'import-files': [collectionId: string];
+}>();
+
+const { t, locale } = useI18n();
+const shelf = useShelfStore();
+const { pendingShelfDialog, askShelfDialog } = useShelfDialogs();
+const { isCompact } = useViewport();
+
+const activeId = ref<string | null>(null);
+const collection = computed(() => activeId.value ? shelf.collectionsById.get(activeId.value) ?? null : null);
+
+const VIEW_MODE_KEY = 'homura_collection_view_mode';
+function readSavedViewMode(): 'grid' | 'list' {
+  try {
+    return localStorage.getItem(VIEW_MODE_KEY) === 'list' ? 'list' : 'grid';
+  } catch {
+    return 'grid';
+  }
+}
+const viewMode = ref<'grid' | 'list'>(readSavedViewMode());
+let viewSwitchToken = 0;
+let viewSwitchFrame = 0;
+
+function restoreScrollTop(scroller: HTMLElement, savedTop: number) {
+  const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  const targetTop = Math.min(savedTop, maxScroll);
+  if (Math.abs(scroller.scrollTop - targetTop) > 1) {
+    scroller.scrollTop = targetTop;
+  }
+}
+
+function setViewMode(mode: 'grid' | 'list') {
+  if (viewMode.value === mode) return;
+  const scroller = pageEl.value;
+  const stage = booksStageEl.value;
+  const savedTop = scroller?.scrollTop ?? 0;
+  const prevHeight = stage?.offsetHeight ?? 0;
+  const token = ++viewSwitchToken;
+  if (viewSwitchFrame) {
+    window.cancelAnimationFrame(viewSwitchFrame);
+    viewSwitchFrame = 0;
+  }
+  if (stage && prevHeight > 0) {
+    stage.style.minHeight = `${prevHeight}px`;
+  }
+  viewMode.value = mode;
+  try { localStorage.setItem(VIEW_MODE_KEY, mode); } catch {}
+  void nextTick(() => {
+    if (token !== viewSwitchToken) return;
+    if (stage) stage.style.minHeight = '';
+    if (!scroller || !scroller.isConnected || savedTop <= 0) return;
+    restoreScrollTop(scroller, savedTop);
+    viewSwitchFrame = window.requestAnimationFrame(() => {
+      viewSwitchFrame = 0;
+      if (token !== viewSwitchToken || !scroller.isConnected) return;
+      restoreScrollTop(scroller, savedTop);
+    });
+  });
+}
+
+const query = ref('');
+const searchOpen = ref(false);
+const sortKey = computed({
+  get: () => shelf.sortKey,
+  set: value => { shelf.sortKey = value; }
+});
+const selecting = ref(false);
+const selectedIds = ref<string[]>([]);
+const selectedCollectionIds = ref<string[]>([]);
+const busy = ref(false);
+const actionError = ref('');
+const moreMenuOpen = ref(false);
+const dragOverBack = ref(false);
+
+const layerEl = shallowRef<HTMLElement | null>(null);
+const clipEl = shallowRef<HTMLElement | null>(null);
+const surfaceEl = shallowRef<HTMLElement | null>(null);
+const pageEl = shallowRef<HTMLElement | null>(null);
+const backEl = shallowRef<HTMLButtonElement | null>(null);
+const heroCoverEl = shallowRef<HTMLElement | null>(null);
+const moreMenuWrapEl = shallowRef<HTMLElement | null>(null);
+const moreBtnEl = shallowRef<HTMLButtonElement | null>(null);
+const searchInputEl = shallowRef<HTMLInputElement | null>(null);
+const booksStageEl = shallowRef<HTMLElement | null>(null);
+const loadMoreSentinel = shallowRef<HTMLElement | null>(null);
+
+const preparing = ref(false);
+const settled = ref(false);
+const returning = ref(false);
+const heldCover = shallowRef<string | null>(null);
+
+let origin: HTMLElement | null = null;
+let trigger: HTMLElement | null = null;
+let motion: ReturnType<typeof createSettingsTransition> = null;
+let coverFlight: ReturnType<typeof playSharedCoverFlight> = null;
+let releaseFlightCover: (() => void) | undefined;
+let releaseHeldCover: (() => void) | undefined;
+let afterReturn: (() => void) | undefined;
+let backRequested = false;
+let backTimer: number | undefined;
+let gestureStart: number | null = null;
+
+// 面包屑链路
+const breadcrumbs = computed(() => {
+  const list: Collection[] = [];
+  for (let current = collection.value; current; current = shelf.collectionsById.get(current.parentId ?? '') ?? null) {
+    list.push(current);
+  }
+  return list.reverse();
+});
+
+const backLabel = computed(() => collection.value?.parentId ? t('返回上一级') : t('返回书架'));
+
+// 整个分支下的全部书籍（含子书库，用于汇总进度、封面堆叠、一键续读）
+const branchBooks = computed(() => {
+  if (!collection.value) return [];
+  return sortShelfBooks(shelf.branchBooks.get(collection.value.id) ?? [], sortKey.value, shelf.progressMap);
+});
+
+const directBooks = computed(() => {
+  if (!collection.value) return [];
+  const ids = new Set(collection.value.bookIds);
+  return sortShelfBooks(shelf.library.filter(item => ids.has(item.id)), sortKey.value, shelf.progressMap);
+});
+
+const displayBooks = computed(() => {
+  const keyword = query.value.trim();
+  if (!keyword) return directBooks.value;
+  return directBooks.value.filter(book => matchesBookQuery(book, keyword));
+});
+
+const INITIAL_RENDER_LIMIT = 96;
+const RENDER_STEP = 96;
+const renderLimit = ref(INITIAL_RENDER_LIMIT);
+const renderedBooks = computed(() => displayBooks.value.length > renderLimit.value
+  ? displayBooks.value.slice(0, renderLimit.value)
+  : displayBooks.value);
+let loadMoreObserver: IntersectionObserver | null = null;
+
+const childCollections = computed(() => {
+  if (!collection.value) return [];
+  const keyword = normalizeBookTitle(query.value);
+  const children = shelf.collections.filter(item => item.parentId === collection.value?.id && (
+    !keyword
+    || normalizeBookTitle(item.title).includes(keyword)
+    || (shelf.branchBooks.get(item.id) ?? []).some(book => matchesBookQuery(book, query.value.trim()))
+  ));
+  return children.sort((a, b) => compareBookTitles(a, b));
+});
+
+// 封面堆叠：主封面 + 最多 2 张后景封面
+const leadBook = computed(() => (
+  branchBooks.value.find(book => book.cover || hasStoredBookCover(book)) ?? branchBooks.value[0] ?? null
+));
+const leadCoverUrl = computed(() => heldCover.value || shelf.coverFor(leadBook.value));
+
+const stackBackCovers = computed(() => {
+  const leadId = leadBook.value?.id;
+  return branchBooks.value
+    .filter(item => item.id !== leadId)
+    .slice(0, 2)
+    .map(item => ({ id: item.id, url: shelf.coverFor(item) }))
+    .filter(item => !!item.url);
+});
+
+watch(branchBooks, list => {
+  for (const item of list.slice(0, 4)) requestBookCover(item);
+}, { immediate: true });
+
+// Hero 元信息
+const dominantFormat = computed(() => {
+  const counts = new Map<string, number>();
+  for (const item of branchBooks.value) {
+    const fmt = resolveBookFormat(item);
+    const label = fmt === 'markdown' ? 'MD' : fmt === 'images' ? t('图片文件夹') : fmt?.toUpperCase() || '';
+    if (label) counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  let top = '';
+  let max = 0;
+  for (const [label, count] of counts) {
+    if (count > max) {
+      top = label;
+      max = count;
+    }
+  }
+  return top;
+});
+
+const totalSizeLabel = computed(() => {
+  let bytes = 0;
+  for (const item of branchBooks.value) {
+    if (typeof item.size === 'number' && Number.isFinite(item.size) && item.size > 0) bytes += item.size;
+  }
+  return bytes > 0 ? formatBytes(bytes) : '';
+});
+
+const metaItems = computed(() => {
+  const items: string[] = [];
+  items.push(t('{0} 册', { 0: branchBooks.value.length }));
+  if (childCollections.value.length) items.push(t('{0} 个子书库', { 0: childCollections.value.length }));
+  if (dominantFormat.value) items.push(dominantFormat.value);
+  if (totalSizeLabel.value) items.push(totalSizeLabel.value);
+  return items;
+});
+
+const heroSubtitle = computed(() => {
+  const authors = new Set(branchBooks.value.map(item => item.author?.trim()).filter((v): v is string => !!v));
+  if (authors.size === 1) return [...authors][0];
+  if (collection.value?.createdAt) {
+    const date = formatDateStamp(collection.value.createdAt);
+    if (date) return `${t('加入书架')} ${date}`;
+  }
+  return '';
+});
+
+// 全库进度聚合
+function bookProgressRatio(book: Book): number {
+  const info = shelf.progressInfoFor(book.id);
+  if (info && typeof info.percent === 'number') return Math.max(0, Math.min(1, info.percent / 100));
+  const rec = shelf.progressMap[book.id];
+  if (typeof rec?.ratio === 'number' && Number.isFinite(rec.ratio)) return Math.max(0, Math.min(1, rec.ratio));
+  return 0;
+}
+
+const aggregatePercent = computed(() => {
+  if (!branchBooks.value.length) return 0;
+  let sum = 0;
+  for (const item of branchBooks.value) sum += bookProgressRatio(item);
+  return Math.max(0, Math.min(100, Math.round((sum / branchBooks.value.length) * 100)));
+});
+
+const finishedBookCount = computed(() => branchBooks.value.filter(item => bookProgressRatio(item) >= 0.98).length);
+
+const totalReadingDurationSeconds = computed(() => {
+  let totalMs = 0;
+  for (const item of branchBooks.value) {
+    totalMs += shelf.progressMap[item.id]?.readingDurationMs ?? 0;
+  }
+  return Math.max(0, Math.floor(totalMs / 1000));
+});
+
+const totalReadingDuration = computed(() => {
+  const seconds = totalReadingDurationSeconds.value;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes >= 60) return t('{0} 小时 {1} 分', { 0: Math.floor(minutes / 60), 1: minutes % 60 });
+  return minutes > 0 ? t('{0} 分钟', { 0: minutes }) : t('{0} 秒', { 0: seconds });
+});
+
+function formatDateStamp(timestamp: number | undefined) {
+  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp <= 0) return '';
+  try {
+    return new Intl.DateTimeFormat(locale.value || undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric'
+    }).format(new Date(timestamp));
+  } catch {
+    return new Date(timestamp).toLocaleDateString();
+  }
+}
+
+const latestReadBook = computed(() => {
+  let latest: Book | null = null;
+  let latestTime = 0;
+  for (const item of branchBooks.value) {
+    const updated = shelf.progressMap[item.id]?.updatedAt ?? item.lastReadAt ?? 0;
+    if (updated > latestTime) {
+      latestTime = updated;
+      latest = item;
+    }
+  }
+  return latest;
+});
+
+const lastReadLabel = computed(() => {
+  const item = latestReadBook.value;
+  if (!item) return '';
+  return formatDateStamp(shelf.progressMap[item.id]?.updatedAt ?? item.lastReadAt);
+});
+
+const hasAnyReadingProgress = computed(() => !!latestReadBook.value);
+const resumeTargetBook = computed(() => latestReadBook.value ?? branchBooks.value[0] ?? null);
+
+const resumeHint = computed(() => {
+  const target = resumeTargetBook.value;
+  if (!target) return '';
+  const info = shelf.progressInfoFor(target.id);
+  const rawTitle = target.title ?? '';
+  const title = rawTitle.length > 16 ? `${rawTitle.slice(0, 15)}…` : rawTitle;
+  if (info && typeof info.percent === 'number' && info.percent > 0) return title ? `${title} · ${info.percent}%` : `${info.percent}%`;
+  return branchBooks.value.length > 1 ? title : '';
+});
+
+// 排序轮换按钮提示
+const sortButtonTitle = computed(() => {
+  const map: Record<string, string> = {
+    title: t('书名 · 数字 / 字母 / 拼音'),
+    recent: t('最近添加'),
+    progress: t('阅读进度')
+  };
+  return `${t('排序方式')}：${map[sortKey.value] || sortKey.value}`;
+});
+
+function cycleSortKey() {
+  const order = ['title', 'recent', 'progress'] as const;
+  const idx = order.indexOf(sortKey.value as typeof order[number]);
+  sortKey.value = order[(idx + 1) % order.length];
+}
+
+// 批量选择状态
+const canSelect = computed(() => displayBooks.value.length > 0 || childCollections.value.length > 0);
+const selectionCount = computed(() => selectedIds.value.length + selectedCollectionIds.value.length);
+const allSelected = computed(() => {
+  const total = displayBooks.value.length + childCollections.value.length;
+  return total > 0
+    && displayBooks.value.every(book => selectedIds.value.includes(book.id))
+    && childCollections.value.every(child => selectedCollectionIds.value.includes(child.id));
+});
+const canManageStorage = computed(() => !busy.value && selectedIds.value.length === 1
+  && !selectedCollectionIds.value.length && canUseNativeImport()
+  && shelf.library.some(book => book.id === selectedIds.value[0] && !book.remote));
+
+function clearSelection() {
+  selectedIds.value = [];
+  selectedCollectionIds.value = [];
+}
+
+function startSelection() {
+  if (!canSelect.value) return;
+  moreMenuOpen.value = false;
+  selecting.value = true;
+}
+
+function closeSelection() {
+  selecting.value = false;
+  clearSelection();
+}
+
+function selectAll() {
+  if (allSelected.value) {
+    clearSelection();
+    return;
+  }
+  selectedIds.value = displayBooks.value.map(book => book.id);
+  selectedCollectionIds.value = childCollections.value.map(child => child.id);
+}
+
+function toggleCollectionSelection(id: string) {
+  selectedCollectionIds.value = selectedCollectionIds.value.includes(id)
+    ? selectedCollectionIds.value.filter(item => item !== id)
+    : [...selectedCollectionIds.value, id];
+}
+
+// 封面与飞行动画
+function holdCover() {
+  if (!leadCoverUrl.value || releaseHeldCover) return;
+  heldCover.value = leadCoverUrl.value;
+  releaseHeldCover = retainBookCover(heldCover.value);
+}
+
+function clearHeldCover() {
+  heldCover.value = null;
+  releaseHeldCover?.();
+  releaseHeldCover = undefined;
+}
+
+function stopCoverFlight() {
+  coverFlight?.cancel();
+  coverFlight = null;
+  releaseFlightCover?.();
+  releaseFlightCover = undefined;
+}
+
+function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | null) {
+  stopCoverFlight();
+  const layer = layerEl.value;
+  const cardCover = origin?.isConnected ? origin : null;
+  const detailCover = heroCoverEl.value;
+  if (!layer || !cardCover || !detailCover) return;
+
+  if (direction === 'open') {
+    const fromRect = cardCover.getBoundingClientRect();
+    const toRect = targetRect ?? detailCover.getBoundingClientRect();
+    if (!fromRect.width || !fromRect.height || !toRect.width || !toRect.height) return;
+    const flying = playSharedCoverFlight({
+      source: cardCover,
+      target: detailCover,
+      layer,
+      fromRect,
+      toRect,
+      duration: 380,
+      easing: 'cubic-bezier(0.55, 0, 0.65, 0.88)'
+    });
+    if (!flying) return;
+    const img = detailCover.querySelector('img');
+    releaseFlightCover = retainBookCover(img?.currentSrc || img?.src || leadCoverUrl.value);
+    coverFlight = flying;
+    void flying.finished.finally(() => {
+      if (coverFlight === flying) {
+        coverFlight = null;
+        releaseFlightCover?.();
+        releaseFlightCover = undefined;
+      }
+    });
+    return;
+  }
+
+  const fromRect = detailCover.getBoundingClientRect();
+  const toRect = cardCover.getBoundingClientRect();
+  const viewportHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+  if (fromRect.bottom <= 0 || fromRect.top >= viewportHeight || !toRect.width || !toRect.height) return;
+  const flying = playSharedCoverFlight({
+    source: detailCover,
+    target: cardCover,
+    layer,
+    cloneElement: detailCover,
+    fromRect,
+    toRect,
+    duration: 280,
+    easing: 'cubic-bezier(0.35, 0.12, 0.45, 1)'
+  });
+  if (!flying) return;
+  const img = detailCover.querySelector('img');
+  releaseFlightCover = retainBookCover(img?.currentSrc || img?.src || leadCoverUrl.value);
+  coverFlight = flying;
+  void flying.finished.finally(() => {
+    if (coverFlight === flying) {
+      coverFlight = null;
+      releaseFlightCover?.();
+      releaseFlightCover = undefined;
+    }
+  });
+}
+
+function readHistoryId(state: unknown = window.history.state) {
+  return state && typeof state === 'object' && 'homuraCollectionDetail' in state && typeof state.homuraCollectionDetail === 'string'
+    ? state.homuraCollectionDetail : null;
+}
+
+function measure() {
+  const card = origin?.isConnected ? origin : null;
+  const rect = card?.getBoundingClientRect();
+  if (!card || !rect) return null;
+  const viewportWidth = document.documentElement.clientWidth;
+  const viewportHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+  const x = Math.max(0, rect.left);
+  const y = Math.max(0, rect.top);
+  const endX = Math.min(viewportWidth, rect.right);
+  const endY = Math.min(viewportHeight, rect.bottom);
+  if (endX <= x || endY <= y) return null;
+  const radius = `${parseFloat(getComputedStyle(card).borderTopLeftRadius) || 0}px`;
+  const inset = `${y}px ${viewportWidth - endX}px ${viewportHeight - endY}px ${x}px`;
+  return {
+    inset,
+    radius,
+    clipPath: `inset(${inset} round ${radius})`,
+    transform: `translate3d(${x}px, ${y}px, 0px)`
+  };
+}
+
+function finishMotion() {
+  motion?.destroy();
+  motion = null;
+  gestureStart = null;
+  preparing.value = false;
+  settled.value = !!activeId.value && !returning.value;
+  if (!returning.value) return;
+
+  stopCoverFlight();
+  returning.value = false;
+  window.clearTimeout(backTimer);
+  backRequested = false;
+  moreMenuOpen.value = false;
+  closeSelection();
+  query.value = '';
+  searchOpen.value = false;
+  activeId.value = null;
+  clearHeldCover();
+  origin = null;
+  const focusTarget = trigger;
+  trigger = null;
+  emit('detail-change', false);
+  const navigate = afterReturn;
+  afterReturn = undefined;
+  if (navigate) navigate();
+  else if (focusTarget?.isConnected) void nextTick(() => focusTarget.focus({ preventScroll: true }));
+}
+
+function startMotion(progress: 0 | 1, anchor = measure()) {
+  if (!motion && anchor && clipEl.value && surfaceEl.value && pageEl.value) {
+    motion = createSettingsTransition(clipEl.value, surfaceEl.value, pageEl.value, anchor, progress, finishMotion);
+  }
+  return motion;
+}
+
+function enter(id: string, animate: boolean) {
+  const anchor = measure();
+  preparing.value = animate && !!anchor;
+  settled.value = !preparing.value;
+  actionError.value = '';
+  moreMenuOpen.value = false;
+  closeSelection();
+  query.value = '';
+  searchOpen.value = false;
+  activeId.value = id;
+  emit('detail-change', true);
+  void nextTick(() => {
+    if (activeId.value !== id || returning.value) return;
+    const targetCoverRect = preparing.value ? heroCoverEl.value?.getBoundingClientRect() ?? null : null;
+    const opening = preparing.value ? startMotion(1, anchor) : null;
+    preparing.value = false;
+    if (opening) {
+      opening.playTo(0, finishMotion);
+      launchCoverFlight('open', targetCoverRect);
+    } else settled.value = true;
+    if (!props.blocked) backEl.value?.focus({ preventScroll: true });
+    observeLoadMore();
+  });
+}
+
+function open(id: string, cover: HTMLElement | null = null, focusTarget: HTMLElement | null = null) {
+  if (!shelf.collectionsById.has(id) || props.blocked) return;
+  if (activeId.value) {
+    navigateToCollection(id);
+    return;
+  }
+  origin = cover;
+  trigger = focusTarget;
+  try {
+    window.history.pushState({ ...window.history.state, homuraCollectionDetail: id }, '');
+  } catch (error) {
+    console.warn('[HOMURA] 写入书库详情历史失败', error);
+  }
+  enter(id, true);
+}
+
+function navigateToCollection(id: string, pushHistory = true) {
+  if (!shelf.collectionsById.has(id) || id === activeId.value || returning.value) return;
+  stopCoverFlight();
+  moreMenuOpen.value = false;
+  closeSelection();
+  query.value = '';
+  searchOpen.value = false;
+  actionError.value = '';
+  clearHeldCover();
+  activeId.value = id;
+  if (pushHistory) {
+    try {
+      window.history.pushState({ ...window.history.state, homuraCollectionDetail: id }, '');
+    } catch (error) {
+      console.warn('[HOMURA] 写入子书库历史失败', error);
+    }
+  }
+  pageEl.value?.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function openSubCollection(id: string) {
+  navigateToCollection(id, true);
+}
+
+function closeToCover() {
+  if (!activeId.value || returning.value) return;
+  stopCoverFlight();
+  moreMenuOpen.value = false;
+  closeSelection();
+  holdCover();
+  const shouldFlyBack = gestureStart === null;
+  returning.value = true;
+  const closing = startMotion(0);
+  if (closing) {
+    closing.playTo(1, finishMotion, gestureStart === null ? undefined : 180);
+    if (shouldFlyBack) launchCoverFlight('close');
+  } else finishMotion();
+}
+
+function dismissBack() {
+  if (!activeId.value) return false;
+  if (moreMenuOpen.value) {
+    moreMenuOpen.value = false;
+    return true;
+  }
+  if (selecting.value) {
+    closeSelection();
+    return true;
+  }
+  if (props.blocked || busy.value || returning.value || backRequested || pendingShelfDialog.value) return true;
+  if (readHistoryId() === activeId.value) {
+    backRequested = true;
+    try { window.history.back(); } catch (error) {
+      console.warn('[HOMURA] 返回书架历史失败', error);
+    }
+    backTimer = window.setTimeout(() => {
+      if (!backRequested) return;
+      backRequested = false;
+      const parentId = collection.value?.parentId;
+      if (parentId && shelf.collectionsById.has(parentId)) {
+        navigateToCollection(parentId, false);
+        return;
+      }
+      if (readHistoryId() === activeId.value) {
+        const state = { ...window.history.state };
+        delete state.homuraCollectionDetail;
+        try { window.history.replaceState(state, ''); } catch (error) {
+          console.warn('[HOMURA] 清除书库详情历史失败', error);
+        }
+      }
+      closeToCover();
+    }, 600);
+  } else {
+    const parentId = collection.value?.parentId;
+    if (parentId && shelf.collectionsById.has(parentId)) {
+      navigateToCollection(parentId, false);
+    } else {
+      closeToCover();
+    }
+  }
+  return true;
+}
+
+function leaveDetail(navigate: () => void) {
+  if (!activeId.value) return false;
+  if (busy.value || pendingShelfDialog.value) return true;
+  moreMenuOpen.value = false;
+  closeSelection();
+  afterReturn = navigate;
+  closeToCover();
+  return true;
+}
+
+function restoreFromHistory() {
+  window.clearTimeout(backTimer);
+  backRequested = false;
+  const id = readHistoryId();
+  if (id && id === activeId.value) {
+    if (returning.value) {
+      returning.value = false;
+      afterReturn = undefined;
+      clearHeldCover();
+      motion?.playTo(0, finishMotion);
+    }
+    return;
+  }
+  if (id && shelf.collectionsById.has(id)) {
+    if (activeId.value) navigateToCollection(id, false);
+    else enter(id, false);
+  } else if (activeId.value) {
+    closeToCover();
+  }
+}
+
+function canUsePredictiveBack() {
+  return !!activeId.value && !collection.value?.parentId && !props.blocked && !busy.value
+    && !pendingShelfDialog.value && !backRequested && !returning.value && !selecting.value && !moreMenuOpen.value;
+}
+
+function onPredictiveBack(event: NativeBackEvent) {
+  if (event.phase === 'invoked') {
+    dismissBack();
+  } else if (canUsePredictiveBack()) {
+    if (event.phase === 'started') {
+      moreMenuOpen.value = false;
+      gestureStart = startMotion(0)?.pause() ?? null;
+    } else if (event.phase === 'progressed' && gestureStart !== null) {
+      const progress = Math.max(0, Math.min(1, event.progress ?? 0));
+      motion?.seek(gestureStart + (1 - gestureStart) * progress);
+    } else if (event.phase === 'cancelled') {
+      gestureStart = null;
+      motion?.playTo(0, finishMotion);
+    }
+  }
+}
+
+// 交互操作
+function openSearch() {
+  searchOpen.value = true;
+  void nextTick(() => searchInputEl.value?.focus({ preventScroll: true }));
+}
+
+function clearSearch() {
+  query.value = '';
+  searchInputEl.value?.focus({ preventScroll: true });
+}
+
+function onSearchEsc() {
+  if (query.value) {
+    clearSearch();
+  } else {
+    searchOpen.value = false;
+    searchInputEl.value?.blur();
+  }
+}
+
+function onSearchBlur() {
+  if (!query.value.trim()) searchOpen.value = false;
+}
+
+function onPagePointerDown(event: PointerEvent) {
+  if (!moreMenuOpen.value) return;
+  const target = event.target;
+  if (target instanceof Node && moreMenuWrapEl.value?.contains(target)) return;
+  moreMenuOpen.value = false;
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (!activeId.value || props.blocked || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+    if (!selecting.value) {
+      event.preventDefault();
+      openSearch();
+    }
+    return;
+  }
+  if (event.key !== 'Escape') return;
+  if (moreMenuOpen.value) {
+    moreMenuOpen.value = false;
+    moreBtnEl.value?.focus({ preventScroll: true });
+    event.preventDefault();
+    return;
+  }
+  if (selecting.value) {
+    closeSelection();
+    event.preventDefault();
+    return;
+  }
+  if (dismissBack()) event.preventDefault();
+}
+
+async function perform(action: () => Promise<unknown>) {
+  if (busy.value || props.blocked || returning.value) return;
+  actionError.value = '';
+  busy.value = true;
+  try {
+    await action();
+  } catch (error) {
+    console.warn('[HOMURA] 书库操作失败', error);
+    actionError.value = (error as Error)?.message || t('书库操作失败，请重试');
+  } finally {
+    busy.value = false;
+  }
+}
+
+function readResumeBook() {
+  const target = resumeTargetBook.value;
+  if (!target || busy.value) return;
+  emit('read', target.id, heroCoverEl.value);
+}
+
+function onBookCardOpen(id: string, cover: HTMLElement | null) {
+  if (selecting.value) {
+    selectedIds.value = selectedIds.value.includes(id)
+      ? selectedIds.value.filter(item => item !== id)
+      : [...selectedIds.value, id];
+    return;
+  }
+  emit('read', id, cover);
+}
+
+function onListRowClick(id: string, event: MouseEvent) {
+  const row = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  const cover = row?.querySelector<HTMLElement>('[data-book-cover]') ?? null;
+  onBookCardOpen(id, cover);
+}
+
+function onListDetailClick(id: string, event: MouseEvent) {
+  const triggerBtn = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  const itemEl = triggerBtn?.closest<HTMLElement>('[data-book-id]');
+  const cover = itemEl?.querySelector<HTMLElement>('[data-book-cover]') ?? null;
+  emit('book-detail', id, cover, triggerBtn);
+}
+
+function bookRowPercent(item: Book): number | null {
+  const info = shelf.progressInfoFor(item.id);
+  if (info && typeof info.percent === 'number') return info.percent;
+  const rec = shelf.progressMap[item.id];
+  if (typeof rec?.ratio === 'number' && Number.isFinite(rec.ratio)) return Math.max(0, Math.min(100, Math.round(rec.ratio * 100)));
+  return null;
+}
+
+function bookRowMeta(item: Book): string {
+  const parts: string[] = [];
+  const fmt = resolveBookFormat(item);
+  const fmtLabel = fmt === 'markdown' ? 'MD' : fmt === 'images' ? t('图片文件夹') : fmt?.toUpperCase() || '';
+  if (fmtLabel) parts.push(fmtLabel);
+  if (typeof item.size === 'number' && item.size > 0) parts.push(formatBytes(item.size));
+  const last = formatDateStamp(shelf.progressMap[item.id]?.updatedAt ?? item.lastReadAt);
+  if (last) parts.push(`${t('上次阅读')} ${last}`);
+  return parts.join(' · ');
+}
+
+function importIntoCollection() {
+  if (busy.value || props.importing || !collection.value) return;
+  moreMenuOpen.value = false;
+  emit('import-files', collection.value.id);
+}
+
+function bookTriggerFromEvent(target: EventTarget | null) {
+  const card = target instanceof Element ? target.closest<HTMLElement>('[data-book-id]') : null;
+  const cover = card?.querySelector<HTMLElement>('[data-book-cover]');
+  const id = card?.dataset.bookId;
+  if (!card || !cover || !id) return null;
+  return { id, cover, button: card instanceof HTMLButtonElement ? card : card.querySelector<HTMLElement>('.md-shelf-open') };
+}
+
+function onGridContextMenu(event: MouseEvent) {
+  if (selecting.value) return;
+  const item = bookTriggerFromEvent(event.target);
+  if (!item) return;
+  event.preventDefault();
+  emit('book-detail', item.id, item.cover, item.button);
+}
+
+function onGridKeydown(event: KeyboardEvent) {
+  if (selecting.value || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return;
+  const item = bookTriggerFromEvent(event.target);
+  if (!item) return;
+  event.preventDefault();
+  emit('book-detail', item.id, item.cover, item.button);
+}
+
+function onBookDrag(event: DragEvent, id: string) {
+  const ids = selectedIds.value.includes(id) ? selectedIds.value : [id];
+  event.dataTransfer?.setData('application/x-homura-books', JSON.stringify(ids));
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+}
+
+function moveDropped(ids: string[], target: string | null) {
+  return perform(async () => {
+    await shelf.moveBooks(ids, target);
+    closeSelection();
+  });
+}
+
+function onBackDragOver(event: DragEvent) {
+  if (Array.from(event.dataTransfer?.types || []).includes('application/x-homura-books')) {
+    event.preventDefault();
+    dragOverBack.value = true;
+  }
+}
+
+function onBackDrop(event: DragEvent) {
+  dragOverBack.value = false;
+  if (!Array.from(event.dataTransfer?.types || []).includes('application/x-homura-books')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  try {
+    const ids = JSON.parse(event.dataTransfer!.getData('application/x-homura-books'));
+    if (Array.isArray(ids)) void moveDropped(ids.filter((id): id is string => typeof id === 'string'), collection.value?.parentId ?? null);
+  } catch (err) {
+    console.warn('[HOMURA] 拖动书本失败', err);
+  }
+}
+
+function moveSelectionOut() {
+  if (!selectedIds.value.length) return;
+  return perform(async () => {
+    await shelf.moveBooks(selectedIds.value, collection.value?.parentId ?? null);
+    closeSelection();
+  });
+}
+
+function manageSelectedStorage() {
+  const id = selectedIds.value[0];
+  if (!id) return;
+  return perform(async () => {
+    actionError.value = await props.manageStorageAction(id) ?? '';
+  });
+}
+
+async function deleteSelected() {
+  const bookCount = selectedIds.value.length;
+  const collectionCount = selectedCollectionIds.value.length;
+  if ((!bookCount && !collectionCount) || busy.value) return;
+  const changes: string[] = [];
+  if (bookCount) changes.push(t('删除选中的 {0} 本作品、应用内存档与阅读记录', { 0: bookCount }));
+  if (collectionCount) {
+    const hasChildren = shelf.collections.some(item => item.parentId && selectedCollectionIds.value.includes(item.parentId));
+    changes.push(t(hasChildren ? '删除选中的 {0} 个书库（直接收录的作品移回主页，子书库提升一级）' : '删除选中的 {0} 个书库（书库内作品会移回主页）', { 0: collectionCount }));
+  }
+  const confirmed = await askShelfDialog({
+    kind: 'confirm',
+    intent: 'delete',
+    removesFiles: bookCount > 0,
+    title: collectionCount && !bookCount ? t('删除书库') : bookCount && !collectionCount ? t('删除书本') : t('删除所选内容'),
+    message: t('将{0}。此操作无法撤销。', { 0: changes.join('；') }),
+    confirmLabel: t('确认删除')
+  });
+  if (confirmed !== true) return;
+  const bookIds = [...selectedIds.value];
+  const collectionIds = [...selectedCollectionIds.value];
+  await perform(async () => {
+    for (const id of bookIds) await shelf.removeBook(id);
+    for (const id of collectionIds) await shelf.deleteCollection(id);
+    closeSelection();
+  });
+}
+
+function renameCurrentCollection() {
+  const item = collection.value;
+  if (!item) return;
+  return perform(async () => {
+    const title = await askShelfDialog({
+      kind: 'name',
+      intent: 'rename',
+      title: t('重命名书库'),
+      initialName: item.title,
+      validate: name => collectionNameError(name, shelf.collections, item.id, item.parentId)
+    });
+    if (typeof title === 'string') await shelf.renameCollection(item.id, title);
+  });
+}
+
+function createSubCollection() {
+  const parentId = collection.value?.id;
+  if (!parentId) return;
+  return perform(async () => {
+    const title = await askShelfDialog({
+      kind: 'name',
+      title: t('新建子书库'),
+      initialName: availableCollectionName(t('新建书库'), shelf.collections, parentId),
+      validate: name => collectionNameError(name, shelf.collections, null, parentId)
+    });
+    if (typeof title === 'string') await shelf.createCollection(title, parentId);
+  });
+}
+
+async function deleteCurrentCollection() {
+  const item = collection.value;
+  if (!item) return;
+  let deleted = false;
+  const hasChildren = shelf.collections.some(child => child.parentId === item.id);
+  await perform(async () => {
+    const confirmed = await askShelfDialog({
+      kind: 'confirm',
+      intent: 'delete',
+      title: t('删除书库'),
+      message: t('将{0}。此操作无法撤销。', {
+        0: t(hasChildren ? '删除选中的 {0} 个书库（直接收录的作品移回主页，子书库提升一级）' : '删除选中的 {0} 个书库（书库内作品会移回主页）', { 0: 1 })
+      }),
+      confirmLabel: t('确认删除')
+    });
+    if (confirmed !== true) return;
+    await shelf.deleteCollection(item.id);
+    deleted = true;
+  });
+  if (deleted) {
+    const parentId = item.parentId;
+    if (readHistoryId() === item.id) dismissBack();
+    else if (parentId && shelf.collectionsById.has(parentId)) navigateToCollection(parentId, false);
+    else closeToCover();
+  }
+}
+
+function onMenuImport() {
+  moreMenuOpen.value = false;
+  importIntoCollection();
+}
+
+function onMenuRename() {
+  moreMenuOpen.value = false;
+  return renameCurrentCollection();
+}
+
+function onMenuCreateSub() {
+  moreMenuOpen.value = false;
+  return createSubCollection();
+}
+
+function onMenuDelete() {
+  moreMenuOpen.value = false;
+  return deleteCurrentCollection();
+}
+
+function observeLoadMore() {
+  if (!loadMoreObserver) {
+    loadMoreObserver = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        if (renderLimit.value < displayBooks.value.length) {
+          renderLimit.value += RENDER_STEP;
+          void nextTick(observeLoadMore);
+        }
+      }
+    }, { rootMargin: '900px 0px' });
+  }
+  loadMoreObserver.disconnect();
+  if (loadMoreSentinel.value && renderedBooks.value.length < displayBooks.value.length) {
+    loadMoreObserver.observe(loadMoreSentinel.value);
+  }
+}
+
+function onWindowResize() {
+  if (!activeId.value) return;
+  stopCoverFlight();
+  if (motion && (settled.value === false || returning.value)) finishMotion();
+}
+
+watch([activeId, query, sortKey], () => {
+  renderLimit.value = INITIAL_RENDER_LIMIT;
+  void nextTick(observeLoadMore);
+});
+watch([renderedBooks, viewMode], ([list, mode]) => {
+  if (mode !== 'list') return;
+  for (const item of list.slice(0, 32)) requestBookCover(item);
+}, { immediate: true });
+watch(loadMoreSentinel, observeLoadMore, { flush: 'post' });
+watch(collection, value => {
+  document.documentElement.classList.toggle('collection-detail-scroll-locked', !!value);
+  if (activeId.value && !value && !returning.value && !busy.value) closeToCover();
+});
+watch(() => shelf.collections, () => {
+  if (!activeId.value && !props.blocked && readHistoryId()) restoreFromHistory();
+});
+
+onMounted(() => {
+  window.addEventListener('popstate', restoreFromHistory);
+  window.addEventListener('keydown', onKeydown);
+  window.addEventListener('resize', onWindowResize);
+  restoreFromHistory();
+});
+
+onBeforeUnmount(() => {
+  window.clearTimeout(backTimer);
+  if (viewSwitchFrame) {
+    window.cancelAnimationFrame(viewSwitchFrame);
+    viewSwitchFrame = 0;
+  }
+  document.documentElement.classList.remove('collection-detail-scroll-locked');
+  window.removeEventListener('popstate', restoreFromHistory);
+  window.removeEventListener('keydown', onKeydown);
+  window.removeEventListener('resize', onWindowResize);
+  loadMoreObserver?.disconnect();
+  loadMoreObserver = null;
+  stopCoverFlight();
+  motion?.destroy();
+  clearHeldCover();
+});
+
+defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiveBack });
+</script>
+
+<style scoped>
+:global(html.collection-detail-scroll-locked) { overflow-y: hidden; scrollbar-gutter: auto; }
+.collection-detail-layer { position: fixed; inset: 0; z-index: 42; isolation: isolate; }
+.collection-detail-layer.is-preparing { visibility: hidden; }
+.collection-detail-clip, .collection-detail-surface, .collection-detail-page { position: absolute; inset: 0; }
+.collection-detail-surface { background: var(--md-surface-low); pointer-events: none; }
+.collection-detail-clip.is-morphing > .collection-detail-surface { clip-path: var(--settings-anchor-clip); }
+.collection-detail-surround { display: none; }
+.collection-detail-clip.is-morphing > .collection-detail-surround {
+  display: block;
+  position: absolute;
+  inset: var(--settings-anchor-inset);
+  border-radius: var(--settings-anchor-radius);
+  outline: 150vmax solid var(--md-surface-low);
+  pointer-events: none;
+}
+
+.collection-detail-page {
+  --collection-detail-gutter: 32px;
+  --collection-detail-width: 960px;
+  container: collection-detail / inline-size;
+  color: var(--md-on-surface);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  opacity: 0;
+}
+@media (min-width: 900px) {
+  .collection-detail-page {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .collection-detail-page::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
+.collection-detail-layer.is-settled .collection-detail-page { opacity: 1; }
+
+.collection-detail-masthead {
+  position: relative;
+  isolation: isolate;
+  overflow: visible;
+}
+
+.collection-detail-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: clip;
+  pointer-events: none;
+}
+
+.collection-detail-ambient {
+  position: absolute;
+  z-index: -2;
+  top: -80px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(1040px, 120%);
+  height: 440px;
+  object-fit: cover;
+  filter: blur(72px) saturate(0.82);
+  opacity: 0.1;
+  mask-image: radial-gradient(ellipse 68% 66% at 36% 42%, var(--md-shadow-color) 0%, transparent 72%);
+  -webkit-mask-image: radial-gradient(ellipse 68% 66% at 36% 42%, var(--md-shadow-color) 0%, transparent 72%);
+  pointer-events: none;
+}
+:global([data-mode="dark"]) .collection-detail-ambient {
+  opacity: 0.08;
+}
+:global(html[data-platform="android"]) .collection-detail-ambient {
+  display: none;
+}
+
+.collection-detail-expressive-shape {
+  position: absolute;
+  z-index: -1;
+  top: -56px;
+  right: max(-64px, calc(50% - 560px));
+  width: 280px;
+  height: 280px;
+  fill: var(--md-secondary-container);
+  opacity: 0.36;
+  transform: rotate(14deg);
+  pointer-events: none;
+  user-select: none;
+}
+:global([data-mode="dark"]) .collection-detail-expressive-shape {
+  opacity: 0.18;
+}
+
+.collection-detail-header,
+.collection-detail-hero,
+.collection-detail-body {
+  max-width: var(--collection-detail-width);
+  margin-inline: auto;
+  padding-inline: max(var(--collection-detail-gutter), env(safe-area-inset-left))
+    max(var(--collection-detail-gutter), env(safe-area-inset-right));
+}
+
+.collection-detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: max(var(--homura-safe-top, 0px), var(--homura-window-titlebar-inset, 0px), 24px);
+  padding-bottom: 16px;
+}
+
+.collection-detail-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.collection-detail-back {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  height: 38px;
+  padding: 0 16px 0 12px;
+  margin-inline-start: -12px;
+  border-radius: 999px;
+  color: var(--md-on-surface-variant);
+  font-size: 14px;
+  font-weight: 550;
+  transition:
+    background-color 180ms var(--md-ease-decelerate),
+    color 180ms var(--md-ease-decelerate),
+    border-radius 240ms var(--md-ease-expressive),
+    transform 240ms var(--md-ease-expressive);
+}
+.collection-detail-back.is-drop-target {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+@media (hover: hover) and (pointer: fine) {
+  .collection-detail-back:hover {
+    background: var(--md-surface-container);
+    color: var(--md-on-surface);
+  }
+}
+.collection-detail-back:active {
+  background: var(--md-surface-high);
+  color: var(--md-on-surface);
+  border-radius: 12px;
+  transform: scale(0.97);
+}
+
+.collection-detail-breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--md-on-surface-variant);
+}
+
+.collection-detail-crumb-sep {
+  flex: none;
+  opacity: 0.48;
+}
+
+.collection-detail-crumb-link,
+.collection-detail-crumb-current {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collection-detail-crumb-link {
+  padding: 4px 8px;
+  border-radius: 999px;
+  transition: background-color 150ms var(--md-ease-decelerate), color 150ms var(--md-ease-decelerate);
+}
+@media (hover: hover) and (pointer: fine) {
+  .collection-detail-crumb-link:hover {
+    background: var(--md-surface-container);
+    color: var(--md-on-surface);
+  }
+}
+
+.collection-detail-crumb-current {
+  padding-inline: 6px;
+  font-weight: 600;
+  color: var(--md-on-surface);
+}
+
+.collection-detail-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.collection-detail-batch-host {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--md-surface);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
+}
+
+.collection-detail-search {
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  border-radius: 999px;
+  background: var(--md-surface);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
+  transition: width 240ms var(--md-ease-expressive);
+}
+.collection-detail-search.is-open {
+  padding-inline-end: 6px;
+}
+
+.collection-detail-search-input {
+  width: 168px;
+  border: 0;
+  background: transparent;
+  color: var(--md-on-surface);
+  font-size: 13px;
+  font-weight: 500;
+  outline: none;
+}
+.collection-detail-search-input::placeholder {
+  color: var(--md-on-surface-variant);
+}
+
+.collection-detail-search-clear {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  color: var(--md-on-surface-variant);
+}
+
+.collection-detail-tool-btn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: var(--md-surface);
+  color: var(--md-on-surface-variant);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
+  transition:
+    background-color 160ms var(--md-ease-decelerate),
+    color 160ms var(--md-ease-decelerate),
+    border-radius 240ms var(--md-ease-expressive),
+    transform 220ms var(--md-ease-expressive);
+}
+.collection-detail-search .collection-detail-tool-btn {
+  background: transparent;
+  box-shadow: none;
+}
+.collection-detail-tool-btn.is-active {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  box-shadow: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .collection-detail-tool-btn:hover {
+    background: var(--md-surface-container);
+    color: var(--md-on-surface);
+  }
+}
+.collection-detail-tool-btn:active {
+  border-radius: 12px;
+  transform: scale(0.94);
+}
+
+.collection-detail-hero {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  align-items: center;
+  gap: 24px 44px;
+  padding-top: 12px;
+  padding-bottom: 36px;
+}
+
+/* 叠层系列封面 */
+.collection-detail-cover-stack {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  isolation: isolate;
+}
+
+.collection-detail-cover-ghost {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--md-surface-high);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 280ms var(--md-ease-decelerate), transform 340ms var(--md-ease-expressive);
+}
+.collection-detail-cover-ghost img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: saturate(0.88);
+}
+.collection-detail-cover-ghost.is-back-1 {
+  transform: translate(8px, 4px) rotate(3.2deg) scale(0.95);
+}
+.collection-detail-cover-ghost.is-back-2 {
+  z-index: -2;
+  transform: translate(16px, 8px) rotate(6.4deg) scale(0.9);
+}
+.collection-detail-layer.is-settled .collection-detail-cover-ghost.is-back-1 {
+  opacity: 0.72;
+}
+.collection-detail-layer.is-settled .collection-detail-cover-ghost.is-back-2 {
+  opacity: 0.42;
+}
+
+.collection-detail-cover {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 420 / 620;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  box-shadow:
+    0 2px 6px -2px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent),
+    0 12px 28px -10px color-mix(in oklab, var(--md-shadow-color-soft) 38%, transparent),
+    0 24px 48px -20px color-mix(in oklab, var(--md-shadow-color-soft) 22%, transparent);
+}
+:global(html[data-platform="android"]) .collection-detail-cover {
+  box-shadow: 0 8px 22px -10px color-mix(in oklab, var(--md-shadow-color-soft) 38%, transparent);
+}
+.collection-detail-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.collection-detail-cover-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px;
+  text-align: center;
+}
+.collection-detail-cover-fallback span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.collection-detail-identity {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.collection-detail-eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--md-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.collection-detail-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding-inline: 10px;
+  border-radius: 10px;
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.collection-detail-dot {
+  opacity: 0.45;
+  user-select: none;
+}
+
+.collection-detail-meta-item {
+  overflow-wrap: anywhere;
+}
+
+.collection-detail-title {
+  margin: 0;
+  font-size: clamp(26px, 3.6cqi, 38px);
+  line-height: 1.18;
+  font-weight: 720;
+  letter-spacing: -0.03em;
+  color: var(--md-on-surface);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.collection-detail-subtitle {
+  margin: 10px 0 0;
+  font-size: 15px;
+  font-weight: 480;
+  line-height: 1.45;
+  color: var(--md-on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+.collection-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 26px;
+  width: 100%;
+}
+
+.collection-detail-secondary-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.collection-detail-read {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 172px;
+  max-width: 340px;
+  min-height: 48px;
+  padding: 0 24px;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  transition:
+    border-radius 280ms var(--md-ease-expressive),
+    transform 260ms var(--md-ease-expressive),
+    background-color 180ms var(--md-ease-decelerate);
+}
+.collection-detail-read:not(:disabled):active {
+  border-radius: 14px;
+  transform: scale(0.965);
+}
+
+.collection-detail-read-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.collection-detail-position {
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid color-mix(in oklab, var(--md-on-primary) 34%, transparent);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.92;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.collection-detail-icon-btn,
+.collection-detail-tonal-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 48px;
+  border-radius: 999px;
+  background: var(--md-surface-container);
+  color: var(--md-on-surface-variant);
+  font-size: 14px;
+  font-weight: 550;
+  transition:
+    border-radius 300ms var(--md-ease-expressive),
+    transform 260ms var(--md-ease-expressive),
+    background-color 180ms var(--md-ease-decelerate),
+    color 180ms var(--md-ease-decelerate);
+}
+
+.collection-detail-icon-btn {
+  width: 48px;
+  flex: none;
+}
+
+.collection-detail-tonal-btn {
+  gap: 7px;
+  padding-inline: 18px;
+  white-space: nowrap;
+}
+
+.collection-detail-tonal-btn.is-active,
+.collection-detail-icon-btn.is-open {
+  border-radius: 15px;
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .collection-detail-icon-btn:not(:disabled):hover,
+  .collection-detail-tonal-btn:not(:disabled):hover {
+    background: var(--md-surface-high);
+    color: var(--md-on-surface);
+  }
+}
+
+.collection-detail-icon-btn:not(:disabled):active,
+.collection-detail-tonal-btn:not(:disabled):active {
+  border-radius: 12px;
+  transform: scale(0.94);
+  background: var(--md-surface-highest);
+}
+
+.collection-detail-more-wrap {
+  position: relative;
+  flex: none;
+}
+
+.collection-detail-menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 20;
+  min-width: 204px;
+  padding: 6px;
+  border-radius: 20px;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+  background: var(--md-surface);
+  box-shadow:
+    0 4px 12px -4px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent),
+    0 14px 32px -10px color-mix(in oklab, var(--md-shadow-color-soft) 28%, transparent);
+}
+
+.collection-detail-menu-divider {
+  height: 1px;
+  margin: 5px 10px;
+  background: color-mix(in oklab, var(--md-outline-variant) 45%, transparent);
+}
+
+.collection-detail-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 13px;
+  color: var(--md-on-surface);
+  font-size: 14px;
+  font-weight: 520;
+  text-align: start;
+  white-space: nowrap;
+  transition: background-color 140ms var(--md-ease-decelerate), transform 180ms var(--md-ease-expressive);
+}
+.collection-detail-menu-item:not(:disabled):active {
+  transform: scale(0.98);
+}
+.collection-detail-menu-label {
+  flex: 1;
+}
+.collection-detail-menu-item.is-danger {
+  color: var(--md-error);
+}
+@media (hover: hover) and (pointer: fine) {
+  .collection-detail-menu-item:not(:disabled):hover {
+    background: var(--md-surface-container);
+  }
+  .collection-detail-menu-item.is-danger:not(:disabled):hover {
+    background: color-mix(in oklab, var(--md-error) 10%, transparent);
+  }
+}
+
+.collection-detail-menu-enter-active {
+  transition: opacity 180ms var(--md-ease-decelerate), transform 260ms var(--md-ease-expressive);
+  transform-origin: top right;
+}
+.collection-detail-menu-leave-active {
+  transition: opacity 130ms var(--md-ease-accelerate), transform 140ms var(--md-ease-accelerate);
+  transform-origin: top right;
+}
+.collection-detail-menu-enter-from,
+.collection-detail-menu-leave-to {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.94);
+}
+
+.collection-detail-error {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--md-error);
+  overflow-wrap: anywhere;
+}
+
+.collection-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  padding-bottom: 56px;
+}
+
+.collection-detail-section {
+  padding-top: 28px;
+  border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 50%, transparent);
+}
+
+.collection-detail-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.collection-detail-section-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  color: var(--md-on-surface-variant);
+}
+
+.collection-detail-percent {
+  font-size: 26px;
+  line-height: 1;
+  font-weight: 720;
+  letter-spacing: -0.03em;
+  color: var(--md-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.collection-detail-count-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding-inline: 10px;
+  border-radius: 999px;
+  background: var(--md-surface-container);
+  color: var(--md-on-surface-variant);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.collection-detail-m3-progress {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 10px;
+  margin-bottom: 22px;
+}
+
+.collection-detail-m3-progress-active {
+  height: 100%;
+  min-width: 10px;
+  border-radius: 999px;
+  background: var(--md-primary);
+  transition: flex-grow 320ms var(--md-ease-expressive);
+}
+
+.collection-detail-m3-progress-track {
+  position: relative;
+  height: 100%;
+  min-width: 10px;
+  border-radius: 999px;
+  background: var(--md-surface-container);
+  transition: flex-grow 320ms var(--md-ease-expressive);
+}
+
+.collection-detail-m3-progress-stop {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--md-primary);
+}
+
+.collection-detail-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+}
+
+.collection-detail-metric-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 176px;
+  padding: 12px 18px 12px 12px;
+  border-radius: 20px;
+  background: var(--md-surface);
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
+}
+
+.collection-detail-metric-badge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 13px;
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.collection-detail-metric-badge.is-tertiary {
+  background: var(--md-tertiary-container);
+  color: var(--md-on-tertiary-container);
+}
+
+.collection-detail-metric-text {
+  min-width: 0;
+}
+
+.collection-detail-metric-text dt {
+  font-size: 12px;
+  color: var(--md-on-surface-variant);
+  margin-bottom: 2px;
+}
+
+.collection-detail-metric-text dd {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 660;
+  color: var(--md-on-surface);
+  font-variant-numeric: tabular-nums;
+}
+
+.collection-detail-section-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.collection-detail-view-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--md-surface-container);
+}
+
+.collection-detail-view-btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 28px;
+  border-radius: 999px;
+  color: var(--md-on-surface-variant);
+  transition:
+    background-color 160ms var(--md-ease-decelerate),
+    color 160ms var(--md-ease-decelerate),
+    transform 200ms var(--md-ease-expressive);
+}
+.collection-detail-view-btn.is-active {
+  background: var(--md-surface);
+  color: var(--md-primary);
+  box-shadow: 0 1px 4px -1px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent);
+}
+.collection-detail-view-btn:active {
+  transform: scale(0.94);
+}
+
+/* 覆盖 md-shelf-grid 在书库详情页的内边距，与上文内容左对齐 */
+.collection-detail-grid.md-shelf-grid {
+  padding: 4px 0 0;
+}
+
+/* 分卷清单视图 */
+.collection-detail-list-card {
+  overflow: hidden;
+  border-radius: 22px;
+  background: var(--md-surface);
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
+}
+
+.collection-detail-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.collection-detail-list-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 16px;
+  transition: background-color 140ms var(--md-ease-decelerate);
+}
+.collection-detail-list-item.is-selected {
+  background: color-mix(in oklab, var(--md-secondary-container) 56%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .collection-detail-list-item:hover {
+    background: var(--md-surface-container);
+  }
+}
+
+.collection-detail-list-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1;
+  min-width: 0;
+  padding: 9px 10px 9px 12px;
+  border-radius: 16px;
+  text-align: start;
+  color: var(--md-on-surface);
+}
+
+.collection-detail-list-index {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  font-size: 12px;
+  font-weight: 620;
+  color: var(--md-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+.collection-detail-list-item.is-selected .collection-detail-list-index {
+  color: var(--md-primary);
+  opacity: 1;
+}
+
+.collection-detail-list-cover {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 64px;
+  overflow: hidden;
+  border-radius: 9px;
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  box-shadow: 0 2px 8px -3px color-mix(in oklab, var(--md-shadow-color-soft) 26%, transparent);
+}
+.collection-detail-list-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.collection-detail-list-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.collection-detail-list-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--md-on-surface);
+  overflow-wrap: anywhere;
+}
+
+.collection-detail-list-meta {
+  font-size: 12px;
+  color: var(--md-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.collection-detail-list-progress {
+  display: block;
+  width: min(180px, 100%);
+  height: 4px;
+  margin-top: 2px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--md-surface-container);
+}
+.collection-detail-list-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--md-primary);
+}
+
+.collection-detail-list-pct {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--md-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.collection-detail-list-detail-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  margin-inline-end: 6px;
+  border-radius: 999px;
+  color: var(--md-on-surface-variant);
+  transition: background-color 150ms var(--md-ease-decelerate), color 150ms var(--md-ease-decelerate);
+}
+@media (hover: hover) and (pointer: fine) {
+  .collection-detail-list-detail-btn:hover {
+    background: var(--md-surface-high);
+    color: var(--md-on-surface);
+  }
+}
+
+.collection-detail-empty {
+  margin: 0;
+  padding: 44px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--md-on-surface-variant);
+}
+
+.collection-detail-page button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.collection-detail-page button:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+
+@container collection-detail (max-width: 640px) {
+  .collection-detail-expressive-shape {
+    width: 200px;
+    height: 200px;
+    top: -40px;
+    right: -48px;
+  }
+
+  .collection-detail-breadcrumbs {
+    display: none;
+  }
+
+  .collection-detail-search-input {
+    width: 120px;
+  }
+
+  .collection-detail-hero {
+    grid-template-columns: clamp(108px, 31cqi, 136px) minmax(0, 1fr);
+    align-items: start;
+    gap: 18px 20px;
+    padding-bottom: 28px;
+  }
+
+  .collection-detail-actions {
+    margin-top: 20px;
+  }
+
+  .collection-detail-read {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .collection-detail-secondary-group {
+    width: 100%;
+  }
+
+  .collection-detail-tonal-btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-inline: 14px;
+  }
+
+  .collection-detail-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .collection-detail-metric-chip {
+    min-width: 0;
+  }
+}
+
+@container collection-detail (max-width: 420px) {
+  .collection-detail-hero {
+    grid-template-columns: clamp(96px, 30cqi, 118px) minmax(0, 1fr);
+    gap: 14px 16px;
+    padding-bottom: 24px;
+  }
+
+  .collection-detail-title {
+    font-size: clamp(20px, 6cqi, 26px);
+  }
+
+  .collection-detail-metric-chip {
+    padding: 10px 12px 10px 10px;
+    gap: 10px;
+  }
+
+  .collection-detail-metric-badge {
+    width: 34px;
+    height: 34px;
+    border-radius: 11px;
+  }
+
+  .collection-detail-metric-text dd {
+    font-size: 14.5px;
+  }
+}
+
+@media (max-width: 899px) {
+  .collection-detail-page {
+    --collection-detail-gutter: 20px;
+  }
+
+  .collection-detail-header {
+    padding-top: max(env(safe-area-inset-top, 0px), var(--homura-safe-top, 0px), 12px);
+    padding-bottom: 12px;
+  }
+
+  .collection-detail-body {
+    padding-bottom: calc(36px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .collection-detail-back,
+  .collection-detail-tool-btn,
+  .collection-detail-cover-ghost,
+  .collection-detail-read,
+  .collection-detail-icon-btn,
+  .collection-detail-tonal-btn,
+  .collection-detail-menu-item,
+  .collection-detail-m3-progress-active,
+  .collection-detail-m3-progress-track,
+  .collection-detail-menu-enter-active,
+  .collection-detail-menu-leave-active {
+    transition: none;
+  }
+}
+</style>

@@ -647,6 +647,16 @@
                   </MdSwitch>
                   <MdSwitch
                     class="settings-list-row"
+                    :model-value="readerDefaults.verticalAutoRtl"
+                    :title="t('切换为竖排时自动设为从右到左，切回横排时还原为从左到右')"
+                    @update:model-value="value => settings.setReaderDefault('verticalAutoRtl', value)"
+                  >
+                    <span class="settings-value-copy">
+                      <b>{{ t('竖排联动从右到左翻页') }}</b>
+                    </span>
+                  </MdSwitch>
+                  <MdSwitch
+                    class="settings-list-row"
                     :model-value="readerDefaults.followBookLayout"
                     @update:model-value="value => settings.setReaderDefault('followBookLayout', value)"
                   >

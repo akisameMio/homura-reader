@@ -13,7 +13,7 @@
 | 移动平台 | Android arm64-v8a / armeabi-v7a APK |
 | 核心链路 | 导入、原位置入库与智能存档、本地存档、恢复、书本详情、分页/滚动阅读、目录跳转、进度记忆、多级书库、收藏、自定义封面、导入进度与失败重试、应用内更新、运行日志查看与导出均可用 |
 | 尚未完成 | 标签功能尚未实现；书签功能尚未实现 |
-| 质量保障 | 有 `node:test` + jsdom 单元测试（760 条）与 `vue-tsc` 类型检查；没有 ESLint 或 E2E，关键阅读流程仍需手动回归 |
+| 质量保障 | 有 `node:test` + jsdom 单元测试（761 条）与 `vue-tsc` 类型检查；没有 ESLint 或 E2E，关键阅读流程仍需手动回归 |
 | 许可 | MIT，完整条款见 [`LICENSE`](../LICENSE) |
 
 ## 功能概览
@@ -39,6 +39,8 @@
 - 书架与收藏支持类型筛选（全部 / 漫画 / 轻小说 / 其他），PDF 及不属于漫画、小说的书归入「其他」；还支持格式筛选（EPUB / CBZ / PDF / MOBI / AZW3 / CHM / TXT / Markdown）和三种排序（书名 / 最近添加 / 阅读进度）。默认按书名排序：数字按自然顺序排列，中文按拼音与英文字母混排。
 - 主页在同一个网格中紧接排列「继续阅读 → 书库 → 小说 → 漫画 → 其他」，不显示分类标题、不按类别强制换行；同类书本沿用所选排序，PDF 放在「其他」。继续阅读也可直接返回书库内上次阅读的作品。
 - 阅读器顶栏的星星可收藏 / 取消收藏本书，独立书本也支持收藏。导航中的「收藏」平铺展示所有已收藏书本（包含库内书本），支持排序、搜索和格式筛选，不显示继续阅读卡或书库；导入书籍的收藏重启后保留，示例书收藏随本次示例保留。
+- 打开书库可查看分卷、子书库与阅读进度，并在网格与清单之间切换。
+- 书本详情支持编辑书名和作者、重置单本阅读记录。EPUB 详情会显示可读取的简介和目录，点击章节可直接开始阅读。
 - 卡片本身只负责打开与拖拽，也可从书本详情页（查看总页数、当前页、阅读时长）执行收藏、移库、管理存储与删除；批量删除 / 取消收藏走「选择」模式：收藏页的删除仅取消收藏，保留原书、书库归属和阅读进度；书架中的删除会移除书本。继续阅读卡片会在原有左侧窄栏中裁切展示封面，并向右渐变融入背景，不改变卡片尺寸；无封面时保留文字书脊。
 - 在「设置 → 导入偏好」开启「原位置入库」后，原生导入仅保存原文件引用而不复制文件进应用目录；同时支持开启「智能存储」，按可配置容量预算（64–4096 MB）自动转存高频冷打开的小说正文以加速打开。
 - 点击桌面左上角的 HOMURA 主图标可返回主页，同时退出当前书库、多选和筛选，恢复默认书名排序。
@@ -127,7 +129,7 @@ homura-reader/
 │   │   └── styles/             # tokens / base / library / overlays / controls /
 │   │                           # canvas / legacy / theme-picker / content / mobile-sheets
 │   ├── stores/                 # 9 个 setup store：theme / shelf / reader / ui / settings / importProgress / updates / sync / runtimeLogs
-│   ├── services/               # 99 个：解析、存储、平台适配、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
+│   ├── services/               # 100 个：解析、存储、平台适配、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
 │   │   ├── parsers.ts / epubParser.ts / epubType.ts / epubColumns.ts / epubCss.ts / epubLinks.ts
 │   │   ├── pagination.ts / readerLayout.ts / systemFonts.ts / pageTurn.ts / pageTurnWebGL.ts / pageSnapshot.ts / readerImagePreview.ts
 │   │   ├── pdf.ts / pdfOutline.ts / mobi.ts / markdown.ts / textEncoding.ts
@@ -143,9 +145,9 @@ homura-reader/
 │   │                           # useReaderBackDismiss / useAndroidBackExit / useSettingsTransition /
 │   │                           # useVolumeKeys / usePanelResizeTransition / useSpringExpand /
 │   │                           # useReaderChromeContrast / useVisibleBookCover
-│   └── components/             # 56 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
+│   └── components/             # 59 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
 │                               # ReaderModal、PaginatedView、WebtoonView、ReaderImagePreview、DesktopIsland、SettingsView 等
-├── tests/                      # 95 个 .test.mjs（node:test + jsdom）
+├── tests/                      # 96 个 .test.mjs（node:test + jsdom）
 ├── scripts/                    # check-dark-glow / free-dev-port / generate-icons / release-notes /
 │                               # sync-android-icons / patch-android-manifest
 ├── references/                 # MD3 组件写法、token、双端浮层规范、桌面灵动胶囊、bottom sheet、WebDAV 同步协议
@@ -168,7 +170,7 @@ npm run build      # tauri build，Tauri 会先构建前端再打包安装包
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，760 条用例，覆盖解析、书名/作者排序与拼音搜索、同名识别、书库归属、目录分组、阅读手势、翻页几何、抽屉拖动、多语言、WebDAV 同步与阅读模式恢复 |
+| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，761 条用例，覆盖解析、书名/作者排序与拼音搜索、同名识别、书库归属、目录分组、阅读手势、翻页几何、抽屉拖动、多语言、WebDAV 同步与阅读模式恢复 |
 | `npm run typecheck` | `vue-tsc --noEmit`，类型检查（当前 0 报错） |
 | `npm run dev:vite` | 只启动 Vite 开发服务器，端口固定为 `5173`，支持 HMR |
 | `npm run build:vite` | `check:dark-glow` + 构建前端到 `dist/`，是最快的构建验证 |
@@ -205,7 +207,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev pat
 开发和代码约束以仓库根目录的 [`AGENTS.md`](../AGENTS.md) 为准。提交前至少运行：
 
 ```bash
-npm test          # 单元测试（760 条）
+npm test          # 单元测试（761 条）
 npm run typecheck # vue-tsc 类型检查
 npm run build:vite
 ```
@@ -232,4 +234,4 @@ CI 只在推送 `v*` 标签或手动触发 `workflow_dispatch` 时运行，不�
 - 目录可以跳转，但目录状态不保存；书签功能尚未实现。
 - 书架搜索支持书名、作者与拼音匹配，但标签筛选尚未实现。
 - macOS 安装包尚未签名/公证，首次启动需要手动放行。
-- 项目提供书名与作者检索、同名识别、书库归属、目录分组、手势判定、翻页几何、抽屉双档拖动、多语言词典、WebDAV 同步和阅读模式恢复等单元测试（`npm test`，760 条），配合 `npm run typecheck` 做类型检查；但没有 E2E、覆盖不到完整阅读流程，也没有 ESLint，改动后仍需执行构建并手动回归关键阅读流程。
+- 项目提供书名与作者检索、同名识别、书库归属、目录分组、手势判定、翻页几何、抽屉双档拖动、多语言词典、WebDAV 同步和阅读模式恢复等单元测试（`npm test`，761 条），配合 `npm run typecheck` 做类型检查；但没有 E2E、覆盖不到完整阅读流程，也没有 ESLint，改动后仍需执行构建并手动回归关键阅读流程。

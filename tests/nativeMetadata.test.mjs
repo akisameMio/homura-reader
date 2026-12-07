@@ -113,6 +113,7 @@ test('SQLite 启动快照只返回封面存在标记', async () => {
         type: 'novel',
         format: 'txt',
         title: '测试书',
+        author: '',
         favorite: true,
         pageCount: 3,
         addedAt: 10,
@@ -133,6 +134,7 @@ test('SQLite 启动快照只返回封面存在标记', async () => {
   assert.equal(snapshot.initialized, true);
   assert.equal(snapshot.books[0].hasCover, true);
   assert.equal(snapshot.books[0].hasCustomCover, false);
+  assert.equal(snapshot.books[0].author, '');
   assert.equal('coverBlob' in snapshot.books[0], false);
   assert.equal('customCoverBlob' in snapshot.books[0], false);
   assert.deepEqual(snapshot.collections[0].bookIds, ['book-1']);
@@ -281,6 +283,7 @@ test('单本书目继续使用原有的单本命令', async () => {
     type: 'novel',
     format: 'txt',
     title: '单本',
+    author: '',
     pageCount: 1,
     addedAt: 1
   });
@@ -288,6 +291,7 @@ test('单本书目继续使用原有的单本命令', async () => {
   assert.equal(calls.length, 1);
   assert.equal(calls[0].command, 'metadata_upsert_book');
   assert.equal(calls[0].args.book.id, 'book-1');
+  assert.equal(calls[0].args.book.author, '');
 });
 
 test('原生初始化读取不会触发 IndexedDB 全量扫描', async () => {

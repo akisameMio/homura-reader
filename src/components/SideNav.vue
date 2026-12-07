@@ -639,7 +639,7 @@ onBeforeUnmount(() => {
     transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  :global(.has-contained-settings-scroll) .sidenav {
+  .has-contained-settings-scroll .sidenav {
     box-shadow: 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 48%, transparent);
   }
 
@@ -1005,7 +1005,7 @@ onBeforeUnmount(() => {
     overflow: hidden;
   }
 
-  :global([data-mode="dark"]) .mobile-nav.is-docked {
+  [data-mode="dark"] .mobile-nav.is-docked {
     background: var(--md-surface-container);
     box-shadow: 0 -1px 0 color-mix(in oklab, var(--md-outline-variant) 36%, transparent);
   }

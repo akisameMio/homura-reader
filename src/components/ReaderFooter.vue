@@ -3,7 +3,7 @@
     v-if="reader.currentBook"
     v-show="ui.readerChromeEngaged"
     class="md-reader-footer"
-    :class="{ 'is-vertical': isVerticalTrack }"
+    :class="{ 'is-vertical': isVerticalTrack, 'is-rtl': isRtlTrack }"
     :aria-label="t('阅读进度')"
     :style="{ '--reader-footer-progress': `${progress}%` }"
     @pointerdown.stop
@@ -60,6 +60,7 @@
         :max="continuousSingleSection ? 100 : maxIndex"
         step="any"
         :value="rangeValue"
+        :dir="isRtlTrack ? 'rtl' : 'ltr'"
         :disabled="maxIndex === 0 && !continuousSingleSection"
         :aria-label="t('阅读进度')"
         :aria-orientation="isVerticalTrack ? 'vertical' : 'horizontal'"
@@ -81,7 +82,7 @@
         :key="tick.pageIndex"
         class="md-reader-footer-tick"
         :class="{ 'is-snap-target': (!dragging && hoveredTickIndex === tick.pageIndex) || touchSnapTickIndex === tick.pageIndex }"
-        :style="isVerticalTrack ? { top: `${tick.percent}%` } : { left: `${tick.percent}%` }"
+        :style="isVerticalTrack ? { top: `${tick.percent}%` } : { left: `${isRtlTrack ? 100 - tick.percent : tick.percent}%` }"
         aria-hidden="true"
       ></span>
       <span class="md-reader-footer-thumb" aria-hidden="true"></span>
@@ -164,6 +165,7 @@ let pageCountTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSilentRemap = reader.silentRemapCount;
 
 const isVerticalTrack = computed(() => reader.layoutConfig.direction === 'vertical');
+const isRtlTrack = computed(() => reader.layoutConfig.direction === 'rtl');
 const isContinuousVertical = computed(() => isVerticalTrack.value
   && typeof reader.webtoonScrollRatio === 'number'
   && typeof reader.jumpToWebtoonRatio === 'function');
@@ -382,7 +384,7 @@ watch(maxIndex, value => {
   if (!scrubbing.value && sliderValue.value > value) sliderValue.value = Math.max(0, value);
 });
 
-watch(isVerticalTrack, () => {
+watch([isVerticalTrack, isRtlTrack], () => {
   abortPointer();
   verticalRatio.value = null;
   hoveredTickIndex.value = null;
@@ -487,10 +489,19 @@ function pointerAxisCoord(event: { clientX: number; clientY: number }) {
   return isVerticalTrack.value ? event.clientY : event.clientX;
 }
 
+function logicalAxisCoord(axisCoord: number, axis: { start: number; size: number }) {
+  return isRtlTrack.value ? (axis.start + axis.size - (axisCoord - axis.start)) : axisCoord;
+}
+
+function axisRatioFromCoord(axisCoord: number, axis: { start: number; size: number }) {
+  const raw = Math.min(1, Math.max(0, (axisCoord - axis.start) / axis.size));
+  return isRtlTrack.value ? 1 - raw : raw;
+}
+
 function findChapterTickAtAxis(axisCoord: number) {
   const axis = trackAxisBounds();
   if (!axis) return null;
-  return findChapterTickAtX(chapterTicks.value, axisCoord, axis.start, axis.size);
+  return findChapterTickAtX(chapterTicks.value, logicalAxisCoord(axisCoord, axis), axis.start, axis.size);
 }
 
 function updateHoveredTick(axisCoord: number) {
@@ -653,7 +664,7 @@ function pageIndexFromVerticalRatio(ratio: number) {
 function applyTouchSliderAt(axisCoord: number, isActivation = false) {
   const axis = trackAxisBounds();
   if (!axis) return;
-  const snap = resolveTouchChapterSnap(chapterTicks.value, axisCoord, axis.start, axis.size, touchSnapTickIndex.value);
+  const snap = resolveTouchChapterSnap(chapterTicks.value, logicalAxisCoord(axisCoord, axis), axis.start, axis.size, touchSnapTickIndex.value);
   if (snap.snappedTick) {
     touchSnapTickIndex.value = snap.snappedTick.pageIndex;
     sliderValue.value = clampSliderValue(snap.snappedTick.pageIndex);
@@ -663,7 +674,7 @@ function applyTouchSliderAt(axisCoord: number, isActivation = false) {
     return;
   }
   touchSnapTickIndex.value = null;
-  const ratio = Math.min(1, Math.max(0, (axisCoord - axis.start) / axis.size));
+  const ratio = axisRatioFromCoord(axisCoord, axis);
   if (isContinuousVertical.value) {
     verticalRatio.value = ratio;
     sliderValue.value = pageIndexFromVerticalRatio(ratio);
@@ -684,7 +695,7 @@ function applyTouchSliderAt(axisCoord: number, isActivation = false) {
 function setSliderFromPointer(axisCoord: number) {
   const axis = trackAxisBounds();
   if (!axis) return;
-  const ratio = Math.min(1, Math.max(0, (axisCoord - axis.start) / axis.size));
+  const ratio = axisRatioFromCoord(axisCoord, axis);
   if (isContinuousVertical.value) {
     verticalRatio.value = ratio;
     sliderValue.value = pageIndexFromVerticalRatio(ratio);
@@ -789,9 +800,12 @@ function onKeydown(event: KeyboardEvent) {
 
   const prevKey = isVerticalTrack.value ? 'ArrowUp' : 'ArrowDown';
   const nextKey = isVerticalTrack.value ? 'ArrowDown' : 'ArrowUp';
+  const leftDelta = isRtlTrack.value ? 1 : -1;
   let target: number | null = null;
-  if (event.key === 'ArrowLeft' || event.key === prevKey) target = previewIndex.value - 1;
-  else if (event.key === 'ArrowRight' || event.key === nextKey) target = previewIndex.value + 1;
+  if (event.key === 'ArrowLeft') target = previewIndex.value + leftDelta;
+  else if (event.key === 'ArrowRight') target = previewIndex.value - leftDelta;
+  else if (event.key === prevKey) target = previewIndex.value - 1;
+  else if (event.key === nextKey) target = previewIndex.value + 1;
   else if (event.key === 'Home') target = 0;
   else if (event.key === 'End') target = maxIndex.value;
   else if (event.key === 'PageUp') target = previewIndex.value - Math.max(1, Math.round(maxIndex.value / 10));

@@ -366,6 +366,33 @@ export const useShelfStore = defineStore('shelf', () => {
     }
   }
 
+  async function resetBookProgress(id: string) {
+    return runShelfMutation(async () => {
+      if (!id.startsWith('demo_')) await HomuraStore.deleteProgress(id);
+      if (progressMap.value[id]) {
+        const next = { ...progressMap.value };
+        delete next[id];
+        progressMap.value = next;
+      }
+    });
+  }
+
+  async function updateBookInfo(id: string, info: { title: string; author?: string }) {
+    const title = info.title.trim();
+    if (!title) throw new Error(t('输入书名'));
+    const author = info.author?.trim() ?? '';
+    return runShelfMutation(async () => {
+      const book = library.value.find(item => item.id === id);
+      if (!book) throw new Error(t('书本已从书架移除'));
+      const patch: Partial<BookMetadata> = { title, author };
+      if (!id.startsWith('demo_')) await HomuraStore.updateBookMeta(id, patch);
+      const updated = { ...book, ...patch };
+      touchBook(updated);
+      void prewarmBookTitleKeys([updated]);
+      return updated;
+    });
+  }
+
   function touchBook(book: BookMetadata) {
     const idx = library.value.findIndex(b => b.id === book.id);
     if (idx === -1) return;
@@ -590,6 +617,8 @@ export const useShelfStore = defineStore('shelf', () => {
     removeBook,
     clearShelf,
     clearProgress,
+    resetBookProgress,
+    updateBookInfo,
     touchBook,
     setBookCover,
     coverFor,

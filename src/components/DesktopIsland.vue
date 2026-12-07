@@ -262,7 +262,8 @@ const { t } = useI18n();
 
 const props = defineProps({
   activeNav: { type: String, default: 'shelf' },
-  visible: { type: Boolean, default: true }
+  visible: { type: Boolean, default: true },
+  detailOpen: { type: Boolean, default: false }
 });
 const emit = defineEmits(['create-collection', 'pick-files', 'pick-folder', 'retry-failed', 'back-to-import-menu']);
 
@@ -324,7 +325,7 @@ const importStatus = computed<string>(previous => (
 ));
 const activeSurface = computed(() => {
   if (pendingDuplicate.value) return 'duplicate';
-  if (pendingShelfDialog.value) return 'shelf';
+  if (pendingShelfDialog.value && !props.detailOpen) return 'shelf';
   if (menuOpen.value && importProgress.status === 'idle') return 'menu';
   if (importSurfaceOpen.value) return 'import';
   if (updates.updateDialogOpen) return 'update';
@@ -634,6 +635,7 @@ function focusableElements(): HTMLElement[] {
 function onKeydown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || (!activeSurface.value && !surface.value && !surfaceLeaving.value)
     || rootRef.value?.closest('[inert]') || document.querySelector('dialog[open]')) return;
+  if (props.detailOpen && !rootRef.value?.contains(event.target as Node)) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();

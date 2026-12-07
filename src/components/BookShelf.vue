@@ -98,7 +98,7 @@ const props = defineProps({
   pendingImportCount: { type: Number, default: 0 },
   selectionTarget: { type: Object as PropType<HTMLElement | null>, default: null }
 });
-const emit = defineEmits(['open', 'detail', 'browse', 'manage-storage']);
+const emit = defineEmits(['open', 'detail', 'open-collection', 'browse', 'manage-storage']);
 const shelf = useShelfStore();
 const { askShelfDialog } = useShelfDialogs();
 const { isCompact, isTouch } = useViewport();
@@ -255,7 +255,9 @@ function navigateUp() {
   emit('browse');
 }
 
-function openCollection(id: string) { shelf.activeCollectionId = id; emit('browse'); }
+function openCollection(id: string, cover: HTMLElement | null = null, trigger: HTMLElement | null = null) {
+  emit('open-collection', id, cover, trigger);
+}
 function clearSelection() { selectedIds.value = []; selectedCollectionIds.value = []; }
 function startSelection() {
   if (canSelect.value) selecting.value = true;

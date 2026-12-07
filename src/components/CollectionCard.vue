@@ -1,6 +1,6 @@
 <template>
   <article class="md-shelf-card md-collection-card relative min-w-0 self-start" :class="{ 'is-drop-target': highlighted, 'is-selecting': selecting }" :data-collection-id="collection.id" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
-    <button type="button" class="md-shelf-open absolute inset-0 z-10" :aria-label="selecting ? t('选择书库：{0}', { 0: collection.title }) : t('打开书库：{0}，{1} 本', { 0: collection.title, 1: books.length })" :aria-pressed="selecting ? selected : undefined" @click="$emit(selecting ? 'toggle' : 'open', collection.id)"></button>
+    <button ref="openBtnEl" type="button" class="md-shelf-open absolute inset-0 z-10" :aria-label="selecting ? t('选择书库：{0}', { 0: collection.title }) : t('打开书库：{0}，{1} 本', { 0: collection.title, 1: books.length })" :aria-pressed="selecting ? selected : undefined" @click="onCardClick"></button>
     <div class="md-collection-stack">
       <div ref="coverEl" class="md-shelf-cover" :class="{ 'is-selected': selected }">
         <img v-if="coverUrl" :src="coverUrl" class="md-shelf-cover-image" alt="" loading="lazy" decoding="async" draggable="false" />
@@ -49,8 +49,14 @@ const leadBook = computed(() => {
   const orderedBooks = sortShelfBooks(props.books, props.sortKey, shelf.progressMap);
   return orderedBooks.find(book => book.cover || hasStoredBookCover(book)) ?? orderedBooks[0];
 });
+const openBtnEl = shallowRef<HTMLButtonElement | null>(null);
 const coverEl = shallowRef<HTMLElement | null>(null);
 const coverUrl = useVisibleBookCover(coverEl, () => leadBook.value);
+
+function onCardClick() {
+  if (props.selecting) emit('toggle', props.collection.id);
+  else emit('open', props.collection.id, coverEl.value, openBtnEl.value);
+}
 
 function onDragOver(event: DragEvent) {
   if (!Array.from(event.dataTransfer?.types || []).includes('application/x-homura-books')) return;

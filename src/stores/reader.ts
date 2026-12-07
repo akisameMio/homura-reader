@@ -846,7 +846,7 @@ export const useReaderStore = defineStore('reader', () => {
     activeTransitionAnims.value = [];
   }
 
-  async function openBook(id: string, options: { preserveCollectionOrder?: boolean; position?: 'start' | 'end' | string; finishCurrent?: boolean; onPreparing?: () => void; deferPagination?: boolean; [key: string]: unknown } = {}, remoteBook?: Book) {
+  async function openBook(id: string, options: { preserveCollectionOrder?: boolean; position?: 'start' | 'end' | string; targetSourcePath?: string; targetFragment?: string; finishCurrent?: boolean; onPreparing?: () => void; deferPagination?: boolean; [key: string]: unknown } = {}, remoteBook?: Book) {
     const metadata = remoteBook || shelf.library.find(item => item.id === id);
     if (!metadata) return false;
     cancelOpeningSession();
@@ -885,11 +885,19 @@ export const useReaderStore = defineStore('reader', () => {
         nextLayout.direction = 'vertical';
         nextLayout.webtoonFit = layoutConfig.webtoonFit;
       }
-      const explicitAnchor = options.position === 'end'
-        ? { chapterIndex: Math.max(0, (book.chapters?.length || 1) - 1), ratio: 1 }
-        : options.position === 'start'
-          ? { chapterIndex: 0, ratio: 0 }
-          : undefined;
+      let targetChapterIndex = -1;
+      if (options.targetSourcePath && book.chapters?.length) {
+        const path = options.targetSourcePath.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+        const fragment = options.targetFragment ? `#${encodeURIComponent(options.targetFragment)}` : '';
+        targetChapterIndex = resolveEpubLink(`/${path}${fragment}`, {}, book.chapters)?.chapterIndex ?? -1;
+      }
+      const explicitAnchor = targetChapterIndex >= 0
+        ? { chapterIndex: targetChapterIndex, ratio: 0 }
+        : options.position === 'end'
+          ? { chapterIndex: Math.max(0, (book.chapters?.length || 1) - 1), ratio: 1 }
+          : options.position === 'start'
+            ? { chapterIndex: 0, ratio: 0 }
+            : undefined;
       options.onPreparing?.();
       if (!isCurrent()) return false;
       if (book.format === 'chm' && book.chapters?.length && book.type !== 'manga') {
@@ -930,12 +938,25 @@ export const useReaderStore = defineStore('reader', () => {
       if (!isCurrent()) return false;
       resetRenderWork();
       if (IMAGE_ENHANCE_ENABLED) clearImageEnhanceCache();
-      const restoredIdx = pagePlan.incremental
-        ? pagePlan.restoredIndex
-        : applyRestoredProgress(book, pages, shelf.progressMap);
+      let explicitPageIndex = -1;
+      if (targetChapterIndex >= 0) {
+        if (options.targetFragment) {
+          explicitPageIndex = findEpubLinkPage(pages, targetChapterIndex, options.targetFragment);
+        }
+        if (explicitPageIndex < 0) {
+          explicitPageIndex = pages.findIndex(page => page.chapterIndex === targetChapterIndex);
+        }
+      }
+      const restoredIdx = explicitPageIndex >= 0
+        ? explicitPageIndex
+        : pagePlan.incremental
+          ? pagePlan.restoredIndex
+          : applyRestoredProgress(book, pages, shelf.progressMap);
       Object.assign(layoutConfig, nextLayout);
       activePages.value = pages;
-      currentIndex.value = options.position === 'end' ? pages.length - 1 : options.position === 'start' ? 0 : Math.max(0, restoredIdx);
+      currentIndex.value = explicitPageIndex >= 0
+        ? explicitPageIndex
+        : options.position === 'end' ? pages.length - 1 : options.position === 'start' ? 0 : Math.max(0, restoredIdx);
       effectiveDouble.value = isDoubleSpreadFor(book, nextLayout);
       readingCollectionId.value = collection?.id || null;
       collectionOrderIds.value = order;
@@ -960,6 +981,9 @@ export const useReaderStore = defineStore('reader', () => {
       // 先让旧翻页组件卸载、新组件接管渲染入口，再绘制目标书。
       await nextTick();
       if (activeSession !== session) return false;
+      if (explicitPageIndex >= 0 && nextLayout.direction === 'vertical' && options.targetFragment) {
+        webtoonScrollTo.value?.(explicitPageIndex, options.targetFragment);
+      }
       requestRender('none');
       if (!book.remote && canStoreManagedNovel(book) && readSmartStorageConfig().enabled && typeof document !== 'undefined') {
         const openedAt = Date.now();
@@ -1213,7 +1237,15 @@ export const useReaderStore = defineStore('reader', () => {
 
   function setVerticalText(value: boolean) {
     if (!currentBook.value || currentBook.value.type === 'manga' || layoutConfig.direction === 'vertical') return;
-    updateNovelTypography({ verticalText: !!value });
+    const vertical = !!value;
+    const patch: Record<string, unknown> = { verticalText: vertical };
+    if (settings.readerDefaults.verticalAutoRtl) {
+      const linkedDir = vertical ? 'rtl' : 'ltr';
+      patch.direction = linkedDir;
+      patch.pagedDirection = linkedDir;
+      if (vertical) patch.rtlInvertButtons = true;
+    }
+    updateNovelTypography(patch);
     touchProgress();
   }
 

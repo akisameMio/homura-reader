@@ -3,7 +3,7 @@
 
   <!-- 手机底栏挂在阅读器预见式返回的 transform 容器外，避免长书架把 fixed 底栏带出视口 -->
   <div id="homura-mobile-nav-root"
-    :inert="readerOpening || !!reader.currentBook || settingsDetailOpen || bookDetailOpen"></div>
+    :inert="readerOpening || !!reader.currentBook || settingsDetailOpen || bookDetailOpen || collectionDetailOpen"></div>
 
   <div
     class="library-back-layer flex min-h-0"
@@ -13,7 +13,7 @@
       'has-contained-settings-scroll': containedSettingsScroll,
       'flex-1': !containedShelfScroll && !containedSettingsScroll
     }"
-    :inert="readerOpening || !!reader.currentBook"
+    :inert="readerOpening || !!reader.currentBook || bookDetailOpen || collectionDetailOpen"
     @wheel="onLibraryWheel"
   >
     <SideNav :active="activeNav" @nav="onRailNav" />
@@ -22,7 +22,7 @@
       ref="libraryColumnRef"
       class="library-main-column relative isolate flex-1 min-w-0 flex flex-col"
       :class="{ 'is-settings': activeNav === 'settings' }"
-      :inert="bookDetailOpen"
+      :inert="bookDetailOpen || collectionDetailOpen"
       data-app-scroll
       @keydown.esc="onShelfEscape"
     >
@@ -89,6 +89,7 @@
             :selection-target="libraryHeaderRef?.selectionFieldRef"
             @open="openBookWithTransition"
             @detail="openBookDetail"
+            @open-collection="openCollectionDetail"
             @manage-storage="manageBookStorage"
             @browse="query = ''; typeFilter = 'all'"
           />
@@ -100,6 +101,16 @@
     </div>
   </div>
 
+  <CollectionDetailView
+    ref="collectionDetailRef"
+    :blocked="bookDetailBlocked || bookDetailOpen"
+    :importing="importProgress.isRunning"
+    :manage-storage-action="manageBookStorage"
+    @detail-change="onCollectionDetailChange"
+    @read="openBookWithTransition"
+    @book-detail="openBookDetail"
+    @import-files="pickFiles"
+  />
   <BookDetailView
     ref="bookDetailRef"
     :column="libraryColumnRef"
@@ -112,8 +123,8 @@
   <DesktopIsland
     v-if="!isCompact"
     :visible="desktopIslandVisible"
+    :detail-open="bookDetailOpen || collectionDetailOpen"
     :inert="readerOpening || !!reader.currentBook"
-    :style="bookDetailOpen && pendingShelfDialog ? { zIndex: 48 } : null"
     :active-nav="activeNav"
     v-model:menu-open="importMenuOpen"
     @back-to-import-menu="backToImportMenu"
@@ -122,8 +133,26 @@
     @pick-folder="openFolderPicker"
     @retry-failed="retryFailedImport"
   />
+  <SystemDialog
+    v-if="!isCompact && (bookDetailOpen || collectionDetailOpen)"
+    :open="!!pendingShelfDialog"
+    :title="pendingShelfDialog?.title || t('书库管理')"
+    :role="pendingShelfDialog?.kind === 'confirm' ? 'alertdialog' : 'dialog'"
+    :cancel-label="pendingShelfDialog?.kind === 'confirm' || pendingShelfDialog?.folders ? t('取消') : ''"
+    :primary-action="shelfSystemAction"
+    @close="resolveShelfDialog()"
+    @cancel="resolveShelfDialog()"
+    @primary="shelfSystemContentRef?.runPrimaryAction?.()"
+  >
+    <ShelfDialogContent
+      ref="shelfSystemContentRef"
+      desktop
+      :request="pendingShelfDialog"
+      @resolve="resolveShelfDialog"
+    />
+  </SystemDialog>
 
-  <input ref="fileInput" type="file" multiple :accept="fileAccept" class="hidden" @change="onFileChange" />
+  <input ref="fileInput" type="file" multiple :accept="fileAccept" class="hidden" @change="onFileChange" @cancel="clearFileInputTarget" />
   <input v-if="canPickFolder && !isAndroid" ref="folderInput" type="file" webkitdirectory directory multiple class="hidden" @change="onFileChange" />
 
   <ImportProgressSheet v-if="isCompact" @retry="retryFailedImport" />
@@ -229,6 +258,7 @@ import DesktopScrollbar from './components/DesktopScrollbar.vue';
 import ImportStatusBar from './components/ImportStatusBar.vue';
 import BookShelf from './components/BookShelf.vue';
 import BookDetailView from './components/BookDetailView.vue';
+import CollectionDetailView from './components/CollectionDetailView.vue';
 import ShelfBackdrop from './components/ShelfBackdrop.vue';
 import EmptyShelf from './components/EmptyShelf.vue';
 import SettingsView from './components/SettingsView.vue';
@@ -239,6 +269,8 @@ import UpdateDialog from './components/UpdateDialog.vue';
 import ChangelogSheet from './components/ChangelogSheet.vue';
 import DuplicateImportSheet from './components/DuplicateImportSheet.vue';
 import ShelfDialogSheet from './components/ShelfDialogSheet.vue';
+import ShelfDialogContent from './components/ShelfDialogContent.vue';
+import SystemDialog from './components/SystemDialog.vue';
 import { useI18n } from './composables/useI18n.ts';
 import { keepSmartArchive, relinkBookSource } from './services/bookStorage.ts';
 import { scheduleSmartStorage } from './services/smartStorageRuntime.ts';
@@ -349,6 +381,8 @@ function onLibraryWheel(event) {
 const settingsDetailOpen = ref(false);
 const bookDetailRef = shallowRef(null);
 const bookDetailOpen = ref(false);
+const collectionDetailRef = shallowRef(null);
+const collectionDetailOpen = ref(false);
 
 useScrollBounce(libraryScrollRef);
 
@@ -416,7 +450,7 @@ async function manageBookStorage(id) {
   } finally {
     nativeImportPending = false;
   }
-  if (error && !bookDetailOpen.value) shelf.error = error;
+  if (error && !bookDetailOpen.value && !collectionDetailOpen.value) shelf.error = error;
   return error;
 }
 
@@ -429,6 +463,18 @@ function openBookDetail(id, cover, trigger) {
 
 function onBookDetailChange(open) {
   bookDetailOpen.value = open;
+  if (open && activeNav.value === 'settings') activeNav.value = libraryView.value;
+}
+
+function openCollectionDetail(id, cover, trigger) {
+  if (bookDetailBlocked.value || bookDetailOpen.value || pendingShelfDialog.value) return;
+  importMenuOpen.value = false;
+  shelfFilterOpen.value = false;
+  collectionDetailRef.value?.open(id, cover, trigger);
+}
+
+function onCollectionDetailChange(open) {
+  collectionDetailOpen.value = open;
   if (open && activeNav.value === 'settings') activeNav.value = libraryView.value;
 }
 
@@ -478,11 +524,14 @@ function finishReaderReveal() {
   readerLoadingBook.value = null;
 }
 
-async function openBookWithTransition(id, coverSource) {
+let pendingOpenOptions = null;
+
+async function openBookWithTransition(id, coverSource, openOptions = null) {
   if (readerOpening.value || reader.currentBook) return;
   const book = bookById(id);
   if (!book) return;
   readerLoadingBook.value = book;
+  pendingOpenOptions = openOptions;
   await loadReaderBook(coverSource);
 }
 
@@ -511,6 +560,7 @@ async function loadReaderBook(coverSource) {
     await waitForOpeningPaint(signal);
     if (signal.aborted) return;
     const opened = await reader.openBook(book.id, {
+      ...(pendingOpenOptions || {}),
       onPreparing: () => { if (!signal.aborted) readerPreparing.value = true; },
       deferPagination: true
     });
@@ -574,14 +624,16 @@ const headerTitle = computed(() => {
   if (activeNav.value === 'recent') return t('最近');
   return activeCollection.value?.title || t('书架');
 });
+const shelfSystemContentRef = shallowRef(null);
+const shelfSystemAction = computed(() => shelfSystemContentRef.value?.primaryAction ?? null);
 const desktopIslandVisible = computed(() => (
-  (activeNav.value !== 'settings' && !bookDetailOpen.value)
+  (activeNav.value !== 'settings' && !bookDetailOpen.value && !collectionDetailOpen.value)
   || importProgress.status !== 'idle'
   || updates.updateDialogOpen
   || updates.hasNewRelease
   || updates.hasPendingInstall
   || !!pendingDuplicate.value
-  || !!pendingShelfDialog.value
+  || (!bookDetailOpen.value && !collectionDetailOpen.value && !!pendingShelfDialog.value)
 ));
 const bookDetailBlocked = computed(() => readerOpening.value || !!reader.currentBook
   || !!pendingDuplicate.value || updates.changelogOpen || updates.updateDialogOpen);
@@ -612,6 +664,7 @@ const nativePredictiveBackSupported = useAndroidBackExit(reader, () => {
     return true;
   }
   if (bookDetailRef.value?.dismissBack()) return true;
+  if (collectionDetailRef.value?.dismissBack()) return true;
   if (activeNav.value === 'settings') {
     if (settingsViewRef.value?.dismissBack()) return true;
     activeNav.value = 'shelf';
@@ -643,6 +696,7 @@ const nativePredictiveBackSupported = useAndroidBackExit(reader, () => {
 
 function predictiveDetail() {
   if (bookDetailOpen.value) return bookDetailRef.value;
+  if (collectionDetailOpen.value) return collectionDetailRef.value;
   if (activeNav.value === 'settings') return settingsViewRef.value;
   return null;
 }
@@ -722,15 +776,21 @@ const shelfImportActive = computed(() => (
 
 // Tauri 的 Activity 结果回调只有一个槽位，文件与文件夹选择不能同时启动。
 let nativeImportPending = false;
+let pendingFileInputTargetId = null;
 
-async function openFilePicker() {
+function clearFileInputTarget() {
+  pendingFileInputTargetId = null;
+}
+
+async function openFilePicker(targetId = null) {
   if (importProgress.isRunning || nativeImportPending) return;
+  const resolvedTargetId = targetId ?? shelf.activeCollectionId;
   const mode = importMode.value;
   const nativeImport = canUseNativeImport();
   if (nativeImport) {
     nativeImportPending = true;
     try {
-      await importer.pickNativeFiles({ offerCollection: isCompact.value, mode });
+      await importer.pickNativeFiles({ offerCollection: isCompact.value, targetId: resolvedTargetId, mode });
       return;
     } catch (err) {
       if (isNativeImportCancelled(err)) return;
@@ -752,9 +812,10 @@ async function openFilePicker() {
     }
   }
   if (hasFileSystemAccess) {
-    importer.pickFilesViaFSA({ offerCollection: isCompact.value, retainHandle: !nativeImport });
+    importer.pickFilesViaFSA({ offerCollection: isCompact.value, targetId: resolvedTargetId, retainHandle: !nativeImport });
     return;
   }
+  pendingFileInputTargetId = resolvedTargetId;
   fileInput.value && fileInput.value.click();
 }
 
@@ -801,16 +862,18 @@ async function openBrowserFolderPicker() {
 
 async function onFileChange(event) {
   const input = event.target;
+  const targetId = input === fileInput.value ? pendingFileInputTargetId ?? shelf.activeCollectionId : shelf.activeCollectionId;
+  if (input === fileInput.value) clearFileInputTarget();
   try {
-    await importer.handleFiles(input.files, { offerCollection: isCompact.value, folderSelection: input.hasAttribute('webkitdirectory') });
+    await importer.handleFiles(input.files, { offerCollection: isCompact.value, targetId, folderSelection: input.hasAttribute('webkitdirectory') });
   } finally {
     input.value = '';
   }
 }
 
-function pickFiles() {
+function pickFiles(targetId = null) {
   if (isCompact.value) importMenuOpen.value = false;
-  openFilePicker();
+  openFilePicker(typeof targetId === 'string' ? targetId : null);
 }
 
 function retryFailedImport() {
@@ -823,6 +886,7 @@ function retryFailedImport() {
 function onRailNav(key) {
   if (!['shelf', 'recent', 'favorite', 'settings'].includes(key)) return;
   if (bookDetailRef.value?.leaveDetail(() => onRailNav(key))) return;
+  if (collectionDetailRef.value?.leaveDetail(() => onRailNav(key))) return;
   if (activeNav.value === 'settings') {
     if (key === 'settings') {
       if (!settingsDetailOpen.value) {
@@ -858,7 +922,7 @@ function onFullscreenKeydown(e) {
   if (document.querySelector('dialog[open]')) return;
   // 书架页支持 Cmd/Ctrl + F 一键呼出搜索框
   if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f') {
-    if (!reader.currentBook && !readerOpening.value && !bookDetailOpen.value && !bookShelfRef.value?.selecting && activeNav.value !== 'settings') {
+    if (!reader.currentBook && !readerOpening.value && !bookDetailOpen.value && !collectionDetailOpen.value && !bookShelfRef.value?.selecting && activeNav.value !== 'settings') {
       e.preventDefault();
       libraryHeaderRef.value?.openSearch?.();
     }
@@ -920,6 +984,7 @@ function canPresentStartupUpdate() {
     && !reader.currentBook
     && activeNav.value !== 'settings'
     && !bookDetailOpen.value
+    && !collectionDetailOpen.value
     && !shelfFilterOpen.value
     && !importMenuOpen.value
     && !pendingDuplicate.value

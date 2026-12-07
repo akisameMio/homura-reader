@@ -188,8 +188,10 @@ export function playShelfToReaderSplash(source: HTMLElement, target: HTMLElement
   source.style.opacity = '0';
   target.style.opacity = '0';
 
+  let finished = false;
   function finish() {
-    if (!flight.isConnected) return;
+    if (finished) return;
+    finished = true;
     window.removeEventListener('resize', finish);
     source.style.opacity = sourceOpacity;
     target.style.opacity = targetOpacity;
@@ -201,7 +203,7 @@ export function playShelfToReaderSplash(source: HTMLElement, target: HTMLElement
   window.addEventListener('resize', finish, { once: true });
   return {
     // 落位和静态封面交接在同一次 DOM 更新中完成。
-    finished: movement.finished.then(finish, () => {}),
+    finished: movement.finished.then(finish, finish),
     cancel: finish,
     get bottom() {
       const progress = movement.effect?.getComputedTiming?.().progress;
@@ -217,6 +219,142 @@ export function playShelfToReaderSplash(source: HTMLElement, target: HTMLElement
       movement.updatePlaybackRate(remaining / duration);
       secondary?.updatePlaybackRate(remaining / duration);
     }
+  };
+}
+
+export function playSharedCoverFlight({
+  source,
+  target,
+  layer,
+  cloneElement,
+  fromRect,
+  toRect,
+  duration = 420,
+  easing = OPEN_EASE,
+  shadowFilter = 'drop-shadow(0 8px 18px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent))',
+  shadowBox = '0 8px 22px color-mix(in oklab, var(--md-shadow-color-soft) 32%, transparent)',
+  lowPower = isAndroid
+}: {
+  source: HTMLElement;
+  target: HTMLElement;
+  layer: HTMLElement;
+  cloneElement?: HTMLElement;
+  fromRect?: DOMRect | null;
+  toRect?: DOMRect | null;
+  duration?: number;
+  easing?: string;
+  shadowFilter?: string;
+  shadowBox?: string;
+  lowPower?: boolean;
+}) {
+  if (prefersReducedMotion() || typeof target.animate !== 'function') return null;
+  const from = fromRect ?? source.getBoundingClientRect();
+  const to = toRect ?? target.getBoundingClientRect();
+  const bounds = layer.getBoundingClientRect();
+  if (!from.width || !from.height || !to.width || !to.height) return null;
+
+  const scale = Math.max(from.width / to.width, from.height / to.height);
+  const x = from.left + from.width / 2 - (to.left + to.width / 2);
+  const y = from.top + from.height / 2 - (to.top + to.height / 2);
+  const clipX = Math.max(0, (to.width - from.width / scale) / 2);
+  const clipY = Math.max(0, (to.height - from.height / scale) / 2);
+  const sourceRadius = parseFloat(getComputedStyle(source).borderTopLeftRadius) || 0;
+  const targetRadius = parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0;
+
+  const flight = document.createElement('div');
+  flight.className = 'book-detail-flying-cover';
+  flight.setAttribute('aria-hidden', 'true');
+  Object.assign(flight.style, {
+    position: 'absolute',
+    left: `${to.left - bounds.left}px`,
+    top: `${to.top - bounds.top}px`,
+    width: `${to.width}px`,
+    height: `${to.height}px`,
+    zIndex: '2',
+    pointerEvents: 'none',
+    willChange: 'transform',
+    ...(lowPower
+      ? { boxShadow: shadowBox, borderRadius: `${targetRadius}px`, overflow: 'hidden' }
+      : { filter: shadowFilter })
+  });
+
+  const face = (cloneElement ?? target).cloneNode(true) as HTMLElement;
+  Object.assign(face.style, {
+    width: '100%',
+    height: '100%',
+    borderRadius: '0',
+    boxShadow: 'none',
+    transform: 'none',
+    transition: 'none',
+    opacity: '1'
+  });
+  flight.append(face);
+  layer.append(flight);
+
+  const sourceOpacity = source.style.opacity;
+  const targetOpacity = target.style.opacity;
+  const timing = { duration, easing, fill: 'both' } as const;
+  let movement: Animation;
+  let secondary: Animation | null = null;
+
+  if (lowPower) {
+    const sx0 = from.width / to.width;
+    const sy0 = from.height / to.height;
+    if (Math.abs(sx0 - sy0) < 0.04) {
+      movement = flight.animate([
+        { transform: `translate3d(${x}px, ${y}px, 0) scale(${scale})` },
+        { transform: 'translate3d(0px, 0px, 0) scale(1)' }
+      ], timing);
+    } else {
+      face.style.transformOrigin = 'center center';
+      face.style.willChange = 'transform';
+      const steps = 16;
+      const flightFrames: Keyframe[] = [];
+      const faceFrames: Keyframe[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const u = evalOpenEase(i / steps);
+        const sx = sx0 + (1 - sx0) * u;
+        const sy = sy0 + (1 - sy0) * u;
+        const s = scale + (1 - scale) * u;
+        flightFrames.push({
+          transform: `translate3d(${x * (1 - u)}px, ${y * (1 - u)}px, 0) scale(${sx}, ${sy})`
+        });
+        faceFrames.push({
+          transform: `scale(${s / sx}, ${s / sy})`
+        });
+      }
+      const sampledTiming = { duration, easing: 'linear', fill: 'both' } as const;
+      movement = flight.animate(flightFrames, sampledTiming);
+      secondary = face.animate(faceFrames, sampledTiming);
+    }
+  } else {
+    movement = flight.animate([
+      { transform: `translate3d(${x}px, ${y}px, 0) scale(${scale})` },
+      { transform: 'translate3d(0px, 0px, 0) scale(1)' }
+    ], timing);
+    secondary = face.animate([
+      { clipPath: `inset(${clipY}px ${clipX}px round ${sourceRadius / scale}px)` },
+      { clipPath: `inset(0px 0px round ${targetRadius}px)` }
+    ], timing);
+  }
+
+  source.style.opacity = '0';
+  target.style.opacity = '0';
+
+  function finish() {
+    if (!flight.isConnected) return;
+    window.removeEventListener('resize', finish);
+    source.style.opacity = sourceOpacity;
+    target.style.opacity = targetOpacity;
+    flight.remove();
+    movement.cancel();
+    secondary?.cancel();
+  }
+
+  window.addEventListener('resize', finish, { once: true });
+  return {
+    finished: movement.finished.then(finish, () => {}),
+    cancel: finish
   };
 }
 

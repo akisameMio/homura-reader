@@ -455,6 +455,17 @@
       font-size: 11px;
       line-height: 1.2;
     }
+    /* 从右到左（RTL）阅读模式：进度条从右侧 0% 向左侧 100% 填充，手柄与气泡同步镜像 */
+    .md-reader-footer.is-rtl .md-reader-footer-track-fill {
+      right: 0;
+      left: auto;
+    }
+    .md-reader-footer.is-rtl .md-reader-footer-thumb {
+      left: calc(100% - var(--reader-footer-progress, 0%));
+    }
+    .md-reader-footer.is-rtl .md-reader-footer-bubble {
+      left: clamp(120px, calc(100% - var(--reader-footer-bubble-progress, var(--reader-footer-progress, 0%))), calc(100% - 120px));
+    }
     @media (max-width: 899px) {
       .md-reader-footer {
         --reader-footer-inline-pad: 16px;
@@ -480,6 +491,9 @@
       .md-reader-footer-bubble {
         left: clamp(130px, var(--reader-footer-bubble-progress, var(--reader-footer-progress, 0%)), calc(100% - 130px));
         max-width: min(80vw, 260px);
+      }
+      .md-reader-footer.is-rtl .md-reader-footer-bubble {
+        left: clamp(130px, calc(100% - var(--reader-footer-bubble-progress, var(--reader-footer-progress, 0%))), calc(100% - 130px));
       }
     }
     @media (max-width: 560px) {

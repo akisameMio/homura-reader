@@ -36,6 +36,7 @@ export const DEFAULT_READER_SETTINGS = Object.freeze({
   direction: 'ltr',
   pagedDirection: 'ltr',
   verticalText: false,
+  verticalAutoRtl: true,
   followBookLayout: true,
   spread: 2,
   coverOffset: true,
@@ -63,6 +64,9 @@ function normalizeReaderDefaults(value: unknown) {
       ? source.direction
       : source.pagedDirection === 'rtl' ? 'rtl' : 'ltr',
     verticalText: source.verticalText === true,
+    verticalAutoRtl: typeof source.verticalAutoRtl === 'boolean'
+      ? source.verticalAutoRtl
+      : DEFAULT_READER_SETTINGS.verticalAutoRtl,
     followBookLayout: typeof source.followBookLayout === 'boolean'
       ? source.followBookLayout
       : DEFAULT_READER_SETTINGS.followBookLayout,
@@ -226,7 +230,13 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   function setReaderDefault(key: string, value: unknown) {
-    const next = normalizeReaderDefaults({ ...readerDefaults, [key]: value });
+    const patch: Record<string, unknown> = { ...readerDefaults, [key]: value };
+    if (key === 'verticalText' && typeof value === 'boolean' && readerDefaults.verticalAutoRtl) {
+      const linkedDir = value ? 'rtl' : 'ltr';
+      patch.pagedDirection = linkedDir;
+      if (readerDefaults.direction !== 'vertical') patch.direction = linkedDir;
+    }
+    const next = normalizeReaderDefaults(patch);
     Object.assign(readerDefaults, next);
     persistReaderDefaults();
   }
