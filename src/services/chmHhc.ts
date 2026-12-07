@@ -261,6 +261,125 @@ function resolveAgainstHtmlMap(
   return null;
 }
 
+function isTagNameDelimiter(ch: string | undefined): boolean {
+  return !ch || ch === '>' || ch === '/' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
+}
+
+function findTagEnd(input: string, start: number): number {
+  let quote: '' | '"' | "'" = '';
+  for (let i = start; i < input.length; i++) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function findRawTextCloseTagEnd(lower: string, tagName: string, from: number): number {
+  const needle = `</${tagName}`;
+  let idx = from;
+  while (true) {
+    const found = lower.indexOf(needle, idx);
+    if (found < 0) return -1;
+    const afterName = found + needle.length;
+    if (isTagNameDelimiter(lower[afterName])) {
+      const gt = lower.indexOf('>', afterName);
+      return gt >= 0 ? gt + 1 : lower.length;
+    }
+    idx = afterName;
+  }
+}
+
+function stripHtmlCommentsOnce(input: string): string {
+  let out = '';
+  let pos = 0;
+  while (pos < input.length) {
+    const start = input.indexOf('<!--', pos);
+    if (start < 0) {
+      out += input.slice(pos);
+      break;
+    }
+    out += input.slice(pos, start);
+    const end = input.indexOf('-->', start + 4);
+    if (end < 0) break;
+    pos = end + 3;
+  }
+  return out;
+}
+
+function stripHtmlComments(input: string): string {
+  let current = input;
+  let previous = '';
+  while (current !== previous) {
+    previous = current;
+    current = stripHtmlCommentsOnce(current);
+  }
+  return current;
+}
+
+function stripCommentsAndIgnoredElementsOnce(input: string): string {
+  const lower = input.toLowerCase();
+  let out = '';
+  let pos = 0;
+  while (pos < input.length) {
+    const lt = input.indexOf('<', pos);
+    if (lt < 0) {
+      out += input.slice(pos);
+      break;
+    }
+    if (input.startsWith('<!--', lt)) {
+      out += input.slice(pos, lt);
+      const end = input.indexOf('-->', lt + 4);
+      if (end < 0) break;
+      pos = end + 3;
+      continue;
+    }
+    const matchedTag = (lower.startsWith('<script', lt) && isTagNameDelimiter(lower[lt + 7]))
+      ? 'script'
+      : (lower.startsWith('<style', lt) && isTagNameDelimiter(lower[lt + 6]))
+        ? 'style'
+        : '';
+    if (!matchedTag) {
+      out += input.slice(pos, lt + 1);
+      pos = lt + 1;
+      continue;
+    }
+    out += input.slice(pos, lt);
+    const openEnd = findTagEnd(input, lt + 1 + matchedTag.length);
+    if (openEnd < 0) break;
+    const closeEnd = findRawTextCloseTagEnd(lower, matchedTag, openEnd + 1);
+    if (closeEnd < 0) break;
+    pos = closeEnd;
+  }
+  return out;
+}
+
+function stripCommentsAndIgnoredElements(input: string): string {
+  let current = input;
+  let previous = '';
+  while (current !== previous) {
+    previous = current;
+    current = stripCommentsAndIgnoredElementsOnce(current);
+  }
+  return current;
+}
+
+export function stripHtmlTags(input: string): string {
+  if (!input) return '';
+  let result = input;
+  let previous = '';
+  while (result !== previous) {
+    previous = result;
+    result = result.replace(/<[^<>]*>/g, '');
+  }
+  return result.replace(/[<>]/g, '');
+}
+
 function parseTagAttributes(attrText: string): Record<string, string> {
   const attrs: Record<string, string> = Object.create(null);
   const attrRe = /([a-zA-Z_:@-][a-zA-Z0-9_.:@-]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
@@ -280,7 +399,7 @@ export function parseChmHhc(
 ): ChmHhcItem[] {
   if (!hhcText || typeof hhcText !== 'string') return [];
 
-  const cleaned = hhcText.replace(/<!--[\s\S]*?-->/g, '');
+  const cleaned = stripHtmlComments(hhcText);
   const tagRe = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)(?=\s|>|\/)((?:[^>"']|"[^"]*"|'[^']*')*?)>/g;
 
   const items: ChmHhcItem[] = [];
@@ -371,12 +490,9 @@ export function extractHomeHtmlLinks(
 ): ChmHomeLink[] {
   if (!homeHtml || typeof homeHtml !== 'string') return [];
 
-  const stripped = homeHtml
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[\s\S]*?<\/style>/gi, '');
+  const stripped = stripCommentsAndIgnoredElements(homeHtml);
 
-  const anchorRe = /<a(?:\s+((?:[^>"']|"[^"]*"|'[^']*')*))?>([\s\S]*?)<\/a>/gi;
+  const anchorRe = /<a(?:\s+((?:[^>"']|"[^"]*"|'[^']*')*))?>([\s\S]*?)<\/a\s*>/gi;
   const links: ChmHomeLink[] = [];
   let match: RegExpExecArray | null;
 
@@ -388,7 +504,7 @@ export function extractHomeHtmlLinks(
     const resolved = resolveAgainstHtmlMap(href, homePath || '', htmlPathMap);
     if (!resolved) continue;
 
-    const innerText = decodeHtmlEntities(match[2].replace(/<[^>]+>/g, ''))
+    const innerText = decodeHtmlEntities(stripHtmlTags(match[2]))
       .replace(/\s+/g, ' ')
       .trim();
 

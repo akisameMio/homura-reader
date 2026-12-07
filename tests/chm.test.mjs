@@ -23,7 +23,8 @@ const {
   extractHomeHtmlLinks,
   normalizeChmPath,
   parseChmHhc,
-  planChmChapters
+  planChmChapters,
+  stripHtmlTags
 } = await import('../src/services/chmHhc.ts');
 
 const {
@@ -650,4 +651,108 @@ test('chm_read_text_batch 被总量截断时自动二分拆批补读且并发窗
     assert.equal(book.chapters[i].chmLazy, false);
     assert.ok(book.chapters[i].htmlContent.includes(`正文:p${i}.htm`));
   }
+});
+
+// ---- 6. 安全加固：嵌套注释、宽松脚本闭合标签、多字符标签清洗与 SVG data URI ----
+
+test('parseChmHhc 彻底清除嵌套与未闭合 HTML 注释，不泄露被注释条目', () => {
+  const htmlPathMap = new Map([
+    ['real.htm', 'real.htm'],
+    ['ghost.htm', 'ghost.htm'],
+    ['tail.htm', 'tail.htm']
+  ]);
+
+  const hhc = `
+    <UL>
+      <!<!-- -->-- <LI><OBJECT type="text/sitemap"><param name="Name" value="嵌套注释陷阱"><param name="Local" value="ghost.htm"></OBJECT> -->
+      <LI><OBJECT type="text/sitemap"><param name="Name" value="真实章节"><param name="Local" value="real.htm"></OBJECT>
+      <!-- 未闭合注释 <LI><OBJECT type="text/sitemap"><param name="Name" value="尾部泄漏"><param name="Local" value="tail.htm"></OBJECT>
+    </UL>
+  `;
+
+  const items = parseChmHhc(hhc, 'toc.hhc', htmlPathMap);
+  assert.deepEqual(items, [
+    { title: '真实章节', depth: 0, path: 'real.htm' }
+  ]);
+});
+
+test('extractHomeHtmlLinks 拦截 </script >、嵌套脚本/样式/注释绕过，并彻底清除嵌套标签文本', () => {
+  const htmlPathMap = new Map([
+    ['ok.htm', 'ok.htm'],
+    ['ok2.htm', 'ok2.htm'],
+    ['trap1.htm', 'trap1.htm'],
+    ['trap2.htm', 'trap2.htm'],
+    ['trap3.htm', 'trap3.htm'],
+    ['trap4.htm', 'trap4.htm'],
+    ['trap5.htm', 'trap5.htm']
+  ]);
+
+  const homeHtml = `
+    <!<!-- -->-- <a href="trap1.htm">嵌套注释</a> -->
+    <script>const s = '<a href="trap2.htm">带空格闭合脚本</a>';</script >
+    <scr<script></script>ipt><a href="trap3.htm">嵌套脚本</a></script\t\n>
+    <sty<style></style>le><a href="trap4.htm">嵌套样式</a></style >
+    <a href="ok.htm">章节 <<span >span>标题<</span >/span></a>
+    <a href="ok2.htm">安全 <<script>script>hidden<</script>/script>链接</a>
+    <script>const unclosed = '<a href="trap5.htm">未闭合脚本</a>';
+  `;
+
+  const links = extractHomeHtmlLinks(homeHtml, 'index.htm', htmlPathMap);
+  assert.equal(links.length, 2);
+  assert.equal(links[0].path, 'ok.htm');
+  assert.ok(!/<|>/.test(links[0].title), `链接标题不应残留尖括号: ${links[0].title}`);
+  assert.equal(links[0].title, '章节 标题');
+  assert.equal(links[1].path, 'ok2.htm');
+  assert.ok(!/<script|<|>/.test(links[1].title), `嵌套 script 链接标题不应残留标签或尖括号: ${links[1].title}`);
+});
+
+test('stripHtmlTags 与 extractHtmlTitle 正则回退路径清除嵌套 HTML 标签并支持 </title >', async () => {
+  const cleaned = stripHtmlTags('前缀<<script>script>alert(1)<</script>/script>后缀');
+  assert.ok(!/<script|<|>/.test(cleaned), `stripHtmlTags 不应残留标签或尖括号: ${cleaned}`);
+  assert.equal(cleaned, '前缀alert(1)后缀');
+
+  const prevDomParser = globalThis.DOMParser;
+  globalThis.DOMParser = undefined;
+  mockInvoke = async (command, args) => {
+    if (command === 'chm_open') {
+      return {
+        archiveId: args.archiveId,
+        title: '',
+        homePath: 'index.htm',
+        coverPath: null,
+        htmlEntries: [{ path: 'index.htm', size: 120 }],
+        imageEntries: [],
+        cssEntries: []
+      };
+    }
+    if (command === 'chm_read_text_batch') {
+      return {
+        texts: [{
+          path: 'index.htm',
+          text: '<html><head><title>书名 <<script>script>x<</script>/script></title ></head></html>',
+          size: 80
+        }],
+        totalBytes: 80
+      };
+    }
+    return null;
+  };
+
+  try {
+    const meta = await parseChmNativeArchive('/safe/fallback-title.chm', { id: 'chm_title_sec', metadataOnly: true });
+    assert.ok(!/<script|<|>/.test(meta.title), `标题不应残留标签或尖括号: ${meta.title}`);
+    assert.equal(meta.title, '书名 x');
+  } finally {
+    globalThis.DOMParser = prevDomParser;
+  }
+});
+
+test('sanitizeChmHtml 移除 data:image/svg+xml 矢量图载体', () => {
+  const out = sanitizeChmHtml(
+    '<p>正文</p><img src="data:image/svg+xml,%3Csvg%20onload%3Dalert(1)%3E"><img src="data:image/png;base64,AAAA">',
+    'ch1.htm',
+    { htmlPathMap: new Map(), imagePathMap: new Map() }
+  );
+  assert.ok(!/svg\+xml|onload/i.test(out), `不应保留 SVG data URI: ${out}`);
+  assert.ok(out.includes('data:image/png;base64,AAAA'), `位图 data URI 应保留: ${out}`);
 });

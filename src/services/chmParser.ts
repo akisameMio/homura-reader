@@ -23,6 +23,7 @@ import {
   normalizeChmPath,
   parseChmHhc,
   planChmChapters,
+  stripHtmlTags,
   type ChmOutlineEntry
 } from './chmHhc.ts';
 
@@ -79,9 +80,9 @@ function extractHtmlTitle(rawHtml: string | null | undefined): string {
       // 忽略 DOMParser 异常，回退正则提取
     }
   }
-  const match = rawHtml.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  const match = rawHtml.match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i);
   if (!match) return '';
-  return decodeHtmlEntities(match[1].replace(/<[^>]+>/g, ''))
+  return decodeHtmlEntities(stripHtmlTags(match[1]))
     .replace(/\s+/g, ' ')
     .trim();
 }
