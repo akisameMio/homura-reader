@@ -504,6 +504,10 @@
       inset: 1.5% 6% 6%;
       background: color-mix(in oklab, var(--md-secondary-container) 84%, var(--md-on-secondary-container));
     }
+    .md-collection-stack.is-flight-hidden::before,
+    .md-collection-stack.is-flight-hidden::after {
+      visibility: hidden;
+    }
     .md-collection-stack > .md-shelf-cover {
       position: absolute;
       inset: 3.2% 0 0;

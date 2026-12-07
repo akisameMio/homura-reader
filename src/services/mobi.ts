@@ -93,6 +93,7 @@ export interface MobiChapterOutput {
   shadowHtml?: string;
   stylePaths?: string[];
   inlineStyles?: string[];
+  splitContinuation?: boolean;
 }
 
 function parseKindleBase32(token: string): number | null {
@@ -666,7 +667,8 @@ function splitChapters(
   const pushProcessedDoc = (
     partDoc: Document,
     title: string,
-    kf8Styles: { stylePaths?: string[]; inlineStyles?: string[] }
+    kf8Styles: { stylePaths?: string[]; inlineStyles?: string[] },
+    splitContinuation = false
   ) => {
     if (!partDoc.body) return;
     let shadowHtml: string | undefined;
@@ -688,7 +690,8 @@ function splitChapters(
       title,
       htmlContent: html,
       ...(shadowHtml !== undefined ? { shadowHtml } : {}),
-      ...kf8Styles
+      ...kf8Styles,
+      ...(splitContinuation ? { splitContinuation: true } : {})
     });
   };
 
@@ -701,11 +704,11 @@ function splitChapters(
       const chunks = splitOversizedBodyIntoChunks(doc.body);
       if (chunks) {
         const parser = new DOMParser();
-        chunks.forEach((chunk, chunkIdx) => {
+        const firstSegmentIndex = chapters.length;
+        for (const chunk of chunks) {
           const chunkDoc = parser.parseFromString(chunk.html, 'text/html');
-          const chunkTitle = chunk.headingTitle || (chunkIdx === 0 ? baseTitle : `${baseTitle} (${chunkIdx + 1})`);
-          pushProcessedDoc(chunkDoc, chunkTitle, kf8Styles);
-        });
+          pushProcessedDoc(chunkDoc, baseTitle, kf8Styles, chapters.length > firstSegmentIndex);
+        }
         return;
       }
     }

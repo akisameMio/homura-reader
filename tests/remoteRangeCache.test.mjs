@@ -73,6 +73,47 @@ test('WebDavBooksClient.open 启用 cacheBookId 后重复读取命中缓存，ET
   assert.equal(rangeCalls, 2);
 });
 
+test('原生 Range 使用未加引号的版本标识复用缓存，拒绝无法核对的分块', async t => {
+  const url = 'http://localhost/dav/';
+  const config = { url, username: '', password: '' };
+  const entry = { href: url + 'book.cbz', name: 'book.cbz', directory: false, size: 24, etag: null };
+  let etag = '01BookVersion_A1';
+  let chunkEtag = etag;
+  let fill = 17;
+  let rangeCalls = 0;
+  t.mock.method(globalThis, 'fetch', () => { throw new Error('不允许回退浏览器请求'); });
+  const invoke = async (command, args) => {
+    assert.equal(command, 'webdav_read');
+    assert.equal(args.validator, null);
+    const [, first, last] = args.range.match(/bytes=(\d+)-(\d+)/);
+    const probe = args.range === 'bytes=0-0';
+    if (!probe) rangeCalls++;
+    return {
+      status: 206,
+      contentRange: `bytes ${first}-${last}/24`,
+      body: Buffer.alloc(Number(last) - Number(first) + 1, fill).toString('base64'),
+      etag: probe ? etag : chunkEtag,
+      lastModified: null
+    };
+  };
+  globalThis.window = { __TAURI__: { core: { invoke } } };
+  t.after(() => { delete globalThis.window; });
+  const open = () => new WebDavBooksClient(config).open(entry, { cacheBookId: 'bare-etag' });
+
+  assert.deepEqual(await (await open()).read(4, 6), new Uint8Array([17, 17]));
+  const reopened = await open();
+  assert.deepEqual(await reopened.read(4, 6), new Uint8Array([17, 17]));
+  assert.equal(rangeCalls, 1);
+
+  chunkEtag = null;
+  await assert.rejects(reopened.read(6, 8), { code: 'CHANGED' });
+  etag = chunkEtag = '01BookVersion_B2';
+  fill = 35;
+  await assert.rejects(reopened.read(6, 8), { code: 'CHANGED' });
+  assert.deepEqual(await (await open()).read(4, 6), new Uint8Array([35, 35]));
+  assert.equal(rangeCalls, 4);
+});
+
 test('云端缓存上限支持动态调节与边界钳制', async () => {
   const cache = createRemoteRangeCache({ usePersistent: false });
   assert.equal(cache.getBudgetMb(), 256);

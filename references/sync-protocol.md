@@ -124,7 +124,7 @@ Tauri 应用使用 Rust 原生 HTTP 命令，不受浏览器 CORS 约束；原�
 
 服务器须支持 `206 Partial Content` 与正确的 `Content-Range`；忽略 Range 返回 `200` 时立即停止，不回退整本下载。每次读取上限 8 MiB、30 秒超时；ZIP 条目压缩后上限 64 MiB，图片解压后上限 256 MiB，单个文本条目上限 8 MiB，中央目录上限 16 MiB / 20,000 条。提供强 ETag 时用 `If-Match` 固定版本，否则在提供有效 Last-Modified 时使用 `If-Unmodified-Since`；缺少二者时只能核对范围与总长度，无法检测保持文件长度不变的远端改写。
 
-带强 ETag 的 EPUB、CBZ、ZIP 和 PDF 可以复用本机已读取的字节区间。分块保存在内存和独立 IndexedDB 缓存中，持久缓存默认上限为 256 MiB，可在 WebDAV 设置中调整上限或清空。每次打开仍会向服务器核对版本；仅有修改时间或文件大小时按需重新读取。TXT / Markdown 的正文只进入内存。
+EPUB、CBZ、ZIP 和 PDF 使用 Range 响应中的强 ETag 或未加引号的版本标识（字母、数字、下划线或连字符）复用本机已读取的字节区间。使用未加引号的标识时，每个新下载的分块都必须返回与探针相同的标识。分块保存在内存和独立 IndexedDB 缓存中，持久缓存默认上限为 256 MiB，可在 WebDAV 设置中调整上限或清空。每次打开仍会向服务器核对版本。只有弱 ETag、修改时间或文件大小时按需重新读取。TXT / Markdown 的正文只进入内存。
 
 浏览器服务端还须允许 `PROPFIND`、`Depth`、`Range`、`If-Match`、`If-Unmodified-Since`，并暴露 `Content-Range`、`ETag`、`Last-Modified`、`Content-Length`、`Retry-After`。返回 HTTP 429 或 503 时，读取会进行有限次数的退避重试。Tauri 通过只读原生命令访问，不放宽 WebView CSP。原生命令仍限制为同源配置目录内的 URL，禁止重定向、编码分隔符、双重编码和路径穿越。
 

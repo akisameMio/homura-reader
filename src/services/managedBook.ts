@@ -79,7 +79,8 @@ export async function buildManagedNovel(book: Book, fingerprint: string | undefi
       ...(chapter.sourceChapterIndex !== undefined ? { sourceChapterIndex: chapter.sourceChapterIndex } : {}),
       ...(shadowHtml !== undefined ? { shadowHtml } : {}),
       ...(chapter.stylePaths?.length ? { stylePaths: chapter.stylePaths } : {}),
-      ...(chapter.inlineStyles?.length ? { inlineStyles: chapter.inlineStyles } : {})
+      ...(chapter.inlineStyles?.length ? { inlineStyles: chapter.inlineStyles } : {}),
+      ...(chapter.splitContinuation ? { splitContinuation: true } : {})
     });
   }
   return serializeManagedNovelSource({
@@ -116,6 +117,7 @@ export function applyManagedNovel(book: Book, value: unknown): ManagedNovelSourc
         : {}),
       ...(chapter.stylePaths?.length ? { stylePaths: chapter.stylePaths } : {}),
       ...(chapter.inlineStyles?.length ? { inlineStyles: chapter.inlineStyles.map(sanitizeEpubCss).filter(Boolean) } : {}),
+      ...(chapter.splitContinuation ? { splitContinuation: true } : {}),
       sourcePath: chapter.sourcePath,
       sourceChapterIndex: chapter.sourceChapterIndex
     };

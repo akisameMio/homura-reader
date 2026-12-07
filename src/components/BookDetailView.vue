@@ -23,9 +23,12 @@
 
           <div class="book-detail-masthead">
             <div class="book-detail-backdrop" aria-hidden="true">
-              <img v-if="coverUrl" :src="coverUrl" class="book-detail-ambient" alt="" />
-              <!-- M3 Expressive 有机花瓣几何装饰：低透明度色调层，呼应书架的柔和形状语言 -->
-              <svg class="book-detail-expressive-shape" viewBox="0 0 200 200" focusable="false">
+              <template v-if="coverUrl">
+                <img :src="coverUrl" class="book-detail-wash" alt="" />
+                <div class="book-detail-wash-scrim"></div>
+              </template>
+              <!-- 无封面时使用 M3 Expressive 有机花瓣几何装饰 -->
+              <svg v-else class="book-detail-expressive-shape" viewBox="0 0 200 200" focusable="false">
                 <path d="M100 6C116 6 125 22 140 28C155 34 173 27 183 39C193 51 186 68 190 84C194 100 194 100 190 116C186 132 193 149 183 161C173 173 155 166 140 172C125 178 116 194 100 194C84 194 75 178 60 172C45 166 27 173 17 161C7 149 14 132 10 116C6 100 6 100 10 84C14 68 7 51 17 39C27 27 45 34 60 28C75 22 84 6 100 6Z" />
               </svg>
             </div>
@@ -57,19 +60,21 @@
               </div>
 
               <div class="book-detail-identity">
-                <div class="book-detail-eyebrow">
-                  <span class="book-detail-source-pill">
-                    <MdIcon :name="book.remote ? 'cloud' : 'auto_stories'" :size="14" />
-                    <span>{{ t(book.remote ? '云端卷' : '本地卷') }}</span>
-                  </span>
-                  <template v-for="(item, index) in metaItems" :key="index">
-                    <span class="book-detail-dot" aria-hidden="true">·</span>
-                    <span class="book-detail-meta-item">{{ item }}</span>
-                  </template>
-                </div>
+                <div class="book-detail-heading">
+                  <div class="book-detail-eyebrow">
+                    <span class="book-detail-source-pill">
+                      <MdIcon :name="book.remote ? 'cloud' : 'auto_stories'" :size="14" />
+                      <span>{{ t(book.remote ? '云端卷' : '本地卷') }}</span>
+                    </span>
+                    <template v-for="(item, index) in metaItems" :key="index">
+                      <span class="book-detail-dot" aria-hidden="true">·</span>
+                      <span class="book-detail-meta-item">{{ item }}</span>
+                    </template>
+                  </div>
 
-                <h1 id="book-detail-title" class="book-detail-title">{{ book.title }}</h1>
-                <p v-if="book.author" class="book-detail-author">{{ book.author }}</p>
+                  <h1 id="book-detail-title" class="book-detail-title">{{ book.title }}</h1>
+                  <p v-if="book.author" class="book-detail-author">{{ book.author }}</p>
+                </div>
 
                 <div class="book-detail-actions">
                   <button class="md-filled-button book-detail-read" type="button" :disabled="busy" @click="readBook">
@@ -85,7 +90,6 @@
                       class="book-detail-icon-btn book-detail-fav-btn"
                       :class="{ 'is-active': !!book.favorite }"
                       type="button"
-                      :disabled="busy"
                       :aria-label="t(book.favorite ? '取消收藏' : '收藏本书')"
                       :title="t(book.favorite ? '取消收藏' : '收藏本书')"
                       :aria-pressed="!!book.favorite"
@@ -776,6 +780,7 @@ const preparing = ref(false);
 const settled = ref(false);
 const returning = ref(false);
 const busy = ref(false);
+const favoriteBusy = ref(false);
 const actionError = ref('');
 const moreMenuOpen = ref(false);
 const editingInfo = ref(false);
@@ -1124,8 +1129,19 @@ async function perform(action: (item: Book) => Promise<unknown>) {
   }
 }
 
-function toggleFavorite() {
-  return perform(item => shelf.toggleFavorite(item.id));
+async function toggleFavorite() {
+  const item = book.value;
+  if (!item || busy.value || favoriteBusy.value || props.blocked || returning.value) return;
+  actionError.value = '';
+  favoriteBusy.value = true;
+  try {
+    await shelf.toggleFavorite(item.id);
+  } catch (error) {
+    console.warn('[HOMURA] 切换收藏状态失败', error);
+    actionError.value = (error as Error)?.message || t('书本操作失败，请重试');
+  } finally {
+    favoriteBusy.value = false;
+  }
 }
 
 function pickCover() {
@@ -1343,6 +1359,7 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
 
 .book-detail-masthead {
   position: relative;
+  z-index: 2;
   isolation: isolate;
   overflow: visible;
 }
@@ -1355,24 +1372,33 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   pointer-events: none;
 }
 
-/* 极克制的封面环境漫射：低饱和度，避免与主题色打架 */
-.book-detail-ambient {
+/* 有封面时沿用封面磨砂背景与底部柔和渐变遮罩 */
+.book-detail-wash {
   position: absolute;
   z-index: -2;
-  top: -80px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(960px, 120%);
-  height: 440px;
+  inset: -12% -9% -4%;
+  width: 118%;
+  height: 116%;
+  max-width: none;
+  max-height: none;
   object-fit: cover;
-  filter: blur(72px) saturate(0.82);
-  opacity: 0.1;
-  mask-image: radial-gradient(ellipse 68% 66% at 36% 42%, var(--md-shadow-color) 0%, transparent 72%);
-  -webkit-mask-image: radial-gradient(ellipse 68% 66% at 36% 42%, var(--md-shadow-color) 0%, transparent 72%);
+  object-position: 50% 54%;
+  filter: blur(46px) saturate(1.3);
+  opacity: 0.52;
+  mask-image: linear-gradient(var(--md-shadow-color) 56%, transparent);
+  -webkit-mask-image: linear-gradient(var(--md-shadow-color) 56%, transparent);
   pointer-events: none;
 }
-[data-mode="dark"] .book-detail-ambient {
-  opacity: 0.08;
+.book-detail-wash-scrim {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(
+    color-mix(in oklab, var(--md-surface-low) 55%, transparent),
+    color-mix(in oklab, var(--md-surface-low) 22%, transparent) 47%,
+    var(--md-surface-low)
+  );
+  pointer-events: none;
 }
 
 /* M3 Expressive 标志性有机花瓣形状：低对比色调点缀，不喧宾夺主 */
@@ -1500,7 +1526,7 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 999px;
+  border-radius: 18px;
   background: color-mix(in oklab, var(--md-surface) 92%, transparent);
   color: var(--md-on-surface);
   box-shadow: 0 4px 12px -4px color-mix(in oklab, var(--md-shadow-color-soft) 34%, transparent);
@@ -1538,11 +1564,16 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   transform: scale(0.92);
 }
 
-.book-detail-identity {
+.book-detail-identity,
+.book-detail-heading {
   min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+}
+
+.book-detail-heading {
+  width: 100%;
 }
 
 .book-detail-eyebrow {
@@ -1674,7 +1705,7 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   max-width: 288px;
   min-height: 48px;
   padding: 0 24px;
-  border-radius: 999px;
+  border-radius: 24px;
   font-size: 15px;
   font-weight: 620;
   letter-spacing: -0.01em;
@@ -1704,14 +1735,14 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   opacity: 0.92;
 }
 
-/* M3 Expressive 次级按钮：交互与选中态形态变形（圆/胶囊 <-> 圆角方） */
+/* M3 Expressive 次级按钮：交互与选中态形态变形（24px 圆 <-> 15px 圆角方，避免 999px 插值跳变） */
 .book-detail-icon-btn,
 .book-detail-tonal-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   height: 48px;
-  border-radius: 999px;
+  border-radius: 24px;
   background: var(--md-surface-container);
   color: var(--md-on-surface-variant);
   font-size: 14px;
@@ -1732,6 +1763,7 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   gap: 7px;
   padding-inline: 18px;
   white-space: nowrap;
+  overflow: hidden;
 }
 
 /* 收藏切换态：从圆形丝滑形变为 M3 Expressive 圆角方块 */
@@ -1769,11 +1801,15 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   }
 }
 
-.book-detail-icon-btn:not(:disabled):active,
+.book-detail-icon-btn:not(:disabled):not(.is-active):not(.is-open):active,
 .book-detail-tonal-btn:not(:disabled):active {
-  border-radius: 12px;
+  border-radius: 15px;
   transform: scale(0.94);
-  background: var(--md-surface-highest);
+  background: var(--md-surface-high);
+}
+.book-detail-icon-btn.is-active:not(:disabled):active,
+.book-detail-icon-btn.is-open:not(:disabled):active {
+  transform: scale(0.94);
 }
 
 .book-detail-more-wrap {
@@ -2376,8 +2412,8 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   outline-color: var(--md-primary);
 }
 
-html[data-platform="android"] .book-detail-ambient {
-  display: none;
+html[data-platform="android"] .book-detail-wash {
+  filter: blur(28px) saturate(1.2);
 }
 
 html[data-platform="android"] .book-detail-cover {
@@ -2394,13 +2430,23 @@ html[data-platform="android"] .book-detail-cover {
 
   .book-detail-hero {
     grid-template-columns: clamp(108px, 31cqi, 136px) minmax(0, 1fr);
-    align-items: start;
+    align-items: center;
     gap: 18px 20px;
     padding-bottom: 28px;
   }
 
+  .book-detail-identity {
+    display: contents;
+  }
+
   .book-detail-actions {
-    margin-top: 20px;
+    grid-column: 1 / -1;
+    margin-top: 2px;
+  }
+
+  .book-detail-error {
+    grid-column: 1 / -1;
+    margin-top: 0;
   }
 
   .book-detail-read {
@@ -2413,7 +2459,7 @@ html[data-platform="android"] .book-detail-cover {
   }
 
   .book-detail-tonal-btn {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
     padding-inline: 14px;
   }

@@ -14,8 +14,11 @@
         <div ref="pageEl" class="collection-detail-page" data-app-scroll @pointerdown="onPagePointerDown">
           <div class="collection-detail-masthead">
             <div class="collection-detail-backdrop" aria-hidden="true">
-              <img v-if="leadCoverUrl" :src="leadCoverUrl" class="collection-detail-ambient" alt="" />
-              <svg class="collection-detail-expressive-shape" viewBox="0 0 200 200" focusable="false">
+              <template v-if="leadCoverUrl">
+                <img :src="leadCoverUrl" class="collection-detail-wash" alt="" />
+                <div class="collection-detail-wash-scrim"></div>
+              </template>
+              <svg v-else class="collection-detail-expressive-shape" viewBox="0 0 200 200" focusable="false">
                 <path d="M100 6C116 6 125 22 140 28C155 34 173 27 183 39C193 51 186 68 190 84C194 100 194 100 190 116C186 132 193 149 183 161C173 173 155 166 140 172C125 178 116 194 100 194C84 194 75 178 60 172C45 166 27 173 17 161C7 149 14 132 10 116C6 100 6 100 10 84C14 68 7 51 17 39C27 27 45 34 60 28C75 22 84 6 100 6Z" />
               </svg>
             </div>
@@ -144,19 +147,21 @@
               </div>
 
               <div class="collection-detail-identity">
-                <div class="collection-detail-eyebrow">
-                  <span class="collection-detail-source-pill">
-                    <MdIcon name="collections_bookmark" :size="14" />
-                    <span>{{ t('系列书库') }}</span>
-                  </span>
-                  <template v-for="(item, index) in metaItems" :key="index">
-                    <span class="collection-detail-dot" aria-hidden="true">·</span>
-                    <span class="collection-detail-meta-item">{{ item }}</span>
-                  </template>
-                </div>
+                <div class="collection-detail-heading">
+                  <div class="collection-detail-eyebrow">
+                    <span class="collection-detail-source-pill">
+                      <MdIcon name="collections_bookmark" :size="14" />
+                      <span>{{ t('系列书库') }}</span>
+                    </span>
+                    <template v-for="(item, index) in metaItems" :key="index">
+                      <span class="collection-detail-dot" aria-hidden="true">·</span>
+                      <span class="collection-detail-meta-item">{{ item }}</span>
+                    </template>
+                  </div>
 
-                <h1 id="collection-detail-title" class="collection-detail-title">{{ collection.title }}</h1>
-                <p v-if="heroSubtitle" class="collection-detail-subtitle">{{ heroSubtitle }}</p>
+                  <h1 id="collection-detail-title" class="collection-detail-title">{{ collection.title }}</h1>
+                  <p v-if="heroSubtitle" class="collection-detail-subtitle">{{ heroSubtitle }}</p>
+                </div>
 
                 <div class="collection-detail-actions">
                   <button
@@ -439,11 +444,20 @@
                           <img v-if="shelf.coverFor(item)" :src="shelf.coverFor(item)!" alt="" loading="lazy" decoding="async" draggable="false" />
                           <MdIcon v-else name="auto_stories" :size="18" />
                         </span>
-                        <span class="collection-detail-list-copy">
-                          <strong class="collection-detail-list-title">{{ item.title }}</strong>
-                          <span class="collection-detail-list-meta">{{ bookRowMeta(item) }}</span>
-                          <span v-if="bookRowPercent(item) !== null" class="collection-detail-list-progress" aria-hidden="true">
-                            <span :style="{ width: `${bookRowPercent(item)}%` }"></span>
+                        <span class="collection-detail-list-main" :class="{ 'has-layouts': bookRowLayoutChips(item).length > 0 }">
+                          <span class="collection-detail-list-copy">
+                            <strong class="collection-detail-list-title">{{ item.title }}</strong>
+                            <span class="collection-detail-list-meta">{{ bookRowMeta(item) }}</span>
+                            <span v-if="bookRowPercent(item) !== null" class="collection-detail-list-progress" aria-hidden="true">
+                              <span :style="{ width: `${bookRowPercent(item)}%` }"></span>
+                            </span>
+                          </span>
+                          <span v-if="bookRowLayoutChips(item).length" class="collection-detail-list-layouts">
+                            <span
+                              v-for="chip in bookRowLayoutChips(item)"
+                              :key="chip"
+                              class="collection-detail-list-layout-chip"
+                            >{{ chip }}</span>
                           </span>
                         </span>
                         <span v-if="bookRowPercent(item) !== null" class="collection-detail-list-pct">{{ bookRowPercent(item) }}%</span>
@@ -456,7 +470,7 @@
                         :title="t('书本详情')"
                         @click="onListDetailClick(item.id, $event)"
                       >
-                        <MdIcon name="info" :size="18" />
+                        <MdIcon name="chevron_right" :size="20" class="collection-detail-list-detail-arrow" />
                       </button>
                     </li>
                   </ol>
@@ -528,6 +542,7 @@ import { hasStoredBookCover, requestBookCover, retainBookCover } from '../servic
 import { availableCollectionName, collectionNameError } from '../services/collections.ts';
 import { canUseNativeImport } from '../services/nativeImport.ts';
 import { formatBytes } from '../services/platform.ts';
+import { resolveFontLabel } from '../services/readerLayout.ts';
 import { playSharedCoverFlight } from '../services/readerTransition.ts';
 import { resolveBookFormat } from '../services/utils.ts';
 import type { Book, Collection } from '../types.ts';
@@ -644,6 +659,7 @@ let trigger: HTMLElement | null = null;
 let motion: ReturnType<typeof createSettingsTransition> = null;
 let coverFlight: ReturnType<typeof playSharedCoverFlight> = null;
 let releaseFlightCover: (() => void) | undefined;
+let hiddenStackEl: HTMLElement | null = null;
 let releaseHeldCover: (() => void) | undefined;
 let afterReturn: (() => void) | undefined;
 let backRequested = false;
@@ -914,11 +930,25 @@ function clearHeldCover() {
   releaseHeldCover = undefined;
 }
 
+function restoreHiddenStack() {
+  hiddenStackEl?.classList.remove('is-flight-hidden');
+  hiddenStackEl = null;
+}
+
+function hideCardStack(cardCover: HTMLElement) {
+  restoreHiddenStack();
+  const stackEl = cardCover.closest<HTMLElement>('.md-collection-stack');
+  if (!stackEl) return;
+  stackEl.classList.add('is-flight-hidden');
+  hiddenStackEl = stackEl;
+}
+
 function stopCoverFlight() {
   coverFlight?.cancel();
   coverFlight = null;
   releaseFlightCover?.();
   releaseFlightCover = undefined;
+  restoreHiddenStack();
 }
 
 function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | null) {
@@ -942,6 +972,7 @@ function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | n
       easing: 'cubic-bezier(0.55, 0, 0.65, 0.88)'
     });
     if (!flying) return;
+    hideCardStack(cardCover);
     const img = detailCover.querySelector('img');
     releaseFlightCover = retainBookCover(img?.currentSrc || img?.src || leadCoverUrl.value);
     coverFlight = flying;
@@ -950,6 +981,7 @@ function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | n
         coverFlight = null;
         releaseFlightCover?.();
         releaseFlightCover = undefined;
+        restoreHiddenStack();
       }
     });
     return;
@@ -970,6 +1002,7 @@ function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | n
     easing: 'cubic-bezier(0.35, 0.12, 0.45, 1)'
   });
   if (!flying) return;
+  hideCardStack(cardCover);
   const img = detailCover.querySelector('img');
   releaseFlightCover = retainBookCover(img?.currentSrc || img?.src || leadCoverUrl.value);
   coverFlight = flying;
@@ -978,6 +1011,7 @@ function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | n
       coverFlight = null;
       releaseFlightCover?.();
       releaseFlightCover = undefined;
+      restoreHiddenStack();
     }
   });
 }
@@ -1337,6 +1371,36 @@ function bookRowMeta(item: Book): string {
   return parts.join(' · ');
 }
 
+function bookRowLayoutChips(item: Book): string[] {
+  const rec = shelf.progressMap[item.id] as (Record<string, unknown> & { layout?: Record<string, unknown> }) | undefined;
+  const layout = rec?.layout ?? rec;
+  if (!layout) return [];
+  const fmt = resolveBookFormat(item);
+  const isManga = item.type === 'manga' || fmt === 'pdf';
+  const chips: string[] = [];
+  if (!isManga && typeof layout.verticalText === 'boolean') {
+    chips.push(t(layout.verticalText ? '竖排' : '横排'));
+  }
+  if (layout.direction === 'vertical') {
+    chips.push(t('条漫'));
+  } else if (layout.direction === 'rtl') {
+    chips.push(t('从右到左'));
+  } else if (layout.direction === 'ltr') {
+    chips.push(t('从左到右'));
+  }
+  if (layout.direction !== 'vertical' && (layout.spread === 1 || layout.spread === 2)) {
+    chips.push(t(layout.spread === 2 ? '双页' : '单页'));
+  }
+  if (!isManga && typeof layout.fontSize === 'number' && Number.isFinite(layout.fontSize)) {
+    chips.push(`${Math.round(layout.fontSize)} px`);
+  }
+  if (!isManga && typeof layout.fontFamily === 'string' && layout.fontFamily) {
+    const info = resolveFontLabel(layout.fontFamily);
+    chips.push(info.translate ? t(info.text) : info.text);
+  }
+  return chips;
+}
+
 function importIntoCollection() {
   if (busy.value || props.importing || !collection.value) return;
   moreMenuOpen.value = false;
@@ -1629,6 +1693,7 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
 
 .collection-detail-masthead {
   position: relative;
+  z-index: 2;
   isolation: isolate;
   overflow: visible;
 }
@@ -1641,26 +1706,35 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   pointer-events: none;
 }
 
-.collection-detail-ambient {
+.collection-detail-wash {
   position: absolute;
   z-index: -2;
-  top: -80px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(1040px, 120%);
-  height: 440px;
+  inset: -12% -9% -4%;
+  width: 118%;
+  height: 116%;
+  max-width: none;
+  max-height: none;
   object-fit: cover;
-  filter: blur(72px) saturate(0.82);
-  opacity: 0.1;
-  mask-image: radial-gradient(ellipse 68% 66% at 36% 42%, var(--md-shadow-color) 0%, transparent 72%);
-  -webkit-mask-image: radial-gradient(ellipse 68% 66% at 36% 42%, var(--md-shadow-color) 0%, transparent 72%);
+  object-position: 50% 54%;
+  filter: blur(46px) saturate(1.3);
+  opacity: 0.52;
+  mask-image: linear-gradient(var(--md-shadow-color) 56%, transparent);
+  -webkit-mask-image: linear-gradient(var(--md-shadow-color) 56%, transparent);
   pointer-events: none;
 }
-:global([data-mode="dark"]) .collection-detail-ambient {
-  opacity: 0.08;
+.collection-detail-wash-scrim {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(
+    color-mix(in oklab, var(--md-surface-low) 55%, transparent),
+    color-mix(in oklab, var(--md-surface-low) 22%, transparent) 47%,
+    var(--md-surface-low)
+  );
+  pointer-events: none;
 }
-:global(html[data-platform="android"]) .collection-detail-ambient {
-  display: none;
+html[data-platform="android"] .collection-detail-wash {
+  filter: blur(28px) saturate(1.2);
 }
 
 .collection-detail-expressive-shape {
@@ -1676,7 +1750,7 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   pointer-events: none;
   user-select: none;
 }
-:global([data-mode="dark"]) .collection-detail-expressive-shape {
+[data-mode="dark"] .collection-detail-expressive-shape {
   opacity: 0.18;
 }
 
@@ -1839,7 +1913,7 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   place-items: center;
   width: 40px;
   height: 40px;
-  border-radius: 999px;
+  border-radius: 20px;
   background: var(--md-surface);
   color: var(--md-on-surface-variant);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
@@ -1932,7 +2006,7 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
     0 12px 28px -10px color-mix(in oklab, var(--md-shadow-color-soft) 38%, transparent),
     0 24px 48px -20px color-mix(in oklab, var(--md-shadow-color-soft) 22%, transparent);
 }
-:global(html[data-platform="android"]) .collection-detail-cover {
+html[data-platform="android"] .collection-detail-cover {
   box-shadow: 0 8px 22px -10px color-mix(in oklab, var(--md-shadow-color-soft) 38%, transparent);
 }
 .collection-detail-cover img {
@@ -1958,11 +2032,16 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   overflow-wrap: anywhere;
 }
 
-.collection-detail-identity {
+.collection-detail-identity,
+.collection-detail-heading {
   min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+}
+
+.collection-detail-heading {
+  width: 100%;
 }
 
 .collection-detail-eyebrow {
@@ -2043,7 +2122,7 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   max-width: 340px;
   min-height: 48px;
   padding: 0 24px;
-  border-radius: 999px;
+  border-radius: 24px;
   font-size: 15px;
   font-weight: 620;
   letter-spacing: -0.01em;
@@ -2081,7 +2160,7 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   align-items: center;
   justify-content: center;
   height: 48px;
-  border-radius: 999px;
+  border-radius: 24px;
   background: var(--md-surface-container);
   color: var(--md-on-surface-variant);
   font-size: 14px;
@@ -2102,9 +2181,16 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   gap: 7px;
   padding-inline: 18px;
   white-space: nowrap;
+  overflow: hidden;
+}
+
+.collection-detail-tonal-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .collection-detail-tonal-btn.is-active,
+.collection-detail-icon-btn.is-active,
 .collection-detail-icon-btn.is-open {
   border-radius: 15px;
   background: var(--md-secondary-container);
@@ -2119,11 +2205,15 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   }
 }
 
-.collection-detail-icon-btn:not(:disabled):active,
+.collection-detail-icon-btn:not(:disabled):not(.is-active):not(.is-open):active,
 .collection-detail-tonal-btn:not(:disabled):active {
-  border-radius: 12px;
+  border-radius: 15px;
   transform: scale(0.94);
-  background: var(--md-surface-highest);
+  background: var(--md-surface-high);
+}
+.collection-detail-icon-btn.is-active:not(:disabled):active,
+.collection-detail-icon-btn.is-open:not(:disabled):active {
+  transform: scale(0.94);
 }
 
 .collection-detail-more-wrap {
@@ -2464,12 +2554,25 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   object-fit: cover;
 }
 
+.collection-detail-list-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  flex: 1;
+  min-width: 0;
+}
+
 .collection-detail-list-copy {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
+}
+.collection-detail-list-main.has-layouts > .collection-detail-list-copy {
+  flex: 0 1 auto;
+  max-width: min(320px, 100%);
 }
 
 .collection-detail-list-title {
@@ -2517,6 +2620,36 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   font-variant-numeric: tabular-nums;
 }
 
+.collection-detail-list-layouts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.collection-detail-list-layout-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding-inline: 8px;
+  border-radius: 999px;
+  background: var(--md-surface-container);
+  color: var(--md-on-surface-variant);
+  font-size: 11px;
+  font-weight: 520;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 140ms var(--md-ease-decelerate);
+}
+@media (hover: hover) and (pointer: fine) {
+  .collection-detail-list-item:hover .collection-detail-list-layout-chip {
+    background: var(--md-surface);
+  }
+}
+.collection-detail-list-item.is-selected .collection-detail-list-layout-chip {
+  background: color-mix(in oklab, var(--md-surface) 82%, transparent);
+}
+
 .collection-detail-list-detail-btn {
   display: grid;
   place-items: center;
@@ -2526,12 +2659,23 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   margin-inline-end: 6px;
   border-radius: 999px;
   color: var(--md-on-surface-variant);
-  transition: background-color 150ms var(--md-ease-decelerate), color 150ms var(--md-ease-decelerate);
+  opacity: 0.72;
+  transition:
+    background-color 150ms var(--md-ease-decelerate),
+    color 150ms var(--md-ease-decelerate),
+    opacity 150ms var(--md-ease-decelerate);
+}
+.collection-detail-list-detail-arrow {
+  transition: transform 180ms var(--md-ease-expressive);
 }
 @media (hover: hover) and (pointer: fine) {
   .collection-detail-list-detail-btn:hover {
     background: var(--md-surface-high);
     color: var(--md-on-surface);
+    opacity: 1;
+  }
+  .collection-detail-list-detail-btn:hover .collection-detail-list-detail-arrow {
+    transform: translateX(1.5px);
   }
 }
 
@@ -2571,13 +2715,23 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
 
   .collection-detail-hero {
     grid-template-columns: clamp(108px, 31cqi, 136px) minmax(0, 1fr);
-    align-items: start;
+    align-items: center;
     gap: 18px 20px;
     padding-bottom: 28px;
   }
 
+  .collection-detail-identity {
+    display: contents;
+  }
+
   .collection-detail-actions {
-    margin-top: 20px;
+    grid-column: 1 / -1;
+    margin-top: 2px;
+  }
+
+  .collection-detail-error {
+    grid-column: 1 / -1;
+    margin-top: 0;
   }
 
   .collection-detail-read {
@@ -2590,7 +2744,7 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   }
 
   .collection-detail-tonal-btn {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
     padding-inline: 14px;
   }
@@ -2602,6 +2756,11 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
 
   .collection-detail-metric-chip {
     min-width: 0;
+  }
+
+  .collection-detail-list-main.has-layouts > .collection-detail-list-copy {
+    flex: 1 1 100%;
+    max-width: none;
   }
 }
 

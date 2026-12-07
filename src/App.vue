@@ -151,34 +151,90 @@
       @resolve="resolveShelfDialog"
     />
   </SystemDialog>
+  <SystemDialog
+    v-if="!isCompact && activeNav === 'settings'"
+    :open="updates.updateDialogOpen"
+    :title="settingsUpdateTitle"
+    :close-label="settingsUpdateStatus === 'downloading' ? t('取消下载') : t('关闭软件更新')"
+    :close-disabled="closingSettingsUpdate"
+    :dismiss-on-backdrop="settingsUpdateStatus !== 'downloading'"
+    :primary-action="settingsUpdateAction"
+    @close="closeSettingsUpdate"
+    @cancel="closeSettingsUpdate"
+    @primary="settingsUpdatePanelRef?.runPrimaryAction?.()"
+  >
+    <UpdateIslandPanel
+      v-if="settingsUpdateDisplay"
+      ref="settingsUpdatePanelRef"
+      desktop
+      v-bind="settingsUpdateDisplay"
+      @close="closeSettingsUpdate"
+      @retry="updates.checkForUpdates"
+      @changelog="updates.openChangelog"
+      @download="updates.startUpdateDownload"
+      @cancel-download="updates.cancelCurrentDownload"
+      @install="updates.installDownloadedUpdate"
+    />
+    <template #footer-start>
+      <template v-if="settingsUpdateStatus === 'available'">
+        <button
+          type="button"
+          class="md-surface-text-button"
+          :disabled="closingSettingsUpdate"
+          @click="closeSettingsUpdate"
+        >
+          {{ t('稍后提醒') }}
+        </button>
+        <button
+          type="button"
+          class="md-surface-text-button"
+          :disabled="closingSettingsUpdate"
+          @click="settingsUpdatePanelRef?.openDetails()"
+        >
+          {{ t('查看详情') }}
+        </button>
+      </template>
+      <button
+        v-else-if="settingsUpdateStatus === 'downloaded'"
+        type="button"
+        class="md-surface-text-button"
+        :disabled="closingSettingsUpdate"
+        @click="closeSettingsUpdate"
+      >
+        {{ t('稍后安装') }}
+      </button>
+    </template>
+  </SystemDialog>
 
   <input ref="fileInput" type="file" multiple :accept="fileAccept" class="hidden" @change="onFileChange" @cancel="clearFileInputTarget" />
   <input v-if="canPickFolder && !isAndroid" ref="folderInput" type="file" webkitdirectory directory multiple class="hidden" @change="onFileChange" />
 
   <ImportProgressSheet v-if="isCompact" @retry="retryFailedImport" />
   <DragOverlay :suppressed="readerOpening" />
-  <ReaderLoadingPage
-    ref="readerLoadingRef"
-    :visible="readerPhase === 'loading'"
-    :reveal="readerPhase === 'reveal'"
-    :rendering="readerPreparing"
-    :frame="readerOpeningFrame"
-    :phase="readerLoadingPhase"
-    :dismissing="readerErrorDismissing"
-    :title="readerLoadingBook?.title || ''"
-    :cover="shelf.coverFor(readerLoadingBook) || ''"
-    :message="relinkError || readerLoadingError || t('无法加载这本书，请重试。')"
-    :can-relink="canUseNativeImport() && !readerLoadingBook?.remote && !relinking"
-    @retry="retryReaderOpen"
-    @relink="relinkReaderBook"
-    @cancel="cancelReaderOpen"
-    @revealed="finishReaderReveal"
-    @error-revealed="readerErrorRevealed = true"
-  />
-  <div v-if="readerBackLayerActive" class="reader-back-scrim md-scrim" aria-hidden="true"></div>
-  <div ref="readerRevealMask" class="reader-reveal-mask" :class="{ 'is-opening': readerOpening }">
-    <ReaderModal :opening="readerOpening" :native-predictive-back-supported="nativePredictiveBackSupported" @first-frame="onReaderFirstFrame" @cancel-opening="cancelReaderOpen" />
-  </div>
+  <Teleport to="body">
+    <ReaderLoadingPage
+      ref="readerLoadingRef"
+      :visible="readerPhase === 'loading'"
+      :reveal="readerPhase === 'reveal'"
+      :rendering="readerPreparing"
+      :frame="readerOpeningFrame"
+      :phase="readerLoadingPhase"
+      :dismissing="readerErrorDismissing"
+      :title="readerLoadingBook?.title || ''"
+      :cover="shelf.coverFor(readerLoadingBook) || ''"
+      :message="relinkError || readerLoadingError || t('无法加载这本书，请重试。')"
+      :can-relink="canUseNativeImport() && !readerLoadingBook?.remote && !relinking"
+      @retry="retryReaderOpen"
+      @relink="relinkReaderBook"
+      @cancel="cancelReaderOpen"
+      @revealed="finishReaderReveal"
+      @error-revealed="readerErrorRevealed = true"
+    />
+    <div v-if="readerBackLayerActive" class="reader-back-scrim md-scrim" aria-hidden="true"></div>
+    <div ref="readerRevealMask" class="reader-reveal-mask" :class="{ 'is-opening': readerOpening }">
+      <ReaderModal :opening="readerOpening" :native-predictive-back-supported="nativePredictiveBackSupported" @first-frame="onReaderFirstFrame" @cancel-opening="cancelReaderOpen" />
+    </div>
+  </Teleport>
   <UpdateDialog
     v-if="isCompact"
     :open="updates.updateDialogOpen"
@@ -266,6 +322,7 @@ import DragOverlay from './components/DragOverlay.vue';
 import ReaderModal from './components/ReaderModal.vue';
 import ReaderLoadingPage from './components/ReaderLoadingPage.vue';
 import UpdateDialog from './components/UpdateDialog.vue';
+import UpdateIslandPanel from './components/UpdateIslandPanel.vue';
 import ChangelogSheet from './components/ChangelogSheet.vue';
 import DuplicateImportSheet from './components/DuplicateImportSheet.vue';
 import ShelfDialogSheet from './components/ShelfDialogSheet.vue';
@@ -626,12 +683,45 @@ const headerTitle = computed(() => {
 });
 const shelfSystemContentRef = shallowRef(null);
 const shelfSystemAction = computed(() => shelfSystemContentRef.value?.primaryAction ?? null);
+const settingsUpdatePanelRef = shallowRef(null);
+const closingSettingsUpdate = ref(false);
+const settingsUpdatePayload = computed(() => ({
+  status: updates.updateStatus,
+  release: updates.latestRelease,
+  currentVersion: updates.appVersion,
+  packageInfo: updates.updatePackage,
+  error: updates.updateError ?? null,
+  download: { ...updates.downloadState },
+  downloadError: updates.downloadError ?? null
+}));
+const settingsUpdateDisplay = computed(previous => (
+  updates.updateDialogOpen && !closingSettingsUpdate.value ? settingsUpdatePayload.value : previous
+));
+const settingsUpdateStatus = computed(() => settingsUpdateDisplay.value?.status);
+const settingsUpdateTitle = computed(() => {
+  if (settingsUpdateStatus.value === 'downloading') return t('正在下载更新');
+  if (settingsUpdateStatus.value === 'downloaded') return t('下载完成');
+  if (settingsUpdateStatus.value === 'loading') return t('检查更新');
+  return t('软件更新');
+});
+const settingsUpdateAction = computed(() => {
+  const action = settingsUpdatePanelRef.value?.primaryAction ?? null;
+  if (!action) return null;
+  return closingSettingsUpdate.value ? { ...action, disabled: true } : action;
+});
+async function closeSettingsUpdate() {
+  if (!updates.updateDialogOpen || closingSettingsUpdate.value) return;
+  closingSettingsUpdate.value = true;
+  try {
+    await updates.closeUpdateDialog();
+  } finally {
+    closingSettingsUpdate.value = false;
+  }
+}
 const desktopIslandVisible = computed(() => (
   (activeNav.value !== 'settings' && !bookDetailOpen.value && !collectionDetailOpen.value)
   || importProgress.status !== 'idle'
-  || updates.updateDialogOpen
-  || updates.hasNewRelease
-  || updates.hasPendingInstall
+  || (activeNav.value !== 'settings' && (updates.updateDialogOpen || updates.hasNewRelease || updates.hasPendingInstall))
   || !!pendingDuplicate.value
   || (!bookDetailOpen.value && !collectionDetailOpen.value && !!pendingShelfDialog.value)
 ));

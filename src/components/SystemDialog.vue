@@ -8,7 +8,7 @@
     @cancel.prevent="onCancelEvent"
     @click="onBackdropClick"
   >
-    <div ref="surfaceRef" class="system-dialog-surface" :style="surfaceStyle">
+    <div ref="surfaceRef" class="system-dialog-surface" tabindex="-1" :style="surfaceStyle">
       <ReaderDrawerHeader
         prominent
         :title="title"
@@ -137,6 +137,10 @@ function openNativeDialog() {
     }
     releaseRegistration();
     unregisterDialog = registerSheetDialog(el, opener);
+    const autoFocusTarget = el.querySelector<HTMLElement>('[autofocus]');
+    if (!autoFocusTarget || document.activeElement !== autoFocusTarget) {
+      surfaceRef.value?.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -243,6 +247,12 @@ html[data-platform="android"] .system-dialog::backdrop {
     0 18px 46px -16px color-mix(in oklab, var(--md-shadow-color-soft) 48%, transparent);
   transform-origin: center center;
   animation: system-dialog-in 280ms var(--md-ease-expressive) both;
+}
+
+.system-dialog:focus,
+.system-dialog-surface:focus,
+.system-dialog-surface:focus-visible {
+  outline: none;
 }
 
 .system-dialog.is-closing .system-dialog-surface {
@@ -352,7 +362,8 @@ html[data-platform="android"] .system-dialog::backdrop {
   gap: 8px;
 }
 
-.system-dialog-text-btn {
+.system-dialog-text-btn,
+.system-dialog-footer-start :deep(.md-surface-text-button) {
   min-height: 44px;
   padding-inline: 12px;
   font-size: 13px;

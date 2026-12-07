@@ -238,6 +238,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
+import { useReaderStore } from '../stores/reader.ts';
 import { useSyncStore } from '../stores/sync.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useI18n } from '../composables/useI18n.ts';
@@ -255,6 +256,7 @@ const REMOTE_CACHE_PRESETS = [128, 256, 512, 1024, 2048] as const;
 
 const sync = useSyncStore();
 const shelf = useShelfStore();
+const reader = useReaderStore();
 const editorOpen = ref(false);
 const editingExistingConnection = ref(false);
 const connected = ref<boolean | null>(null);
@@ -308,13 +310,17 @@ const remoteCacheBudgetIndex = computed(() => {
   return bestIndex;
 });
 
+let remoteCacheUsageRequest = 0;
 async function refreshRemoteCacheUsage() {
   if (!sync.estimateRemoteCacheBytes) return;
+  const request = ++remoteCacheUsageRequest;
+  let bytes: number;
   try {
-    remoteCacheUsedBytes.value = await sync.estimateRemoteCacheBytes();
+    bytes = await sync.estimateRemoteCacheBytes();
   } catch {
-    remoteCacheUsedBytes.value = 0;
+    bytes = 0;
   }
+  if (request === remoteCacheUsageRequest) remoteCacheUsedBytes.value = bytes;
 }
 
 function setRemoteCacheBudget(mb: number) {
@@ -345,6 +351,7 @@ async function clearRemoteCache() {
   clearingRemoteCache.value = true;
   try {
     await sync.clearRemoteCache();
+    remoteCacheUsageRequest++;
     remoteCacheUsedBytes.value = 0;
     remoteNotice.value = t('云端缓存已清空');
   } catch {
@@ -441,6 +448,9 @@ watch(() => [sync.config.url, sync.config.username, sync.password], (_config, _p
     void refreshRemoteCacheUsage();
   }
 }, { immediate: true });
+watch(() => reader.currentBook?.remote, (remote, wasRemote) => {
+  if (wasRemote && !remote) void refreshRemoteCacheUsage();
+});
 function edit() {
   edited.value = true;
   localError.value = '';

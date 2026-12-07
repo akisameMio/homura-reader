@@ -66,6 +66,7 @@ export interface ChapterItem {
   imagesResolved?: boolean;
   chmLazy?: boolean;
   sourceChapterIndex?: number;
+  splitContinuation?: boolean;
   [key: string]: unknown;
 }
 

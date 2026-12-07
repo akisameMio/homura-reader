@@ -23,7 +23,6 @@ interface WrapperDescriptor {
 
 export interface ShadowSplitChunk {
   html: string;
-  headingTitle: string;
 }
 
 export interface ShadowSplitResult<T> {
@@ -108,17 +107,7 @@ export function splitOversizedBodyIntoChunks(body: HTMLElement): ShadowSplitChun
     const wrapped = wrapChunkNodes(ownerDoc, currentWrappers, currentNodes, usedWrapperIds);
     const hasText = normalizedTextLength(wrapped) > 0;
     const hasMedia = !!wrapped.querySelector('img, svg, image, figure');
-    if (hasText || hasMedia) {
-      let headingTitle = '';
-      const heading = wrapped.querySelector('h1, h2, h3, h4, h5, h6');
-      if (heading) {
-        const text = (heading.textContent || '').replace(/\s+/g, ' ').trim();
-        if (text && text.length <= 60 && /[\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7afa-zA-Z]/.test(text)) {
-          headingTitle = text;
-        }
-      }
-      chunks.push({ html: wrapped.innerHTML, headingTitle });
-    }
+    if (hasText || hasMedia) chunks.push({ html: wrapped.innerHTML });
     currentNodes = [];
     currentChars = 0;
   };
@@ -238,12 +227,12 @@ export function splitOversizedShadowChapters<
     changed = true;
     const baseTitle = chapter.title || '正文';
     chunks.forEach((chunk, idx) => {
-      const title = chunk.headingTitle || (idx === 0 ? baseTitle : `${baseTitle} (${idx + 1})`);
       output.push({
         ...chapter,
-        title,
+        title: baseTitle,
         htmlContent: sanitizeReflow(chunk.html),
-        shadowHtml: chunk.html
+        shadowHtml: chunk.html,
+        ...(idx > 0 ? { splitContinuation: true } : {})
       });
       sourceIndices.push(sourceChapterIndex);
     });

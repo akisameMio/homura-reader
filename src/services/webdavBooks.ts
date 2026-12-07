@@ -368,9 +368,12 @@ export class WebDavBooksClient {
     }
     const etag = probe.etag && /^"[^"\r\n]*"$/.test(probe.etag) ? probe.etag : null;
     const modified = probe.lastModified && Number.isFinite(Date.parse(probe.lastModified)) ? probe.lastModified : null;
-    // 目录快照、修改时间和大小均无法确认跨会话缓存与当前文件字节一致。
-    const cacheBookId = etag ? options.cacheBookId : undefined;
-    const cacheVersion = etag ? `${size}:${etag}` : '';
+    // 部分服务器返回未加引号的版本标识，不能用于 If-Match，须在每次下载分块时核对原值。
+    const bareEtag = !etag && options.cacheBookId && probe.etag && /^[A-Za-z0-9_-]{1,1024}$/.test(probe.etag)
+      ? probe.etag : null;
+    const cacheTag = etag ?? bareEtag;
+    const cacheBookId = cacheTag ? options.cacheBookId : undefined;
+    const cacheVersion = `${size}:${cacheTag}`;
     const signal = this.controller.signal;
     return {
       size,
@@ -388,8 +391,8 @@ export class WebDavBooksClient {
         const parsed = parseContentRange(response.contentRange);
         const rangeOk = parsed?.start === start && parsed.end === end - 1
           && (parsed.total === null || parsed.total === size);
-        if (response.status !== 206 || !rangeOk || response.body.length !== end - start
-          || (etag && response.etag && response.etag !== etag)) {
+        const versionChanged = etag ? response.etag && response.etag !== etag : bareEtag && response.etag !== bareEtag;
+        if (response.status !== 206 || !rangeOk || response.body.length !== end - start || versionChanged) {
           console.warn('[HOMURA][webdav-books] 分块响应校验失败', {
             status: response.status,
             contentRange: response.contentRange,

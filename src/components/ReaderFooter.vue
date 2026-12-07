@@ -244,13 +244,31 @@ function folioLabelText(pageNumber: number) {
   return pageCountVisible.value ? `${pageNumber} / ${total.value}` : String(pageNumber);
 }
 
+function isSplitContinuationChapter(bookChapters: Array<{ splitContinuation?: boolean; sourceChapterIndex?: number }>, chapterIdx: number, prevIdx: number) {
+  const curr = bookChapters[chapterIdx];
+  if (curr?.splitContinuation) return true;
+  const prev = prevIdx >= 0 ? bookChapters[prevIdx] : undefined;
+  return prev?.sourceChapterIndex !== undefined
+    && curr?.sourceChapterIndex !== undefined
+    && curr.sourceChapterIndex === prev.sourceChapterIndex;
+}
+
 const chapterRemaining = computed(() => {
   const pages = reader.activePages;
   if (!pages.length) return 0;
+  const bookChapters = reader.currentBook?.chapters || [];
   const start = Math.min(reader.currentIndex, pages.length - 1);
-  const chapter = pages[start]?.chapterIndex;
+  let currChapter = pages[start]?.chapterIndex;
   let last = start;
-  while (last + 1 < pages.length && pages[last + 1]?.chapterIndex === chapter) last += 1;
+  while (last + 1 < pages.length) {
+    const nextChapter = pages[last + 1]?.chapterIndex;
+    if (nextChapter === currChapter || (typeof nextChapter === 'number' && typeof currChapter === 'number' && isSplitContinuationChapter(bookChapters, nextChapter, currChapter))) {
+      currChapter = nextChapter;
+      last += 1;
+    } else {
+      break;
+    }
+  }
   const end = visiblePages.value.reduce((max, page) => {
     const index = pages.indexOf(page);
     return index > max ? index : max;
@@ -287,6 +305,7 @@ const rangeValue = computed(() => continuousSingleSection.value ? progress.value
 
 const chapterTicks = computed<ReaderChapterTick[]>(() => {
   const pages = reader.activePages;
+  const bookChapters = reader.currentBook?.chapters || [];
   // 触屏拖动沿用长按前的字符权重刻度，避免手指下方的章节在起拖时移位。
   if ((!seeking.value || touchWeightedProgress.value !== null) && isNovelPaginating.value && chapterCharPrefix.value) {
     const prefix = chapterCharPrefix.value;
@@ -295,6 +314,7 @@ const chapterTicks = computed<ReaderChapterTick[]>(() => {
     const ticks: ReaderChapterTick[] = [];
     let lastPercent = -10;
     for (let i = 1; i < prefix.length - 1; i++) {
+      if (isSplitContinuationChapter(bookChapters, i, i - 1)) continue;
       const pageIndex = chapterPageRanges.value.get(i)?.start;
       if (pageIndex === undefined) continue;
       const pct = (prefix[i] / totalWeight) * 100;
@@ -317,7 +337,9 @@ const chapterTicks = computed<ReaderChapterTick[]>(() => {
   for (let i = 1; i < pages.length; i++) {
     const chapter = pages[i]?.chapterIndex;
     if (chapter === undefined || chapter === prevChapter) continue;
+    const isCont = typeof prevChapter === 'number' && isSplitContinuationChapter(bookChapters, chapter, prevChapter);
     prevChapter = chapter;
+    if (isCont) continue;
     const pct = sectionRatios ? sectionRatios[i]! * 100 : (i / max) * 100;
     if (pct < 1.5 || pct > 98.5 || pct - lastPercent < 2.2) continue;
     ticks.push({ percent: Math.round(pct * 10) / 10, pageIndex: i });

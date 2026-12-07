@@ -15,6 +15,7 @@ let compiled = compileScript(parse(source).descriptor, { id: 'connection-check-t
 compiled = compiled.replaceAll("from 'vue'", `from '${pathToFileURL(require.resolve('vue')).href}'`);
 compiled = compiled.replace(/import \{ useSyncStore \} from '[^']+';/, 'const useSyncStore = () => globalThis.connectionTestStore;');
 compiled = compiled.replace(/import \{ useShelfStore \} from '[^']+';/, 'const useShelfStore = () => ({ library: [] });');
+compiled = compiled.replace(/import \{ useReaderStore \} from '[^']+';/, 'const useReaderStore = () => globalThis.connectionTestReader;');
 compiled = compiled.replace(/import \{ useI18n \} from '[^']+';/, "const useI18n = () => ({ t: value => value, locale: { value: 'zh-CN' } });");
 compiled = compiled.replace(/import \{ WebDavBooksClient \} from '[^']+';/, 'const WebDavBooksClient = globalThis.connectionTestClient;');
 compiled = compiled.replace(/import (\w+) from '[^']+\.vue';/g, 'const $1 = {};');
@@ -30,10 +31,11 @@ Component.render = () => null;
 const flush = async () => { for (let i = 0; i < 4; i++) await nextTick(); };
 function fixture(url = 'https://dav.example/books/') {
   requests.length = 0;
+  const reader = globalThis.connectionTestReader = reactive({ currentBook: null });
   globalThis.connectionTestStore = reactive({ config: { url, username: 'reader' }, password: 'test-only', enabled: false, autoSync: false, status: 'idle', error: '', lastSyncAt: null });
   const app = createApp(Component);
   app.mount(document.querySelector('#app'));
-  return { app, state: app._instance.setupState, store: globalThis.connectionTestStore };
+  return { app, state: app._instance.setupState, store: globalThis.connectionTestStore, reader };
 }
 
 test('打开二级页立即发只读连通性检测，即使元数据同步关闭；重新进入会再检测', async () => {
@@ -78,4 +80,29 @@ test('显示检测中及成功或失败结果，过期成功不能覆盖新请�
   assert.equal(state.connected, false);
   assert.equal(state.localError, '', '自动检测只更新连接状态，不覆盖其它操作反馈');
   app.unmount();
+});
+
+test('退出在线阅读后，已打开的 WebDAV 设置页刷新缓存用量', async () => {
+  const { app, state, store, reader } = fixture();
+  try {
+    await flush();
+    assert.equal(state.remoteCacheUsedBytes, 0);
+    let resolveOldEstimate;
+    store.estimateRemoteCacheBytes = () => new Promise(resolve => { resolveOldEstimate = resolve; });
+    reader.currentBook = { remote: true };
+    await flush();
+    reader.currentBook = null;
+    await flush();
+    reader.currentBook = { remote: true };
+    await flush();
+    store.estimateRemoteCacheBytes = async () => 1024 * 1024;
+    reader.currentBook = null;
+    await flush();
+    assert.equal(state.remoteCacheUsedBytes, 1024 * 1024);
+    resolveOldEstimate(512);
+    await flush();
+    assert.equal(state.remoteCacheUsedBytes, 1024 * 1024);
+  } finally {
+    app.unmount();
+  }
 });

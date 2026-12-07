@@ -454,6 +454,9 @@ test('超长单章 AZW3 自动分段保留外层样式并在自有存档恢复�
   assert.ok(data.chapters.length >= 3, `应拆为多段，实际 ${data.chapters.length}`);
   assert.equal(data.chapters[0].title, '吾輩は猫である');
   assert.ok(data.chapters.every(ch => ch.stylePaths?.includes('flow:1')));
+  assert.ok(data.chapters.every(ch => ch.title === data.chapters[0].title && ch.sourceChapterIndex === undefined));
+  assert.equal(data.chapters[0].splitContinuation, undefined);
+  assert.ok(data.chapters.slice(1).every(ch => ch.splitContinuation));
   assert.ok(data.chapters.slice(1).every(ch => ch.shadowHtml?.includes('class="main_text"')));
 
   // 模拟旧版已入库的单章超长 AZW3 自有存档：恢复时也自动分段
@@ -475,5 +478,6 @@ test('超长单章 AZW3 自动分段保留外层样式并在自有存档恢复�
   applyManagedNovel(reopened, structuredClone(legacyArchive));
   assert.ok(reopened.chapters.length >= 3, `存档恢复应拆分超长单章，实际 ${reopened.chapters.length}`);
   assert.ok(reopened.chapters.every(ch => ch.stylePaths?.includes('flow:1')));
+  assert.ok(reopened.chapters.slice(1).every(ch => ch.splitContinuation));
   assert.ok(reopened.chapters.slice(1).every(ch => ch.shadowHtml?.includes('class="main_text"')));
 });

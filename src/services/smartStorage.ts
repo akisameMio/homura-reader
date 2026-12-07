@@ -44,6 +44,7 @@ export interface ManagedNovelChapter {
   shadowHtml?: string;
   stylePaths?: string[];
   inlineStyles?: string[];
+  splitContinuation?: boolean;
 }
 
 export interface ManagedNovelAsset {
@@ -266,7 +267,8 @@ function normalizedChapter(chapter: ManagedNovelChapter): ManagedNovelChapter {
     ...(chapter.sourceChapterIndex !== undefined ? { sourceChapterIndex: chapter.sourceChapterIndex } : {}),
     ...(chapter.shadowHtml !== undefined ? { shadowHtml: chapter.shadowHtml } : {}),
     ...(stylePaths ? { stylePaths } : {}),
-    ...(inlineStyles ? { inlineStyles } : {})
+    ...(inlineStyles ? { inlineStyles } : {}),
+    ...(chapter.splitContinuation === true ? { splitContinuation: true } : {})
   };
 }
 

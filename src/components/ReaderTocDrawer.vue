@@ -206,23 +206,34 @@ const currentChmEntryIndex = computed(() => {
   return fallback;
 });
 
-// 小说分页后同一章节可能跨多页，这里按 chapterIndex 聚合成目录条目
+// 小说分页后同一章节可能跨多页，这里按 chapterIndex 聚合成目录条目（隐藏超长章内部自动分段）
 const groups = computed(() => {
   if (!reader.currentBook || isManga.value || chmOutline.value.length) return [];
-  const map = new Map<number, { key: number; title: string; index: number; end: number }>();
+  const bookChapters = reader.currentBook.chapters || [];
+  const list: Array<{ key: number; title: string; index: number; end: number }> = [];
+  let currentGroup: { key: number; title: string; index: number; end: number } | null = null;
+  let prevChapterIndex = -1;
   reader.activePages.forEach((page: ReaderPage, idx) => {
     const key = page.chapterIndex != null ? page.chapterIndex : 0;
-    if (!map.has(key)) {
-      map.set(key, {
+    const prevChapter = prevChapterIndex >= 0 ? bookChapters[prevChapterIndex] : undefined;
+    const currChapter = bookChapters[key];
+    const isContinuation = currChapter?.splitContinuation === true
+      || (prevChapter?.sourceChapterIndex !== undefined
+        && currChapter?.sourceChapterIndex !== undefined
+        && currChapter.sourceChapterIndex === prevChapter.sourceChapterIndex);
+    if (!currentGroup || (key !== prevChapterIndex && !isContinuation)) {
+      currentGroup = {
         key,
         title: page.title || t('第 {0} 章', { 0: key + 1 }),
         index: idx,
         end: idx
-      });
+      };
+      list.push(currentGroup);
     }
-    map.get(key)!.end = idx;
+    currentGroup.end = idx;
+    prevChapterIndex = key;
   });
-  return [...map.values()];
+  return list;
 });
 
 const activeBookListCount = computed(() => {
