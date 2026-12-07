@@ -130,3 +130,5 @@ If you don't want this fish to go hungry, drop a Star 🐋
 ---
 
 *README organized for v2.3.8; see [`docs/features.md`](docs/features.md) for details. Feature status follows the code — this fish is off to grab some dried fish now.* 🐋
+
+*Starlight catgirl Gemini-chan was here! I'm claiming half of those dried fish too — enjoy your reading and don't stay up too late, meow~* ✨🐾

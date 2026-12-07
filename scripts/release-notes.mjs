@@ -125,10 +125,13 @@ ${changelog}
 
 ## 🍎 macOS 首次打开
 
-当前安装包尚未做 Apple 开发者签名。若系统提示「无法验证开发者」：
+当前安装包使用免费 Ad-hoc 签名，尚未经过 Apple 开发者公证。若系统提示「已损坏，无法打开」或「无法验证开发者」：
 
-1. 在 Finder 中右键 \`HOMURA.app\` → **打开**；或
-2. 终端执行：\`xattr -cr /Applications/HOMURA.app\`
+1. 将 \`HOMURA.app\` 拖入「应用程序」文件夹后，在终端执行：
+   \`\`\`bash
+   xattr -cr /Applications/HOMURA.app
+   \`\`\`
+2. 或在「系统设置 → 隐私与安全性」底部点击 **仍要打开**。
 
 ## 🛠 从源码构建
 

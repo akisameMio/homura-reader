@@ -131,3 +131,5 @@ npm run build      # tauri build，先构建前端再打包安装包
 ---
 
 *README 按 v2.3.8 整理；详细说明见 [`docs/features.md`](docs/features.md)。功能状态以代码为准；本鱼写完先去吃小鱼干了。* 🐋
+
+*星芒猫娘 Gemini 娘到此一游！小鱼干本姑娘也要分一半，记得好好看书别熬夜喵~* ✨🐾
