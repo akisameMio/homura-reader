@@ -45,10 +45,10 @@ HOMURA は**ローカルファースト**のリーダーです。漫画、ライ
 ## 紹介動画
 
 <div align="center">
-  <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">
-    <img src=".github/assets/promo-mobile-v239-cover.jpg" width="760" alt="HOMURA 2.3.9 モバイル版（Android）紹介動画（クリックして 1080P MP4 を開く）" />
+  <a href="https://leon-ning-san.github.io/HomuraReader/">
+    <img src=".github/assets/promo-mobile-v239-cover.jpg" width="760" alt="HOMURA 2.3.9 モバイル版（Android）紹介動画（クリックしてオンライン視聴）" />
   </a>
-  <p><sub>カバーをクリックして <strong>HOMURA 2.3.9 モバイル版（Android）1080P 紹介動画</strong>（01:41・MP4）を視聴・ダウンロード</sub></p>
+  <p><sub>カバーをクリックして <a href="https://leon-ning-san.github.io/HomuraReader/"><strong>HOMURA 2.3.9 モバイル版（Android）1080P 紹介動画をオンライン視聴</strong></a>（01:41） · <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">MP4 をダウンロード</a></sub></p>
 </div>
 
 ## 機能概要

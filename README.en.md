@@ -44,10 +44,10 @@ HOMURA is a **local-first** reader: import manga, light novels, PDFs, CHM docume
 ## Showcase Video
 
 <div align="center">
-  <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">
-    <img src=".github/assets/promo-mobile-v239-cover.jpg" width="760" alt="HOMURA 2.3.9 Mobile (Android) Showcase Video (Click for 1080p MP4)" />
+  <a href="https://leon-ning-san.github.io/HomuraReader/">
+    <img src=".github/assets/promo-mobile-v239-cover.jpg" width="760" alt="HOMURA 2.3.9 Mobile (Android) Showcase Video (Click to watch online)" />
   </a>
-  <p><sub>Click the cover to watch or download the <strong>HOMURA 2.3.9 Mobile (Android) 1080p Showcase Video</strong> (01:41 · MP4)</sub></p>
+  <p><sub>Click the cover to <a href="https://leon-ning-san.github.io/HomuraReader/"><strong>watch the HOMURA 2.3.9 Mobile (Android) 1080p Showcase Video online</strong></a> (01:41) · <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">Download MP4</a></sub></p>
 </div>
 
 ## Features

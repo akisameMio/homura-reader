@@ -45,10 +45,10 @@ HOMURA 是一个**本地优先**的阅读器：漫画、轻小说、PDF、CHM �
 ## 展示视频
 
 <div align="center">
-  <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">
-    <img src=".github/assets/promo-mobile-v239-cover.jpg" width="760" alt="HOMURA 2.3.9 手机版宣传视频（点击查看 1080P MP4）" />
+  <a href="https://leon-ning-san.github.io/HomuraReader/">
+    <img src=".github/assets/promo-mobile-v239-cover.jpg" width="760" alt="HOMURA 2.3.9 手机版宣传视频（点击在线观看）" />
   </a>
-  <p><sub>点击封面查看或下载 <strong>HOMURA 2.3.9 手机版（Android）1080P 宣传视频</strong>（01:41 · MP4）</sub></p>
+  <p><sub>点击封面 <a href="https://leon-ning-san.github.io/HomuraReader/"><strong>在线观看 HOMURA 2.3.9 手机版（Android）1080P 宣传视频</strong></a>（01:41） · <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">下载原片 MP4</a></sub></p>
 </div>
 
 ## 特性速览
