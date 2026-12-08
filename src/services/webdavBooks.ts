@@ -20,6 +20,7 @@ export interface RangeSource {
   size: number;
   readonly closed?: boolean;
   read(start: number, end: number): Promise<Uint8Array>;
+  readUncached?(start: number, end: number): Promise<Uint8Array>;
   close?(): Promise<void> | void;
 }
 const MAX_RESPONSE = 8 * 1024 * 1024;

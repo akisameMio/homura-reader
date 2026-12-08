@@ -180,8 +180,8 @@ const { setContrastPage, updateChromeContrast } = useReaderChromeContrast(viewpo
 const readerChromeVisible = computed(() => Boolean(reader.currentBook) && !props.opening && ui.readerChromeVisible);
 const coverSlide = () => theme.transitionStyle === 'slide' && reader.layoutConfig.direction !== 'vertical';
 const leftArrowInverted = computed(() => reader.isNavigationInverted());
-const leftArrowDim = computed(() => !reader.currentCollection && (leftArrowInverted.value ? reader.atLastPage : reader.atFirstPage));
-const rightArrowDim = computed(() => !reader.currentCollection && (leftArrowInverted.value ? reader.atFirstPage : reader.atLastPage));
+const leftArrowDim = computed(() => leftArrowInverted.value ? reader.atLastPage : reader.atFirstPage);
+const rightArrowDim = computed(() => leftArrowInverted.value ? reader.atFirstPage : reader.atLastPage);
 
 const {
   onPointerDown: onBackPointerDown,

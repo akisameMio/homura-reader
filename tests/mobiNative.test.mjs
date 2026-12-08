@@ -2,13 +2,19 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import {
+  MobiError,
   parseMobiBuffer,
-  parseMobiFileData
+  parseMobiFileData,
+  parseMobiFileMetadata
 } from '../src/services/mobi.ts';
 import {
   NativeErrorCode,
   resetNativeRuntimeState
 } from '../src/services/nativeRuntime.ts';
+import {
+  resetWorkerPoolsForTest,
+  setComputeWorkerFactoryForTest
+} from '../src/services/computeWorkerClient.ts';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>');
 globalThis.DOMParser = dom.window.DOMParser;
@@ -238,4 +244,134 @@ test('没有 Tauri 时解析入口直接使用 JS 兜底', async () => {
   assert.equal(jsData.type, 'novel');
   assert.equal(jsData.chapters[0].title, '第一章');
   assert.deepEqual(jsData.pages, []);
+});
+
+test('parseMobiFileMetadata 正确调用按路径原生命令、保留缩略图标记且对 DRM/Huffman/安全超限不回退', async () => {
+  const calls = [];
+  installNative(async (command, args) => {
+    calls.push({ command, args });
+    return {
+      title: '轻量原生 MOBI',
+      isKf8: true,
+      bookType: 'manga',
+      pageCount: 120,
+      cdeType: 'comic',
+      writingMode: 'vertical-rl',
+      pageProgression: 'rtl',
+      readingDirection: 'rtl',
+      compression: 2,
+      encoding: 'utf-8',
+      imageCount: 120,
+      coverBase64: Buffer.from(jpeg).toString('base64'),
+      coverMime: 'image/jpeg',
+      coverIsThumb: true
+    };
+  });
+
+  const meta = await parseMobiFileMetadata('homura-native-sources/b1/source/comic.azw3', '兜底', 480);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, 'parse_mobi_file_metadata');
+  assert.equal(calls[0].args.nativePath, 'homura-native-sources/b1/source/comic.azw3');
+  assert.equal(calls[0].args.coverMaxEdge, 480);
+  assert.equal(meta.title, '轻量原生 MOBI');
+  assert.equal(meta.isKf8, true);
+  assert.equal(meta.type, 'manga');
+  assert.equal(meta.pageCount, 120);
+  assert.equal(meta.readingDirection, 'rtl');
+  assert.equal(meta.coverIsThumb, true);
+  assert.equal(meta.coverBlob.size, jpeg.length);
+  assert.deepEqual(meta.chapters, []);
+  assert.deepEqual(meta.pages, []);
+
+  // DRM 与 Huffman 不得静默回退返回 null
+  for (const [msgText, expectedCode] of [
+    ['MOBI_DRM: 该电子书带有 DRM 加密，暂不支持打开', 'DRM'],
+    ['MOBI_COMPRESSION: 该文件使用 Huffman 压缩，暂不支持', 'COMPRESSION']
+  ]) {
+    installNative(async () => {
+      throw new Error(msgText);
+    });
+    await assert.rejects(
+      parseMobiFileMetadata('homura-native-sources/b1/source/bad.mobi', '兜底'),
+      err => err instanceof MobiError && err.code === expectedCode
+    );
+  }
+
+  // SECURITY_LIMIT 与 LIMIT_EXCEEDED 原样抛出 NativeBridgeError
+  for (const [msgText, expectedNative] of [
+    ['NATIVE_SECURITY_LIMIT: 越界', NativeErrorCode.SECURITY_LIMIT],
+    ['NATIVE_LIMIT_EXCEEDED: 过大', NativeErrorCode.LIMIT_EXCEEDED]
+  ]) {
+    installNative(async () => {
+      throw new Error(msgText);
+    });
+    await assert.rejects(
+      parseMobiFileMetadata('homura-native-sources/b1/source/sec.mobi', '兜底'),
+      err => err.code === expectedNative
+    );
+  }
+});
+
+test('parseMobiFileData 对 .azw3 与双头 MOBI 跳过 Rust Base64 IPC 并路由 Compute Worker', async () => {
+  let nativeInvoked = 0;
+  installNative(async () => {
+    nativeInvoked++;
+    throw new Error('不应调用 parse_mobi_container');
+  });
+
+  const workerOps = [];
+  setComputeWorkerFactoryForTest(() => ({
+    postMessage(msg) {
+      workerOps.push(msg.op);
+      queueMicrotask(() => {
+        for (const l of this.listeners) {
+          l({
+            data: {
+              id: msg.id,
+              ok: true,
+              result: {
+                title: 'Worker AZW3',
+                rawText: '<html><body><h1>第一章</h1><p>正文</p></body></html>',
+                compression: 1,
+                encoding: 'utf-8',
+                cdeType: '',
+                writingMode: '',
+                pageProgression: '',
+                imageRecords: [],
+                cover: null,
+                isKf8: true
+              }
+            }
+          });
+        }
+      });
+    },
+    listeners: new Set(),
+    addEventListener(type, fn) { if (type === 'message') this.listeners.add(fn); },
+    removeEventListener(type, fn) { if (type === 'message') this.listeners.delete(fn); },
+    terminate() {}
+  }));
+
+  try {
+    // 构造一个 >= 256 KB 的 .azw3 文件，在 Tauri 环境下也不应调用 parse_mobi_container
+    const azw3Bytes = new Uint8Array(260 * 1024);
+    const azw3Data = await parseMobiFileData(new File([azw3Bytes], 'test.azw3'), '兜底');
+    assert.equal(nativeInvoked, 0);
+    assert.deepEqual(workerOps, ['parseMobiContainer']);
+    assert.equal(azw3Data.title, 'Worker AZW3');
+
+    // metadataOnly 模式也直接出轻量元数据，不生成 chapters 且不调用 Rust
+    const metaData = await parseMobiFileData(
+      new File([buildMobi({ text: '<p>' + '正文'.repeat(1200) + '</p>' })], 'light.mobi'),
+      '兜底',
+      { metadataOnly: true }
+    );
+    assert.equal(nativeInvoked, 0);
+    assert.equal(metaData.type, 'novel');
+    assert.deepEqual(metaData.chapters, []);
+    assert.deepEqual(metaData.pages, []);
+  } finally {
+    resetWorkerPoolsForTest();
+    setComputeWorkerFactoryForTest(null);
+  }
 });

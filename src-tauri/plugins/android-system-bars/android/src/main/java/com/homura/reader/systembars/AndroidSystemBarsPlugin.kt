@@ -1,21 +1,28 @@
 package com.homura.reader.systembars
 
 import android.app.Activity
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.view.PixelCopy
+import android.view.View
+import android.view.ViewTreeObserver
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -33,6 +40,9 @@ import kotlin.math.roundToInt
 @InvokeArg
 class SystemBarsOptions {
   var dark: Boolean = false
+  var backgroundColor: String? = null
+  var startupBackgroundColor: String? = null
+  var startupPureBlack: Boolean = false
 }
 
 @InvokeArg
@@ -47,10 +57,29 @@ class SnapshotOptions {
 
 @TauriPlugin
 class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity) {
+  private val appearancePreferences by lazy { activity.getSharedPreferences("homura_appearance", Activity.MODE_PRIVATE) }
   private var attachedWebView: WebView? = null
-  private var lastSafeInsets = Insets.NONE
+  private var appliedBackgroundColor: Int? = null
+  private var lastSafeInsets: Insets? = null
   private var lastVisibleHeight = 0
   private var imeAnimating = false
+  private var resumed = false
+  private var redrawGeneration = 0L
+  private var redrawPending = false
+  private val redrawFrame = Runnable { prepareRedraw() }
+  private val windowFocusListener = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+    if (focused) scheduleRedraw() else cancelRedraw()
+  }
+  private val attachListener = object : View.OnAttachStateChangeListener {
+    override fun onViewAttachedToWindow(view: View) {
+      ViewCompat.requestApplyInsets(view)
+      scheduleRedraw()
+    }
+
+    override fun onViewDetachedFromWindow(view: View) {
+      cancelRedraw()
+    }
+  }
   private val snapshotExecutor = ThreadPoolExecutor(0, 1, 10L, TimeUnit.SECONDS, LinkedBlockingQueue())
   private val snapshotInFlight = AtomicBoolean(false)
 
@@ -67,6 +96,12 @@ class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity)
 
   override fun load(webView: WebView) {
     attachedWebView = webView
+    resumed = resumed ||
+      (activity as? AppCompatActivity)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+    val background = startupBackgroundColor()
+    applyAppearance(ColorUtils.calculateLuminance(background) < 0.5, background)
+    webView.viewTreeObserver.addOnWindowFocusChangeListener(windowFocusListener)
+    webView.addOnAttachStateChangeListener(attachListener)
     // 禁用 WebView 双指捏合与内置缩放，避免整页缩放破坏移动端布局与悬浮底栏。
     webView.settings.setSupportZoom(false)
     webView.settings.builtInZoomControls = false
@@ -74,11 +109,7 @@ class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity)
     lastVisibleHeight = 0
     imeAnimating = false
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
-      val safeInsets = safeInsetsFrom(insets)
-      if (safeInsets != lastSafeInsets) {
-        lastSafeInsets = safeInsets
-        pushSafeInsets(webView, safeInsets)
-      }
+      updateSafeInsets(webView, insets)
       if (!imeAnimating) {
         val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
         val visibleHeight = if (imeBottom > 0) visibleHeightAboveIme(webView, imeBottom) else 0
@@ -120,33 +151,106 @@ class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity)
         }
       }
     )
-    ViewCompat.getRootWindowInsets(webView)?.let { insets ->
-      lastSafeInsets = safeInsetsFrom(insets)
-      pushSafeInsets(webView, lastSafeInsets)
-    }
     ViewCompat.requestApplyInsets(webView)
+    scheduleRedraw()
   }
 
   override fun onResume(activity: AppCompatActivity) {
-    super.onResume(activity)
-    // 长时间退后台后硬件合成瓦片可能已被系统回收，恢复前台时立即触发一帧重绘。
-    attachedWebView?.postInvalidateOnAnimation()
+    if (activity !== this.activity) return
+    resumed = true
+    scheduleRedraw()
+  }
+
+  override fun onPause(activity: AppCompatActivity) {
+    if (activity !== this.activity) return
+    resumed = false
+    cancelRedraw()
+  }
+
+  override fun onDestroy(activity: AppCompatActivity) {
+    if (activity !== this.activity) return
+    resumed = false
+    cancelRedraw()
+    attachedWebView?.let { webView ->
+      webView.viewTreeObserver.removeOnWindowFocusChangeListener(windowFocusListener)
+      webView.removeOnAttachStateChangeListener(attachListener)
+      ViewCompat.setOnApplyWindowInsetsListener(webView, null)
+      ViewCompat.setWindowInsetsAnimationCallback(webView, null)
+    }
+    attachedWebView = null
+  }
+
+  private fun canRedraw(webView: WebView): Boolean {
+    return resumed && webView.isAttachedToWindow && webView.isShown &&
+      webView.windowVisibility == View.VISIBLE && webView.hasWindowFocus()
+  }
+
+  private fun scheduleRedraw() {
+    val webView = attachedWebView ?: return
+    if (redrawPending || !canRedraw(webView)) return
+    redrawPending = true
+    webView.postOnAnimation(redrawFrame)
+  }
+
+  private fun cancelRedraw() {
+    attachedWebView?.removeCallbacks(redrawFrame)
+    redrawPending = false
+    redrawGeneration++
+  }
+
+  private fun prepareRedraw() {
+    val webView = attachedWebView ?: return
+    if (!canRedraw(webView)) {
+      redrawPending = false
+      return
+    }
+    ViewCompat.requestApplyInsets(webView)
+    // 等 WebView 提交可绘制状态，再合并到下一帧，避免恢复时先画旧瓦片。
+    webView.postVisualStateCallback(++redrawGeneration, object : WebView.VisualStateCallback() {
+      override fun onComplete(requestId: Long) {
+        if (requestId != redrawGeneration) return
+        redrawPending = false
+        if (canRedraw(webView)) webView.postInvalidateOnAnimation()
+      }
+    })
   }
 
   private fun safeInsetsFrom(insets: WindowInsetsCompat): Insets {
-    return insets.getInsets(
+    return insets.getInsetsIgnoringVisibility(
       WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
     )
+  }
+
+  private fun updateSafeInsets(webView: WebView, insets: WindowInsetsCompat) {
+    val previous = lastSafeInsets
+    val next = safeInsetsFrom(insets)
+    if (next.top == previous?.top && next.bottom == previous.bottom) return
+    if (next.top == 0 && next.bottom == 0 && previous != null) {
+      val root = ViewCompat.getRootWindowInsets(webView) ?: return
+      val barsVisible = root.isVisible(WindowInsetsCompat.Type.statusBars()) ||
+        root.isVisible(WindowInsetsCompat.Type.navigationBars())
+      val rootInsets = safeInsetsFrom(root)
+      if (!canRedraw(webView) || !barsVisible || rootInsets.top != 0 || rootInsets.bottom != 0) return
+    }
+    lastSafeInsets = next
+    pushSafeInsets(webView, next)
   }
 
   private fun pushSafeInsets(webView: WebView, insets: Insets) {
     // 部分 WebView 不会把系统栏遮挡写入 CSS env()，由原生同步实际的上下安全区。
     webView.evaluateJavascript("""
       (() => {
-        const style = document.documentElement.style;
+        const style = document.documentElement?.style;
+        if (!style) return;
         const dpr = window.devicePixelRatio || 1;
-        style.setProperty('--homura-android-safe-top', (${insets.top} / dpr) + 'px');
-        style.setProperty('--homura-android-safe-bottom', (${insets.bottom} / dpr) + 'px');
+        const top = (${insets.top} / dpr) + 'px';
+        const bottom = (${insets.bottom} / dpr) + 'px';
+        if (style.getPropertyValue('--homura-android-safe-top') !== top) {
+          style.setProperty('--homura-android-safe-top', top);
+        }
+        if (style.getPropertyValue('--homura-android-safe-bottom') !== bottom) {
+          style.setProperty('--homura-android-safe-bottom', bottom);
+        }
       })();
     """.trimIndent(), null)
   }
@@ -164,6 +268,30 @@ class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity)
     return (keyboardTop - webViewPosition[1]).coerceIn(0, webView.height)
   }
 
+  private fun startupBackgroundColor(): Int {
+    val saved = appearancePreferences.getInt("startup_background", 0)
+    if (saved != 0) return saved
+    val night = (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    return if (night && appearancePreferences.getBoolean("startup_pure_black", false)) {
+      Color.BLACK
+    } else {
+      activity.getColor(R.color.homura_window_canvas)
+    }
+  }
+
+  private fun applyAppearance(dark: Boolean, color: Int?) {
+    val window = activity.window
+    if (color != null && color != appliedBackgroundColor) {
+      // 通过 Window 更新 DecorView 的底色，保留透明系统栏和 WebView 的硬件合成。
+      window.setBackgroundDrawable(ColorDrawable(color))
+      attachedWebView?.setBackgroundColor(color)
+      appliedBackgroundColor = color
+    }
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    controller.isAppearanceLightStatusBars = !dark
+    controller.isAppearanceLightNavigationBars = !dark
+  }
+
   @Command
   fun setAppearance(invoke: Invoke) {
     try {
@@ -174,21 +302,19 @@ class AndroidSystemBarsPlugin(private val activity: Activity) : Plugin(activity)
             invoke.reject("Android activity unavailable")
             return@runOnUiThread
           }
-          val window = activity.window
-          if (window == null) {
-            invoke.reject("Android window unavailable")
-            return@runOnUiThread
+          val color = options.backgroundColor?.let(Color::parseColor)
+          if (color != null) {
+            val startup = options.startupBackgroundColor?.let(Color::parseColor) ?: 0
+            if (appearancePreferences.getInt("startup_background", 0) != startup ||
+              appearancePreferences.getBoolean("startup_pure_black", false) != options.startupPureBlack) {
+              appearancePreferences.edit()
+                .putInt("startup_background", startup)
+                .putBoolean("startup_pure_black", options.startupPureBlack)
+                .apply()
+            }
           }
-          // enableEdgeToEdge 已让系统栏透明，这里只负责切图标明暗，避免夜间深色底上压黑图标。
-          val controller = WindowCompat.getInsetsController(window, window.decorView)
-          controller.isAppearanceLightStatusBars = !options.dark
-          controller.isAppearanceLightNavigationBars = !options.dark
-          attachedWebView?.let { webView ->
-            lastSafeInsets = ViewCompat.getRootWindowInsets(webView)
-              ?.let(::safeInsetsFrom)
-              ?: lastSafeInsets
-            pushSafeInsets(webView, lastSafeInsets)
-          }
+          applyAppearance(options.dark, color)
+          attachedWebView?.let { webView -> lastSafeInsets?.let { pushSafeInsets(webView, it) } }
           invoke.resolve()
         } catch (ex: Exception) {
           invoke.reject(ex.message ?: "Failed to update Android system bars")

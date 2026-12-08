@@ -8,6 +8,7 @@
 import { defineStore } from 'pinia';
 import { computed, onScopeDispose, ref } from 'vue';
 import { applyAndroidSystemBars } from '../services/androidSystemBars.ts';
+import { isAndroidTauri } from '../services/platform.ts';
 
 // 原生窗口 / 浏览器地址栏底色，与 homura.css 的 --md-surface 保持一致
 const SURFACE_CANVAS = { light: '#F8FAFC', dark: '#0F1115', black: '#000000' };
@@ -123,8 +124,21 @@ function resolveEffectiveSurfaceMode(mode: SurfaceMode): EffectiveSurfaceMode {
 }
 
 // 同步原生窗口与系统栏外观，避免夜间模式下标题栏、状态栏与内容底色不同步
-function applyNativeWindowChrome(modeName: EffectiveSurfaceMode, canvas: string) {
-  applyAndroidSystemBars(modeName === 'dark');
+function applyNativeWindowChrome(
+  modeName: EffectiveSurfaceMode,
+  canvas: string,
+  startupBackgroundColor: string | null,
+  startupPureBlack: boolean
+) {
+  if (isAndroidTauri) {
+    applyAndroidSystemBars({
+      dark: modeName === 'dark',
+      backgroundColor: canvas,
+      startupBackgroundColor,
+      startupPureBlack
+    });
+    return;
+  }
 
   const tauriWindow = window.__TAURI__ && window.__TAURI__.window;
   if (!tauriWindow || typeof tauriWindow.getCurrentWindow !== 'function') return;
@@ -151,16 +165,22 @@ export const useThemeStore = defineStore('theme', () => {
   // 加载页与阅读器会短暂重叠，分别登记可见性，避免其中一层退场时提前恢复书架配色。
   let readerActive = false;
   let readerLoadingActive = false;
+  let readerImagePreviewActive = false;
 
   function syncSurfaceChrome() {
     const paper = (readerActive || readerLoadingActive) && readerSurfaceMode.value !== 'settings' ? readerSurfaceMode.value : null;
-    const mode = paper ? 'light' : effectiveSurfaceMode.value;
+    const mode = readerImagePreviewActive ? 'dark' : paper ? 'light' : effectiveSurfaceMode.value;
+    const globalCanvas = surfaceCanvas(effectiveSurfaceMode.value, pureBlackMode.value);
+    const followsSystem = surfaceMode.value === 'auto';
     // 直接读取纸面 token，标题栏与画布共用颜色；浅色纸面始终使用深色标题和系统图标。
-    const canvas = paper
-      ? getComputedStyle(document.documentElement).getPropertyValue(READER_PAPER_TOKENS[paper]).trim() || SURFACE_CANVAS.light
-      : surfaceCanvas(mode, pureBlackMode.value);
+    let canvas = globalCanvas;
+    if (readerImagePreviewActive) {
+      canvas = getComputedStyle(document.documentElement).getPropertyValue('--md-shadow-color').trim() || SURFACE_CANVAS.black;
+    } else if (paper) {
+      canvas = getComputedStyle(document.documentElement).getPropertyValue(READER_PAPER_TOKENS[paper]).trim() || SURFACE_CANVAS.light;
+    }
     document.getElementById('homuraThemeColor')?.setAttribute('content', canvas);
-    applyNativeWindowChrome(mode, canvas);
+    applyNativeWindowChrome(mode, canvas, followsSystem ? null : globalCanvas, followsSystem && pureBlackMode.value);
   }
 
   function setReaderActive(active: boolean) {
@@ -172,6 +192,12 @@ export const useThemeStore = defineStore('theme', () => {
   function setReaderLoadingActive(active: boolean) {
     if (readerLoadingActive === active) return;
     readerLoadingActive = active;
+    syncSurfaceChrome();
+  }
+
+  function setReaderImagePreviewActive(active: boolean) {
+    if (!isAndroidTauri || readerImagePreviewActive === active) return;
+    readerImagePreviewActive = active;
     syncSurfaceChrome();
   }
 
@@ -343,6 +369,7 @@ export const useThemeStore = defineStore('theme', () => {
     setReaderSurfaceMode,
     setReaderActive,
     setReaderLoadingActive,
+    setReaderImagePreviewActive,
     setPureBlackMode,
     setMobileNavStyle,
     setTransitionStyle,

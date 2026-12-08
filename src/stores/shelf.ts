@@ -7,9 +7,10 @@
 
 import { t } from '../composables/useI18n.ts';
 import { defineStore } from 'pinia';
-import { computed, onScopeDispose, shallowReactive, shallowRef, ref } from 'vue';
+import { computed, onScopeDispose, shallowReactive, shallowRef, ref, watch } from 'vue';
 import { assignImportedFolders, collectionNameError, moveCollectionBooks, restoreCollections, type ImportFolder } from '../services/collections.ts';
 import { prewarmBookTitleKeys, sortShelfBooks } from '../services/bookTitles.ts';
+import { shelfCategoryFilters, shelfFormatFilters, shelfSortOptions } from '../services/shelfSections.ts';
 import { HomuraStore, type BookCovers } from '../services/storage.ts';
 import { toBookMetadata } from '../services/bookMetadata.ts';
 import { restoreLibrary, persistBook, persistBooks } from '../services/restore.ts';
@@ -26,6 +27,21 @@ import { remoteRangeCache } from '../services/remoteRangeCache.ts';
 import type { Book, BookMetadata, BookSource, Collection, ImportEntry, ReadingProgress } from '../types.ts';
 
 const HIDDEN_REMOTE_KEY = 'homura_hidden_remote_books';
+
+function storedShelfPreference<T extends string>(key: string, options: readonly { value: T }[], fallback: T) {
+  let initial = fallback;
+  try {
+    const saved = localStorage.getItem(key);
+    initial = options.find(option => option.value === saved)?.value ?? fallback;
+  } catch {}
+
+  const preference = ref(initial);
+  watch(preference, value => {
+    if (!options.some(option => option.value === value)) return;
+    try { localStorage.setItem(key, value); } catch {}
+  }, { flush: 'sync' });
+  return preference;
+}
 
 function loadHiddenRemoteIds(): string[] {
   try {
@@ -56,7 +72,8 @@ export const useShelfStore = defineStore('shelf', () => {
   const hiddenRemoteIds = ref<string[]>(loadHiddenRemoteIds());
   const hiddenRemoteCount = computed(() => hiddenRemoteIds.value.length);
   const activeCollectionId = ref<string | null>(null);
-  const sortKey = ref('title');
+  const typeFilter = storedShelfPreference('homura_shelf_type_filter', [...shelfCategoryFilters, ...shelfFormatFilters], 'all');
+  const sortKey = storedShelfPreference('homura_shelf_sort_key', shelfSortOptions, 'title');
   const error = ref('');
 
   function hideRemoteBook(id: string) {
@@ -596,6 +613,7 @@ export const useShelfStore = defineStore('shelf', () => {
     collectionsById,
     branchBooks,
     activeCollectionId,
+    typeFilter,
     sortKey,
     booksInCollection,
     error,

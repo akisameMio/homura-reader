@@ -456,4 +456,11 @@ test('Android 原生插件守卫主线程调度、预见式返回优先级与压
   assert.match(archivePlugin, /Shift_JIS/);
   assert.match(archivePlugin, /GB18030/);
   assert.match(archivePlugin, /jfif/);
+  assert.match(archivePlugin, /referenceSessions/);
+  assert.match(archivePlugin, /closeAllReferenceSessions/);
+  assert.match(archivePlugin, /invalidateReferenceSession/);
+  assert.match(archivePlugin, /fun openPdf\(/);
+  assert.match(archivePlugin, /PdfRenderer/);
+  assert.match(archivePlugin, /ensurePdfPageFile/);
+  assert.match(archivePlugin, /schedulePdfPrefetch/);
 });

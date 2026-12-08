@@ -1,5 +1,5 @@
 /* ============================================================================
-   HOMURA · 书库连续阅读顺序与可见跨页边界
+   HOMURA · 阅读器书库顺序与可见跨页边界
    ========================================================================== */
 
 export function collectionReadingOrder<T extends { id: string }>(books: T[], frozenIds: string[] = []): T[] {
@@ -11,12 +11,6 @@ export function collectionReadingOrder<T extends { id: string }>(books: T[], fro
     remaining.delete(id);
   }
   return [...ordered, ...remaining.values()];
-}
-
-export function adjacentCollectionBook<T extends { id: string }>(books: T[], currentId: string, direction: number): T | null {
-  const index = books.findIndex(book => book.id === currentId);
-  if (index < 0) return null;
-  return books[index + direction] || null;
 }
 
 export function spreadBounds(index: number, total: number, double: boolean, coverOffset: boolean) {

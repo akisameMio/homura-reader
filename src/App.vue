@@ -51,8 +51,8 @@
           @rename="renameActiveCollection"
           @start-selection="bookShelfRef?.startSelection()"
           v-model:query="query"
-          v-model:type="typeFilter"
-          v-model:sort="sortKey"
+          v-model:type="libraryPreferences.typeFilter"
+          v-model:sort="libraryPreferences.sortKey"
           v-model:filter-open="shelfFilterOpen"
         >
           <template v-if="isCompact" #actions>
@@ -80,9 +80,9 @@
             ref="bookShelfRef"
             :books="visibleBooks"
             :favorites-only="favoritesOnly"
-            :sort-key="sortKey"
+            :sort-key="libraryPreferences.sortKey"
             :query="query"
-            :has-filter="!!query.trim() || typeFilter !== 'all'"
+            :has-filter="!!query.trim() || libraryPreferences.typeFilter !== 'all'"
             :home-request="shelfHomeRequest"
             :importing="shelfImportActive"
             :pending-import-count="shelfImportActive ? importProgress.pending : 0"
@@ -90,8 +90,7 @@
             @open="openBookWithTransition"
             @detail="openBookDetail"
             @open-collection="openCollectionDetail"
-            @manage-storage="manageBookStorage"
-            @browse="query = ''; typeFilter = 'all'"
+            @browse="query = ''; libraryPreferences.typeFilter = 'all'"
           />
           <EmptyShelf v-else @pick-files="pickFiles" @pick-folder="openFolderPicker" />
         </main>
@@ -105,7 +104,6 @@
     ref="collectionDetailRef"
     :blocked="bookDetailBlocked || bookDetailOpen"
     :importing="importProgress.isRunning"
-    :manage-storage-action="manageBookStorage"
     @detail-change="onCollectionDetailChange"
     @read="openBookWithTransition"
     @book-detail="openBookDetail"
@@ -276,7 +274,7 @@
 </template>
 
 <script setup>
-import { ref, shallowRef, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue';
+import { ref, shallowRef, reactive, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useThemeStore } from './stores/theme.ts';
 import { useShelfStore } from './stores/shelf.ts';
 import { useReaderStore } from './stores/reader.ts';
@@ -333,6 +331,8 @@ import { keepSmartArchive, relinkBookSource } from './services/bookStorage.ts';
 import { scheduleSmartStorage } from './services/smartStorageRuntime.ts';
 import { waitForOpeningPaint } from './services/readerTransition.ts';
 import { forgetBookCovers, hasCustomBookCover, requestBookCover } from './services/bookCover.ts';
+import { preloadPdfjs } from './services/pdf.ts';
+import { canUseNativePdf } from './services/nativeArchive.ts';
 
 const { t } = useI18n();
 
@@ -513,6 +513,8 @@ async function manageBookStorage(id) {
 
 function openBookDetail(id, cover, trigger) {
   if (bookDetailBlocked.value || bookDetailOpen.value || pendingShelfDialog.value) return;
+  const book = bookById(id);
+  if (book && resolveBookFormat(book) === 'pdf' && !canUseNativePdf()) preloadPdfjs();
   importMenuOpen.value = false;
   shelfFilterOpen.value = false;
   bookDetailRef.value?.open(id, cover, trigger);
@@ -607,6 +609,7 @@ async function loadReaderBook(coverSource) {
   readerPreparing.value = false;
   readerDataReady = false;
   readerPhase.value = 'loading';
+  if (resolveBookFormat(book) === 'pdf' && !canUseNativePdf()) preloadPdfjs();
   requestBookCover(book);
   loadingGuardTimer = window.setTimeout(() => failReaderOpen(), READER_OPEN_TIMEOUT);
   try {
@@ -669,11 +672,14 @@ function cancelReaderOpen() {
 
 // 书架视图状态
 const query = ref('');
-const typeFilter = ref('all');
-const sortKey = computed({ get: () => shelf.sortKey, set: value => { shelf.sortKey = value; } });
 const shelfHomeRequest = ref(0);
 const libraryView = ref('shelf');
-const favoritesOnly = computed(() => libraryView.value === 'favorite');
+const otherLibraryPreferences = reactive({
+  recent: { typeFilter: 'all', sortKey: 'progress' },
+  favorite: { typeFilter: 'all', sortKey: 'title' }
+});
+const libraryPreferences = computed(() => otherLibraryPreferences[activeNav.value] ?? shelf);
+const favoritesOnly = computed(() => activeNav.value === 'favorite');
 const favoriteBooks = computed(() => shelf.library.filter(book => book.favorite));
 const activeCollection = computed(() => activeNav.value === 'shelf' ? shelf.collections.find(item => item.id === shelf.activeCollectionId) || null : null);
 const headerTitle = computed(() => {
@@ -846,22 +852,23 @@ async function renameActiveCollection() {
 }
 
 const visibleBooks = computed(() => {
+  const { typeFilter, sortKey } = libraryPreferences.value;
   let list = favoritesOnly.value ? favoriteBooks.value : shelf.library;
-  if (shelfFormatFilters.some(option => option.value === typeFilter.value)) {
-    list = list.filter(book => resolveBookFormat(book) === typeFilter.value);
-  } else if (['manga', 'novel', 'other'].includes(typeFilter.value)) {
-    list = list.filter(book => bookShelfCategory(book) === typeFilter.value);
+  if (shelfFormatFilters.some(option => option.value === typeFilter)) {
+    list = list.filter(book => resolveBookFormat(book) === typeFilter);
+  } else if (typeFilter !== 'all') {
+    list = list.filter(book => bookShelfCategory(book) === typeFilter);
   }
   const keyword = query.value.trim();
   if (keyword) {
     list = list.filter(book => matchesBookQuery(book, keyword));
   }
-  return sortShelfBooks(list, sortKey.value, shelf.progressMap);
+  return sortShelfBooks(list, sortKey, shelf.progressMap);
 });
 
 const shelfImportActive = computed(() => (
   activeNav.value === 'shelf' && !activeCollection.value && !query.value.trim()
-  && typeFilter.value === 'all' && importProgress.isRunning && !importProgress.targetId
+  && libraryPreferences.value.typeFilter === 'all' && importProgress.isRunning && !importProgress.targetId
 ));
 
 // Tauri 的 Activity 结果回调只有一个槽位，文件与文件夹选择不能同时启动。
@@ -972,7 +979,6 @@ function retryFailedImport() {
   });
 }
 
-// 设置是一级页面；书架 / 最近 / 收藏复用书库筛选状态。
 function onRailNav(key) {
   if (!['shelf', 'recent', 'favorite', 'settings'].includes(key)) return;
   if (bookDetailRef.value?.leaveDetail(() => onRailNav(key))) return;
@@ -996,9 +1002,6 @@ function onRailNav(key) {
   shelfHomeRequest.value++;
   shelf.activeCollectionId = null;
   query.value = '';
-  typeFilter.value = 'all';
-  if (key === 'recent') sortKey.value = 'progress';
-  else sortKey.value = 'title';
   if (isSameDestination) {
     pageScrollMemory.save(currentScrollKey.value, 0);
     scrollAppToTop('smooth');
@@ -1084,6 +1087,36 @@ function canPresentStartupUpdate() {
     && !document.querySelector('dialog[open]');
 }
 
+let pdfPreloadIdle;
+let pdfPreloadTimer;
+
+function cancelPdfPreload() {
+  if (pdfPreloadIdle != null && typeof cancelIdleCallback === 'function') {
+    cancelIdleCallback(pdfPreloadIdle);
+    pdfPreloadIdle = undefined;
+  }
+  if (pdfPreloadTimer != null) {
+    window.clearTimeout(pdfPreloadTimer);
+    pdfPreloadTimer = undefined;
+  }
+}
+
+function schedulePdfPreload() {
+  cancelPdfPreload();
+  if (appUnmounted || canUseNativePdf() || !shelf.library.some(book => resolveBookFormat(book) === 'pdf')) return;
+  if (typeof requestIdleCallback === 'function') {
+    pdfPreloadIdle = requestIdleCallback(() => {
+      pdfPreloadIdle = undefined;
+      if (!appUnmounted) preloadPdfjs();
+    }, { timeout: 3000 });
+  } else {
+    pdfPreloadTimer = window.setTimeout(() => {
+      pdfPreloadTimer = undefined;
+      if (!appUnmounted) preloadPdfjs();
+    }, 1500);
+  }
+}
+
 function scheduleStartupUpdateCheck() {
   if (appUnmounted || settings.blockStartupUpdateCheck) return;
   window.clearTimeout(startupUpdateTimer);
@@ -1122,12 +1155,14 @@ onMounted(async () => {
     await dismissStartupSplash(shelf.scheduleCoverOptimization);
   }
   // 等启动页彻底退场、书架首帧稳定呈现后再检查并弹出更新，避免压在启动页和空白书架上。
+  schedulePdfPreload();
   scheduleStartupUpdateCheck();
   void useSyncStore().initialize().catch(() => {});
 });
 
 onBeforeUnmount(() => {
   appUnmounted = true;
+  cancelPdfPreload();
   window.clearTimeout(startupUpdateTimer);
   readerErrorBack.cancel();
   readerOpenController?.abort();

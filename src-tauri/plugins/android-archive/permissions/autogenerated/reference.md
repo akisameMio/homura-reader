@@ -6,6 +6,7 @@ Allows HOMURA to read CBZ/ZIP pages and EPUB document entries through the Androi
 
 - `allow-open`
 - `allow-openDocument`
+- `allow-openPdf`
 - `allow-readTextBatch`
 - `allow-extract`
 - `allow-close`
@@ -234,6 +235,32 @@ Enables the openDocument command without any pre-configured scope.
 <td>
 
 Denies the openDocument command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`android-archive:allow-openPdf`
+
+</td>
+<td>
+
+Enables the openPdf command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`android-archive:deny-openPdf`
+
+</td>
+<td>
+
+Denies the openPdf command without any pre-configured scope.
 
 </td>
 </tr>

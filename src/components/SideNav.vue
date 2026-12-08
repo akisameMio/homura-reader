@@ -938,6 +938,12 @@ onBeforeUnmount(() => {
       0 14px 30px -8px color-mix(in oklab, var(--md-shadow-color) 22%, transparent);
   }
 
+  html[data-android-webview] .mobile-nav-indicator:is(.is-pressed, .is-dragging) {
+    background: var(--md-surface-high);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
   .mobile-nav-indicator.is-pressed::after,
   .mobile-nav-indicator.is-dragging::after {
     opacity: 1;

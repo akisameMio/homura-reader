@@ -13,7 +13,7 @@
 | 移动平台 | Android arm64-v8a / armeabi-v7a APK |
 | 核心链路 | 导入、原位置入库与智能存档、本地存档、恢复、书本详情、分页/滚动阅读、目录跳转、进度记忆、多级书库、收藏、自定义封面、导入进度与失败重试、应用内更新、运行日志查看与导出均可用 |
 | 尚未完成 | 标签功能尚未实现；书签功能尚未实现 |
-| 质量保障 | 有 `node:test` + jsdom 单元测试（763 条）与 `vue-tsc` 类型检查；没有 ESLint 或 E2E，关键阅读流程仍需手动回归 |
+| 质量保障 | 有 `node:test` + jsdom 单元测试（783 条）与 `vue-tsc` 类型检查；没有 ESLint 或 E2E，关键阅读流程仍需手动回归 |
 | 许可 | MIT，完整条款见 [`LICENSE`](../LICENSE) |
 
 ## 功能概览
@@ -65,9 +65,9 @@
 - 分页与条漫阅读中的插图及漫画页面支持轻点/双指缩放预览与下滑关闭；漫画阅读器顶栏与分页箭头会根据画面亮度自动调整对比度。
 - 全屏按钮默认只在 Windows 的阅读器与主页顶栏显示；其他系统可在「设置 → 调试」中开启「显示全屏按钮」。
 - 阅读工具栏在无操作 2.2 秒后自动隐藏；设置抽屉或目录抽屉打开时不会自动隐藏。手机端抽屉可从顶部拖拽条或卡片留白处上拖到状态栏下方，下拉先回默认档、继续下拉才关闭；桌面侧栏抽屉支持向右拖动收回。
-- 阅读书库内作品时，目录抽屉的「本目录」分类按进入阅读器时的书库顺序显示所有书本，并高亮当前书本。末页继续向后翻会打开下一本首页，首页向前翻会打开上一本末页；首本和末本不循环。鼠标、触屏和键盘翻页共用此规则，单本不启用跨书阅读。
+- 阅读书库内作品时，翻页和滚动到首尾会停留在当前书本。目录抽屉的「书库」页签按进入阅读器时的顺序列出书库内的作品，高亮当前书本，可在此手动切换。
 - 鼠标和触屏均支持横向跟手翻页。短点在松手时生效，画布左右各 20%（每侧最多 180px）对应左右方向键，中间区域切换工具栏。长按达到 300ms 或移动达到 8px 后不再视为点击，滑动不足翻页距离会回弹。
-- 目录支持 PDF 书签、CHM 多级目录（含大目录虚拟滚动与懒加载按需跳转）、漫画页码与小说/EPUB 章节跳转；PDF 使用原生分块读取并优先渲染正在翻阅的页面，没有书签时目录栏仍显示页码网格。目录状态不会持久化，书签功能尚未实现。
+- 目录支持 PDF 书签、CHM 多级目录（含大目录虚拟滚动与懒加载按需跳转）、漫画页码与小说/EPUB 章节跳转；Android 本地 PDF 优先使用系统渲染器，其他场景由 pdf.js 按需渲染。PDF 首屏显示后再解析内置书签，本地书签目录会缓存；没有内置书签时显示页码网格。目录展开状态不会持久化，目前也无法添加自定义书签。
 
 ### 主题与表面
 
@@ -147,7 +147,7 @@ homura-reader/
 │   │                           # useReaderChromeContrast / useVisibleBookCover
 │   └── components/             # 59 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
 │                               # ReaderModal、PaginatedView、WebtoonView、ReaderImagePreview、DesktopIsland、SettingsView 等
-├── tests/                      # 96 个 .test.mjs（node:test + jsdom）
+├── tests/                      # 98 个 .test.mjs（node:test + jsdom）
 ├── scripts/                    # check-dark-glow / free-dev-port / generate-icons / release-notes /
 │                               # sync-android-icons / patch-android-manifest
 ├── references/                 # MD3 组件写法、token、双端浮层规范、桌面灵动胶囊、bottom sheet、WebDAV 同步协议
@@ -170,7 +170,7 @@ npm run build      # tauri build，Tauri 会先构建前端再打包安装包
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，763 条用例，覆盖解析、书名/作者排序与拼音搜索、同名识别、书库归属、目录分组、阅读手势、翻页几何、抽屉拖动、多语言、WebDAV 同步与阅读模式恢复 |
+| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，783 条用例，覆盖解析、书名/作者排序与拼音搜索、同名识别、书库归属、目录分组、阅读手势、翻页几何、抽屉拖动、多语言、WebDAV 同步与阅读模式恢复 |
 | `npm run typecheck` | `vue-tsc --noEmit`，类型检查（当前 0 报错） |
 | `npm run dev:vite` | 只启动 Vite 开发服务器，端口固定为 `5173`，支持 HMR |
 | `npm run build:vite` | `check:dark-glow` + 构建前端到 `dist/`，是最快的构建验证 |
@@ -207,7 +207,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev pat
 开发和代码约束以仓库根目录的 [`AGENTS.md`](../AGENTS.md) 为准。提交前至少运行：
 
 ```bash
-npm test          # 单元测试（763 条）
+npm test          # 单元测试（783 条）
 npm run typecheck # vue-tsc 类型检查
 npm run build:vite
 ```
@@ -234,4 +234,4 @@ CI 只在推送 `v*` 标签或手动触发 `workflow_dispatch` 时运行，不�
 - 目录可以跳转，但目录状态不保存；书签功能尚未实现。
 - 书架搜索支持书名、作者与拼音匹配，但标签筛选尚未实现。
 - macOS 安装包尚未签名/公证，首次启动需要手动放行。
-- 项目提供书名与作者检索、同名识别、书库归属、目录分组、手势判定、翻页几何、抽屉双档拖动、多语言词典、WebDAV 同步和阅读模式恢复等单元测试（`npm test`，763 条），配合 `npm run typecheck` 做类型检查；但没有 E2E、覆盖不到完整阅读流程，也没有 ESLint，改动后仍需执行构建并手动回归关键阅读流程。
+- 项目提供书名与作者检索、同名识别、书库归属、目录分组、手势判定、翻页几何、抽屉双档拖动、多语言词典、WebDAV 同步和阅读模式恢复等单元测试（`npm test`，783 条），配合 `npm run typecheck` 做类型检查；但没有 E2E、覆盖不到完整阅读流程，也没有 ESLint，改动后仍需执行构建并手动回归关键阅读流程。

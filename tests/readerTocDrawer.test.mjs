@@ -209,6 +209,31 @@ test('PDF 有书签目录时按书签显示并跳转到对应页', async () => {
   } finally { context.cleanup(); }
 });
 
+test('PDF 延迟加载书签目录时在打开抽屉后补齐并渲染条目', async () => {
+  const context = await mount({ manga: true, pdf: true, outline: null });
+  try {
+    let loaded = 0;
+    context.reader.pdfOutlineRevision = 0;
+    context.reader.ensurePdfOutlineLoaded = async () => {
+      loaded += 1;
+      context.reader.currentBook.outline = [
+        { title: '序章', page: 1, depth: 0 },
+        { title: '正文', page: 2, depth: 0 }
+      ];
+      context.reader.pdfOutlineRevision += 1;
+    };
+    context.ui.closeToc();
+    await new Promise(resolve => setImmediate(resolve));
+    context.ui.openToc();
+    await new Promise(resolve => setImmediate(resolve));
+    await nextTick();
+    assert.equal(loaded, 1);
+    const buttons = [...document.querySelectorAll('#reader-toc-panel-book button')];
+    assert.equal(buttons.length, 2);
+    assert.equal(buttons[1].getAttribute('aria-current'), 'page');
+  } finally { context.cleanup(); }
+});
+
 test('PDF 没有书签时回退到页码网格', async () => {
   const context = await mount({ manga: true, pdf: true });
   try {

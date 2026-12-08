@@ -31,6 +31,13 @@ interface NativeFileResult {
   size?: number;
 }
 
+/** 原生 PDF 打开返回值 */
+export interface NativePdfOpenResult {
+  archiveId: string;
+  pageCount: number;
+  initialPage?: NativeFileResult & { index?: number };
+}
+
 /** 页项最小结构（用于回退查找 nativeArchiveId/Path） */
 interface PageItemLike {
   nativeArchiveId?: string;
@@ -43,11 +50,16 @@ export interface ArchiveSessionBook {
   nativeArchiveId?: string | null;
   nativeArchivePath?: string | null;
   nativeArchiveMode?: string | null;
+  nativeReference?: string | null;
   pageItems?: PageItemLike[] | null;
 }
 
 export function canUseNativeArchive() {
   return canUseNativeBridge();
+}
+
+export function canUseNativePdf() {
+  return isAndroid && canUseNativeBridge();
 }
 
 async function invokeNative(command: string, args: Record<string, unknown> = {}) {
@@ -133,6 +145,23 @@ export function openNativeDocument(archiveId: string, path: string, options: { s
   });
 }
 
+export function openNativePdf(
+  archiveId: string,
+  options: { path?: string; referenceToken?: string; initialPage?: number } = {}
+): Promise<NativePdfOpenResult> {
+  return enqueueLifecycle(archiveId, async () => {
+    const args: Record<string, unknown> = { archiveId };
+    if (options.referenceToken) args.referenceToken = options.referenceToken;
+    if (options.path) args.path = options.path;
+    if (Number.isInteger(options.initialPage) && (options.initialPage as number) >= 0) {
+      args.initialPage = options.initialPage;
+    }
+    const result = await invokeNative('openPdf', args) as NativePdfOpenResult;
+    openArchives.add(archiveId);
+    return result;
+  });
+}
+
 export function extractNativePage(archiveId: string, index: number) {
   return invokeNative('extract', { archiveId, index });
 }
@@ -189,10 +218,24 @@ export function ensureNativeArchiveSession(book: ArchiveSessionBook | null | und
   if (openArchives.has(archiveId)) return Promise.resolve(true);
   if (ensureTasks.has(archiveId)) return ensureTasks.get(archiveId);
 
+  const mode = nativeArchiveModeFor(book);
   const path = nativeArchivePathFor(book);
+  const referenceToken = book?.nativeReference || '';
+  if (mode === 'pdf') {
+    if (!path && !referenceToken) return Promise.reject(new Error('原生 PDF 路径缺失'));
+    const openTask = openNativePdf(archiveId, referenceToken ? { referenceToken } : { path });
+    const task = openTask
+      .then(() => true)
+      .finally(() => {
+        if (ensureTasks.get(archiveId) === task) ensureTasks.delete(archiveId);
+      });
+    ensureTasks.set(archiveId, task);
+    return task;
+  }
+
   if (!path) return Promise.reject(new Error('原生压缩包路径缺失'));
 
-  const openTask = nativeArchiveModeFor(book) === 'document'
+  const openTask = mode === 'document'
     ? openNativeDocument(archiveId, path, {
       scanDimensions: false,
       includeEntries: false

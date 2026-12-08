@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectionReadingOrder, adjacentCollectionBook, spreadBounds } from '../src/services/collectionReading.ts';
+import { collectionReadingOrder, spreadBounds } from '../src/services/collectionReading.ts';
 import { bookShelfCategory, groupShelfBooks } from '../src/services/shelfSections.ts';
 
 test('类别筛选兼容旧书，PDF 与未知类型归其他，图像类 EPUB 仍归漫画', () => {
@@ -32,11 +32,6 @@ test('阅读期间固定书库顺序，已移出书本过滤，新书追加', ()
   const books = [{ id: 'c' }, { id: 'b' }, { id: 'd' }];
   const order = collectionReadingOrder(books, ['a', 'b', 'c']);
   assert.deepEqual(order.map(book => book.id), ['b', 'c', 'd']);
-  assert.equal(adjacentCollectionBook(order, 'c', -1).id, 'b');
-  assert.equal(adjacentCollectionBook(order, 'c', 1).id, 'd');
-  assert.equal(adjacentCollectionBook(order, 'b', -1), null);
-  assert.equal(adjacentCollectionBook(order, 'd', 1), null);
-  assert.equal(adjacentCollectionBook(order, 'missing', 1), null);
 });
 
 test('单双页与首页单排的可见边界覆盖奇偶页总数', () => {

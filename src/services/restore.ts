@@ -7,7 +7,7 @@
 import { normalizeRemoteBookSource, resolveRemoteBookConfig } from './remoteBookSource.ts';
 import { WebDavBooksClient } from './webdavBooks.ts';
 import { HomuraStore } from './storage.ts';
-import type { Book, BookMetadata, BookSource, SourceFileHandle } from '../types.ts';
+import type { Book, BookMetadata, BookSource, PdfOutlineEntry, SourceFileHandle } from '../types.ts';
 import { canUseOPFS, isAndroid } from './platform.ts';
 import { putFile, getFile, removeFile, removeBookDir } from './opfs.ts';
 import {
@@ -20,6 +20,14 @@ import {
   removeNativeFile
 } from './nativeStorage.ts';
 import { parseEpubFileLazy, parseCbzFileLazy, parseCbzNativeArchive, parseChmFileLazy, parseChmNativeArchive, parseTxtFile, parseMobiFileLazy, parseMobiRangeLazy, parseMarkdownFile, parsePdfFileLazy, buildImageFolderBooks, isJunkImagePath } from './parsers.ts';
+import {
+  destroyPdfDocument,
+  LOCAL_RANGE_CHUNK_SIZE,
+  LOCAL_RANGE_THRESHOLD_BYTES,
+  openPdfDocument,
+  openRemotePdfDocument
+} from './pdf.ts';
+import { readPdfOutline } from './pdfOutline.ts';
 import { canUseNativeChm } from './nativeChm.ts';
 import { NATIVE_MOBI_MAX_BYTES } from './mobi.ts';
 import {
@@ -31,8 +39,12 @@ import { createCoverThumbnail } from './coverThumb.ts';
 import { hasStoredBookCover, requestBookCover } from './bookCover.ts';
 import {
   canUseNativeArchive,
+  canUseNativePdf,
+  closeNativeArchive,
   ensureNativeArchiveSession,
   NATIVE_ONLY_ARCHIVE_BYTES,
+  openNativePdf,
+  readNativePageBlob,
   shouldFallbackNativeArchive
 } from './nativeArchive.ts';
 import {
@@ -512,6 +524,128 @@ function releaseParsedCover(parsed: Book) {
   URL.revokeObjectURL(cover);
 }
 
+async function loadOutlineForStoredPdf(
+  bookId: string,
+  source: StoredSource,
+  signal?: AbortSignal
+): Promise<PdfOutlineEntry[]> {
+  if (signal?.aborted) return [];
+  let doc: Awaited<ReturnType<typeof openPdfDocument>> | null = null;
+  let destroyDoc: (() => Promise<void>) | null = null;
+  try {
+    if (source.nativeReference) {
+      const range = await openNativeReferenceSource(source.nativeReference, source);
+      const opened = await openRemotePdfDocument(range, LOCAL_RANGE_CHUNK_SIZE, signal);
+      doc = opened.document;
+      destroyDoc = opened.destroy;
+    } else if (source.nativePath && canUseNativeStorage()) {
+      if (typeof source.size === 'number' && source.size > 0 && source.size <= LOCAL_RANGE_THRESHOLD_BYTES) {
+        const stored = await getNativeFile(source.nativePath);
+        if (signal?.aborted) return [];
+        const file = makeRestoredFile(stored, source.name || 'book.pdf', source.lastModified || 0, stored.type);
+        doc = await openPdfDocument(file, signal);
+        destroyDoc = () => destroyPdfDocument(doc);
+      } else {
+        const range = await openNativeStorageRangeSource(source.nativePath, source.size);
+        const opened = await openRemotePdfDocument(range, LOCAL_RANGE_CHUNK_SIZE, signal);
+        doc = opened.document;
+        destroyDoc = opened.destroy;
+      }
+    } else {
+      const { file } = await resolveStoredFile(source, source.name || 'book.pdf');
+      if (!file || signal?.aborted) return [];
+      doc = await openPdfDocument(file, signal);
+      destroyDoc = () => destroyPdfDocument(doc);
+    }
+    if (!doc || signal?.aborted) return [];
+    const entries = await readPdfOutline(doc, { signal });
+    if (!signal?.aborted) {
+      void HomuraStore.updateSourcePdfOutline(bookId, entries).catch(() => {});
+    }
+    return signal?.aborted ? [] : entries;
+  } catch (err) {
+    if (!signal?.aborted) console.warn('[HOMURA] 原生 PDF 书签目录懒解析失败', err);
+    return [];
+  } finally {
+    if (destroyDoc) await destroyDoc().catch(() => {});
+    else if (doc) await destroyPdfDocument(doc).catch(() => {});
+  }
+}
+
+async function buildNativePdfBook(
+  book: Book,
+  source: StoredSource,
+  initialPage: number,
+  hasCover: boolean,
+  signal?: AbortSignal
+): Promise<Book | null> {
+  const targetPage = Math.max(0, initialPage);
+  const opened = await openNativePdf(
+    book.id,
+    source.nativeReference
+      ? { referenceToken: source.nativeReference, initialPage: targetPage }
+      : { path: source.nativePath, initialPage: targetPage }
+  );
+  if (signal?.aborted) {
+    await closeNativeArchive(book.id).catch(() => {});
+    return null;
+  }
+  const convertFileSrc = typeof window !== 'undefined' ? window.__TAURI__?.core?.convertFileSrc : null;
+  const initialIndex = Number.isInteger(opened.initialPage?.index)
+    ? (opened.initialPage!.index as number)
+    : targetPage;
+  const initialUrl = opened.initialPage?.path && typeof convertFileSrc === 'function'
+    ? convertFileSrc(opened.initialPage.path)
+    : '';
+  const pageItems = Array.from({ length: opened.pageCount }, (_, index) => {
+    const preRendered = index === initialIndex && !!initialUrl;
+    return {
+      nativeArchiveId: book.id,
+      nativeArchivePath: source.nativePath || null,
+      nativeArchiveMode: 'pdf',
+      nativeIndex: index,
+      imageWidth: preRendered ? Math.max(0, Number(opened.initialPage?.width) || 0) : 0,
+      imageHeight: preRendered ? Math.max(0, Number(opened.initialPage?.height) || 0) : 0,
+      url: preRendered ? initialUrl : null,
+      ...(preRendered ? { urlIsAsset: true } : {})
+    };
+  });
+
+  let coverBlob: Blob | null = null;
+  let cover: string | null = null;
+  if (!hasCover) {
+    try {
+      const page = await readNativePageBlob(book.id, 0);
+      coverBlob = page.blob;
+      cover = URL.createObjectURL(page.blob);
+    } catch {
+      // 封面补取失败不影响正文打开
+    }
+  }
+  if (signal?.aborted) {
+    if (cover) URL.revokeObjectURL(cover);
+    await closeNativeArchive(book.id).catch(() => {});
+    return null;
+  }
+  const cachedOutline = Array.isArray(source.pdfOutline) ? source.pdfOutline : null;
+  return {
+    id: book.id,
+    type: 'manga',
+    format: 'pdf',
+    title: book.title || (source.name || 'book').replace(/\.pdf$/i, ''),
+    cover,
+    coverBlob,
+    pageCount: opened.pageCount,
+    pageItems: pageItems as unknown as Book['pageItems'],
+    outline: cachedOutline,
+    loadOutline: cachedOutline ? null : (outlineSignal?: AbortSignal) => loadOutlineForStoredPdf(book.id, source, outlineSignal),
+    nativeArchiveId: book.id,
+    nativeArchivePath: source.nativePath || null,
+    nativeArchiveMode: 'pdf',
+    nativeReference: source.nativeReference || null
+  };
+}
+
 // 依次尝试原生 AppData、OPFS、原文件句柄、内嵌 Blob；前一层失效时继续用后一层。
 async function resolveStoredFile(source: StoredSource, displayName: string) {
   const failures: Array<{ kind: string; path?: string; error: unknown }> = [];
@@ -578,9 +712,9 @@ async function resolveStoredFile(source: StoredSource, displayName: string) {
   return { file: null, failures };
 }
 
-function parseStoredFile(file: File, options: { id?: string; signal?: AbortSignal } = {}) {
+function parseStoredFile(file: File, options: { id?: string; signal?: AbortSignal; metadataOnly?: boolean } = {}) {
   if (/\.epub$/i.test(file.name)) return parseEpubFileLazy(file, options);
-  if (/\.pdf$/i.test(file.name)) return parsePdfFileLazy(file, options.signal);
+  if (/\.pdf$/i.test(file.name)) return parsePdfFileLazy(file, { signal: options.signal, metadataOnly: options.metadataOnly });
   if (/\.(cbz|zip)$/i.test(file.name)) return parseCbzFileLazy(file, options);
   if (/\.(mobi|prc|azw|azw3|kf8)$/i.test(file.name)) return parseMobiFileLazy(file);
   if (/\.chm$/i.test(file.name)) return parseChmFileLazy(file, options);
@@ -806,14 +940,50 @@ export async function readStoredBook(
       parsed = groups.length > 0 ? (groups[0].book as unknown as Book) : null;
     }
   } else {
-    if (source.nativeReference) {
-      const input = await openNativeReferenceSource(source.nativeReference, source);
+    if (/\.pdf$/i.test(source.name || '') && canUseNativePdf() && (source.nativeReference || source.nativePath)) {
+      let initialPage = 0;
+      try {
+        const rec = await HomuraStore.getProgress(book.id);
+        if (rec && Number.isInteger(rec.index) && (rec.index as number) >= 0) {
+          initialPage = rec.index as number;
+        }
+      } catch {}
+      if (typeof book.pageCount === 'number' && book.pageCount > 0) {
+        initialPage = Math.min(initialPage, book.pageCount - 1);
+      }
+      if (signal?.aborted) return null;
+      try {
+        parsed = await buildNativePdfBook(
+          book,
+          source,
+          initialPage,
+          hasStoredBookCover(book) || !!book.cover,
+          signal
+        );
+      } catch (err) {
+        if (signal?.aborted) return null;
+        if (!shouldFallbackNativeArchive(err)) {
+          console.warn('[HOMURA] 原生 PDF 被安全或限额规则拒绝，不再回退', err);
+          return null;
+        }
+        console.warn('[HOMURA] 原生 PDF 打开失败，回退 pdf.js 解析', err);
+      }
+    }
+    if (!parsed && signal?.aborted) return null;
+    if (!parsed && source.nativeReference) {
       const sourceName = source.name || '';
-      if (/\.pdf$/i.test(sourceName) || ((isAndroid || !canUseNativeArchive()) && /\.(epub|cbz|zip)$/i.test(sourceName))) {
+      const canStreamRange = /\.pdf$/i.test(sourceName)
+        || /\.(mobi|prc|azw|azw3|kf8)$/i.test(sourceName)
+        || ((isAndroid || !canUseNativeArchive()) && /\.(epub|cbz|zip)$/i.test(sourceName));
+      if (canStreamRange) {
+        const input = await openNativeReferenceSource(source.nativeReference, source);
         parsed = await parseRangeBook(input, sourceName, book.id, {
           metadataOnly: /\.pdf$/i.test(sourceName) && (hasStoredBookCover(book) || !!book.cover), signal
         });
-        if (!parsed) return null;
+        if (!parsed) {
+          await input.close?.();
+          return null;
+        }
       }
     }
     // 原生 EPUB / CBZ 不需要把整个原文件读回 JS；允许恢复的失败才回退 Blob 解析。
@@ -915,8 +1085,16 @@ export async function readStoredBook(
       }
     }
 
-    // 原生 AppData 中的 PDF 直接按字节区间流式打开，不整本读入 WebView 内存。
-    if (!parsed && source.nativePath && !source.nativeReference && /\.pdf$/i.test(source.name || '') && canUseNativeStorage()) {
+    // 原生 AppData 中的 PDF 直接按字节区间流式打开，不整本读入 WebView 内存；
+    // 小于阈值的本地 PDF 直接走单次 readFile，避免多次 Range IPC 往返。
+    if (
+      !parsed
+      && source.nativePath
+      && !source.nativeReference
+      && /\.pdf$/i.test(source.name || '')
+      && canUseNativeStorage()
+      && !(typeof source.size === 'number' && source.size > 0 && source.size <= LOCAL_RANGE_THRESHOLD_BYTES)
+    ) {
       try {
         const range = await openNativeStorageRangeSource(source.nativePath, source.size);
         const hasCover = hasStoredBookCover(book) || !!book.cover;
@@ -965,7 +1143,11 @@ export async function readStoredBook(
         return null;
       }
       try {
-        parsed = (await parseStoredFile(file, { id: book.id, signal })) as unknown as Book;
+        parsed = (await parseStoredFile(file, {
+          id: book.id,
+          signal,
+          metadataOnly: hasStoredBookCover(book) || !!book.cover
+        })) as unknown as Book;
       } catch (err) {
         console.error('[HOMURA] 本地存档解析失败', err);
         return null;
@@ -1006,7 +1188,8 @@ export async function readStoredBook(
   book.resourceUrls = parsed.resourceUrls;
   book.sourceDispose = parsed.sourceDispose;
   book.pdfDoc = parsed.pdfDoc;
-  book.outline = parsed.outline || null;
+  book.outline = parsed.outline || (Array.isArray(source.pdfOutline) ? source.pdfOutline : null);
+  book.loadOutline = parsed.loadOutline || null;
   book.chmOutline = parsed.chmOutline || null;
   book.chmLoadChapters = parsed.chmLoadChapters || null;
   book.chapters = parsed.chapters;
@@ -1016,6 +1199,7 @@ export async function readStoredBook(
     ? (parsed.nativeArchivePath || source.nativePath || null)
     : (null as string | null);
   book.nativeArchiveMode = (parsed.nativeArchiveMode as string | undefined) || null;
+  book.nativeReference = parsed.nativeReference || null;
   book.nativeEntryIndexByPath = parsed.nativeEntryIndexByPath || null;
   book.nativeArchiveStaged = false;
   // 书架元数据里保存的是小封面，重新解析出的大图不应覆盖它；

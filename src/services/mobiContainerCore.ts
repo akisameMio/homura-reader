@@ -64,6 +64,38 @@ export interface ParsedMobiHeader {
 export interface MobiBinaryRangeSource {
   size: number;
   read(start: number, end: number): Promise<Uint8Array>;
+  readUncached?(start: number, end: number): Promise<Uint8Array>;
+}
+
+export interface MobiMetadataResult {
+  title: string;
+  isKf8: boolean;
+  type: 'manga' | 'novel';
+  pageCount: number;
+  cdeType: string;
+  writingMode: string;
+  pageProgression: string;
+  readingDirection: 'rtl' | 'ltr';
+  compression: number;
+  encoding: string;
+  cover: { start: number; end: number; mime: string } | null;
+}
+
+export function inspectMobiHeaderNeedsJs(bytes: Uint8Array): boolean {
+  if (bytes.length < 90) return false;
+  const count = readU16(bytes, 76);
+  const tableEnd = 78 + count * 8;
+  if (count <= 0 || tableEnd > bytes.length) return false;
+  const rec0 = readU32(bytes, 78);
+  const rec1 = count > 1 ? readU32(bytes, 86) : bytes.length;
+  if (rec0 < tableEnd || rec0 + 0x70 > bytes.length) return false;
+  if (asciiAt(bytes, rec0 + 16, 4) !== 'MOBI') return false;
+  const mobiLength = readU32(bytes, rec0 + 20);
+  const mobiVersion = readU32(bytes, rec0 + 36);
+  if (mobiVersion >= 8) return true;
+  const rec0End = rec1 > rec0 && rec1 <= bytes.length ? rec1 : bytes.length;
+  const exth = readExth(bytes.subarray(rec0, rec0End), 0, mobiLength);
+  return exth.kf8Boundary != null;
 }
 
 const NO_RECORD_INDEX = 0xffffffff;
@@ -780,11 +812,10 @@ export interface MobiRangeParseOptions {
   }) => Promise<string | null>;
 }
 
-export async function parseMobiContainerFromRangeSource(
+async function readMobiHeadersFromRange(
   source: MobiBinaryRangeSource,
-  fallbackTitle = 'MOBI',
-  options?: MobiRangeParseOptions
-): Promise<MobiWorkerContainer> {
+  fallbackTitle: string
+) {
   const totalSize = source.size;
   if (!Number.isSafeInteger(totalSize) || totalSize < 90) {
     throw new MobiError('BAD_FILE', '文件过小，不是有效的 MOBI / AZW3');
@@ -820,7 +851,216 @@ export async function parseMobiContainerFromRangeSource(
     }
   }
 
-  const isKf8 = activeHeader.mobiVersion >= 8;
+  const title = (activeHeader.exth.title || baseHeader.exth.title || '').trim()
+    || activeHeader.headerTitle
+    || baseHeader.headerTitle
+    || fallbackTitle;
+  const cdeType = activeHeader.exth.cdeType || baseHeader.exth.cdeType || '';
+  const writingMode = activeHeader.exth.writingMode || baseHeader.exth.writingMode || '';
+  const pageProgression = activeHeader.exth.pageProgression || baseHeader.exth.pageProgression || '';
+  const firstImage = headerRecordIndex > 0 ? baseHeader.firstImage : activeHeader.firstImage;
+
+  return {
+    totalSize,
+    count,
+    starts,
+    baseHeader,
+    activeHeader,
+    headerRecordIndex,
+    isKf8: activeHeader.mobiVersion >= 8,
+    firstImage,
+    title,
+    cdeType,
+    writingMode,
+    pageProgression
+  };
+}
+
+async function sniffRangeImageAt(
+  source: MobiBinaryRangeSource,
+  starts: number[],
+  totalSize: number,
+  recordIndex: number
+): Promise<MobiImageRecord | null> {
+  if (recordIndex < 0 || recordIndex + 1 >= starts.length) return null;
+  const start = starts[recordIndex];
+  const end = Math.min(starts[recordIndex + 1] ?? totalSize, totalSize);
+  if (start == null || start >= end || end - start < 4) return null;
+  const readProbe = source.readUncached ?? source.read;
+  const magic = await readProbe.call(source, start, Math.min(start + 12, end));
+  const mime = imageMime(magic);
+  if (!mime) return null;
+  return { recindex: recordIndex + 1, start, end, mime };
+}
+
+class MobiTextKindScanner {
+  private inTag = false;
+  private tagBuf = '';
+  private skipUntil: string | null = null;
+  visibleChars = 0;
+  imgRefs = 0;
+
+  feed(text: string) {
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (this.inTag) {
+        if (ch === '>') {
+          this.inTag = false;
+          const tag = this.tagBuf.trim().toLowerCase();
+          this.tagBuf = '';
+          this.handleTag(tag);
+          if (this.visibleChars >= 2000) return;
+        } else if (this.tagBuf.length < 512) {
+          this.tagBuf += ch;
+        }
+        continue;
+      }
+      if (ch === '<') {
+        this.inTag = true;
+        this.tagBuf = '';
+        continue;
+      }
+      if (!this.skipUntil && !/\s/.test(ch)) {
+        this.visibleChars += 1;
+        if (this.visibleChars >= 2000) return;
+      }
+    }
+  }
+
+  private handleTag(tag: string) {
+    if (this.skipUntil) {
+      if (tag.startsWith('/')) {
+        const closeName = tag.slice(1).split(/\s+/)[0] || '';
+        if (closeName === this.skipUntil) this.skipUntil = null;
+      }
+      return;
+    }
+    const name = tag.replace(/\/$/, '').split(/\s+/)[0] || '';
+    if (name === 'head' || name === 'style' || name === 'script' || name === 'guide') {
+      this.skipUntil = name;
+    } else if ((name === 'img' || name === 'image') && /(?:recindex|mediarecindex|kindle:embed:)/i.test(tag)) {
+      this.imgRefs += 1;
+    }
+  }
+}
+
+export async function parseMobiMetadataFromRangeSource(
+  source: MobiBinaryRangeSource,
+  fallbackTitle = 'MOBI'
+): Promise<MobiMetadataResult> {
+  const {
+    totalSize,
+    count,
+    starts,
+    baseHeader,
+    activeHeader,
+    headerRecordIndex,
+    isKf8,
+    firstImage,
+    title,
+    cdeType,
+    writingMode,
+    pageProgression
+  } = await readMobiHeadersFromRange(source, fallbackTitle);
+
+  const firstTextRec = headerRecordIndex + 1;
+  const firstTextStart = starts[firstTextRec];
+  const firstTextEnd = Math.min(starts[firstTextRec + 1] ?? totalSize, totalSize);
+  if (firstTextRec >= count || firstTextStart == null || firstTextEnd <= firstTextStart) {
+    throw new MobiError('BAD_FILE', 'MOBI 正文为空');
+  }
+
+  const coverOffset = activeHeader.exth.coverOffset ?? baseHeader.exth.coverOffset;
+  const coverIndex = Number.isInteger(coverOffset) ? firstImage + (coverOffset as number) : firstImage;
+  let coverRec = await sniffRangeImageAt(source, starts, totalSize, coverIndex);
+  if (!coverRec && coverIndex !== firstImage) {
+    coverRec = await sniffRangeImageAt(source, starts, totalSize, firstImage);
+  }
+  const cover = coverRec ? { start: coverRec.start, end: coverRec.end, mime: coverRec.mime } : null;
+
+  let type: 'manga' | 'novel' = 'novel';
+  let pageCount = 1;
+  if (cdeType === 'comic') {
+    type = 'manga';
+    const lastImageRecord = Math.min(count, firstImage + MAX_MOBI_IMAGE_SCAN_RECORDS);
+    let imageCount = 0;
+    for (let recordIndex = firstImage; recordIndex < lastImageRecord; recordIndex++) {
+      if (await sniffRangeImageAt(source, starts, totalSize, recordIndex)) imageCount++;
+    }
+    pageCount = Math.max(1, imageCount);
+  } else if (count - firstImage >= 6) {
+    let scanLimit = activeHeader.textLength;
+    if (isKf8 && activeHeader.fdstIndex !== NO_RECORD_INDEX) {
+      const fdstRec = await readRecordFromRange(source, starts, totalSize, headerRecordIndex + activeHeader.fdstIndex);
+      if (fdstRec && fdstRec.length >= 20 && asciiAt(fdstRec, 0, 4) === 'FDST' && readU32(fdstRec, 8) >= 1) {
+        const flow0End = readU32(fdstRec, 16);
+        if (flow0End > 0) scanLimit = Math.min(scanLimit, flow0End);
+      }
+    }
+    const scanner = new MobiTextKindScanner();
+    const decoder = new TextDecoder(activeHeader.encoding);
+    let produced = 0;
+    const maxTextRec = Math.min(activeHeader.textRecordCount, count - firstTextRec);
+    for (let r = 0; r < maxTextRec; r++) {
+      if (produced >= scanLimit || scanner.visibleChars >= 2000) break;
+      const recIdx = firstTextRec + r;
+      const from = starts[recIdx];
+      const to = Math.min(starts[recIdx + 1] ?? totalSize, totalSize);
+      if (from == null || from >= to || from >= totalSize) break;
+      const raw = await source.read(from, to);
+      const stripped = activeHeader.extraDataFlags ? stripExtraRecordData(raw, activeHeader.extraDataFlags) : raw;
+      const want = Math.min(activeHeader.recordSize, scanLimit - produced);
+      if (want <= 0) break;
+      const decompressed = activeHeader.compression === 1
+        ? stripped.subarray(0, Math.min(stripped.length, want))
+        : decompressPalmDoc(stripped, want);
+      produced += decompressed.length;
+      scanner.feed(decoder.decode(decompressed, { stream: true }));
+    }
+    scanner.feed(decoder.decode());
+    if (scanner.visibleChars < 2000 && scanner.imgRefs >= 6) {
+      type = 'manga';
+      pageCount = Math.max(1, scanner.imgRefs);
+    }
+  }
+
+  const isRtl = writingMode === 'rtl' || writingMode.endsWith('-rl')
+    || pageProgression === 'rtl' || pageProgression.endsWith('-rl');
+
+  return {
+    title,
+    isKf8,
+    type,
+    pageCount,
+    cdeType,
+    writingMode,
+    pageProgression,
+    readingDirection: isRtl ? 'rtl' : 'ltr',
+    compression: activeHeader.compression,
+    encoding: activeHeader.encoding,
+    cover
+  };
+}
+
+export async function parseMobiContainerFromRangeSource(
+  source: MobiBinaryRangeSource,
+  fallbackTitle = 'MOBI',
+  options?: MobiRangeParseOptions
+): Promise<MobiWorkerContainer> {
+  const {
+    totalSize,
+    count,
+    starts,
+    baseHeader,
+    activeHeader,
+    headerRecordIndex,
+    isKf8,
+    firstImage,
+    title,
+    cdeType,
+    writingMode,
+    pageProgression
+  } = await readMobiHeadersFromRange(source, fallbackTitle);
   const rawRecords: Uint8Array[] = [];
   let inputBytes = 0;
   for (let r = 0; r < activeHeader.textRecordCount; r++) {
@@ -884,24 +1124,17 @@ export async function parseMobiContainerFromRangeSource(
 
   if (!rawText) throw new MobiError('BAD_FILE', 'MOBI 正文解码失败');
 
-  const firstImage = headerRecordIndex > 0
-    ? baseHeader.firstImage
-    : activeHeader.firstImage;
   const imageRecords: MobiImageRecord[] = [];
   const imageRecordsByRecordIndex = new Map<number, MobiImageRecord>();
   const lastImageRecord = Math.min(count, firstImage + MAX_MOBI_IMAGE_SCAN_RECORDS);
   for (let recordIndex = firstImage; recordIndex < lastImageRecord; recordIndex++) {
-    const start = starts[recordIndex];
-    const end = Math.min(starts[recordIndex + 1] ?? totalSize, totalSize);
-    if (start == null || start >= end || end - start < 4) continue;
-    const magic = await source.read(start, Math.min(start + 12, end));
-    const mime = imageMime(magic);
-    if (!mime) continue;
+    const probed = await sniffRangeImageAt(source, starts, totalSize, recordIndex);
+    if (!probed) continue;
     const record: MobiImageRecord = {
       recindex: recordIndex - firstImage + 1,
-      start,
-      end,
-      mime
+      start: probed.start,
+      end: probed.end,
+      mime: probed.mime
     };
     imageRecords.push(record);
     imageRecordsByRecordIndex.set(recordIndex, record);
@@ -918,18 +1151,14 @@ export async function parseMobiContainerFromRangeSource(
     ? { start: coverRecord.start, end: coverRecord.end, mime: coverRecord.mime }
     : null;
 
-  const title = (activeHeader.exth.title || baseHeader.exth.title || '').trim()
-    || activeHeader.headerTitle
-    || baseHeader.headerTitle
-    || fallbackTitle;
   return {
     title,
     rawText,
     compression: activeHeader.compression,
     encoding: activeHeader.encoding,
-    cdeType: activeHeader.exth.cdeType || baseHeader.exth.cdeType || '',
-    writingMode: activeHeader.exth.writingMode || baseHeader.exth.writingMode || '',
-    pageProgression: activeHeader.exth.pageProgression || baseHeader.exth.pageProgression || '',
+    cdeType,
+    writingMode,
+    pageProgression,
     imageRecords,
     cover,
     ...(isKf8 ? { isKf8: true } : {}),

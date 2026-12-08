@@ -8,19 +8,14 @@
     <ShelfToolTooltip
       v-for="action in actions"
       :key="action.event"
-      :label="action.hint || action.label"
+      :label="action.label"
       :align-end="action.event === 'cancel'"
       class="batch-action"
-      :class="{ 'batch-storage-action': action.event === 'manage-storage' }"
     >
       <MdIconButton
         class="batch-action-button"
-        :class="{
-          'batch-delete-button': action.event === 'delete' && dangerDelete,
-          'batch-storage-button': action.event === 'manage-storage'
-        }"
+        :class="{ 'batch-delete-button': action.event === 'delete' && dangerDelete }"
         :aria-label="action.label"
-        :aria-description="action.hint"
         :disabled="action.disabled"
         @click="emit(action.event)"
       >
@@ -49,17 +44,15 @@ const props = defineProps({
   moveDisabled: { type: Boolean, default: false },
   deleteLabel: { type: String, required: true },
   deleteDisabled: { type: Boolean, default: false },
-  canManageStorage: { type: Boolean, default: false },
   dangerDelete: { type: Boolean, default: false }
 });
 
-const emit = defineEmits(['select-all', 'move', 'delete', 'cancel', 'manage-storage']);
+const emit = defineEmits(['select-all', 'move', 'delete', 'cancel']);
 const countMessage = computed(() => props.includesCollections ? '已选 {0} 项' : '已选 {0} 本');
 const countParts = computed(() => t(countMessage.value).split('{0}'));
 const countText = shallowRef<HTMLElement | null>(null);
 const previousText = shallowRef<HTMLElement | null>(null);
 const previousCount = ref(props.count);
-const storageHint = computed(() => props.count !== 1 || props.includesCollections ? t('单选时可管理存储') : undefined);
 
 watch(() => props.count, async (count, previous, onCleanup) => {
   if (prefersReducedMotion()) return;
@@ -87,17 +80,15 @@ watch(() => props.count, async (count, previous, onCleanup) => {
 });
 
 const actions = computed(() => [
-  { event: 'move', label: props.moveLabel, icon: 'folder_open', disabled: props.moveDisabled, hint: undefined },
-  { event: 'manage-storage', label: t('管理存储'), icon: 'database', disabled: !props.canManageStorage, hint: storageHint.value },
-  { event: 'delete', label: props.deleteLabel, icon: props.dangerDelete ? 'delete' : 'star', disabled: props.deleteDisabled, hint: undefined },
+  { event: 'move', label: props.moveLabel, icon: 'folder_open', disabled: props.moveDisabled },
+  { event: 'delete', label: props.deleteLabel, icon: props.dangerDelete ? 'delete' : 'star', disabled: props.deleteDisabled },
   {
     event: 'select-all',
     label: t(props.allSelected ? '取消全选' : '全选'),
     icon: props.allSelected ? 'remove' : 'check_circle',
-    disabled: props.selectAllDisabled,
-    hint: undefined
+    disabled: props.selectAllDisabled
   },
-  { event: 'cancel', label: t('取消多选'), icon: 'close', disabled: false, hint: undefined }
+  { event: 'cancel', label: t('取消多选'), icon: 'close', disabled: false }
 ] as const);
 </script>
 
@@ -152,29 +143,12 @@ const actions = computed(() => [
 .batch-action-button:disabled {
   opacity: 0.45;
 }
-.batch-storage-button {
-  color: var(--md-primary);
-  transition: color 180ms ease, opacity 180ms ease;
-}
-.batch-storage-button:disabled {
-  color: var(--md-on-surface-variant);
-}
 .batch-action-button:focus-visible {
   outline-offset: -4px;
 }
 @media (hover: hover) and (pointer: fine) {
   .batch-action-button:not(:disabled):hover {
     --icon-button-background: color-mix(in oklab, var(--md-on-surface) 8%, transparent);
-  }
-}
-@media (max-width: 899px) {
-  .batch-storage-action:has(button:disabled) {
-    display: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .batch-storage-button {
-    transition: none;
   }
 }
 </style>

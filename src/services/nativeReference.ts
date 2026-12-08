@@ -1,6 +1,7 @@
 import type { BookSource } from '../types.ts';
 import { nativeImportMime } from './nativeImport.ts';
 import { invokeNativeCommand, NativeBridgeError, NativeErrorCode } from './nativeRuntime.ts';
+import { createBlockCachedRangeSource } from './nativeStorage.ts';
 import { isAndroid } from './platform.ts';
 import type { RangeSource } from './webdavBooks.ts';
 
@@ -102,6 +103,19 @@ async function inspectNativeReference(reference: string): Promise<ReferenceInfo>
   return info;
 }
 
+export function decodeBase64ToBytes(base64: string): Uint8Array {
+  const fromBase64 = (Uint8Array as unknown as { fromBase64?: (input: string) => Uint8Array }).fromBase64;
+  if (typeof fromBase64 === 'function') {
+    return fromBase64(base64);
+  }
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 export async function openNativeReferenceSource(reference: string, expected?: BookSource): Promise<RangeSource> {
   const info = await inspectNativeReference(reference);
   const lastModified = info.modifiedMs ?? info.lastModified;
@@ -109,36 +123,47 @@ export async function openNativeReferenceSource(reference: string, expected?: Bo
     || (expected?.lastModified && lastModified && lastModified !== expected.lastModified)) {
     throw unsupported('原文件已变更，请重新定位');
   }
-  return {
-    size: info.size,
-    async read(start, end) {
-      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || end > info.size) {
-        throw unsupported('引用读取范围无效');
-      }
-      const bytes = new Uint8Array(end - start);
-      for (let offset = start; offset < end; offset += CHUNK_BYTES) {
-        const length = Math.min(CHUNK_BYTES, end - offset);
-        const response = isAndroid
-          ? await invokeNativeCommand('android-archive', 'readReference', { referenceToken: reference, offset, length }, FEATURE)
-          : await invokeNativeCommand(null, 'readNativeReferenceRange', { token: reference, offset, length }, FEATURE);
-        const chunk = isAndroid
-          ? Uint8Array.from(atob(response.data), char => char.charCodeAt(0))
-          : new Uint8Array(response);
-        if (chunk.byteLength !== length) throw unsupported('原文件读取不完整');
-        bytes.set(chunk, offset - start);
-      }
-      return bytes;
+  const readRaw = async (start: number, total: number): Promise<Uint8Array> => {
+    const end = start + total;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || end > info.size) {
+      throw unsupported('引用读取范围无效');
     }
+    const bytes = new Uint8Array(total);
+    for (let offset = start; offset < end; offset += CHUNK_BYTES) {
+      const length = Math.min(CHUNK_BYTES, end - offset);
+      const response = isAndroid
+        ? await invokeNativeCommand('android-archive', 'readReference', { referenceToken: reference, offset, length }, FEATURE)
+        : await invokeNativeCommand(null, 'readNativeReferenceRange', { token: reference, offset, length }, FEATURE);
+      const chunk = isAndroid
+        ? decodeBase64ToBytes(response.data)
+        : new Uint8Array(response);
+      if (chunk.byteLength !== length) throw unsupported('原文件读取不完整');
+      bytes.set(chunk, offset - start);
+    }
+    return bytes;
   };
+  return createBlockCachedRangeSource({
+    size: info.size,
+    readRange: readRaw,
+    createClosedError: () => unsupported('引用读取器已关闭'),
+    createInvalidRangeError: () => unsupported('引用读取范围无效')
+  });
 }
 
 export async function readNativeReferenceFile(reference: string, expected: BookSource) {
   const source = await openNativeReferenceSource(reference, expected);
-  if (source.size > MAX_BLOB_BYTES) throw unsupported('此格式的引用文件过大，请复制到 HOMURA');
-  return new File([await source.read(0, source.size) as BlobPart], expected.name || 'source', {
-    lastModified: expected.lastModified,
-    type: nativeImportMime(expected.name)
-  });
+  if (source.size > MAX_BLOB_BYTES) {
+    await source.close?.();
+    throw unsupported('此格式的引用文件过大，请复制到 HOMURA');
+  }
+  try {
+    return new File([await source.read(0, source.size) as BlobPart], expected.name || 'source', {
+      lastModified: expected.lastModified,
+      type: nativeImportMime(expected.name)
+    });
+  } finally {
+    await source.close?.();
+  }
 }
 
 export async function fingerprintNativeReference(reference: string) {

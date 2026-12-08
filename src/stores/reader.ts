@@ -17,8 +17,11 @@ import { useSettingsStore } from './settings.ts';
 import { TRANSITION_OPTIONS, useThemeStore } from './theme.ts';
 import { readStoredBook } from '../services/restore.ts';
 import { createReadingSession, releaseReadingResources, type ReadingSession } from '../services/readingSession.ts';
-import { buildActivePages, buildActivePageSteps, finishPagination, createNovelPaginator, ensureChapterImagesResolved, getNovelPaginationKey } from '../services/pagination.ts';
+import { buildActivePages, buildActivePageSteps, finishPagination, createNovelPaginator, ensureChapterImagesResolved, ensurePageUrlLoaded, getNovelPaginationKey, type MangaPageItem } from '../services/pagination.ts';
 import type { NovelPaginatorBase } from '../services/pagination.ts';
+import { readPdfOutline } from '../services/pdfOutline.ts';
+import type { PdfDocLike } from '../services/pdf.ts';
+import { HomuraStore } from '../services/storage.ts';
 import { hydrateChmChapterWindow } from '../services/chmParser.ts';
 import {
   isValidFontValue,
@@ -35,7 +38,7 @@ import { openReadingUrl } from '../services/external.ts';
 import { logRuntimeOperation } from '../services/runtimeLogs.ts';
 import { isAndroid } from '../services/platform.ts';
 import { showAndroidToast } from '../services/androidToast.ts';
-import { collectionReadingOrder, adjacentCollectionBook, spreadBounds } from '../services/collectionReading.ts';
+import { collectionReadingOrder, spreadBounds } from '../services/collectionReading.ts';
 import { pageTurnTarget } from '../services/pageTurnGeometry.ts';
 import { scheduleSmartStorage } from '../services/smartStorageRuntime.ts';
 import { readSmartStorageConfig } from '../services/smartStorageSettings.ts';
@@ -44,7 +47,7 @@ import { canStoreManagedNovel } from '../services/managedBook.ts';
 import { hasEpubShadowContent } from '../services/epubColumns.ts';
 import { IMAGE_ENHANCE_ENABLED, isValidImageEnhanceMode, type ImageEnhanceMode } from '../services/anime4kShaders.ts';
 import { clearImageEnhanceCache } from '../services/imageUpscaler.ts';
-import type { Book, ReaderPage } from '../types.ts';
+import type { Book, PdfOutlineEntry, ReaderPage } from '../types.ts';
 
 /** 长篇小说增量分页任务对象（内部仅 reader store 使用） */
 interface NovelPaginationJob {
@@ -230,6 +233,72 @@ export const useReaderStore = defineStore('reader', () => {
   let activeNovelPaginationKey = '';
   // App.vue 的 #novelPaginationMeasurer 隐藏 div，供智能分页实测 scrollHeight
   const measurerEl = shallowRef<HTMLElement | null>(null);
+  // PDF 书签目录延后在首帧后或打开目录抽屉时懒解析；用独立修订号触发目录重绘，避免触发 currentBook watcher
+  const pdfOutlineRevision = ref(0);
+  const pdfOutlineTasks = new WeakMap<Book, Promise<PdfOutlineEntry[]>>();
+  let pdfOutlineTimer: number | null = null;
+  let pdfOutlineIdle: number | null = null;
+
+  function cancelPdfOutlineSchedule() {
+    if (pdfOutlineIdle !== null && typeof cancelIdleCallback === 'function') {
+      cancelIdleCallback(pdfOutlineIdle);
+      pdfOutlineIdle = null;
+    }
+    if (pdfOutlineTimer !== null) {
+      window.clearTimeout(pdfOutlineTimer);
+      pdfOutlineTimer = null;
+    }
+  }
+
+  async function ensurePdfOutlineLoaded(): Promise<PdfOutlineEntry[]> {
+    const book = currentBook.value;
+    const session = activeSession;
+    if (!book || book.format !== 'pdf' || (!book.pdfDoc && !book.loadOutline) || Array.isArray(book.outline)) {
+      return book?.outline || [];
+    }
+    let task = pdfOutlineTasks.get(book);
+    if (!task) {
+      const signal = session?.signal;
+      const outlinePromise = book.loadOutline
+        ? book.loadOutline(signal)
+        : readPdfOutline(book.pdfDoc as PdfDocLike, { signal }).then(entries => {
+          if (!signal?.aborted && !book.remote) {
+            void HomuraStore.updateSourcePdfOutline(book.id, entries).catch(() => {});
+          }
+          return entries;
+        });
+      task = outlinePromise
+        .catch(() => [] as PdfOutlineEntry[])
+        .then(entries => {
+          if (signal?.aborted) return [];
+          book.outline = entries;
+          if (currentBook.value === book && activeSession === session) {
+            pdfOutlineRevision.value++;
+          }
+          return entries;
+        });
+      pdfOutlineTasks.set(book, task);
+    }
+    return task;
+  }
+
+  function schedulePdfOutlineLoad() {
+    cancelPdfOutlineSchedule();
+    const book = currentBook.value;
+    if (!book || book.format !== 'pdf' || (!book.pdfDoc && !book.loadOutline) || Array.isArray(book.outline)) return;
+    const isNativeLazy = Boolean(book.loadOutline && !book.pdfDoc);
+    if (typeof requestIdleCallback === 'function') {
+      pdfOutlineIdle = requestIdleCallback(() => {
+        pdfOutlineIdle = null;
+        void ensurePdfOutlineLoaded();
+      }, { timeout: isNativeLazy ? 2000 : 1200 });
+    } else {
+      pdfOutlineTimer = window.setTimeout(() => {
+        pdfOutlineTimer = null;
+        void ensurePdfOutlineLoaded();
+      }, isNativeLazy ? 1200 : 250);
+    }
+  }
 
   // 组件挂载时注册的渲染 / 滚动入口（PaginatedView / WebtoonView）
   const renderFn = shallowRef<((transitionDir: string) => void) | null>(null);
@@ -263,8 +332,6 @@ export const useReaderStore = defineStore('reader', () => {
     const books = shelf.booksInCollection(collection.id);
     return collectionReadingOrder(books, (readingCollectionId.value === collection.id ? collectionOrderIds.value : []) as never[]);
   });
-  const previousCollectionBook = computed(() => adjacentCollectionBook(collectionBooks.value, currentBook.value?.id ?? '', -1));
-  const nextCollectionBook = computed(() => adjacentCollectionBook(collectionBooks.value, currentBook.value?.id ?? '', 1));
   function preservedBounds(index: number) {
     const spread = preservedSpread.value;
     if (!effectiveDouble.value || spread?.index !== index) return null;
@@ -777,6 +844,7 @@ export const useReaderStore = defineStore('reader', () => {
   }
 
   function resumeOpeningPagination() {
+    schedulePdfOutlineLoad();
     if (!deferOpeningPagination) return;
     deferOpeningPagination = false;
     scheduleNovelPagination();
@@ -835,6 +903,7 @@ export const useReaderStore = defineStore('reader', () => {
   function resetRenderWork() {
     preservedSpread.value = null;
     cancelNovelPagination();
+    cancelPdfOutlineSchedule();
     renderToken.value++;
     webtoonObserver.value?.disconnect();
     webtoonObserver.value = null;
@@ -846,7 +915,7 @@ export const useReaderStore = defineStore('reader', () => {
     activeTransitionAnims.value = [];
   }
 
-  async function openBook(id: string, options: { preserveCollectionOrder?: boolean; position?: 'start' | 'end' | string; targetSourcePath?: string; targetFragment?: string; finishCurrent?: boolean; onPreparing?: () => void; deferPagination?: boolean; [key: string]: unknown } = {}, remoteBook?: Book) {
+  async function openBook(id: string, options: { preserveCollectionOrder?: boolean; targetSourcePath?: string; targetFragment?: string; onPreparing?: () => void; deferPagination?: boolean; [key: string]: unknown } = {}, remoteBook?: Book) {
     const metadata = remoteBook || shelf.library.find(item => item.id === id);
     if (!metadata) return false;
     cancelOpeningSession();
@@ -891,13 +960,7 @@ export const useReaderStore = defineStore('reader', () => {
         const fragment = options.targetFragment ? `#${encodeURIComponent(options.targetFragment)}` : '';
         targetChapterIndex = resolveEpubLink(`/${path}${fragment}`, {}, book.chapters)?.chapterIndex ?? -1;
       }
-      const explicitAnchor = targetChapterIndex >= 0
-        ? { chapterIndex: targetChapterIndex, ratio: 0 }
-        : options.position === 'end'
-          ? { chapterIndex: Math.max(0, (book.chapters?.length || 1) - 1), ratio: 1 }
-          : options.position === 'start'
-            ? { chapterIndex: 0, ratio: 0 }
-            : undefined;
+      const explicitAnchor = targetChapterIndex >= 0 ? { chapterIndex: targetChapterIndex, ratio: 0 } : undefined;
       options.onPreparing?.();
       if (!isCurrent()) return false;
       if (book.format === 'chm' && book.chapters?.length && book.type !== 'manga') {
@@ -926,14 +989,12 @@ export const useReaderStore = defineStore('reader', () => {
       if (!pagePlan || !isCurrent()) return false;
       const pages = pagePlan.pages;
       if (!pages.length) throw new Error(t('没有可阅读的页面'));
-      // 固定进入阅读器时的顺序，防止“最近阅读”时间更新后前后本突然重排。
+      // 固定进入阅读器时的目录顺序，避免阅读进度更新后重排。
       const order = options.preserveCollectionOrder && collection?.id === currentCollection.value?.id
         ? collectionBooks.value.map(item => item.id)
         : collection ? shelf.booksInCollection(collection.id).map(item => item.id) : [];
       if (currentBook.value && currentBook.value.id !== id) {
-        const snapshot = progressSnapshot();
-        if (options.finishCurrent) snapshot.currentIndex = Math.max(0, snapshot.activePages.length - 1);
-        await flushProgress(snapshot, shelf);
+        await flushProgress(progressSnapshot(), shelf);
       }
       if (!isCurrent()) return false;
       resetRenderWork();
@@ -954,9 +1015,7 @@ export const useReaderStore = defineStore('reader', () => {
           : applyRestoredProgress(book, pages, shelf.progressMap);
       Object.assign(layoutConfig, nextLayout);
       activePages.value = pages;
-      currentIndex.value = explicitPageIndex >= 0
-        ? explicitPageIndex
-        : options.position === 'end' ? pages.length - 1 : options.position === 'start' ? 0 : Math.max(0, restoredIdx);
+      currentIndex.value = Math.max(0, restoredIdx);
       effectiveDouble.value = isDoubleSpreadFor(book, nextLayout);
       readingCollectionId.value = collection?.id || null;
       collectionOrderIds.value = order;
@@ -978,6 +1037,18 @@ export const useReaderStore = defineStore('reader', () => {
         openingMeasurer = undefined;
       }
       beginNovelPagination(pagePlan.job);
+      if (options.deferPagination !== true) schedulePdfOutlineLoad();
+      if (book.format === 'pdf') {
+        const targetPages = nextLayout.direction === 'vertical'
+          ? (pages[currentIndex.value] ? [pages[currentIndex.value]!] : [])
+          : getSpreadPair(currentIndex.value);
+        for (const page of targetPages) {
+          const item = page?.itemRef as MangaPageItem | undefined;
+          if (item && !item.url) {
+            void ensurePageUrlLoaded(item, { priority: 'high' }).catch(() => {});
+          }
+        }
+      }
       // 先让旧翻页组件卸载、新组件接管渲染入口，再绘制目标书。
       await nextTick();
       if (activeSession !== session) return false;
@@ -1022,13 +1093,6 @@ export const useReaderStore = defineStore('reader', () => {
 
   function clearOpenError() { openError.value = ''; }
 
-  function openAdjacentCollectionBook(direction: number) {
-    if (openingBook.value) return;
-    const target = direction > 0 ? nextCollectionBook.value : previousCollectionBook.value;
-    if (!target) return;
-    return openBook(target.id, { position: direction > 0 ? 'start' : 'end', preserveCollectionOrder: true, finishCurrent: direction > 0 });
-  }
-
   function openCollectionBook(id: string) {
     if (!collectionBooks.value.some(book => book.id === id)) return Promise.resolve(false);
     if (id === currentBook.value?.id) return Promise.resolve(true);
@@ -1039,6 +1103,7 @@ export const useReaderStore = defineStore('reader', () => {
     const snapshot = progressSnapshot();
     finishSmartReading();
     cancelOpeningSession();
+    cancelPdfOutlineSchedule();
     deferOpeningPagination = false;
     openingBook.value = false;
     openError.value = '';
@@ -1267,22 +1332,18 @@ export const useReaderStore = defineStore('reader', () => {
     if (!currentBook.value || openingBook.value) return;
     const vertical = layoutConfig.direction === 'vertical';
     const total = activePages.value.length;
-    if (isAndroid && !vertical && isAtPagedBoundary(forward)) {
-      if (total > 0 && (!forward || !paginationPending.value)) {
+    if (!vertical && isAtPagedBoundary(forward)) {
+      if (isAndroid && total > 0 && (!forward || !paginationPending.value)) {
         void showAndroidToast(t(forward ? '已经是最后一页了' : '已经是第一页了'));
       }
       return;
     }
     logRuntimeOperation(forward ? '阅读下一页' : '阅读上一页', `${currentBook.value.title} · 第 ${currentIndex.value + 1}/${total} 页`);
-    if (currentCollection.value && (forward ? atLastPage.value : atFirstPage.value)) {
-      return openAdjacentCollectionBook(forward ? 1 : -1);
-    }
     if (vertical) {
       webtoonScrollBy.value?.(forward ? 1 : -1);
       maybeEnsureChmForPageIndex(currentIndex.value);
       return;
     }
-    if (preservedBounds(currentIndex.value) && isAtPagedBoundary(forward)) return;
     const step = forward ? getStepSizeForNext() : getStepSizeForPrev();
     const target = pageTurnTarget(currentIndex.value, total, step, forward);
     if (target === null) return;
@@ -1478,8 +1539,6 @@ export const useReaderStore = defineStore('reader', () => {
     currentBook,
     currentCollection,
     collectionBooks,
-    previousCollectionBook,
-    nextCollectionBook,
     atFirstPage,
     atLastPage,
     isAtPagedBoundary,
@@ -1527,6 +1586,8 @@ export const useReaderStore = defineStore('reader', () => {
     takeReadingTime,
     openBook,
     resumeOpeningPagination,
+    pdfOutlineRevision,
+    ensurePdfOutlineLoaded,
     openRemoteBook: (book: Book) => openBook(book.id, {}, book),
     closeReader,
     recalculateNovelPaginationAndRender,

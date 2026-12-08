@@ -236,8 +236,8 @@ export const HomuraStore = (() => {
     return run(STORE_SOURCES, 'readonly', (store) => store.get(id));
   }
 
-  function idbUpdateSourceManifest(id: string, nativePageManifest: unknown) {
-    if (disabled) return Promise.reject(new Error('本地存储不可用，书页清单未保存'));
+  function idbPatchSource(id: string, patch: Record<string, unknown>, errorLabel: string) {
+    if (disabled) return Promise.reject(new Error(`本地存储不可用，${errorLabel}`));
     return openDb().then(db => new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_SOURCES, 'readwrite');
       const store = tx.objectStore(STORE_SOURCES);
@@ -246,12 +246,20 @@ export const HomuraStore = (() => {
       req.onsuccess = () => {
         if (!req.result) return;
         found = true;
-        store.put({ ...req.result, nativePageManifest });
+        store.put({ ...req.result, ...patch });
       };
       tx.oncomplete = () => found ? resolve() : reject(new Error('书目来源不存在'));
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
     }));
+  }
+
+  function idbUpdateSourceManifest(id: string, nativePageManifest: unknown) {
+    return idbPatchSource(id, { nativePageManifest }, '书页清单未保存');
+  }
+
+  function idbUpdateSourcePdfOutline(id: string, pdfOutline: unknown) {
+    return idbPatchSource(id, { pdfOutline }, '书签目录未保存');
   }
 
   function idbListCollections() {
@@ -539,6 +547,10 @@ export const HomuraStore = (() => {
     return idbUpdateSourceManifest(id, nativePageManifest);
   }
 
+  function updateSourcePdfOutline(id: string, pdfOutline: unknown) {
+    return idbUpdateSourcePdfOutline(id, pdfOutline);
+  }
+
   async function updateBookFavorite(id: string, favorite: boolean) {
     await writeAndMirror(() => idbUpdateBook(id, { favorite: !!favorite }), upsertNativeBook, notifyMetadataChanges);
   }
@@ -732,6 +744,7 @@ export const HomuraStore = (() => {
     listNativeReferences,
     replaceBookSource,
     updateSourceManifest,
+    updateSourcePdfOutline,
     listCollections,
     saveCollections,
     saveProgress,

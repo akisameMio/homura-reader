@@ -25,6 +25,61 @@ function makeStore() {
   return useShelfStore();
 }
 
+function stubLocalStorage(t, storage) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete globalThis.localStorage;
+  });
+}
+
+test('重建书架时恢复分类、格式、排序和显式清除的筛选', t => {
+  const saved = new Map();
+  stubLocalStorage(t, {
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value)
+  });
+  const shelf = makeStore();
+  shelf.typeFilter = 'novel';
+  shelf.sortKey = 'recent';
+
+  const restored = makeStore();
+  assert.equal(restored.typeFilter, 'novel');
+  assert.equal(restored.sortKey, 'recent');
+
+  restored.typeFilter = 'epub';
+  restored.sortKey = 'progress';
+  const formatFiltered = makeStore();
+  assert.equal(formatFiltered.typeFilter, 'epub');
+  assert.equal(formatFiltered.sortKey, 'progress');
+
+  formatFiltered.typeFilter = 'all';
+  const cleared = makeStore();
+  assert.equal(cleared.typeFilter, 'all');
+  assert.equal(cleared.sortKey, 'progress');
+});
+
+test('书架忽略无效偏好，存储不可用时仍可切换筛选和排序', t => {
+  const storage = {
+    getItem: () => 'invalid',
+    setItem: () => { throw new Error('Storage denied'); }
+  };
+  stubLocalStorage(t, storage);
+  const shelf = makeStore();
+  assert.equal(shelf.typeFilter, 'all');
+  assert.equal(shelf.sortKey, 'title');
+
+  storage.getItem = () => { throw new Error('Storage denied'); };
+  const unavailable = makeStore();
+  assert.equal(unavailable.typeFilter, 'all');
+  assert.equal(unavailable.sortKey, 'title');
+  unavailable.typeFilter = 'manga';
+  unavailable.sortKey = 'recent';
+  assert.equal(unavailable.typeFilter, 'manga');
+  assert.equal(unavailable.sortKey, 'recent');
+});
+
 function makeBook(id = 'book-1') {
   return { id, type: 'novel', format: 'txt', title: id, pageCount: 1 };
 }

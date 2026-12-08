@@ -139,6 +139,19 @@ export function bytesToBase64(input: ArrayBuffer | ArrayBufferView | Uint8Array)
   return btoa(binary);
 }
 
+export function base64ToBytes(base64: string): Uint8Array {
+  const fromBase64 = (Uint8Array as unknown as { fromBase64?: (input: string) => Uint8Array }).fromBase64;
+  if (typeof fromBase64 === 'function') {
+    return fromBase64(base64);
+  }
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 export function isNativeFeatureAvailable(feature: string | null | undefined) {
   return canUseNativeBridge() && (!feature || !disabledFeatures.has(feature));
 }

@@ -27,12 +27,10 @@
       :delete-label="favoritesOnly ? t('取消收藏') : t('删除')"
       :delete-disabled="(!selectedIds.length && !selectedCollectionIds.length) || busy"
       :danger-delete="!favoritesOnly"
-      :can-manage-storage="canManageStorage"
       @select-all="selectAll"
       @move="moveSelection"
       @delete="deleteSelected"
       @cancel="closeSelection"
-      @manage-storage="emit('manage-storage', selectedIds[0])"
     />
   </Teleport>
   <section ref="gridRef" class="md-shelf-grid relative" :aria-label="favoritesOnly ? t('收藏内容') : currentCollection ? t('书库：{0}', { 0: currentCollection.title }) : t('书架内容')" @contextmenu="onShelfContextMenu" @keydown="onShelfKeydown" @touchstart.passive="onBookTouchStart">
@@ -74,7 +72,6 @@ import { compareBookTitles, normalizeBookTitle } from '../services/bookTitles.ts
 import { collectionPath } from '../services/collections.ts';
 import { groupShelfBooks } from '../services/shelfSections.ts';
 import { isAndroid } from '../services/platform.ts';
-import { canUseNativeImport } from '../services/nativeImport.ts';
 import { prefersReducedMotion } from '../services/spring.ts';
 import BookCard from './BookCard.vue';
 import ContinueReading from './ContinueReading.vue';
@@ -98,7 +95,7 @@ const props = defineProps({
   pendingImportCount: { type: Number, default: 0 },
   selectionTarget: { type: Object as PropType<HTMLElement | null>, default: null }
 });
-const emit = defineEmits(['open', 'detail', 'open-collection', 'browse', 'manage-storage']);
+const emit = defineEmits(['open', 'detail', 'open-collection', 'browse']);
 const shelf = useShelfStore();
 const { askShelfDialog } = useShelfDialogs();
 const { isCompact, isTouch } = useViewport();
@@ -106,9 +103,6 @@ const selecting = ref(false);
 const selectedIds = ref<string[]>([]);
 const selectedCollectionIds = ref<string[]>([]);
 const busy = ref(false);
-const canManageStorage = computed(() => !busy.value && selectedIds.value.length === 1
-  && !selectedCollectionIds.value.length && canUseNativeImport()
-  && shelf.library.some(book => book.id === selectedIds.value[0] && !book.remote));
 const currentCollection = computed(() => props.favoritesOnly ? null : shelf.collectionsById.get(shelf.activeCollectionId ?? '') ?? null);
 const backLabel = computed(() => currentCollection.value?.parentId ? t('返回上一级') : t('返回书架'));
 const groupedIds = computed(() => new Set(shelf.collections.flatMap(item => item.bookIds)));

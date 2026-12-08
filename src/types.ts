@@ -100,6 +100,7 @@ export type BookMetadata = {
 export interface Book extends BookMetadata {
   pageItems?: PdfPageItem[] | null;
   outline?: PdfOutlineEntry[] | null;
+  loadOutline?: ((signal?: AbortSignal) => Promise<PdfOutlineEntry[]>) | null;
   chmOutline?: ChmOutlineEntry[] | null;
   chmLoadChapters?: ((indices: number[]) => Promise<number[]>) | null;
   chapters?: ChapterItem[] | null;
@@ -109,6 +110,7 @@ export interface Book extends BookMetadata {
   remoteDispose?: (() => void) | null;
   sourceDispose?: (() => Promise<void> | void) | null;
   nativePath?: string;
+  nativeReference?: string | null;
   nativeArchiveId?: string;
   nativeArchivePath?: string | null;
   nativeArchiveMode?: string | null;
@@ -136,6 +138,7 @@ export interface BookSource {
   nativePath?: string;
   nativeReference?: string;
   nativePageManifest?: unknown;
+  pdfOutline?: PdfOutlineEntry[] | null;
   contentFingerprint?: string;
   managedStorageVersion?: 1;
   managedArchive?: unknown;

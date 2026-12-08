@@ -1,6 +1,7 @@
 const COMMANDS: &[&str] = &[
   "open",
   "openDocument",
+  "openPdf",
   "readTextBatch",
   "extract",
   "close",

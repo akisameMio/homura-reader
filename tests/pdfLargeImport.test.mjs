@@ -72,7 +72,8 @@ const {
   openPdfDocument,
   openRemotePdfDocument
 } = await import('../src/services/pdf.ts');
-const { discardParsedBook } = await import('../src/services/parsers.ts');
+const { discardParsedBook, parsePdfFileLazy } = await import('../src/services/parsers.ts');
+const { parseRangeBook } = await import('../src/services/rangeBook.ts');
 
 test('超大/超长 PDF 页面渲染缩放会收敛在画布安全边界内', () => {
   const normal = clampPdfRenderScale(800, 1200, 1600);
@@ -239,5 +240,69 @@ test('关闭阅读会话销毁 PDF，迟到页图会立即回收并保留书架�
   } finally {
     URL.revokeObjectURL(cover);
     URL.revokeObjectURL(late);
+  }
+});
+
+test('parsePdfFileLazy 延后书签目录解析，metadataOnly 时跳过封面渲染', async () => {
+  let outlineCalls = 0;
+  let getPageCalls = 0;
+  const previousPromise = globalThis.__pdfMockPromise;
+  globalThis.__pdfMockPromise = Promise.resolve({
+    numPages: 4,
+    async getOutline() {
+      outlineCalls += 1;
+      return [{ title: '第一章', dest: [0], items: [] }];
+    },
+    async getPage() {
+      getPageCalls += 1;
+      throw new Error('metadataOnly 不应渲染封面页');
+    }
+  });
+  try {
+    const parsed = await parsePdfFileLazy(new File([new Uint8Array(256)], 'sample.pdf'), { metadataOnly: true });
+    assert.ok(parsed);
+    assert.equal(parsed.outline, null);
+    assert.equal(parsed.cover, null);
+    assert.equal(parsed.coverBlob, null);
+    assert.equal(outlineCalls, 0);
+    assert.equal(getPageCalls, 0);
+    await discardParsedBook(parsed);
+  } finally {
+    if (previousPromise === undefined) delete globalThis.__pdfMockPromise;
+    else globalThis.__pdfMockPromise = previousPromise;
+  }
+});
+
+test('parseRangeBook 解析本地 PDF 使用 256 KB 分块且不阻塞在目录解析上', async () => {
+  lastGetDocumentArg = null;
+  let outlineCalls = 0;
+  const previousPromise = globalThis.__pdfMockPromise;
+  globalThis.__pdfMockPromise = Promise.resolve({
+    numPages: 5,
+    async getOutline() {
+      outlineCalls += 1;
+      return [{ title: '第一章', dest: [0], items: [] }];
+    }
+  });
+  try {
+    const parsed = await parseRangeBook(
+      {
+        size: 1024 * 1024,
+        async read(start, end) {
+          return new Uint8Array(end - start);
+        }
+      },
+      'local.pdf',
+      'pdf_local_range',
+      { metadataOnly: true }
+    );
+    assert.ok(parsed);
+    assert.equal(lastGetDocumentArg?.rangeChunkSize, 256 * 1024);
+    assert.equal(parsed.outline, null);
+    assert.equal(outlineCalls, 0);
+    await discardParsedBook(parsed);
+  } finally {
+    if (previousPromise === undefined) delete globalThis.__pdfMockPromise;
+    else globalThis.__pdfMockPromise = previousPromise;
   }
 });

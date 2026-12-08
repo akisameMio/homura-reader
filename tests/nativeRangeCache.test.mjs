@@ -180,3 +180,45 @@ test('空闲超时后自动关闭句柄，下次读取无缝重开', async () =>
 
   await source.close();
 });
+
+test('readUncached 跳过未命中块缓存且直接读精确长度，命中已缓存块时零 IO 返回', async () => {
+  const data = createFakeBackingFile(4096);
+  const readSizes = [];
+  const source = createPooledRangeSource({
+    size: data.length,
+    openHandle: async () => {
+      let cursor = 0;
+      return {
+        async seek(offset) { cursor = offset; },
+        async read(buffer) {
+          readSizes.push(buffer.length);
+          const n = Math.min(buffer.length, data.length - cursor);
+          buffer.set(data.subarray(cursor, cursor + n), 0);
+          cursor += n;
+          return n;
+        },
+        async close() {}
+      };
+    },
+    blockSize: 1024,
+    maxCachedBlocks: 2,
+    idleCloseMs: 5000
+  });
+
+  // 未命中缓存的 12 字节探测不应触发 1024 字节整块拉取
+  const probe1 = await source.readUncached(1500, 1512);
+  assert.deepEqual(probe1, data.subarray(1500, 1512));
+  assert.deepEqual(readSizes, [12]);
+
+  // 通过正常 .read 拉取并缓存 block 0 (0..1024)
+  const blk0 = await source.read(0, 64);
+  assert.deepEqual(blk0, data.subarray(0, 64));
+  assert.deepEqual(readSizes, [12, 1024]);
+
+  // 落入已缓存 block 0 内的 readUncached 应零 IO 直接命中
+  const probe2 = await source.readUncached(200, 212);
+  assert.deepEqual(probe2, data.subarray(200, 212));
+  assert.deepEqual(readSizes, [12, 1024]);
+
+  await source.close();
+});

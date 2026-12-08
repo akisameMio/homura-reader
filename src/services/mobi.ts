@@ -12,6 +12,7 @@
 
 import {
   NativeErrorCode,
+  base64ToBytes,
   bytesToBase64,
   canUseNativeBridge,
   runNativeWithFallback
@@ -25,8 +26,10 @@ import { WorkerTaskError } from './workerProtocol.ts';
 import {
   MobiError,
   NATIVE_MOBI_MAX_BYTES,
+  inspectMobiHeaderNeedsJs,
   parseMobiContainerFromBytes,
   parseMobiContainerFromRangeSource,
+  parseMobiMetadataFromRangeSource,
   type MobiImageRecord
 } from './mobiContainerCore.ts';
 import { isSafeImageUrl } from './utils.ts';
@@ -51,13 +54,49 @@ const MOBI_TEXT_PAGE_RATIO_LIMIT = 0.15;
 const MOBI_MIN_MANGA_IMAGES = 6;
 const WORKER_MOBI_MIN_BYTES = 256 * 1024;
 
-const MOBI_NATIVE_FALLBACK_CODES = [
+const MOBI_NATIVE_FALLBACK_CODES: Set<string> = new Set([
   NativeErrorCode.UNAVAILABLE,
   NativeErrorCode.UNSUPPORTED,
   NativeErrorCode.DISABLED,
   NativeErrorCode.COMMAND_FAILED,
   NativeErrorCode.INVALID_DATA
-];
+]);
+
+interface NativeMobiFileMetadataPayload {
+  title?: string;
+  isKf8?: boolean;
+  bookType?: string;
+  pageCount?: number;
+  cdeType?: string;
+  writingMode?: string;
+  pageProgression?: string;
+  readingDirection?: string;
+  compression?: number;
+  encoding?: string;
+  imageCount?: number;
+  coverBase64?: string | null;
+  coverMime?: string | null;
+  coverIsThumb?: boolean;
+}
+
+export interface MobiParsedMetadata {
+  title: string;
+  isKf8: boolean;
+  type: 'manga' | 'novel';
+  pageCount: number;
+  cdeType: string;
+  writingMode: string;
+  pageProgression: string;
+  readingDirection: 'rtl' | 'ltr';
+  compression: number;
+  encoding: string;
+  coverBlob: Blob | null;
+  coverIsThumb?: boolean;
+  chapters: MobiChapterOutput[];
+  pages: MobiPage[];
+  resourceUrls: string[];
+  epubStyleSheets?: Record<string, string>;
+}
 
 /** 原生/JS 统一的 MOBI / KF8 容器 */
 interface MobiContainer {
@@ -75,6 +114,7 @@ interface MobiContainer {
   isKf8?: boolean;
   kf8Flows?: string[];
   kf8Parts?: string[];
+  preParsedLayout?: { cleaned: string; parts: string[]; docs: Document[] };
   createImageBlob?: (record: MobiImageRecord) => Blob | null;
 }
 
@@ -309,6 +349,7 @@ export function buildMobiBookData(container: MobiContainer) {
     isKf8 = false,
     kf8Flows,
     kf8Parts,
+    preParsedLayout,
     createImageBlob
   } = container || {};
   if (typeof rawText !== 'string' || !rawText.trim()) {
@@ -340,8 +381,10 @@ export function buildMobiBookData(container: MobiContainer) {
   };
 
   const epubStyleSheets = isKf8 ? buildKf8StyleSheets(kf8Flows) : Object.create(null);
-  const { cleaned, parts } = splitMobiParts(rawText as string, isKf8 ? kf8Parts : undefined, isKf8);
-  const docs = parseMobiDocs(parts);
+  const { cleaned, parts } = preParsedLayout
+    ? preParsedLayout
+    : splitMobiParts(rawText as string, isKf8 ? kf8Parts : undefined, isKf8);
+  const docs = preParsedLayout ? preParsedLayout.docs : parseMobiDocs(parts);
   const isComic = shouldReadMobiAsManga(docs, cdeType);
   const comicPages = isComic ? collectMobiPages(docs) : [];
 
@@ -442,13 +485,119 @@ function buildMobiDataFromNative(container: MobiContainer, file: File & { size: 
 }
 
 const WORKER_MOBI_DECOMPRESS_MIN_BYTES = 64 * 1024;
+const MAX_COVER_READ_BYTES = 64 * 1024 * 1024;
+
+function rethrowMobiNativeRejection(error: unknown): never {
+  const message = error instanceof Error ? error.message : String(error || '');
+  if (/^MOBI_DRM\s*:/.test(message)) {
+    throw new MobiError('DRM', message.replace(/^MOBI_DRM\s*:\s*/, ''));
+  }
+  if (/^MOBI_COMPRESSION\s*:/.test(message)) {
+    throw new MobiError('COMPRESSION', message.replace(/^MOBI_COMPRESSION\s*:\s*/, ''));
+  }
+  throw error;
+}
+
+export async function parseMobiFileMetadata(
+  nativePath: string,
+  fallbackTitle = 'MOBI',
+  coverMaxEdge?: number
+): Promise<MobiParsedMetadata | null> {
+  if (!nativePath || !canUseNativeBridge()) return null;
+  let result: NativeMobiFileMetadataPayload | null = null;
+  try {
+    result = (await runNativeWithFallback({
+      feature: 'mobi-file-metadata',
+      command: 'parse_mobi_file_metadata',
+      args: {
+        nativePath,
+        fallbackTitle,
+        ...(typeof coverMaxEdge === 'number' ? { coverMaxEdge } : {})
+      },
+      fallback: () => null,
+      shouldFallback: (error) => {
+        if (/^(MOBI_DRM|MOBI_COMPRESSION)\s*:/.test(error.message)) return false;
+        return MOBI_NATIVE_FALLBACK_CODES.has(error.code);
+      }
+    })) as NativeMobiFileMetadataPayload | null;
+  } catch (err) {
+    rethrowMobiNativeRejection(err);
+  }
+  if (!result || typeof result.title !== 'string') return null;
+
+  let coverBlob: Blob | null = null;
+  let coverIsThumb = !!result.coverIsThumb;
+  if (typeof result.coverBase64 === 'string' && result.coverBase64) {
+    try {
+      const bytes = base64ToBytes(result.coverBase64);
+      coverBlob = new Blob([bytes as BlobPart], { type: result.coverMime || 'image/jpeg' });
+    } catch {
+      coverBlob = null;
+      coverIsThumb = false;
+    }
+  }
+
+  return {
+    title: result.title.trim() || fallbackTitle,
+    isKf8: result.isKf8 === true,
+    type: result.bookType === 'manga' ? 'manga' : 'novel',
+    pageCount: Math.max(1, Number(result.pageCount) || 1),
+    cdeType: result.cdeType || '',
+    writingMode: result.writingMode || '',
+    pageProgression: result.pageProgression || '',
+    readingDirection: result.readingDirection === 'rtl' ? 'rtl' : 'ltr',
+    compression: Number(result.compression) || 0,
+    encoding: result.encoding || '',
+    coverBlob,
+    coverIsThumb,
+    chapters: [],
+    pages: [],
+    resourceUrls: []
+  };
+}
+
+export async function parseMobiRangeMetadata(
+  source: RangeSource,
+  fallbackTitle = 'MOBI',
+  blobForSlice?: Blob
+): Promise<MobiParsedMetadata> {
+  const meta = await parseMobiMetadataFromRangeSource(source, fallbackTitle);
+  let coverBlob: Blob | null = null;
+  if (meta.cover) {
+    if (blobForSlice) {
+      coverBlob = blobForSlice.slice(meta.cover.start, meta.cover.end, meta.cover.mime);
+    } else if (meta.cover.end - meta.cover.start <= MAX_COVER_READ_BYTES) {
+      coverBlob = new Blob([await source.read(meta.cover.start, meta.cover.end) as BlobPart], { type: meta.cover.mime });
+    }
+  }
+  return {
+    title: meta.title,
+    isKf8: meta.isKf8,
+    type: meta.type,
+    pageCount: meta.pageCount,
+    cdeType: meta.cdeType,
+    writingMode: meta.writingMode,
+    pageProgression: meta.pageProgression,
+    readingDirection: meta.readingDirection,
+    compression: meta.compression,
+    encoding: meta.encoding,
+    coverBlob,
+    chapters: [],
+    pages: [],
+    resourceUrls: []
+  };
+}
 
 // 按字节区间解析大型 MOBI / AZW3：复用 mobiContainerCore 的完整分块解析（含 KF8）。
 export async function parseMobiRangeSource(
   source: RangeSource,
   fallbackTitle = 'MOBI',
-  blobForSlice?: Blob
+  blobForSlice?: Blob,
+  options?: { metadataOnly?: boolean }
 ) {
+  if (options?.metadataOnly) {
+    return parseMobiRangeMetadata(source, fallbackTitle, blobForSlice);
+  }
   const container = await parseMobiContainerFromRangeSource(source, fallbackTitle, {
     async decompressTextRecords({
       records,
@@ -483,20 +632,22 @@ export async function parseMobiRangeSource(
   if (coverRecord) {
     if (blobForSlice) {
       coverBlob = blobForSlice.slice(coverRecord.start, coverRecord.end, coverRecord.mime);
-    } else if (coverRecord.end - coverRecord.start <= 64 * 1024 * 1024) {
+    } else if (coverRecord.end - coverRecord.start <= MAX_COVER_READ_BYTES) {
       coverBlob = new Blob([await source.read(coverRecord.start, coverRecord.end) as BlobPart], { type: coverRecord.mime });
     }
   }
 
-  // 非 Blob 场景下，如果正文内嵌了插图（小说模式），仅按需预读被引用的插图记录。
+  // 非 Blob 场景下，如果正文内嵌了插图（小说模式），仅按需预读被引用的插图记录，并复用已拆好的文档。
+  let preParsedLayout: { cleaned: string; parts: string[]; docs: Document[] } | undefined;
   const preloadedNovelImages = new Map<number, Blob>();
   if (!blobForSlice && container.imageRecords.length > 0) {
-    const { parts } = splitMobiParts(container.rawText, container.isKf8 ? container.kf8Parts : undefined, container.isKf8);
-    const docs = parseMobiDocs(parts);
+    const split = splitMobiParts(container.rawText, container.isKf8 ? container.kf8Parts : undefined, container.isKf8);
+    const docs = parseMobiDocs(split.parts);
+    preParsedLayout = { cleaned: split.cleaned, parts: split.parts, docs };
     if (!shouldReadMobiAsManga(docs, container.cdeType || '')) {
       const byRec = new Map(container.imageRecords.map(record => [record.recindex, record]));
       let loadedBytes = 0;
-      const MAX_INLINE_BYTES = 64 * 1024 * 1024;
+      const MAX_INLINE_BYTES = MAX_COVER_READ_BYTES;
       for (const doc of docs) {
         if (!doc.body) continue;
         for (const img of doc.body.querySelectorAll('img, image')) {
@@ -517,6 +668,7 @@ export async function parseMobiRangeSource(
     ...container,
     coverBlob,
     pageRangeBase: 0,
+    preParsedLayout,
     createImageBlob: (record: MobiImageRecord) => (
       blobForSlice
         ? blobForSlice.slice(record.start, record.end, record.mime)
@@ -525,16 +677,48 @@ export async function parseMobiRangeSource(
   });
 }
 
-// Tauri 环境优先让 Rust 解 MOBI6；AZW3/KF8 与大文件由计算 Worker 或分块 Range 完整解析。
-export async function parseMobiFileData(file: File, fallbackTitle = 'MOBI') {
+// Tauri 环境优先让 Rust 解 MOBI6；AZW3/KF8 与大文件由计算 Worker 或分块 Range 完整解析；
+// metadataOnly 模式只按区间读头与封面，不解压正文也不跑 DOMParser。
+export async function parseMobiFileData(
+  file: File,
+  fallbackTitle = 'MOBI',
+  options?: { metadataOnly?: boolean }
+) {
   const fileSize = typeof file.size === 'number' ? file.size : 0;
+  if (options?.metadataOnly) {
+    if (typeof file.slice === 'function') {
+      const sliceSource: RangeSource = {
+        size: fileSize,
+        async read(start: number, end: number) {
+          const safeStart = Math.max(0, start);
+          const safeEnd = Math.min(fileSize, end);
+          if (safeStart >= safeEnd) return new Uint8Array(0);
+          return new Uint8Array(await file.slice(safeStart, safeEnd).arrayBuffer());
+        }
+      };
+      return parseMobiRangeMetadata(sliceSource, fallbackTitle, file);
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const memSource: RangeSource = {
+      size: bytes.byteLength,
+      async read(start: number, end: number) {
+        return bytes.subarray(Math.max(0, start), Math.min(bytes.byteLength, end));
+      }
+    };
+    return parseMobiRangeMetadata(memSource, fallbackTitle, file);
+  }
+
+  const parseWithComputeWorker = async () => {
+    const container = await runComputeTask('parseMobiContainer', { blob: file, fallbackTitle });
+    return buildMobiDataFromNative(container, file, fallbackTitle);
+  };
+
   if (
     canUseComputeWorker()
     && (fileSize > NATIVE_MOBI_MAX_BYTES || (!canUseNativeBridge() && fileSize >= WORKER_MOBI_MIN_BYTES))
   ) {
     try {
-      const container = await runComputeTask('parseMobiContainer', { blob: file, fallbackTitle });
-      return buildMobiDataFromNative(container, file, fallbackTitle);
+      return await parseWithComputeWorker();
     } catch (err) {
       if (err instanceof WorkerTaskError && err.name === 'MobiError') {
         throw new MobiError(err.code || 'BAD_FILE', err.message);
@@ -543,8 +727,8 @@ export async function parseMobiFileData(file: File, fallbackTitle = 'MOBI') {
     }
   }
 
-  if (typeof file.size === 'number' && file.size > NATIVE_MOBI_MAX_BYTES && typeof file.slice === 'function') {
-    const size = file.size;
+  if (fileSize > NATIVE_MOBI_MAX_BYTES && typeof file.slice === 'function') {
+    const size = fileSize;
     return parseMobiRangeSource({
       size,
       async read(start: number, end: number) {
@@ -555,14 +739,45 @@ export async function parseMobiFileData(file: File, fallbackTitle = 'MOBI') {
       }
     }, fallbackTitle, file);
   }
+
+  if (/\.(azw3|kf8)$/i.test(file.name || '') && canUseComputeWorker() && fileSize >= WORKER_MOBI_MIN_BYTES) {
+    try {
+      return await parseWithComputeWorker();
+    } catch (err) {
+      if (err instanceof WorkerTaskError && err.name === 'MobiError') {
+        throw new MobiError(err.code || 'BAD_FILE', err.message);
+      }
+      if (!isWorkerInfraError(err)) throw err;
+    }
+  }
+
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const fallback = () => parseMobiBuffer(bytes, fallbackTitle);
-  if (bytes.length === 0 || bytes.length > NATIVE_MOBI_MAX_BYTES || !canUseNativeBridge()) {
-    return fallback();
+  const fallbackWithWorker = async () => {
+    if (canUseComputeWorker() && bytes.length >= WORKER_MOBI_MIN_BYTES) {
+      try {
+        return await parseWithComputeWorker();
+      } catch (err) {
+        if (err instanceof WorkerTaskError && err.name === 'MobiError') {
+          throw new MobiError(err.code || 'BAD_FILE', err.message);
+        }
+        if (!isWorkerInfraError(err)) throw err;
+      }
+    }
+    return parseMobiBuffer(bytes, fallbackTitle);
+  };
+
+  if (
+    bytes.length === 0
+    || bytes.length > NATIVE_MOBI_MAX_BYTES
+    || !canUseNativeBridge()
+    || /\.(azw3|kf8)$/i.test(file.name || '')
+    || inspectMobiHeaderNeedsJs(bytes)
+  ) {
+    return fallbackWithWorker();
   }
 
   const payload = bytesToBase64(bytes);
-  if (payload === null) return fallback();
+  if (payload === null) return fallbackWithWorker();
 
   const container = await runNativeWithFallback({
     feature: 'mobi',
@@ -571,13 +786,13 @@ export async function parseMobiFileData(file: File, fallbackTitle = 'MOBI') {
     fallback: () => null,
     fallbackOn: MOBI_NATIVE_FALLBACK_CODES
   });
-  if (!container) return fallback();
+  if (!container) return fallbackWithWorker();
 
   try {
     return buildMobiDataFromNative(container, file, fallbackTitle);
   } catch (err) {
-    console.warn('[HOMURA] MOBI 原生解析结果不可用，回退 JS', err);
-    return fallback();
+    console.warn('[HOMURA] 原生 MOBI 解析结果不可用，回退 JS', err);
+    return fallbackWithWorker();
   }
 }
 

@@ -4,7 +4,7 @@
 // 底栏槽位震动、书架长按震动在实机上就完全没反应。
 //
 // gen/android 是 gitignore 的构建产物，每次 `tauri android init` 都会被
-// 模板重新生成，所以权限只能在这里补。脚本幂等，找不到工程时直接跳过。
+// 模板重新生成，所以权限和启动底色要在这里补。脚本幂等，找不到工程时直接跳过。
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -64,4 +64,17 @@ if (missing.length > 0) {
 
 if (changed) {
   writeFileSync(MANIFEST, patched, 'utf8');
+}
+
+for (const folder of ['values', 'values-night']) {
+  const path = resolve('src-tauri/gen/android/app/src/main/res', folder, 'themes.xml');
+  const source = readFileSync(path, 'utf8');
+  const theme = /(<style\b[^>]*\bname="Theme\.homura_reader"[^>]*>)([\s\S]*?)(<\/style>)/;
+  if (!theme.test(source)) throw new Error(`[android-theme] 找不到 ${folder} 的应用主题`);
+  const background = '<item name="android:windowBackground">@color/homura_window_canvas</item>';
+  const currentBackground = /<item\b[^>]*\bname="android:windowBackground"[^>]*>[\s\S]*?<\/item>/;
+  const patched = source.replace(theme, (_match, start, body, end) => (
+    start + (currentBackground.test(body) ? body.replace(currentBackground, background) : `\n        ${background}${body}`) + end
+  ));
+  if (patched !== source) writeFileSync(path, patched, 'utf8');
 }

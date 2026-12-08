@@ -27,8 +27,8 @@ const MAX_UPSCALE = 2.5;
 const MAX_CANVAS_EDGE = isAndroid ? 3072 : 4096;
 const MAX_CANVAS_PIXELS = isAndroid ? 8 * 1024 * 1024 : 16 * 1024 * 1024;
 // 超过该体积的本地 File / Blob 改用 Range 分块读取，避免整本读入 ArrayBuffer 触发 OOM
-const LOCAL_RANGE_THRESHOLD_BYTES = 4 * 1024 * 1024;
-const LOCAL_RANGE_CHUNK_SIZE = 256 * 1024;
+export const LOCAL_RANGE_THRESHOLD_BYTES = 4 * 1024 * 1024;
+export const LOCAL_RANGE_CHUNK_SIZE = 256 * 1024;
 // 缓存上限按页数算：桌面 24 页，Android 端控制在 12 页避免 WebView 位图堆积
 const MAX_CACHED_PAGES = isAndroid ? 12 : 24;
 
@@ -67,6 +67,11 @@ function loadPdfjs() {
     });
   }
   return pdfjsPromise;
+}
+
+export function preloadPdfjs(): void {
+  if (pdfjsPromise || typeof window === 'undefined') return;
+  void loadPdfjs().catch(() => {});
 }
 
 // ---- 渲染位图缓存：超出上限时释放最久未用过的页 ----

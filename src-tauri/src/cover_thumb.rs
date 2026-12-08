@@ -28,11 +28,11 @@ const KEEP_ORIGINAL_PERCENT: u64 = 92;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CoverThumbnail {
-    changed: bool,
+pub(crate) struct CoverThumbnail {
+    pub(crate) changed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    bytes_base64: Option<String>,
-    mime: String,
+    pub(crate) bytes_base64: Option<String>,
+    pub(crate) mime: String,
     width: u32,
     height: u32,
 }
@@ -138,7 +138,10 @@ fn encode_jpeg(image: &image::DynamicImage) -> Result<Vec<u8>, String> {
     Ok(output)
 }
 
-fn create_thumbnail(bytes: &[u8], requested_edge: Option<u32>) -> Result<CoverThumbnail, String> {
+pub(crate) fn create_thumbnail(
+    bytes: &[u8],
+    requested_edge: Option<u32>,
+) -> Result<CoverThumbnail, String> {
     if bytes.is_empty() {
         return Err(invalid_data("封面数据为空"));
     }

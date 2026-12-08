@@ -475,11 +475,14 @@
       pointer-events: none;
     }
 
-    /* 安卓 WebView 对超长小说章节跳过屏外排版，减少滚动时的样式与绘制开销。
-       auto 会记住已经渲染过的高度，回滚时不会明显跳动。 */
-    html[data-platform="android"] .webtoon-chapter {
+    /* 安卓浏览器跳过长卷的屏外排版。 */
+    html[data-platform="android"]:not([data-android-webview]) .webtoon-chapter {
       content-visibility: auto;
       contain-intrinsic-size: auto 1200px;
+    }
+
+    html[data-android-webview] .reader-dismiss-layer {
+      transition-property: none;
     }
 
     :root { --md-scrollbar-size: 6px; }

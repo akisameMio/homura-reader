@@ -62,6 +62,57 @@ function manga(id = 'manga') {
   return { id, type: 'manga', format: 'images', pageItems: Array.from({ length: 6 }, (_, index) => ({ url: `page-${index}.webp` })) };
 }
 
+function setCollectionBooks(shelf) {
+  const ids = ['a', 'b', 'c'];
+  setSampleBooks(shelf, ids.map(id => ({ ...manga(id), title: id })));
+  shelf.collections = [{ id: 'collection', title: '书库', bookIds: ids }];
+}
+
+test('书库内分页阅读在首尾跨页停留，仍可手动切书并恢复进度', () => fixture(async ({ reader, shelf }) => {
+  window.innerWidth = 1440;
+  setCollectionBooks(shelf);
+  assert.equal(await reader.openBook('b'), true);
+  reader.setSpreadCount(2);
+  reader.toggleCoverOffset();
+  reader.setDirection('rtl');
+  assert.equal(reader.effectiveDouble, true);
+  assert.equal(reader.atFirstPage, true);
+  await reader.goPrevPage();
+  assert.equal(reader.currentBook.id, 'b');
+  assert.equal(reader.currentIndex, 0);
+
+  const lastSpread = reader.activePages.length - 2;
+  reader.jumpToPage(lastSpread);
+  assert.equal(reader.atLastPage, true);
+  await reader.goNextPage();
+  assert.equal(reader.currentBook.id, 'b');
+  assert.equal(reader.currentIndex, lastSpread);
+
+  shelf.setProgressRecord({ id: 'c', ratio: 0.6 });
+  assert.equal(await reader.openCollectionBook('c'), true);
+  assert.equal(reader.currentBook.id, 'c');
+  assert.equal(reader.currentIndex, 3);
+}));
+
+test('书库内长卷阅读在顶部和底部继续滚动时仍留在当前书', () => fixture(async ({ reader, shelf }) => {
+  setCollectionBooks(shelf);
+  assert.equal(await reader.openBook('b'), true);
+  reader.setDirection('vertical');
+  reader.webtoonBounds = { atStart: true, atEnd: false };
+  assert.equal(reader.atFirstPage, true);
+  await reader.goPrevPage();
+  assert.equal(reader.currentBook.id, 'b');
+  assert.equal(reader.currentIndex, 0);
+
+  const lastIndex = reader.activePages.length - 1;
+  reader.onSliderInput(lastIndex);
+  reader.webtoonBounds = { atStart: false, atEnd: true };
+  assert.equal(reader.atLastPage, true);
+  await reader.goNextPage();
+  assert.equal(reader.currentBook.id, 'b');
+  assert.equal(reader.currentIndex, lastIndex);
+}));
+
 test('翻页方式替换无动画为滚动，旧无动画偏好回退分页滑动', () => fixture(({ theme }) => {
   assert.deepEqual(TRANSITION_OPTIONS.map(option => [option.value, option.label]), [
     ['slide', '滑动'], ['curl', '卷页'], ['fade', '淡入'], ['scroll', '条漫']

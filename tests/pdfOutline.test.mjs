@@ -92,10 +92,91 @@ test('条目数与层级深度有上限', async () => {
     ]
   };
   assert.deepEqual((await readPdfOutline({ numPages: 10, getOutline: async () => [deep] }, { maxDepth: 1 })).map(entry => entry.title), ['L0', 'L1']);
+  assert.deepEqual((await readPdfOutline({ numPages: 10, getOutline: async () => [deep] }, { maxEntries: 2 })).map(entry => entry.title), ['L0', 'L1']);
+  assert.deepEqual(await readPdfOutline({
+    numPages: 10,
+    getOutline: async () => [{ title: '卷首', items: [{ title: '序章', dest: [2] }] }]
+  }, { maxEntries: 1 }), [{ title: '卷首', page: 3, depth: 0 }]);
 
   const many = {
     numPages: 10,
     getOutline: async () => Array.from({ length: 5 }, (_, index) => ({ title: `T${index}`, dest: [index], items: [] }))
   };
   assert.equal((await readPdfOutline(many, { maxEntries: 2 })).length, 2);
+});
+
+test('重复的命名目标与 Ref 会去重解析，并发批量解析保持原有顺序', async () => {
+  let destCalls = 0;
+  let pageIndexCalls = 0;
+  const doc = {
+    numPages: 30,
+    async getOutline() {
+      return [
+        { title: '一', dest: 'shared-dest', items: [] },
+        { title: '二', dest: 'shared-dest', items: [] },
+        { title: '三', dest: [{ num: 4, gen: 0 }], items: [] },
+        { title: '四', dest: [{ num: 4, gen: 0 }], items: [] },
+        ...Array.from({ length: 10 }, (_, idx) => ({ title: `章${idx}`, dest: [idx + 5], items: [] }))
+      ];
+    },
+    async getDestination(id) {
+      destCalls += 1;
+      await new Promise(resolve => setTimeout(resolve, 2));
+      return id === 'shared-dest' ? [{ num: 1, gen: 0 }] : null;
+    },
+    async getPageIndex(ref) {
+      pageIndexCalls += 1;
+      await new Promise(resolve => setTimeout(resolve, 2));
+      return ref.num;
+    }
+  };
+
+  const entries = await readPdfOutline(doc, { maxEntries: 6 });
+  assert.equal(destCalls, 1, '相同命名目标应只查询一次');
+  assert.equal(pageIndexCalls, 2, '相同 (num, gen) 的 Ref 应只解析一次');
+  assert.deepEqual(entries, [
+    { title: '一', page: 2, depth: 0 },
+    { title: '二', page: 2, depth: 0 },
+    { title: '三', page: 5, depth: 0 },
+    { title: '四', page: 5, depth: 0 },
+    { title: '章0', page: 6, depth: 0 },
+    { title: '章1', page: 7, depth: 0 }
+  ]);
+});
+
+test('AbortSignal 已中止或在解析途中中止时立即停止并返回空数组', async () => {
+  const preAborted = new AbortController();
+  preAborted.abort();
+  let outlineFetched = 0;
+  assert.deepEqual(await readPdfOutline({
+    numPages: 5,
+    async getOutline() {
+      outlineFetched += 1;
+      return [{ title: '第一章', dest: [0], items: [] }];
+    }
+  }, { signal: preAborted.signal }), []);
+  assert.equal(outlineFetched, 0);
+
+  const midAbort = new AbortController();
+  let pageIndexCalls = 0;
+  const doc = {
+    numPages: 20,
+    async getOutline() {
+      return Array.from({ length: 12 }, (_, idx) => ({
+        title: `T${idx}`,
+        dest: [{ num: idx, gen: 0 }],
+        items: []
+      }));
+    },
+    async getPageIndex(ref) {
+      pageIndexCalls += 1;
+      midAbort.abort();
+      await new Promise(resolve => setTimeout(resolve, 5));
+      return ref.num;
+    }
+  };
+
+  const result = await readPdfOutline(doc, { signal: midAbort.signal });
+  assert.deepEqual(result, []);
+  assert.ok(pageIndexCalls <= 8, '中止后不应继续触发后续批次解析');
 });

@@ -174,6 +174,7 @@ const isManga = computed(() => reader.currentBook?.type === 'manga' || reader.cu
 
 // PDF 自带书签优先作为目录；没有书签时仍回落到页码网格
 const pdfOutline = computed(() => {
+  void reader.pdfOutlineRevision;
   if (reader.currentBook?.format !== 'pdf') return [];
   return (reader.currentBook.outline || []).filter(entry => entry.page != null);
 });
@@ -338,7 +339,19 @@ function scrollCurrentIntoView() {
 }
 
 watch(tocOpen, open => {
-  if (open) activeTab.value = 'book';
+  if (open) {
+    activeTab.value = 'book';
+    if (reader.currentBook?.format === 'pdf') {
+      void reader.ensurePdfOutlineLoaded?.();
+    }
+  }
+});
+
+watch(() => pdfOutline.value.length, async (next, prev) => {
+  if (tocOpen.value && activeTab.value === 'book' && next > 0 && prev === 0) {
+    await nextTick();
+    scrollCurrentIntoView();
+  }
 });
 
 watch(activeTab, async () => {

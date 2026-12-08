@@ -140,6 +140,8 @@ pub fn run() {
             update_downloader::fetch_release_assets,
             text_decoder::decode_text_bytes,
             mobi_parser::parse_mobi_container,
+            mobi_parser::parse_mobi_file_metadata,
+            mobi_parser::parse_mobi_file_container,
             cover_thumb::create_cover_thumbnail,
             cover_thumb::create_cover_thumbnail_from_archive,
             native_import::stage_import_path,

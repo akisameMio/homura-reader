@@ -74,7 +74,7 @@
                 :disabled="!selectable"
                 @click="emit('start-selection')"
               >
-                <MdIcon name="check_circle" class="w-5 h-5" />
+                <MdIcon name="double_circle" class="w-5 h-5" />
               </MdIconButton>
             </ShelfToolTooltip>
             <ShelfToolTooltip :label="t('搜索书名、作者')" align-end>
@@ -159,21 +159,10 @@
     panel-id="shelf-filter-sheet"
     :title="t('筛选与排序')"
     title-id="shelf-filter-title"
+    footer-class="shelf-filter-footer"
     @close="$emit('update:filterOpen', false)"
     @cancel="$emit('update:filterOpen', false)"
   >
-    <template #status>
-      <MdIconButton
-        type="button"
-        class="md-icon-button shelf-filter-reset"
-        :disabled="!hasCustomFilterOrSort"
-        :title="t('重置')"
-        :aria-label="t('重置')"
-        @click="resetFilterAndSort"
-      >
-        <MdIcon name="undo" />
-      </MdIconButton>
-    </template>
 
     <h3 id="shelf-category-label" class="md-mobile-sheet-label">{{ t('作品分类') }}</h3>
     <div class="md-mobile-sheet-card shelf-category-card">
@@ -218,6 +207,17 @@
         <MdIcon v-if="sort === option.value" name="check" :size="17" />
       </button>
     </div>
+
+    <template #footer>
+      <button
+        type="button"
+        class="md-text-button shelf-filter-reset"
+        :disabled="!hasCustomFilterOrSort"
+        @click="resetFilterAndSort"
+      >
+        {{ t('恢复默认') }}
+      </button>
+    </template>
   </MobileBottomSheet>
 </template>
 
@@ -226,7 +226,7 @@ import { computed, nextTick, ref, watch, shallowRef, onBeforeUnmount } from 'vue
 import { useSettingsStore } from '../stores/settings.ts';
 import { useUiStore } from '../stores/ui.ts';
 import { useViewport } from '../composables/useViewport.ts';
-import { shelfFormatFilters } from '../services/shelfSections.ts';
+import { shelfCategoryFilters as categories, shelfFormatFilters, shelfSortOptions as sortOptions } from '../services/shelfSections.ts';
 import { makeAxis, prefersReducedMotion, runSpring, snapAxes } from '../services/spring.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
@@ -443,13 +443,6 @@ onBeforeUnmount(() => {
   cancelPillSpring?.();
 });
 
-const categories = [
-  { value: 'all', label: '全部' },
-  { value: 'manga', label: '漫画' },
-  { value: 'novel', label: '轻小说' },
-  { value: 'other', label: '其他' }
-];
-
 const formatOptions = [{ value: 'all', label: '不限' }, ...shelfFormatFilters];
 const formatValueSet = new Set<string>(shelfFormatFilters.map(option => option.value));
 const hasCustomFilterOrSort = computed(() => props.type !== 'all' || props.sort !== 'title');
@@ -463,12 +456,6 @@ function resetFilterAndSort() {
   emit('update:type', 'all');
   emit('update:sort', 'title');
 }
-
-const sortOptions = [
-  { value: 'title', label: '书名 · 数字 / 字母 / 拼音' },
-  { value: 'recent', label: '最近添加' },
-  { value: 'progress', label: '阅读进度' }
-];
 </script>
 
 <style scoped>
@@ -704,11 +691,21 @@ button.library-title-text {
   }
 }
 
-.shelf-filter-reset {
-  --icon-button-background: var(--md-surface);
-  width: 48px;
-  height: 48px;
-  flex: none;
+:global(.md-mobile-sheet-footer.shelf-filter-footer) {
+  flex-direction: row;
+  justify-content: flex-end;
+  padding: 8px 18px max(16px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+}
+:global(.md-mobile-sheet-footer.shelf-filter-footer) .shelf-filter-reset {
+  width: auto;
+  min-height: 44px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+:global(.md-mobile-sheet-footer.shelf-filter-footer) .shelf-filter-reset:disabled {
+  cursor: default;
 }
 .shelf-category-card {
   padding: 8px;

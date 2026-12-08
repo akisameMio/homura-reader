@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -28,18 +30,26 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.charset.Charset
 import java.util.UUID
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 private const val SOURCE_ROOT = "homura-native-sources"
 private const val CACHE_ROOT = "homura-native-pages"
@@ -68,6 +78,14 @@ private const val IMPORT_PART_PREFIX = ".homura-import-"
 private const val REFERENCE_PREFS = "homura_saf_references"
 private const val REFERENCE_PREFIX = "grant_"
 private const val MAX_REFERENCE_CHUNK_BYTES = 1024 * 1024
+private const val MAX_REFERENCE_SESSIONS = 4
+private const val REFERENCE_SESSION_IDLE_MS = 15_000L
+private const val REFERENCE_METADATA_TTL_MS = 15_000L
+private const val MAX_PDF_RENDER_EDGE = 2400
+private const val MAX_PDF_RENDER_PIXELS = 4 * 1024 * 1024
+private const val PDF_JPEG_QUALITY = 88
+private const val PDF_CACHE_PREFIX = "pdf-"
+private const val PDF_STAMP_FILE = ".pdf-stamp"
 
 private val IMAGE_NAME = Regex(""".*\.(jpg|jpeg|jfif|png|webp|gif|avif|bmp)$""", RegexOption.IGNORE_CASE)
 
@@ -77,6 +95,14 @@ class OpenOptions {
   lateinit var path: String
   var scanDimensions: Boolean = true
   var includeEntries: Boolean = true
+}
+
+@InvokeArg
+class OpenPdfOptions {
+  lateinit var archiveId: String
+  var path: String? = null
+  var referenceToken: String? = null
+  var initialPage: Int = -1
 }
 
 @InvokeArg
@@ -161,6 +187,18 @@ private class ArchiveSession(
   val pageLocks = ConcurrentHashMap<Int, Any>()
 }
 
+private class PdfSession(
+  val id: String,
+  val bookId: String,
+  val descriptor: ParcelFileDescriptor,
+  val renderer: PdfRenderer,
+  val pageCount: Int
+) {
+  val lock = Any()
+  val pageLocks = ConcurrentHashMap<Int, Any>()
+  @Volatile var closed = false
+}
+
 private class TextEntryTooLargeException : Exception()
 
 private class NativeImportException(
@@ -193,11 +231,41 @@ private data class ResolvedReference(
   val resolvedSize: Long
 )
 
+private class ReferenceReadSession(
+  val token: String,
+  val resolved: ResolvedReference,
+  val descriptor: ParcelFileDescriptor,
+  val input: FileInputStream,
+  val channel: FileChannel,
+  @Volatile var lastUsedMs: Long
+) {
+  val ioLock = Any()
+  @Volatile var closed = false
+
+  fun closeQuietly() {
+    closed = true
+    try {
+      channel.close()
+    } catch (_: Throwable) {}
+    try {
+      input.close()
+    } catch (_: Throwable) {}
+    try {
+      descriptor.close()
+    } catch (_: Throwable) {}
+  }
+}
+
 @TauriPlugin
 class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
   private var lastImportFolderUri: Uri? = null
   private val referenceLock = Any()
+  private val referenceSessionLock = Any()
+  private val referenceSessions = LinkedHashMap<String, ReferenceReadSession>(MAX_REFERENCE_SESSIONS + 1, 0.75f, true)
+  private val recentResolvedReferences = HashMap<String, Pair<ResolvedReference, Long>>()
+  private var referenceReaperTask: ScheduledFuture<*>? = null
   private val sessions = HashMap<String, ArchiveSession>()
+  private val pdfSessions = HashMap<String, PdfSession>()
   private val extractCounters = ConcurrentHashMap<String, Int>()
   private val prefetchGenerations = ConcurrentHashMap<String, Int>()
   private val executor: ExecutorService = Executors.newFixedThreadPool(3) { runnable ->
@@ -205,6 +273,9 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
   }
   private val prefetchExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "homura-archive-prefetch").apply { isDaemon = true }
+  }
+  private val referenceReaper: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
+    Thread(runnable, "homura-reference-reaper").apply { isDaemon = true }
   }
 
   init {
@@ -287,22 +358,139 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   @Command
+  fun openPdf(invoke: Invoke) {
+    val options = invoke.parseArgs(OpenPdfOptions::class.java)
+    runAsync(invoke) {
+      try {
+        if (options.archiveId.isBlank()) {
+          throw NativeImportException("NATIVE_INVALID_DATA", "缺少 PDF 会话标识")
+        }
+        val descriptor: ParcelFileDescriptor
+        val cacheStamp: String
+        if (!options.referenceToken.isNullOrBlank()) {
+          val resolved = resolveReferenceBlocking(options.referenceToken!!)
+          if (resolved.stale) throw referenceStaleError()
+          if (!resolved.seekable) {
+            throw NativeImportException("NATIVE_UNSUPPORTED", "文件提供方不支持有界随机读取")
+          }
+          val uri = contentUriOrThrow(resolved.grant.uri)
+          descriptor = try {
+            activity.contentResolver.openFileDescriptor(uri, "r")
+              ?: throw NativeImportException("NATIVE_COMMAND_FAILED", "无法打开文件引用")
+          } catch (error: SecurityException) {
+            throw NativeImportException("NATIVE_REFERENCE_PERMISSION_LOST", "文件读取授权已被撤销")
+          }
+          cacheStamp = "ref:${resolved.resolvedSize}:${resolved.current.modifiedMs}"
+        } else if (!options.path.isNullOrBlank()) {
+          val pdfFile = resolveArchiveFile(options.path!!)
+          descriptor = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
+          cacheStamp = "file:${pdfFile.length()}:${pdfFile.lastModified()}"
+        } else {
+          throw NativeImportException("NATIVE_INVALID_DATA", "缺少 PDF 文件路径或引用")
+        }
+
+        val renderer = try {
+          PdfRenderer(descriptor)
+        } catch (error: SecurityException) {
+          try { descriptor.close() } catch (_: Throwable) {}
+          throw NativeImportException("NATIVE_UNSUPPORTED", "暂不支持原生打开加密 PDF")
+        } catch (error: IOException) {
+          try { descriptor.close() } catch (_: Throwable) {}
+          throw NativeImportException(
+            "NATIVE_UNSUPPORTED",
+            error.message?.takeIf { it.isNotBlank() } ?: "无法使用原生渲染器打开 PDF"
+          )
+        } catch (error: Throwable) {
+          try { descriptor.close() } catch (_: Throwable) {}
+          throw NativeImportException(
+            "NATIVE_COMMAND_FAILED",
+            error.message?.takeIf { it.isNotBlank() } ?: "无法使用原生渲染器打开 PDF"
+          )
+        }
+
+        val pageCount = try {
+          renderer.pageCount
+        } catch (error: Throwable) {
+          try { renderer.close() } catch (_: Throwable) {}
+          try { descriptor.close() } catch (_: Throwable) {}
+          throw error
+        }
+        if (pageCount <= 0) {
+          try { renderer.close() } catch (_: Throwable) {}
+          try { descriptor.close() } catch (_: Throwable) {}
+          throw NativeImportException("NATIVE_INVALID_DATA", "PDF 中没有可显示的页面")
+        }
+        if (pageCount > MAX_ENTRIES) {
+          try { renderer.close() } catch (_: Throwable) {}
+          try { descriptor.close() } catch (_: Throwable) {}
+          throw NativeImportException("NATIVE_LIMIT_EXCEEDED", "PDF 页数过多")
+        }
+
+        val session = PdfSession(options.archiveId, options.archiveId, descriptor, renderer, pageCount)
+        try {
+          synchronized(session.lock) {
+            replacePdfSession(session)
+            requireActivePdfSession(session)
+            syncPdfCacheStamp(cacheDirFor(options.archiveId), cacheStamp)
+          }
+          val result = JSObject().apply {
+            put("archiveId", options.archiveId)
+            put("pageCount", pageCount)
+          }
+          if (options.initialPage in 0 until pageCount) {
+            val initial = ensurePdfPageFile(session, options.initialPage)
+            initial.put("index", options.initialPage)
+            result.put("initialPage", initial)
+            schedulePdfPrefetch(session, options.initialPage)
+          }
+          result
+        } catch (error: Throwable) {
+          synchronized(sessions) {
+            if (pdfSessions[session.id] === session) pdfSessions.remove(session.id)
+          }
+          closePdfSessionHandle(session)
+          throw error
+        }
+      } catch (error: Throwable) {
+        throw nativeImportError(error)
+      }
+    }
+  }
+
+  @Command
   fun extract(invoke: Invoke) {
     val options = invoke.parseArgs(PageOptions::class.java)
     runAsync(invoke) {
-      val session = synchronized(sessions) { sessions[options.archiveId] }
-        ?: throw IllegalStateException("压缩包会话已关闭")
-
-      val page = ensurePageFile(session, options.index)
-      val counter = (extractCounters[session.bookId] ?: 0) + 1
-      if (counter >= TRIM_EVERY_EXTRACTS) {
-        extractCounters[session.bookId] = 0
-        trimCache(session.bookId)
-      } else {
-        extractCounters[session.bookId] = counter
+      val (archiveSession, pdfSession) = synchronized(sessions) {
+        sessions[options.archiveId] to pdfSessions[options.archiveId]
       }
-      schedulePrefetch(session, options.index)
-      page
+      if (archiveSession != null) {
+        val page = ensurePageFile(archiveSession, options.index)
+        val counter = (extractCounters[archiveSession.bookId] ?: 0) + 1
+        if (counter >= TRIM_EVERY_EXTRACTS) {
+          extractCounters[archiveSession.bookId] = 0
+          trimCache(archiveSession.bookId)
+        } else {
+          extractCounters[archiveSession.bookId] = counter
+        }
+        schedulePrefetch(archiveSession, options.index)
+        return@runAsync page
+      }
+      if (pdfSession != null) {
+        // 前台翻页立即推进预取世代，避免后台预取继续抢占 PdfRenderer 会话锁
+        prefetchGenerations[pdfSession.bookId] = (prefetchGenerations[pdfSession.bookId] ?: 0) + 1
+        val page = ensurePdfPageFile(pdfSession, options.index)
+        val counter = (extractCounters[pdfSession.bookId] ?: 0) + 1
+        if (counter >= TRIM_EVERY_EXTRACTS) {
+          extractCounters[pdfSession.bookId] = 0
+          trimCache(pdfSession.bookId)
+        } else {
+          extractCounters[pdfSession.bookId] = counter
+        }
+        schedulePdfPrefetch(pdfSession, options.index)
+        return@runAsync page
+      }
+      throw IllegalStateException("压缩包会话已关闭")
     }
   }
 
@@ -409,6 +597,24 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     runAsync(invoke) {
       try {
         val resolved = resolveReferenceBlocking(options.referenceToken)
+        var evicted: ReferenceReadSession? = null
+        synchronized(referenceSessionLock) {
+          val existing = referenceSessions[options.referenceToken]
+          if (
+            existing != null &&
+            (resolved.stale || !resolved.seekable ||
+              existing.resolved.resolvedSize != resolved.resolvedSize ||
+              existing.resolved.current.modifiedMs != resolved.current.modifiedMs)
+          ) {
+            evicted = referenceSessions.remove(options.referenceToken)
+          }
+          if (!resolved.stale && resolved.seekable) {
+            recentResolvedReferences[options.referenceToken] = resolved to System.currentTimeMillis()
+          } else {
+            recentResolvedReferences.remove(options.referenceToken)
+          }
+        }
+        evicted?.closeQuietly()
         referenceResultJson(resolved)
       } catch (error: Throwable) {
         throw nativeImportError(error)
@@ -666,9 +872,11 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   override fun onDestroy(activity: AppCompatActivity) {
+    closeAllReferenceSessions()
     closeAllSessions()
     executor.shutdownNow()
     prefetchExecutor.shutdownNow()
+    referenceReaper.shutdownNow()
     super.onDestroy(activity)
   }
 
@@ -915,6 +1123,193 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     )
   }
 
+  private fun scheduleReferenceReaperLocked() {
+    if (referenceSessions.isEmpty()) return
+    val current = referenceReaperTask
+    if (current != null && !current.isDone) return
+    try {
+      referenceReaperTask = referenceReaper.schedule(
+        { evictExpiredReferenceSessions() },
+        REFERENCE_SESSION_IDLE_MS,
+        TimeUnit.MILLISECONDS
+      )
+    } catch (_: RejectedExecutionException) {}
+  }
+
+  private fun evictExpiredReferenceSessions() {
+    val now = System.currentTimeMillis()
+    val expired = mutableListOf<ReferenceReadSession>()
+    synchronized(referenceSessionLock) {
+      referenceReaperTask = null
+      val iterator = referenceSessions.entries.iterator()
+      while (iterator.hasNext()) {
+        val entry = iterator.next()
+        if (entry.value.closed || now - entry.value.lastUsedMs >= REFERENCE_SESSION_IDLE_MS) {
+          expired.add(entry.value)
+          iterator.remove()
+        }
+      }
+      val metaIterator = recentResolvedReferences.entries.iterator()
+      while (metaIterator.hasNext()) {
+        if (now - metaIterator.next().value.second >= REFERENCE_METADATA_TTL_MS) {
+          metaIterator.remove()
+        }
+      }
+      if (referenceSessions.isNotEmpty()) {
+        scheduleReferenceReaperLocked()
+      }
+    }
+    expired.forEach { it.closeQuietly() }
+  }
+
+  private fun invalidateReferenceSession(token: String) {
+    val removed: ReferenceReadSession?
+    synchronized(referenceSessionLock) {
+      removed = referenceSessions.remove(token)
+      recentResolvedReferences.remove(token)
+    }
+    removed?.closeQuietly()
+  }
+
+  private fun closeAllReferenceSessions() {
+    val removed: List<ReferenceReadSession>
+    synchronized(referenceSessionLock) {
+      referenceReaperTask?.cancel(false)
+      referenceReaperTask = null
+      removed = referenceSessions.values.toList()
+      referenceSessions.clear()
+      recentResolvedReferences.clear()
+    }
+    removed.forEach { it.closeQuietly() }
+  }
+
+  private fun openReferenceSession(token: String, forceFresh: Boolean): Pair<ReferenceReadSession, Boolean> {
+    val now = System.currentTimeMillis()
+    var expiredSession: ReferenceReadSession? = null
+    if (!forceFresh) {
+      synchronized(referenceSessionLock) {
+        val cached = referenceSessions[token]
+        if (cached != null) {
+          if (!cached.closed && now - cached.lastUsedMs < REFERENCE_SESSION_IDLE_MS) {
+            cached.lastUsedMs = now
+            return cached to true
+          }
+          expiredSession = referenceSessions.remove(token)
+        }
+      }
+      expiredSession?.closeQuietly()
+    }
+
+    val cachedMeta = if (!forceFresh) {
+      synchronized(referenceSessionLock) {
+        val entry = recentResolvedReferences[token]
+        if (entry != null && now - entry.second < REFERENCE_METADATA_TTL_MS) entry.first else null
+      }
+    } else {
+      null
+    }
+
+    val resolved = cachedMeta ?: resolveReferenceBlocking(token)
+    if (cachedMeta == null) {
+      synchronized(referenceSessionLock) {
+        if (!resolved.stale && resolved.seekable) {
+          recentResolvedReferences[token] = resolved to System.currentTimeMillis()
+        } else {
+          recentResolvedReferences.remove(token)
+        }
+      }
+    }
+    if (resolved.stale) throw referenceStaleError()
+    if (!resolved.seekable) {
+      throw NativeImportException("NATIVE_UNSUPPORTED", "文件提供方不支持有界随机读取")
+    }
+
+    val uri = contentUriOrThrow(resolved.grant.uri)
+    val descriptor = try {
+      activity.contentResolver.openFileDescriptor(uri, "r")
+        ?: throw NativeImportException("NATIVE_COMMAND_FAILED", "无法打开文件引用")
+    } catch (error: SecurityException) {
+      synchronized(referenceSessionLock) { recentResolvedReferences.remove(token) }
+      throw NativeImportException("NATIVE_REFERENCE_PERMISSION_LOST", "文件读取授权已被撤销")
+    } catch (error: Throwable) {
+      synchronized(referenceSessionLock) { recentResolvedReferences.remove(token) }
+      throw error
+    }
+
+    val input = try {
+      FileInputStream(descriptor.fileDescriptor)
+    } catch (error: Throwable) {
+      synchronized(referenceSessionLock) { recentResolvedReferences.remove(token) }
+      try {
+        descriptor.close()
+      } catch (_: Throwable) {}
+      throw error
+    }
+    val channel = input.channel
+    val created = ReferenceReadSession(
+      token = token,
+      resolved = resolved,
+      descriptor = descriptor,
+      input = input,
+      channel = channel,
+      lastUsedMs = System.currentTimeMillis()
+    )
+
+    var reusedSession: ReferenceReadSession? = null
+    var replacedSession: ReferenceReadSession? = null
+    var evictedSession: ReferenceReadSession? = null
+    synchronized(referenceSessionLock) {
+      val current = referenceSessions[token]
+      val usedAt = System.currentTimeMillis()
+      if (!forceFresh && current != null && !current.closed && usedAt - current.lastUsedMs < REFERENCE_SESSION_IDLE_MS) {
+        current.lastUsedMs = usedAt
+        reusedSession = current
+      } else {
+        replacedSession = referenceSessions.put(token, created)
+        if (referenceSessions.size > MAX_REFERENCE_SESSIONS) {
+          val iterator = referenceSessions.entries.iterator()
+          evictedSession = iterator.next().value
+          iterator.remove()
+        }
+        scheduleReferenceReaperLocked()
+      }
+    }
+    reusedSession?.let {
+      created.closeQuietly()
+      return it to true
+    }
+    replacedSession?.closeQuietly()
+    evictedSession?.closeQuietly()
+    return created to false
+  }
+
+  private fun readFromReferenceSession(
+    session: ReferenceReadSession,
+    offset: Long,
+    length: Int
+  ): ByteArray {
+    val output = ByteArray(length)
+    var total = 0
+    synchronized(session.ioLock) {
+      if (session.closed) throw IOException("文件引用会话已关闭")
+      session.channel.position(offset)
+      val buffer = ByteBuffer.wrap(output)
+      var zeroReads = 0
+      while (total < length) {
+        val read = session.channel.read(buffer)
+        if (read < 0) break
+        if (read == 0) {
+          if (++zeroReads > 8) break
+          continue
+        }
+        zeroReads = 0
+        total += read
+      }
+    }
+    session.lastUsedMs = System.currentTimeMillis()
+    return if (total == output.size) output else output.copyOf(total)
+  }
+
   private fun readReferenceBlocking(options: ReadReferenceOptions): JSObject {
     if (options.offset < 0L) {
       throw NativeImportException("NATIVE_INVALID_DATA", "引用读取偏移不能为负数")
@@ -925,49 +1320,64 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
         "单次引用读取必须在 1 字节到 ${MAX_REFERENCE_CHUNK_BYTES} 字节之间"
       )
     }
-    val resolved = resolveReferenceBlocking(options.referenceToken)
-    if (resolved.stale) throw referenceStaleError()
-    if (resolved.resolvedSize < options.length || options.offset > resolved.resolvedSize - options.length) {
-      throw NativeImportException("NATIVE_INVALID_DATA", "引用读取范围越界")
-    }
-    if (!resolved.seekable) {
-      throw NativeImportException("NATIVE_UNSUPPORTED", "文件提供方不支持有界随机读取")
-    }
 
-    val uri = contentUriOrThrow(resolved.grant.uri)
-    val output = ByteArray(options.length)
-    var total = 0
-    try {
-      activity.contentResolver.openFileDescriptor(uri, "r")?.let { descriptor ->
-        ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
-          input.channel.position(options.offset)
-          while (total < output.size) {
-            val read = input.read(output, total, output.size - total)
-            if (read < 0) break
-            if (read == 0) continue
-            total += read
-          }
-        }
-      } ?: throw NativeImportException("NATIVE_COMMAND_FAILED", "无法打开文件引用")
+    var (session, reused) = openReferenceSession(options.referenceToken, forceFresh = false)
+    val bytes = try {
+      if (session.resolved.resolvedSize < options.length || options.offset > session.resolved.resolvedSize - options.length) {
+        throw NativeImportException("NATIVE_INVALID_DATA", "引用读取范围越界")
+      }
+      readFromReferenceSession(session, options.offset, options.length)
     } catch (error: NativeImportException) {
+      if (error.code == "NATIVE_REFERENCE_PERMISSION_LOST" || error.code == "NATIVE_REFERENCE_STALE") {
+        invalidateReferenceSession(options.referenceToken)
+      }
       throw error
     } catch (error: SecurityException) {
+      invalidateReferenceSession(options.referenceToken)
       throw NativeImportException("NATIVE_REFERENCE_PERMISSION_LOST", "文件读取授权已被撤销")
+    } catch (error: IOException) {
+      invalidateReferenceSession(options.referenceToken)
+      if (!reused) {
+        throw NativeImportException(
+          "NATIVE_UNSUPPORTED",
+          error.message?.takeIf { it.isNotBlank() } ?: "文件提供方不支持有界读取"
+        )
+      }
+      val freshPair = openReferenceSession(options.referenceToken, forceFresh = true)
+      session = freshPair.first
+      if (session.resolved.resolvedSize < options.length || options.offset > session.resolved.resolvedSize - options.length) {
+        throw NativeImportException("NATIVE_INVALID_DATA", "引用读取范围越界")
+      }
+      try {
+        readFromReferenceSession(session, options.offset, options.length)
+      } catch (retryError: NativeImportException) {
+        invalidateReferenceSession(options.referenceToken)
+        throw retryError
+      } catch (retryError: SecurityException) {
+        invalidateReferenceSession(options.referenceToken)
+        throw NativeImportException("NATIVE_REFERENCE_PERMISSION_LOST", "文件读取授权已被撤销")
+      } catch (retryError: Throwable) {
+        invalidateReferenceSession(options.referenceToken)
+        throw NativeImportException(
+          "NATIVE_UNSUPPORTED",
+          retryError.message?.takeIf { it.isNotBlank() } ?: "文件提供方不支持有界读取"
+        )
+      }
     } catch (error: Throwable) {
+      invalidateReferenceSession(options.referenceToken)
       throw NativeImportException(
         "NATIVE_UNSUPPORTED",
         error.message?.takeIf { it.isNotBlank() } ?: "文件提供方不支持有界读取"
       )
     }
 
-    val bytes = if (total == output.size) output else output.copyOf(total)
-    val end = options.offset + total
+    val end = options.offset + bytes.size
     return JSObject().apply {
-      put("referenceToken", resolved.grant.token)
+      put("referenceToken", session.resolved.grant.token)
       put("offset", options.offset)
-      put("length", total)
-      put("size", resolved.resolvedSize)
-      put("eof", resolved.resolvedSize > 0L && end >= resolved.resolvedSize)
+      put("length", bytes.size)
+      put("size", session.resolved.resolvedSize)
+      put("eof", session.resolved.resolvedSize > 0L && end >= session.resolved.resolvedSize)
       put("encoding", "base64")
       put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
     }
@@ -1080,6 +1490,7 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     if (referenceTokens.size > MAX_IMPORT_TREE_ENTRIES || referenceTokens.any { !it.startsWith("saf_") }) {
       throw NativeImportException("NATIVE_INVALID_DATA", "文件引用令牌无效或过多")
     }
+    referenceTokens.forEach { invalidateReferenceSession(it) }
     val preferences = referencePreferences()
     val keys = referenceTokens.mapTo(mutableSetOf()) { REFERENCE_PREFIX + it }
     val remaining = mutableSetOf<String>()
@@ -1191,7 +1602,7 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
 
       input.use { stream ->
         FileOutputStream(temporary).use { output ->
-          val buffer = ByteArray(64 * 1024)
+          val buffer = ByteArray(256 * 1024)
           while (true) {
             val read = stream.read(buffer)
             if (read < 0) break
@@ -1202,7 +1613,6 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
             output.write(buffer, 0, read)
           }
           output.flush()
-          output.fd.sync()
         }
       }
 
@@ -1246,6 +1656,9 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
   private fun nativeImportError(error: Throwable): Throwable {
     if (error is NativeImportException) {
       return IllegalStateException("${error.code}: ${error.message}")
+    }
+    if (error is IllegalStateException && error.message?.startsWith("NATIVE_") == true) {
+      return error
     }
     if (error is SecurityException) {
       return IllegalStateException("NATIVE_SECURITY_LIMIT: ${error.message ?: "读取文件被拒绝"}")
@@ -1587,18 +2000,36 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private fun replaceSession(session: ArchiveSession) {
-    val previous = synchronized(sessions) {
-      sessions.remove(session.id)
+    var previousArchive: ArchiveSession? = null
+    var previousPdf: PdfSession? = null
+    synchronized(sessions) {
+      previousArchive = sessions.remove(session.id)
+      previousPdf = pdfSessions.remove(session.id)
     }
-    closeSessionHandle(previous)
+    closeSessionHandle(previousArchive)
+    closePdfSessionHandle(previousPdf)
     synchronized(sessions) {
       sessions[session.id] = session
     }
   }
 
+  private fun replacePdfSession(session: PdfSession) {
+    val (previousArchive, previousPdf) = synchronized(sessions) {
+      sessions.remove(session.id) to pdfSessions.put(session.id, session)
+    }
+    closeSessionHandle(previousArchive)
+    closePdfSessionHandle(previousPdf)
+  }
+
   private fun closeSession(archiveId: String) {
-    val session = synchronized(sessions) { sessions.remove(archiveId) }
-    closeSessionHandle(session)
+    var archiveSession: ArchiveSession? = null
+    var pdfSession: PdfSession? = null
+    synchronized(sessions) {
+      archiveSession = sessions.remove(archiveId)
+      pdfSession = pdfSessions.remove(archiveId)
+    }
+    closeSessionHandle(archiveSession)
+    closePdfSessionHandle(pdfSession)
   }
 
   private fun closeSessionHandle(session: ArchiveSession?) {
@@ -1608,21 +2039,44 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  private fun closeBookSessions(bookId: String) {
-    val removed = synchronized(sessions) {
-      val ids = sessions.values.filter { it.bookId == bookId }.map { it.id }
-      ids.mapNotNull { sessions.remove(it) }
+  private fun closePdfSessionHandle(session: PdfSession?) {
+    if (session == null) return
+    synchronized(session.lock) {
+      if (session.closed) return
+      session.closed = true
+      try {
+        session.renderer.close()
+      } catch (_: Throwable) {}
+      try {
+        session.descriptor.close()
+      } catch (_: Throwable) {}
     }
-    removed.forEach(::closeSessionHandle)
+  }
+
+  private fun closeBookSessions(bookId: String) {
+    var removedArchive: List<ArchiveSession> = emptyList()
+    var removedPdf: List<PdfSession> = emptyList()
+    synchronized(sessions) {
+      val ids = sessions.values.filter { it.bookId == bookId }.map { it.id }
+      removedArchive = ids.mapNotNull { sessions.remove(it) }
+      val pdfIds = pdfSessions.values.filter { it.bookId == bookId }.map { it.id }
+      removedPdf = pdfIds.mapNotNull { pdfSessions.remove(it) }
+    }
+    removedArchive.forEach(::closeSessionHandle)
+    removedPdf.forEach(::closePdfSessionHandle)
   }
 
   private fun closeAllSessions() {
-    val removed = synchronized(sessions) {
-      val all = sessions.values.toList()
+    var removedArchive: List<ArchiveSession> = emptyList()
+    var removedPdf: List<PdfSession> = emptyList()
+    synchronized(sessions) {
+      removedArchive = sessions.values.toList()
       sessions.clear()
-      all
+      removedPdf = pdfSessions.values.toList()
+      pdfSessions.clear()
     }
-    removed.forEach(::closeSessionHandle)
+    removedArchive.forEach(::closeSessionHandle)
+    removedPdf.forEach(::closePdfSessionHandle)
   }
 
   private fun cacheDirFor(bookId: String): File {
@@ -1704,6 +2158,130 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun requireActiveSession(session: ArchiveSession) {
     check(synchronized(sessions) { sessions[session.id] === session }) { "压缩包会话已关闭" }
+  }
+
+  private fun requireActivePdfSession(session: PdfSession) {
+    check(!session.closed && synchronized(sessions) { pdfSessions[session.id] === session }) { "PDF 会话已关闭" }
+  }
+
+  private fun syncPdfCacheStamp(cacheDir: File, stamp: String) {
+    cacheDir.mkdirs()
+    val stampFile = File(cacheDir, PDF_STAMP_FILE)
+    val current = try {
+      if (stampFile.isFile) stampFile.readText(Charsets.UTF_8) else null
+    } catch (_: Throwable) {
+      null
+    }
+    if (current == stamp) return
+    cacheDir.listFiles { file ->
+      file.isFile && file.name.startsWith(PDF_CACHE_PREFIX)
+    }?.forEach { it.delete() }
+    try {
+      stampFile.writeText(stamp, Charsets.UTF_8)
+    } catch (_: Throwable) {}
+  }
+
+  private fun pdfRenderDimensions(pageWidth: Int, pageHeight: Int): Pair<Int, Int> {
+    val metrics = activity.resources.displayMetrics
+    val targetWidth = min(metrics.widthPixels, metrics.heightPixels).coerceIn(1080, 1440)
+    val safeW = max(1, pageWidth).toFloat()
+    val safeH = max(1, pageHeight).toFloat()
+    val baseScale = min(targetWidth / safeW, 3.0f)
+    val edgeLimit = min(MAX_PDF_RENDER_EDGE / safeW, MAX_PDF_RENDER_EDGE / safeH)
+    val pixelLimit = sqrt(MAX_PDF_RENDER_PIXELS.toFloat() / (safeW * safeH))
+    val scale = minOf(baseScale, edgeLimit, pixelLimit)
+    return (safeW * scale).toInt().coerceIn(1, MAX_PDF_RENDER_EDGE) to
+      (safeH * scale).toInt().coerceIn(1, MAX_PDF_RENDER_EDGE)
+  }
+
+  private fun ensurePdfPageFile(session: PdfSession, index: Int): JSObject {
+    if (index !in 0 until session.pageCount) {
+      throw IllegalStateException("页面索引越界")
+    }
+    val pageLock = session.pageLocks.computeIfAbsent(index) { Any() }
+    synchronized(pageLock) {
+      val dir = cacheDirFor(session.bookId)
+      val base = "$PDF_CACHE_PREFIX${"%05d".format(index)}"
+      val target = File(dir, "$base.jpg")
+      synchronized(session.lock) {
+        requireActivePdfSession(session)
+        if (target.isFile && target.length() > 0L) {
+          target.setLastModified(System.currentTimeMillis())
+          return pageJson(target)
+        }
+      }
+
+      var bitmap: Bitmap? = null
+      var bmpW = 0
+      var bmpH = 0
+      var temporary: File? = null
+      try {
+        synchronized(session.lock) {
+          requireActivePdfSession(session)
+          dir.mkdirs()
+          val page = session.renderer.openPage(index)
+          try {
+            val (w, h) = pdfRenderDimensions(page.width, page.height)
+            bmpW = w
+            bmpH = h
+            val rendered = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            bitmap = rendered
+            rendered.eraseColor(Color.WHITE)
+            page.render(rendered, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+          } finally {
+            page.close()
+          }
+        }
+        val rendered = bitmap ?: throw IllegalStateException("PDF 页面位图生成失败")
+        val encoded = File.createTempFile("$base-", ".part", dir)
+        temporary = encoded
+        val written = FileOutputStream(encoded).use { stream ->
+          rendered.compress(Bitmap.CompressFormat.JPEG, PDF_JPEG_QUALITY, stream)
+        }
+        if (!written || encoded.length() <= 0L) {
+          throw IllegalStateException("PDF 页面编码失败")
+        }
+        synchronized(session.lock) {
+          requireActivePdfSession(session)
+          if (target.exists() && !target.delete()) {
+            throw IllegalStateException("无法替换页面缓存")
+          }
+          if (!encoded.renameTo(target)) {
+            encoded.copyTo(target, overwrite = true)
+            encoded.delete()
+          }
+          target.setLastModified(System.currentTimeMillis())
+          return pageJson(target, bmpW, bmpH)
+        }
+      } finally {
+        bitmap?.recycle()
+        temporary?.delete()
+      }
+    }
+  }
+
+  private fun schedulePdfPrefetch(session: PdfSession, currentIndex: Int) {
+    val generation = (prefetchGenerations[session.bookId] ?: 0) + 1
+    prefetchGenerations[session.bookId] = generation
+    val archiveId = session.id
+    val offsets = buildList {
+      add(1)
+      add(-1)
+      for (offset in 2..PREFETCH_AHEAD) add(offset)
+    }
+    prefetchExecutor.execute {
+      for (offset in offsets) {
+        val index = currentIndex + offset
+        if (index !in 0 until session.pageCount) continue
+        if (prefetchGenerations[session.bookId] != generation) return@execute
+        if (session.closed || synchronized(sessions) { pdfSessions[archiveId] } !== session) return@execute
+        try {
+          ensurePdfPageFile(session, index)
+        } catch (_: Throwable) {
+          // 预取失败不影响当前阅读，真正翻到该页时会再试
+        }
+      }
+    }
   }
 
   private data class TranscodedPage(val extension: String, val width: Int, val height: Int)
@@ -1867,7 +2445,9 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun trimCache(bookId: String) {
     val files = cacheDirFor(bookId)
-      .listFiles { file -> file.isFile && !file.name.endsWith(".part") && !file.name.endsWith(".src") }
+      .listFiles { file ->
+        file.isFile && !file.name.startsWith(".") && !file.name.endsWith(".part") && !file.name.endsWith(".src")
+      }
       ?.sortedBy { it.lastModified() }
       ?: return
     var total = files.sumOf { it.length() }

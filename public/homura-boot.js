@@ -4,8 +4,13 @@
 // 执行时机与原内联写法一致。
 
 // Android 系统启动页退出后，用同尺寸静态图标无缝接棒到 WebView
-if (/Android/i.test(navigator.userAgent) && location.hostname === 'tauri.localhost') {
-  document.documentElement.classList.add('homura-native-splash');
+if (/Android|HarmonyOS|OpenHarmony/i.test(navigator.userAgent)) {
+  if (location.hostname === 'tauri.localhost' || window.__TAURI_INTERNALS__) {
+    document.documentElement.setAttribute('data-android-webview', '');
+  }
+  if (location.hostname === 'tauri.localhost') {
+    document.documentElement.classList.add('homura-native-splash');
+  }
 }
 window.__HOMURA_SPLASH_STARTED_AT__ = performance.now();
 document.documentElement.classList.add('homura-splashing');

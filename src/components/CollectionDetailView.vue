@@ -68,12 +68,10 @@
                       :delete-label="t('删除')"
                       :delete-disabled="(!selectedIds.length && !selectedCollectionIds.length) || busy"
                       danger-delete
-                      :can-manage-storage="canManageStorage"
                       @select-all="selectAll"
                       @move="moveSelectionOut"
                       @delete="deleteSelected"
                       @cancel="closeSelection"
-                      @manage-storage="manageSelectedStorage"
                     />
                   </div>
                 </template>
@@ -421,7 +419,7 @@
                 </div>
 
                 <div v-else class="collection-detail-list-card">
-                  <ol class="collection-detail-list">
+                  <ol class="collection-detail-list" :class="{ 'is-selecting': selecting }">
                     <li
                       v-for="(item, index) in renderedBooks"
                       :key="item.id"
@@ -530,7 +528,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type PropType } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import { useShelfDialogs } from '../composables/useShelfDialogs.ts';
@@ -540,7 +538,6 @@ import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
 import { compareBookTitles, matchesBookQuery, normalizeBookTitle, sortShelfBooks } from '../services/bookTitles.ts';
 import { hasStoredBookCover, requestBookCover, retainBookCover } from '../services/bookCover.ts';
 import { availableCollectionName, collectionNameError } from '../services/collections.ts';
-import { canUseNativeImport } from '../services/nativeImport.ts';
 import { formatBytes } from '../services/platform.ts';
 import { resolveFontLabel } from '../services/readerLayout.ts';
 import { playSharedCoverFlight } from '../services/readerTransition.ts';
@@ -555,8 +552,7 @@ import ShelfBatchBar from './ShelfBatchBar.vue';
 
 const props = defineProps({
   blocked: Boolean,
-  importing: Boolean,
-  manageStorageAction: { type: Function as PropType<(id: string) => Promise<string | undefined>>, required: true }
+  importing: Boolean
 });
 
 const emit = defineEmits<{
@@ -882,9 +878,7 @@ const allSelected = computed(() => {
     && displayBooks.value.every(book => selectedIds.value.includes(book.id))
     && childCollections.value.every(child => selectedCollectionIds.value.includes(child.id));
 });
-const canManageStorage = computed(() => !busy.value && selectedIds.value.length === 1
-  && !selectedCollectionIds.value.length && canUseNativeImport()
-  && shelf.library.some(book => book.id === selectedIds.value[0] && !book.remote));
+
 
 function clearSelection() {
   selectedIds.value = [];
@@ -1472,13 +1466,6 @@ function moveSelectionOut() {
   });
 }
 
-function manageSelectedStorage() {
-  const id = selectedIds.value[0];
-  if (!id) return;
-  return perform(async () => {
-    actionError.value = await props.manageStorageAction(id) ?? '';
-  });
-}
 
 async function deleteSelected() {
   const bookCount = selectedIds.value.length;
@@ -2751,16 +2738,159 @@ html[data-platform="android"] .collection-detail-cover {
 
   .collection-detail-metrics {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 8px;
   }
 
   .collection-detail-metric-chip {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
     min-width: 0;
+    padding: 12px 12px 11px;
+    border-radius: 18px;
   }
 
+  .collection-detail-metric-badge {
+    width: 34px;
+    height: 34px;
+    border-radius: 11px;
+  }
+
+  .collection-detail-metric-text {
+    width: 100%;
+  }
+
+  .collection-detail-metric-text dt {
+    font-size: 11.5px;
+    margin-bottom: 3px;
+  }
+
+  .collection-detail-metric-text dd {
+    font-size: clamp(12px, 3.4cqi, 14.5px);
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+    overflow-wrap: anywhere;
+  }
+
+  .collection-detail-list {
+    padding: 6px;
+    gap: 4px;
+  }
+
+  .collection-detail-list-item {
+    position: relative;
+    gap: 2px;
+    border-radius: 14px;
+  }
+
+  .collection-detail-list-item + .collection-detail-list-item::before {
+    content: '';
+    position: absolute;
+    top: -2px;
+    left: 10px;
+    right: 10px;
+    height: 1px;
+    background: color-mix(in oklab, var(--md-outline-variant) 34%, transparent);
+    pointer-events: none;
+  }
+
+  .collection-detail-list-row {
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 10px 6px 10px 10px;
+    border-radius: 14px;
+  }
+
+  .collection-detail-list.is-selecting .collection-detail-list-row {
+    grid-template-columns: 22px 48px minmax(0, 1fr) auto;
+  }
+
+  .collection-detail-list:not(.is-selecting) .collection-detail-list-index {
+    display: none;
+  }
+
+  .collection-detail-list.is-selecting .collection-detail-list-index {
+    grid-column: 1;
+    grid-row: 1;
+    width: 22px;
+  }
+
+  .collection-detail-list-cover {
+    grid-column: 1;
+    grid-row: 1;
+    width: 48px;
+    height: 70px;
+  }
+
+  .collection-detail-list.is-selecting .collection-detail-list-cover {
+    grid-column: 2;
+  }
+
+  .collection-detail-list-main {
+    display: contents;
+  }
+
+  .collection-detail-list-copy,
   .collection-detail-list-main.has-layouts > .collection-detail-list-copy {
-    flex: 1 1 100%;
+    grid-column: 2;
+    grid-row: 1;
+    flex: none;
     max-width: none;
+    gap: 3px;
+  }
+
+  .collection-detail-list.is-selecting .collection-detail-list-copy {
+    grid-column: 3;
+  }
+
+  .collection-detail-list-title {
+    font-size: 14px;
+    line-height: 1.32;
+  }
+
+  .collection-detail-list-meta {
+    font-size: 11.5px;
+  }
+
+  .collection-detail-list-progress {
+    width: 100%;
+    margin-top: 3px;
+  }
+
+  .collection-detail-list-pct {
+    grid-column: 3;
+    grid-row: 1;
+    font-size: 12px;
+  }
+
+  .collection-detail-list.is-selecting .collection-detail-list-pct {
+    grid-column: 4;
+  }
+
+  .collection-detail-list-layouts {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    gap: 5px;
+  }
+
+  .collection-detail-list.is-selecting .collection-detail-list-layouts {
+    grid-column: 2 / -1;
+  }
+
+  .collection-detail-list-layout-chip {
+    height: 22px;
+    padding-inline: 8px;
+    font-size: 11px;
+  }
+
+  .collection-detail-list-detail-btn {
+    width: 32px;
+    height: 32px;
+    margin-inline-end: 4px;
   }
 }
 
@@ -2776,18 +2906,19 @@ html[data-platform="android"] .collection-detail-cover {
   }
 
   .collection-detail-metric-chip {
-    padding: 10px 12px 10px 10px;
-    gap: 10px;
+    padding: 10px 9px;
+    gap: 7px;
+    border-radius: 16px;
   }
 
   .collection-detail-metric-badge {
-    width: 34px;
-    height: 34px;
-    border-radius: 11px;
+    width: 30px;
+    height: 30px;
+    border-radius: 10px;
   }
 
-  .collection-detail-metric-text dd {
-    font-size: 14.5px;
+  .collection-detail-metric-text dt {
+    font-size: 11px;
   }
 }
 

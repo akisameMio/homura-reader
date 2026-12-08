@@ -440,6 +440,10 @@
       transform: translateX(-50%);
       pointer-events: none;
     }
+    html[data-android-webview] .md-reader-footer-bubble {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
     .md-reader-footer-bubble-title {
       margin: 0;
       overflow: hidden;

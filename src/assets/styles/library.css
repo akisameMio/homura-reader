@@ -236,6 +236,10 @@
       color: var(--md-on-secondary-container);
     }
 
+    html[data-android-webview] .md-shelf-cover {
+      content-visibility: visible;
+    }
+
     .md-shelf-open:focus-visible {
       outline: none;
     }

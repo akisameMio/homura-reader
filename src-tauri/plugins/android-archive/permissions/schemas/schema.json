@@ -391,6 +391,18 @@
           "markdownDescription": "Denies the openDocument command without any pre-configured scope."
         },
         {
+          "description": "Enables the openPdf command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-openPdf",
+          "markdownDescription": "Enables the openPdf command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the openPdf command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-openPdf",
+          "markdownDescription": "Denies the openPdf command without any pre-configured scope."
+        },
+        {
           "description": "Enables the openReferenceArchive command without any pre-configured scope.",
           "type": "string",
           "const": "allow-openReferenceArchive",
@@ -487,10 +499,10 @@
           "markdownDescription": "Denies the stageImportUri command without any pre-configured scope."
         },
         {
-          "description": "Allows HOMURA to read CBZ/ZIP pages and EPUB document entries through the Android archive cache.\n#### This default permission set includes:\n\n- `allow-open`\n- `allow-openDocument`\n- `allow-readTextBatch`\n- `allow-extract`\n- `allow-close`\n- `allow-clearBook`\n- `allow-clearAll`\n- `allow-inspectImportUris`\n- `allow-pickImportUris`\n- `allow-pickImportFolder`\n- `allow-stageImportUri`\n- `allow-resolveReference`\n- `allow-readReference`\n- `allow-hashReference`\n- `allow-openReferenceArchive`\n- `allow-releaseReference`",
+          "description": "Allows HOMURA to read CBZ/ZIP pages and EPUB document entries through the Android archive cache.\n#### This default permission set includes:\n\n- `allow-open`\n- `allow-openDocument`\n- `allow-openPdf`\n- `allow-readTextBatch`\n- `allow-extract`\n- `allow-close`\n- `allow-clearBook`\n- `allow-clearAll`\n- `allow-inspectImportUris`\n- `allow-pickImportUris`\n- `allow-pickImportFolder`\n- `allow-stageImportUri`\n- `allow-resolveReference`\n- `allow-readReference`\n- `allow-hashReference`\n- `allow-openReferenceArchive`\n- `allow-releaseReference`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows HOMURA to read CBZ/ZIP pages and EPUB document entries through the Android archive cache.\n#### This default permission set includes:\n\n- `allow-open`\n- `allow-openDocument`\n- `allow-readTextBatch`\n- `allow-extract`\n- `allow-close`\n- `allow-clearBook`\n- `allow-clearAll`\n- `allow-inspectImportUris`\n- `allow-pickImportUris`\n- `allow-pickImportFolder`\n- `allow-stageImportUri`\n- `allow-resolveReference`\n- `allow-readReference`\n- `allow-hashReference`\n- `allow-openReferenceArchive`\n- `allow-releaseReference`"
+          "markdownDescription": "Allows HOMURA to read CBZ/ZIP pages and EPUB document entries through the Android archive cache.\n#### This default permission set includes:\n\n- `allow-open`\n- `allow-openDocument`\n- `allow-openPdf`\n- `allow-readTextBatch`\n- `allow-extract`\n- `allow-close`\n- `allow-clearBook`\n- `allow-clearAll`\n- `allow-inspectImportUris`\n- `allow-pickImportUris`\n- `allow-pickImportFolder`\n- `allow-stageImportUri`\n- `allow-resolveReference`\n- `allow-readReference`\n- `allow-hashReference`\n- `allow-openReferenceArchive`\n- `allow-releaseReference`"
         }
       ]
     }

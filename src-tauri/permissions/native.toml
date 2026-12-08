@@ -30,6 +30,8 @@ commands.allow = [
   "chm_clear_all",
   "decode_text_bytes",
   "parse_mobi_container",
+  "parse_mobi_file_metadata",
+  "parse_mobi_file_container",
   "create_cover_thumbnail",
   "create_cover_thumbnail_from_archive",
   "metadata_load",

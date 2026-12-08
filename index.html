@@ -21,6 +21,17 @@
     html[data-mode='dark'][data-black='pure'] {
       --homura-splash-bg: #000000;
     }
+    html[data-android-webview] {
+      /* 深色根画布会被 WebView 的默认底色覆盖，控件配色改由 body 继承。 */
+      color-scheme: only light;
+      background-color: var(--homura-splash-bg);
+    }
+    html[data-android-webview] body {
+      transition: none;
+    }
+    html[data-android-webview][data-mode='dark'] body {
+      color-scheme: dark;
+    }
     html.homura-splashing,
     html.homura-splashing body {
       overflow: hidden;

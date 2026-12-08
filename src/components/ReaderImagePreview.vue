@@ -54,7 +54,6 @@ import { nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useUiStore } from '../stores/ui.ts';
 import { useThemeStore } from '../stores/theme.ts';
 import { useI18n } from '../composables/useI18n.ts';
-import { applyAndroidSystemBars } from '../services/androidSystemBars.ts';
 import { makeAxis, prefersReducedMotion, runSpring, snapAxes } from '../services/spring.ts';
 import {
   clampPreviewPan,
@@ -88,7 +87,6 @@ const imgRef = shallowRef<HTMLImageElement | null>(null);
 let hiddenSourceEl: HTMLElement | null = null;
 let stopSpring: (() => void) | null = null;
 let closing = false;
-let systemBarsOverridden = false;
 let fitted: PreviewRect = { left: 0, top: 0, width: 1, height: 1 };
 
 // 物理弹簧状态轴：位置、缩放、背景不透明度、拖拽圆角进度
@@ -138,17 +136,6 @@ function hideSourceElement(el: HTMLElement | null) {
   if (el && el.isConnected) {
     hiddenSourceEl = el;
     el.style.visibility = 'hidden';
-  }
-}
-
-function setPreviewSystemBars(darkBackdrop: boolean) {
-  if (darkBackdrop) {
-    systemBarsOverridden = true;
-    void applyAndroidSystemBars(true);
-  } else if (systemBarsOverridden) {
-    systemBarsOverridden = false;
-    const readerDark = theme.readerSurfaceMode === 'settings' && theme.effectiveSurfaceMode === 'dark';
-    void applyAndroidSystemBars(readerDark);
   }
 }
 
@@ -261,7 +248,7 @@ function openPreview(item: ReaderImagePreviewTarget) {
   closing = false;
   active.value = item;
   chromeVisible.value = true;
-  setPreviewSystemBars(true);
+  theme.setReaderImagePreviewActive(true);
 
   void nextTick(() => {
     if (active.value !== item || closing) return;
@@ -301,7 +288,7 @@ function resetPreview() {
   cancelSpring();
   if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; }
   restoreSourceVisibility();
-  setPreviewSystemBars(false);
+  theme.setReaderImagePreviewActive(false);
   pointers.clear();
   mode = 'idle';
   closing = false;
@@ -321,7 +308,7 @@ function closeWithSpring(initialVx = 0, initialVy = 0) {
   if (!active.value || closing) return;
   closing = true;
   chromeVisible.value = false;
-  setPreviewSystemBars(false);
+  theme.setReaderImagePreviewActive(false);
   if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; }
 
   const sourceRect = readSourceRect(active.value.sourceEl);
@@ -610,7 +597,7 @@ onBeforeUnmount(() => {
   if (tapTimer) clearTimeout(tapTimer);
   cancelSpring();
   restoreSourceVisibility();
-  setPreviewSystemBars(false);
+  theme.setReaderImagePreviewActive(false);
 });
 </script>
 
@@ -669,6 +656,12 @@ onBeforeUnmount(() => {
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   transition: opacity 180ms var(--md-ease-emphasized), transform 180ms var(--md-ease-emphasized);
+}
+
+html[data-android-webview] .reader-image-preview-close {
+  background: var(--md-surface-high);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .reader-image-preview-close.is-hidden {

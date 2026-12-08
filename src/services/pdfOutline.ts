@@ -34,10 +34,11 @@ function clampBound(value: unknown, fallback: number, min: number, max: number) 
 
 export async function readPdfOutline(
   doc: PdfOutlineDoc | null | undefined,
-  options: { maxEntries?: number; maxDepth?: number } = {}
+  options: { maxEntries?: number; maxDepth?: number; signal?: AbortSignal } = {}
 ): Promise<PdfOutlineEntry[]> {
   const readOutline = doc?.getOutline;
-  if (!doc || typeof readOutline !== 'function') return [];
+  const signal = options.signal;
+  if (!doc || typeof readOutline !== 'function' || signal?.aborted) return [];
   // 闭包里沿用窄化后的引用，避免 TS 在嵌套函数中重新放宽为可空
   const pdfDoc = doc;
   const maxEntries = clampBound(options.maxEntries, DEFAULT_MAX_ENTRIES, 1, DEFAULT_MAX_ENTRIES);
@@ -49,19 +50,57 @@ export async function readPdfOutline(
   } catch {
     return [];
   }
-  if (!Array.isArray(nodes)) return [];
+  if (!Array.isArray(nodes) || signal?.aborted) return [];
 
-  let produced = 0;
+  const destCache = new Map<string, Promise<unknown[] | null>>();
+  const refKeyCache = new Map<string, Promise<number | null>>();
+  const refObjectCache = new WeakMap<object, Promise<number | null>>();
+
+  function resolveDestinationCached(id: string): Promise<unknown[] | null> {
+    if (!pdfDoc.getDestination) return Promise.resolve(null);
+    let pending = destCache.get(id);
+    if (!pending) {
+      pending = Promise.resolve()
+        .then(() => pdfDoc.getDestination!(id))
+        .catch(() => null);
+      destCache.set(id, pending);
+    }
+    return pending;
+  }
+
+  function resolvePageIndexCached(ref: object): Promise<number | null> {
+    if (!pdfDoc.getPageIndex) return Promise.resolve(null);
+    const candidate = ref as { num?: unknown; gen?: unknown };
+    if (typeof candidate.num === 'number' && Number.isFinite(candidate.num)
+      && typeof candidate.gen === 'number' && Number.isFinite(candidate.gen)) {
+      const key = `${candidate.num}:${candidate.gen}`;
+      let pending = refKeyCache.get(key);
+      if (!pending) {
+        pending = Promise.resolve()
+          .then(() => pdfDoc.getPageIndex!(ref))
+          .then(resolved => (Number.isSafeInteger(resolved) ? resolved : null))
+          .catch(() => null);
+        refKeyCache.set(key, pending);
+      }
+      return pending;
+    }
+    let pending = refObjectCache.get(ref);
+    if (!pending) {
+      pending = Promise.resolve()
+        .then(() => pdfDoc.getPageIndex!(ref))
+        .then(resolved => (Number.isSafeInteger(resolved) ? resolved : null))
+        .catch(() => null);
+      refObjectCache.set(ref, pending);
+    }
+    return pending;
+  }
 
   async function resolvePage(dest: unknown): Promise<number | null> {
+    if (signal?.aborted) return null;
     let explicit = dest;
     if (typeof explicit === 'string') {
-      if (!pdfDoc.getDestination) return null;
-      try {
-        explicit = await pdfDoc.getDestination(explicit);
-      } catch {
-        return null;
-      }
+      explicit = await resolveDestinationCached(explicit);
+      if (signal?.aborted) return null;
     }
     if (!Array.isArray(explicit) || explicit.length === 0) return null;
     const ref = explicit[0];
@@ -69,12 +108,8 @@ export async function readPdfOutline(
     if (typeof ref === 'number' && Number.isSafeInteger(ref)) {
       index = ref;
     } else if (ref && typeof ref === 'object' && pdfDoc.getPageIndex) {
-      try {
-        const resolved = await pdfDoc.getPageIndex(ref);
-        index = Number.isSafeInteger(resolved) ? resolved : null;
-      } catch {
-        return null;
-      }
+      index = await resolvePageIndexCached(ref);
+      if (signal?.aborted) return null;
     }
     if (index == null || index < 0) return null;
     const page = index + 1;
@@ -82,29 +117,40 @@ export async function readPdfOutline(
     return total > 0 ? Math.min(page, total) : page;
   }
 
-  async function walk(list: unknown, depth: number): Promise<PdfOutlineEntry[]> {
+  async function walk(list: unknown, depth: number, limit: number): Promise<PdfOutlineEntry[]> {
     const result: PdfOutlineEntry[] = [];
-    if (!Array.isArray(list) || depth > maxDepth || produced >= maxEntries) return result;
-    for (const node of list as PdfOutlineNode[]) {
-      if (produced >= maxEntries) break;
-      if (!node || typeof node !== 'object') continue;
-      const title = typeof node.title === 'string' ? node.title.trim() : '';
-      const ownPage = await resolvePage(node.dest);
-      const childEntries = depth < maxDepth ? await walk(node.items, depth + 1) : [];
-      // 父节点没有自己的 dest 时，继承第一个可跳转子项的页码
-      const page = ownPage ?? childEntries.find(entry => entry.page != null)?.page ?? null;
-      if (title && page != null) {
-        produced += 1;
-        result.push({ title, page, depth });
-      }
-      for (const entry of childEntries) {
-        if (produced >= maxEntries) break;
-        produced += 1;
-        result.push(entry);
+    if (!Array.isArray(list) || depth > maxDepth || limit <= 0 || signal?.aborted) return result;
+    const items = list as PdfOutlineNode[];
+    for (let offset = 0; offset < items.length; ) {
+      if (result.length >= limit || signal?.aborted) break;
+      const batchSize = Math.min(8, limit - result.length);
+      const batch = items.slice(offset, offset + batchSize);
+      offset += batchSize;
+      const ownPages = await Promise.all(
+        batch.map(node => (node && typeof node === 'object' ? resolvePage(node.dest) : Promise.resolve(null)))
+      );
+      if (signal?.aborted) break;
+      for (let i = 0; i < batch.length; i++) {
+        if (result.length >= limit || signal?.aborted) break;
+        const node = batch[i];
+        if (!node || typeof node !== 'object') continue;
+        const title = typeof node.title === 'string' ? node.title.trim() : '';
+        const ownPage = ownPages[i];
+        const remaining = limit - result.length;
+        const hasOwnEntry = title && ownPage != null;
+        const childEntries = depth < maxDepth
+          ? await walk(node.items, depth + 1, remaining - (hasOwnEntry ? 1 : 0))
+          : [];
+        if (signal?.aborted) break;
+        // 父节点没有自己的 dest 时，继承第一个可跳转子项的页码
+        const page = ownPage ?? childEntries.find(entry => entry.page != null)?.page ?? null;
+        if (title && page != null) result.push({ title, page, depth });
+        result.push(...childEntries.slice(0, limit - result.length));
       }
     }
     return result;
   }
 
-  return walk(nodes, 0);
+  const entries = await walk(nodes, 0, maxEntries);
+  return signal?.aborted ? [] : entries;
 }

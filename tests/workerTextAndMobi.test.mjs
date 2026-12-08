@@ -473,3 +473,56 @@ test('parseMobiRangeSource 将超过 64KB 的 PalmDOC 压缩记录移交 decompr
   assert.equal(recovered.title, '压缩 MOBI');
   assert.equal(recovered.chapters[0].title, '压缩章');
 });
+
+test('parseRangeBook 支持 .mobi/.azw3 的 metadataOnly 与完整解析并正确释放 source', async () => {
+  installDomGlobals();
+  const { parseRangeBook } = await import('../src/services/rangeBook.ts');
+
+  const novelBytes = buildMobiBytes({
+    textRecords: [new TextEncoder().encode(`<html><body><h1>序章</h1><p>${'小说内容'.repeat(600)}</p></body></html>`)],
+    textLength: 0
+  });
+  // 修正 textLength 为真实文本记录字节数
+  const rec1Start = new DataView(novelBytes.buffer).getUint32(86, false);
+  const rec2Start = new DataView(novelBytes.buffer).getUint32(94, false);
+  const rec0 = new DataView(novelBytes.buffer).getUint32(78, false);
+  new DataView(novelBytes.buffer).setUint32(rec0 + 4, rec2Start - rec1Start, false);
+
+  let closedMeta = 0;
+  const metaBook = await parseRangeBook({
+    size: novelBytes.length,
+    async read(start, end) { return novelBytes.slice(start, end); },
+    close() { closedMeta++; }
+  }, 'sample.azw3', 'azw3_meta_1', { metadataOnly: true });
+
+  assert.equal(closedMeta, 1);
+  assert.equal(metaBook.id, 'azw3_meta_1');
+  assert.equal(metaBook.format, 'azw3');
+  assert.equal(metaBook.type, 'novel');
+  assert.deepEqual(metaBook.chapters, []);
+
+  // 完整漫画模式保留 sourceDispose 由读者/会话关闭时释放
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  const imgs = Array.from({ length: 6 }, () => jpeg);
+  const comicHtml = new TextEncoder().encode(
+    '<html><body>' + imgs.map((_, i) => `<img recindex="${i + 1}">`).join('') + '</body></html>'
+  );
+  const comicBytes = buildMobiBytes({
+    textRecords: [comicHtml],
+    textLength: comicHtml.length,
+    images: imgs,
+    title: 'Range 漫画'
+  });
+  let closedManga = 0;
+  const mangaBook = await parseRangeBook({
+    size: comicBytes.length,
+    async read(start, end) { return comicBytes.slice(start, end); },
+    close() { closedManga++; }
+  }, 'comic.mobi', 'mobi_manga_1', { metadataOnly: false });
+
+  assert.equal(mangaBook.type, 'manga');
+  assert.equal(mangaBook.pageCount, 6);
+  assert.equal(closedManga, 0);
+  await mangaBook.sourceDispose?.();
+  assert.equal(closedManga, 1);
+});

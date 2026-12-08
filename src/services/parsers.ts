@@ -9,12 +9,17 @@ import type { Book } from '../types.ts';
 import { NATIVE_TEXT_MAX_BYTES, decodeTxtBytesAsync } from './textEncoding.ts';
 import { splitTxtChapters } from './txtParserCore.ts';
 import { resolveMarkdownChapters, splitMarkdownChapters } from './markdown.ts';
-import { parseMobiFileData, parseMobiRangeSource } from './mobi.ts';
-import { canUseNativeBridge } from './nativeRuntime.ts';
+import {
+  MobiError,
+  parseMobiFileData,
+  parseMobiFileMetadata,
+  parseMobiRangeMetadata,
+  parseMobiRangeSource
+} from './mobi.ts';
+import { NativeErrorCode, canUseNativeBridge } from './nativeRuntime.ts';
 import { canUseComputeWorker, isWorkerInfraError, runComputeTask } from './computeWorkerClient.ts';
 import type { RangeSource } from './webdavBooks.ts';
 import { openPdfDocument, createPdfPageItems, renderPdfCoverBlob, destroyPdfDocument } from './pdf.ts';
-import { readPdfOutline } from './pdfOutline.ts';
 import { parseEpubFile } from './epubParser.ts';
 import {
   clearNativeArchiveBookCache,
@@ -67,7 +72,13 @@ export async function parseEpubFileLazy(file: File, options: Record<string, unkn
 
 // ---- PDF：每页按需渲染成位图，直接复用漫画渲染管道 ----
 
-export async function parsePdfFileLazy(file: File, signal?: AbortSignal) {
+export async function parsePdfFileLazy(
+  file: File,
+  options?: AbortSignal | { signal?: AbortSignal; metadataOnly?: boolean }
+) {
+  const isSignal = !!options && ((typeof AbortSignal !== 'undefined' && options instanceof AbortSignal) || 'aborted' in options);
+  const signal = isSignal ? (options as AbortSignal) : options?.signal;
+  const metadataOnly = !isSignal && options?.metadataOnly === true;
   let pdfDoc: Awaited<ReturnType<typeof openPdfDocument>> | null = null;
   let coverUrl: string | null = null;
   try {
@@ -75,9 +86,11 @@ export async function parsePdfFileLazy(file: File, signal?: AbortSignal) {
     const pageCount = pdfDoc.numPages || 0;
     if (pageCount === 0) throw new Error('PDF 中没有可显示的页面');
 
-    const coverBlob = await renderPdfCoverBlob(pdfDoc);
-    coverUrl = URL.createObjectURL(coverBlob as Blob);
-    const outline = await readPdfOutline(pdfDoc);
+    let coverBlob: Blob | null = null;
+    if (!metadataOnly) {
+      coverBlob = await renderPdfCoverBlob(pdfDoc);
+      coverUrl = URL.createObjectURL(coverBlob);
+    }
 
     return {
       id: 'pdf_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
@@ -87,7 +100,7 @@ export async function parsePdfFileLazy(file: File, signal?: AbortSignal) {
       cover: coverUrl,
       coverBlob: coverBlob,
       pdfDoc: pdfDoc,
-      outline,
+      outline: null,
       pageItems: createPdfPageItems(pdfDoc, pageCount),
       pageCount: pageCount
     };
@@ -201,10 +214,31 @@ function resolveMobiFormat(fileName: string): 'azw3' | 'mobi' {
   return AZW3_EXT_RE.test(fileName) ? 'azw3' : 'mobi';
 }
 
-export async function parseMobiRangeLazy(source: RangeSource, fileName: string) {
+export async function parseMobiRangeLazy(
+  source: RangeSource,
+  fileName: string,
+  options?: { metadataOnly?: boolean }
+) {
   try {
     const format = resolveMobiFormat(fileName);
     const fallbackTitle = fileName.replace(MOBI_LIKE_EXT_RE, '');
+    if (options?.metadataOnly) {
+      const meta = await parseMobiRangeMetadata(source, fallbackTitle);
+      const coverUrl = meta.coverBlob ? URL.createObjectURL(meta.coverBlob) : null;
+      return {
+        id: `${format}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        type: meta.type,
+        format,
+        title: meta.title,
+        cover: coverUrl,
+        coverBlob: meta.coverBlob,
+        chapters: [],
+        pageItems: [],
+        pageCount: meta.pageCount,
+        readingDirection: meta.readingDirection,
+        resourceUrls: []
+      };
+    }
     const data = await parseMobiRangeSource(source, fallbackTitle);
     let coverBlob = data.coverBlob;
     if (!coverBlob && data.type === 'manga') {
@@ -260,11 +294,66 @@ export async function parseMobiRangeLazy(source: RangeSource, fileName: string) 
   }
 }
 
-export async function parseMobiFileLazy(file: File) {
+export async function parseMobiNativeMetadataLazy(
+  nativePath: string,
+  fileName: string,
+  coverMaxEdge?: number
+) {
+  try {
+    const format = resolveMobiFormat(fileName);
+    const fallbackTitle = fileName.replace(MOBI_LIKE_EXT_RE, '');
+    const meta = await parseMobiFileMetadata(nativePath, fallbackTitle, coverMaxEdge);
+    if (!meta) return null;
+    const coverUrl = meta.coverBlob ? URL.createObjectURL(meta.coverBlob) : null;
+    return {
+      id: `${format}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      type: meta.type,
+      format,
+      title: meta.title,
+      cover: coverUrl,
+      coverBlob: meta.coverBlob,
+      ...(meta.coverIsThumb ? { coverIsThumb: true } : {}),
+      chapters: [],
+      pageItems: [],
+      pageCount: meta.pageCount,
+      readingDirection: meta.readingDirection,
+      resourceUrls: []
+    };
+  } catch (err: unknown) {
+    const code = (err as { code?: unknown })?.code;
+    if (
+      err instanceof MobiError
+      || code === NativeErrorCode.SECURITY_LIMIT
+      || code === NativeErrorCode.LIMIT_EXCEEDED
+    ) {
+      throw err;
+    }
+    console.warn('[HOMURA] 原生 MOBI 轻量解析失败，尝试分块回退', err);
+    return null;
+  }
+}
+
+export async function parseMobiFileLazy(file: File, options?: { metadataOnly?: boolean }) {
   try {
     const format = resolveMobiFormat(file.name);
     const fallbackTitle = file.name.replace(MOBI_LIKE_EXT_RE, '');
-    const data = await parseMobiFileData(file, fallbackTitle);
+    const data = await parseMobiFileData(file, fallbackTitle, options);
+    if (options?.metadataOnly) {
+      const coverUrl = data.coverBlob ? URL.createObjectURL(data.coverBlob) : null;
+      return {
+        id: `${format}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        type: data.type,
+        format,
+        title: data.title,
+        cover: coverUrl,
+        coverBlob: data.coverBlob,
+        chapters: [],
+        pageItems: [],
+        pageCount: 'pageCount' in data ? data.pageCount : 1,
+        readingDirection: data.readingDirection,
+        resourceUrls: []
+      };
+    }
     let coverBlob = data.coverBlob;
     if (!coverBlob && data.type === 'manga') {
       const first = data.pages.find(page => page.start != null);

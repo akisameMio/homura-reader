@@ -1,6 +1,13 @@
 import { resolveBookFormat } from './utils.ts';
 import type { Book } from '../types.ts';
 
+export const shelfCategoryFilters = [
+  { value: 'all', label: '全部' },
+  { value: 'manga', label: '漫画' },
+  { value: 'novel', label: '轻小说' },
+  { value: 'other', label: '其他' }
+] as const;
+
 export const shelfFormatFilters = [
   { value: 'epub', label: 'EPUB' },
   { value: 'cbz', label: 'CBZ' },
@@ -10,6 +17,12 @@ export const shelfFormatFilters = [
   { value: 'chm', label: 'CHM' },
   { value: 'txt', label: 'TXT' },
   { value: 'markdown', label: 'Markdown' }
+] as const;
+
+export const shelfSortOptions = [
+  { value: 'title', label: '书名 · 数字 / 字母 / 拼音' },
+  { value: 'recent', label: '最近添加' },
+  { value: 'progress', label: '阅读进度' }
 ] as const;
 
 export function bookShelfCategory(book: Book) {

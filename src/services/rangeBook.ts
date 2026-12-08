@@ -8,8 +8,8 @@
 import type { Book } from '../types.ts';
 import { createCoverThumbnail } from './coverThumb.ts';
 import { parseEpubArchive, type EpubArchive } from './epubParser.ts';
-import { createPdfPageItems, openRemotePdfDocument, renderPdfCoverBlob } from './pdf.ts';
-import { readPdfOutline } from './pdfOutline.ts';
+import { parseMobiRangeLazy } from './parsers.ts';
+import { createPdfPageItems, LOCAL_RANGE_CHUNK_SIZE, openRemotePdfDocument, renderPdfCoverBlob } from './pdf.ts';
 import { openRemoteZip, type RemoteZip, type RemoteZipEntry } from './remoteZip.ts';
 import type { RangeSource } from './webdavBooks.ts';
 
@@ -114,7 +114,7 @@ async function parseRangeCbz(source: RangeSource, name: string, id: string): Pro
 }
 
 async function parseRangePdf(source: RangeSource, name: string, id: string, metadataOnly: boolean, signal?: AbortSignal): Promise<Book | null> {
-  const pdf = await openRemotePdfDocument(source, undefined, signal);
+  const pdf = await openRemotePdfDocument(source, LOCAL_RANGE_CHUNK_SIZE, signal);
   let cover: string | null = null;
   try {
     const pageCount = pdf.document.numPages || 0;
@@ -124,7 +124,6 @@ async function parseRangePdf(source: RangeSource, name: string, id: string, meta
       coverBlob = await renderPdfCoverBlob(pdf.document);
       cover = URL.createObjectURL(coverBlob);
     }
-    const outline = await readPdfOutline(pdf.document);
     return {
       id,
       type: 'manga',
@@ -133,13 +132,38 @@ async function parseRangePdf(source: RangeSource, name: string, id: string, meta
       cover,
       coverBlob,
       pdfDoc: pdf.document,
-      outline,
+      outline: null,
       pageItems: createPdfPageItems(pdf.document, pageCount),
       pageCount
     };
   } catch (error) {
     if (cover) URL.revokeObjectURL(cover);
     await pdf.destroy().catch(() => {});
+    throw error;
+  }
+}
+
+async function parseRangeMobi(
+  source: RangeSource,
+  name: string,
+  id: string,
+  metadataOnly: boolean
+): Promise<Book | null> {
+  try {
+    const parsed = (await parseMobiRangeLazy(source, name, { metadataOnly })) as Book | null;
+    if (!parsed) {
+      await source.close?.();
+      return null;
+    }
+    parsed.id = id;
+    if (!metadataOnly && parsed.type === 'manga') {
+      parsed.sourceDispose = () => source.close?.();
+    } else {
+      await source.close?.();
+    }
+    return parsed;
+  } catch (error) {
+    await Promise.resolve(source.close?.()).catch(() => {});
     throw error;
   }
 }
@@ -158,5 +182,6 @@ export async function parseRangeBook(
   if (/\.epub$/i.test(cleanName)) return await parseRangeEpub(source, cleanName, cleanId, options.metadataOnly === true);
   if (/\.(cbz|zip)$/i.test(cleanName)) return await parseRangeCbz(source, cleanName, cleanId);
   if (/\.pdf$/i.test(cleanName)) return await parseRangePdf(source, cleanName, cleanId, options.metadataOnly === true, options.signal);
+  if (/\.(mobi|prc|azw|azw3|kf8)$/i.test(cleanName)) return await parseRangeMobi(source, cleanName, cleanId, options.metadataOnly === true);
   return null;
 }

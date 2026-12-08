@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { parseMobiBuffer } from '../src/services/mobi.ts';
+import { parseMobiBuffer, parseMobiFileData } from '../src/services/mobi.ts';
+import { parseMobiMetadataFromRangeSource } from '../src/services/mobiContainerCore.ts';
 import { ensurePageUrlLoaded, releaseBookPageUrls } from '../src/services/pagination.ts';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>');
@@ -480,4 +481,38 @@ test('超长单章 AZW3 自动分段保留外层样式并在自有存档恢复�
   assert.ok(reopened.chapters.every(ch => ch.stylePaths?.includes('flow:1')));
   assert.ok(reopened.chapters.slice(1).every(ch => ch.splitContinuation));
   assert.ok(reopened.chapters.slice(1).every(ch => ch.shadowHtml?.includes('class="main_text"')));
+});
+
+test('parseMobiMetadataFromRangeSource 与 metadataOnly 支持 MOBI6/AZW3/漫画且不产出 chapters/pages', async () => {
+  const novelBytes = buildMobi({
+    text: `<html><body><p>${'轻量小说正文'.repeat(500)}</p></body></html>`,
+    images: [jpeg]
+  });
+  const novelMeta = await parseMobiMetadataFromRangeSource({
+    size: novelBytes.length,
+    async read(start, end) { return novelBytes.subarray(start, end); }
+  }, 'fallback');
+  assert.equal(novelMeta.type, 'novel');
+  assert.equal(novelMeta.title, '测试 MOBI');
+  assert.equal(novelMeta.isKf8, false);
+  assert.ok(novelMeta.cover && novelMeta.cover.mime === 'image/jpeg');
+
+  const kf8ComicBytes = buildKf8({
+    html: '<html><body><div><img src="kindle:embed:0001"></div></body></html>',
+    images: [jpeg, jpeg, jpeg]
+  });
+  // 给测试 AZW3 文件写入纯图正文（>=6 图且无文字）验证纯图 KF8 漫画识别
+  const pureImgKf8 = buildKf8({
+    html: '<html><body>' + Array.from({ length: 6 }, (_, i) => `<img recindex="${i + 1}">`).join('') + '</body></html>',
+    images: Array.from({ length: 6 }, () => jpeg)
+  });
+  assert.ok(kf8ComicBytes.length > 0);
+
+  const mangaMeta = await parseMobiFileData(new File([pureImgKf8], 'pure-manga.azw3'), '兜底', { metadataOnly: true });
+  assert.equal(mangaMeta.type, 'manga');
+  assert.equal(mangaMeta.isKf8, true);
+  assert.equal(mangaMeta.pageCount, 6);
+  assert.deepEqual(mangaMeta.chapters, []);
+  assert.deepEqual(mangaMeta.pages, []);
+  assert.equal(mangaMeta.coverBlob.size, jpeg.length);
 });

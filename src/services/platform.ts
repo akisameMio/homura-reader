@@ -30,6 +30,8 @@ export const isAndroid = /Android|HarmonyOS|OpenHarmony/i.test(ua)
     && (navigator.maxTouchPoints || 0) > 0
   );
 
+export const isAndroidTauri = isAndroid && canUseNativeBridge();
+
 export const isMacOSTauri = /Macintosh/i.test(ua) && !isIOS && canUseNativeBridge();
 
 // Tauri 的 WebView2 与桌面浏览器都会把 Windows 写进平台信息，

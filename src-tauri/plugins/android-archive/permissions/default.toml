@@ -3,6 +3,7 @@ description = "Allows HOMURA to read CBZ/ZIP pages and EPUB document entries thr
 permissions = [
   "allow-open",
   "allow-openDocument",
+  "allow-openPdf",
   "allow-readTextBatch",
   "allow-extract",
   "allow-close",

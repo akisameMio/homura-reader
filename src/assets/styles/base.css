@@ -109,6 +109,14 @@
       mask-image: linear-gradient(to bottom, var(--md-surface) 45%, transparent 100%);
     }
 
+    html[data-android-webview] .md-topbar-fade::before {
+      background: linear-gradient(var(--md-surface-low), transparent);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      -webkit-mask-image: none;
+      mask-image: none;
+    }
+
     :root {
       --library-toolbar-height: 104px;
       --library-topbar-height: calc(var(--library-toolbar-height) + var(--homura-safe-top));

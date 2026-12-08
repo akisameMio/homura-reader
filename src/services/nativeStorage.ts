@@ -63,94 +63,32 @@ async function closeNativeSourcesMatching(predicate: (path: string) => boolean) 
   await Promise.all(targets.map(source => Promise.resolve(source.close?.()).catch(() => {})));
 }
 
-export function createPooledRangeSource(options: PooledRangeSourceOptions): RangeSource {
+export interface BlockCachedRangeSourceOptions {
+  size: number;
+  readRange: (start: number, length: number) => Promise<Uint8Array>;
+  blockSize?: number;
+  maxCachedBlocks?: number;
+  maxCacheableReadBytes?: number;
+  onClose?: () => Promise<void> | void;
+  createClosedError?: () => Error;
+  createInvalidRangeError?: () => Error;
+}
+
+export function createBlockCachedRangeSource(options: BlockCachedRangeSourceOptions): RangeSource {
   const {
     size,
-    openHandle,
+    readRange,
     blockSize = DEFAULT_CACHE_BLOCK_BYTES,
     maxCachedBlocks = isAndroid ? 12 : 24,
     maxCacheableReadBytes = DEFAULT_MAX_CACHEABLE_READ_BYTES,
-    idleCloseMs = DEFAULT_IDLE_CLOSE_MS,
-    seekStartMode = SeekMode.Start,
-    onClose
+    onClose,
+    createClosedError = () => new Error('原生存档读取器已关闭'),
+    createInvalidRangeError = () => new Error('原生存档读取范围无效')
   } = options;
 
-  let handle: NativeRangeFileHandle | null = null;
-  let idleTimer: ReturnType<typeof setTimeout> | null = null;
-  let ioQueue: Promise<unknown> = Promise.resolve();
   let closeTask: Promise<void> | null = null;
-
   const blockCache = new Map<number, Uint8Array>();
   const inflightBlocks = new Map<number, Promise<Uint8Array>>();
-
-  const clearIdleTimer = () => {
-    if (idleTimer !== null) {
-      clearTimeout(idleTimer);
-      idleTimer = null;
-    }
-  };
-
-  const closeHandleNow = async () => {
-    clearIdleTimer();
-    const current = handle;
-    handle = null;
-    if (current) await current.close().catch(() => {});
-  };
-
-  const scheduleIdleClose = () => {
-    clearIdleTimer();
-    if (closeTask || idleCloseMs <= 0 || !handle) return;
-    idleTimer = setTimeout(() => {
-      idleTimer = null;
-      void runIo(() => closeHandleNow());
-    }, idleCloseMs);
-  };
-
-  const runIo = <T>(fn: () => Promise<T>): Promise<T> => {
-    const task = ioQueue.catch(() => {}).then(fn);
-    ioQueue = task.catch(() => {});
-    return task;
-  };
-
-  const readExactFromHandle = async (active: NativeRangeFileHandle, start: number, length: number): Promise<Uint8Array> => {
-    const output = new Uint8Array(length);
-    await active.seek(start, seekStartMode);
-    let written = 0;
-    while (written < length) {
-      const chunkLen = Math.min(RANGE_CHUNK_BYTES, length - written);
-      const buf = new Uint8Array(chunkLen);
-      const n = await active.read(buf);
-      if (n === null || n <= 0) throw new Error('原生存档读取不完整');
-      output.set(buf.subarray(0, n), written);
-      written += n;
-    }
-    return output;
-  };
-
-  const readUncached = (start: number, length: number): Promise<Uint8Array> => runIo(async () => {
-    if (closeTask) throw new Error('原生存档读取器已关闭');
-    clearIdleTimer();
-    try {
-      const reused = handle !== null;
-      if (!handle) handle = await openHandle();
-      try {
-        return await readExactFromHandle(handle, start, length);
-      } catch (err) {
-        await closeHandleNow();
-        if (!reused || closeTask) throw err;
-        // 复用句柄可能因系统挂起/文件描述符失效而报错，自动重开并重试一次
-        handle = await openHandle();
-        try {
-          return await readExactFromHandle(handle, start, length);
-        } catch (retryError) {
-          await closeHandleNow();
-          throw retryError;
-        }
-      }
-    } finally {
-      scheduleIdleClose();
-    }
-  });
 
   const rememberBlock = (blockIndex: number, bytes: Uint8Array) => {
     if (closeTask || maxCachedBlocks <= 0) return;
@@ -174,7 +112,7 @@ export function createPooledRangeSource(options: PooledRangeSourceOptions): Rang
 
     const blockStart = blockIndex * blockSize;
     const blockLen = Math.min(blockSize, size - blockStart);
-    const task = readUncached(blockStart, blockLen)
+    const task = readRange(blockStart, blockLen)
       .then(bytes => {
         rememberBlock(blockIndex, bytes);
         return bytes;
@@ -192,14 +130,14 @@ export function createPooledRangeSource(options: PooledRangeSourceOptions): Rang
       return closeTask !== null;
     },
     async read(start: number, end: number) {
-      if (closeTask) throw new Error('原生存档读取器已关闭');
+      if (closeTask) throw createClosedError();
       if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || end > size) {
-        throw new Error('原生存档读取范围无效');
+        throw createInvalidRangeError();
       }
       const total = end - start;
       if (total === 0) return new Uint8Array(0);
       if (maxCachedBlocks <= 0 || blockSize <= 0 || total > maxCacheableReadBytes) {
-        return await readUncached(start, total);
+        return await readRange(start, total);
       }
 
       const firstBlock = Math.floor(start / blockSize);
@@ -217,16 +155,141 @@ export function createPooledRangeSource(options: PooledRangeSourceOptions): Rang
       }
       return output;
     },
+    async readUncached(start: number, end: number) {
+      if (closeTask) throw createClosedError();
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || end > size) {
+        throw createInvalidRangeError();
+      }
+      const total = end - start;
+      if (total === 0) return new Uint8Array(0);
+      if (maxCachedBlocks > 0 && blockSize > 0) {
+        const firstBlock = Math.floor(start / blockSize);
+        const lastBlock = Math.floor((end - 1) / blockSize);
+        if (firstBlock === lastBlock) {
+          const cached = blockCache.get(firstBlock);
+          if (cached) {
+            const blockStart = firstBlock * blockSize;
+            const sliceStart = start - blockStart;
+            const sliceEnd = end - blockStart;
+            if (sliceEnd <= cached.byteLength) {
+              blockCache.delete(firstBlock);
+              blockCache.set(firstBlock, cached);
+              return cached.slice(sliceStart, sliceEnd);
+            }
+          }
+        }
+      }
+      return await readRange(start, total);
+    },
     close() {
       if (!closeTask) {
-        clearIdleTimer();
         blockCache.clear();
         inflightBlocks.clear();
-        closeTask = runIo(closeHandleNow).finally(onClose);
+        closeTask = Promise.resolve().then(() => onClose?.());
       }
       return closeTask;
     }
   };
+}
+
+export function createPooledRangeSource(options: PooledRangeSourceOptions): RangeSource {
+  const {
+    size,
+    openHandle,
+    blockSize = DEFAULT_CACHE_BLOCK_BYTES,
+    maxCachedBlocks = isAndroid ? 12 : 24,
+    maxCacheableReadBytes = DEFAULT_MAX_CACHEABLE_READ_BYTES,
+    idleCloseMs = DEFAULT_IDLE_CLOSE_MS,
+    seekStartMode = SeekMode.Start,
+    onClose
+  } = options;
+
+  let handle: NativeRangeFileHandle | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let ioQueue: Promise<unknown> = Promise.resolve();
+  let closing = false;
+
+  const clearIdleTimer = () => {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+
+  const closeHandleNow = async () => {
+    clearIdleTimer();
+    const current = handle;
+    handle = null;
+    if (current) await current.close().catch(() => {});
+  };
+
+  const scheduleIdleClose = () => {
+    clearIdleTimer();
+    if (closing || idleCloseMs <= 0 || !handle) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      void runIo(() => closeHandleNow());
+    }, idleCloseMs);
+  };
+
+  const runIo = <T>(fn: () => Promise<T>): Promise<T> => {
+    const task = ioQueue.catch(() => {}).then(fn);
+    ioQueue = task.catch(() => {});
+    return task;
+  };
+
+  const readUncached = (start: number, length: number): Promise<Uint8Array> => runIo(async () => {
+    if (closing) throw new Error('原生存档读取器已关闭');
+    clearIdleTimer();
+    try {
+      const reused = handle !== null;
+      if (!handle) handle = await openHandle();
+      try {
+        return await readExactFromHandle(handle, start, length);
+      } catch (err) {
+        await closeHandleNow();
+        if (!reused || closing) throw err;
+        // 复用句柄可能因系统挂起/文件描述符失效而报错，自动重开并重试一次
+        handle = await openHandle();
+        try {
+          return await readExactFromHandle(handle, start, length);
+        } catch (retryError) {
+          await closeHandleNow();
+          throw retryError;
+        }
+      }
+    } finally {
+      scheduleIdleClose();
+    }
+  });
+
+  const readExactFromHandle = async (active: NativeRangeFileHandle, start: number, length: number): Promise<Uint8Array> => {
+    const output = new Uint8Array(length);
+    await active.seek(start, seekStartMode);
+    let written = 0;
+    while (written < length) {
+      const chunkLen = Math.min(RANGE_CHUNK_BYTES, length - written);
+      const buf = new Uint8Array(chunkLen);
+      const n = await active.read(buf);
+      if (n === null || n <= 0) throw new Error('原生存档读取不完整');
+      output.set(buf.subarray(0, n), written);
+      written += n;
+    }
+    return output;
+  };
+
+  return createBlockCachedRangeSource({
+    size,
+    readRange: readUncached,
+    blockSize,
+    maxCachedBlocks,
+    maxCacheableReadBytes,
+    onClose: () => {
+      closing = true;
+      clearIdleTimer();
+      return runIo(closeHandleNow).finally(onClose);
+    }
+  });
 }
 
 export function canUseNativeStorage() {

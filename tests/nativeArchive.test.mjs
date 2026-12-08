@@ -16,10 +16,11 @@ globalThis.window = {
         const name = command.split('|').pop();
         await new Promise(resolve => setTimeout(resolve, name === 'open' || name === 'openDocument' ? 20 : 5));
         calls.push({ name, args });
-        if (name === 'open' || name === 'openDocument') sessionOpen = true;
+        if (name === 'open' || name === 'openDocument' || name === 'openPdf') sessionOpen = true;
         if (name === 'close') sessionOpen = false;
         if (name === 'open') return { entries: [] };
         if (name === 'openDocument') return { archiveId: args.archiveId, entries: [], images: [] };
+        if (name === 'openPdf') return { archiveId: args.archiveId, pageCount: 12, initialPage: { index: args.initialPage ?? 0, path: '/cache/pdf-00000.jpg', width: 1080, height: 1520 } };
         if (name === 'readTextBatch') {
           const paths = JSON.parse(args.pathsJson);
           return {
@@ -38,11 +39,13 @@ globalThis.window = {
 };
 
 const {
+  canUseNativePdf,
   ensureNativeArchiveSession,
   extractNativeEntry,
   isNativeArchiveSessionOpen,
   openNativeArchive,
   openNativeDocument,
+  openNativePdf,
   readNativeTextBatch,
   releaseNativeArchiveSession
 } = await import('../src/services/nativeArchive.ts');
@@ -143,4 +146,38 @@ test('缺少模式字段的旧存档仍按文档会话恢复', async () => {
     calls.filter(call => call.args.archiveId === book.nativeArchiveId).map(call => call.name),
     ['openDocument', 'close', 'openDocument']
   );
+});
+
+test('Android 原生 PDF 会话支持 openPdf（含 initialPage 与 referenceToken）并可按 pdf 模式恢复', async () => {
+  assert.equal(canUseNativePdf(), true);
+  const appDataBook = {
+    nativeArchiveId: 'pdf-appdata',
+    nativeArchivePath: 'homura-native-sources/pdf-appdata/source/book.pdf',
+    nativeArchiveMode: 'pdf'
+  };
+  const opened = await openNativePdf(appDataBook.nativeArchiveId, {
+    path: appDataBook.nativeArchivePath,
+    initialPage: 4
+  });
+  assert.equal(opened.pageCount, 12);
+  assert.equal(opened.initialPage?.index, 4);
+  assert.equal(isNativeArchiveSessionOpen(appDataBook.nativeArchiveId), true);
+
+  await releaseNativeArchiveSession(appDataBook);
+  assert.equal(isNativeArchiveSessionOpen(appDataBook.nativeArchiveId), false);
+  assert.equal(await ensureNativeArchiveSession(appDataBook), true);
+
+  const safBook = {
+    nativeArchiveId: 'pdf-saf',
+    nativeReference: 'saf_token_1',
+    nativeArchiveMode: 'pdf'
+  };
+  await openNativePdf(safBook.nativeArchiveId, {
+    referenceToken: safBook.nativeReference,
+    initialPage: 0
+  });
+  await releaseNativeArchiveSession(safBook);
+  assert.equal(await ensureNativeArchiveSession(safBook), true);
+  const safReopen = calls.filter(call => call.name === 'openPdf' && call.args.archiveId === safBook.nativeArchiveId).at(-1);
+  assert.equal(safReopen.args.referenceToken, 'saf_token_1');
 });

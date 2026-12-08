@@ -2471,11 +2471,40 @@ html[data-platform="android"] .book-detail-cover {
 
   .book-detail-metrics {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 8px;
   }
 
   .book-detail-metric-chip {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
     min-width: 0;
+    padding: 12px 12px 11px;
+    border-radius: 18px;
+  }
+
+  .book-detail-metric-badge {
+    width: 34px;
+    height: 34px;
+    border-radius: 11px;
+  }
+
+  .book-detail-metric-text {
+    width: 100%;
+  }
+
+  .book-detail-metric-text dt {
+    font-size: 11.5px;
+    margin-bottom: 3px;
+  }
+
+  .book-detail-metric-text dd {
+    font-size: clamp(12.5px, 3.5cqi, 14.5px);
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+    overflow-wrap: anywhere;
   }
 
   .book-detail-toc-list {
@@ -2499,18 +2528,19 @@ html[data-platform="android"] .book-detail-cover {
   }
 
   .book-detail-metric-chip {
-    padding: 10px 12px 10px 10px;
-    gap: 10px;
+    padding: 10px 9px;
+    gap: 7px;
+    border-radius: 16px;
   }
 
   .book-detail-metric-badge {
-    width: 34px;
-    height: 34px;
-    border-radius: 11px;
+    width: 30px;
+    height: 30px;
+    border-radius: 10px;
   }
 
-  .book-detail-metric-text dd {
-    font-size: 14.5px;
+  .book-detail-metric-text dt {
+    font-size: 11px;
   }
 }
 

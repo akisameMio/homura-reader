@@ -14,7 +14,7 @@ import { planFolderCollections, planImportFolders, importFolderPath, availableCo
 import { findSameTitleBook, normalizeBookTitle } from '../services/bookTitles.ts';
 import { HomuraStore } from '../services/storage.ts';
 import { formatBytes, isAndroid } from '../services/platform.ts';
-import { parseCbzFileLazy, parseTxtFile, parseMobiFileLazy, parseMobiRangeLazy, parseMarkdownFile, parsePdfFileLazy, buildImageFolderBooks, discardParsedBook, isJunkImagePath } from '../services/parsers.ts';
+import { parseCbzFileLazy, parseTxtFile, parseMobiFileLazy, parseMobiNativeMetadataLazy, parseMobiRangeLazy, parseMarkdownFile, parsePdfFileLazy, buildImageFolderBooks, discardParsedBook, isJunkImagePath } from '../services/parsers.ts';
 import { NATIVE_MOBI_MAX_BYTES } from '../services/mobi.ts';
 import { createNativeMangaManifest, makeEpubId, parseEpubFile } from '../services/epubParser.ts';
 import { makeChmId, parseChmNativeArchive } from '../services/chmParser.ts';
@@ -201,8 +201,17 @@ function createImportMetrics(files: File[], tasks: ImportTask[]) {
   };
 }
 
+function isImportTimingEnabled() {
+  if (IMPORT_TIMING_ENABLED) return true;
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem('homura_import_timing') === '1';
+  } catch {
+    return false;
+  }
+}
+
 function logImportMetrics(metrics: ImportMetrics, savedCount: number) {
-  if (!IMPORT_TIMING_ENABLED) return;
+  if (!isImportTimingEnabled()) return;
   // 阶段耗时是各任务耗时之和，并发导入时会大于实际 wall time。
   const payload = {
     files: metrics.files,
@@ -981,11 +990,18 @@ export function useImporter() {
     return { book, source };
   }
 
-  // 大体积 MOBI（常见于 MOBI 漫画）在原生暂存后走按区间分块解析，避免整本经 IPC 读入内存。
+  // MOBI / AZW3：默认导入走 Rust 原生按路径轻量解析 + 封面缩略图直出，
+  // 跳过整本读回、Base64 与全书 DOM 清洗；智能存档或极少数回退场景再分块或完整解析。
   async function prepareMobiTask(task: ImportTask, metrics: ImportMetrics): Promise<Prepared | null> {
     const file = task.file!;
-    if (!isNativeImportFile(file) || !canUseNativeStorage() || (file.size || 0) <= NATIVE_MOBI_MAX_BYTES) {
-      return prepareParsedTask(task, parseMobiFileLazy, metrics, 'MOBI');
+    const managed = managedImportFiles.has(file);
+    if (!isNativeImportFile(file) || !canUseNativeStorage() || (managed && (file.size || 0) <= NATIVE_MOBI_MAX_BYTES)) {
+      return prepareParsedTask(
+        task,
+        (target) => parseMobiFileLazy(target, { metadataOnly: !managed }),
+        metrics,
+        'MOBI'
+      );
     }
     const started = now();
     const viaAndroidUri = isAndroidContentUri(file.nativePath);
@@ -1004,22 +1020,32 @@ export function useImporter() {
       }
       importProgress.setPhase('parse');
       const nativePath = stagedSource.nativePath as string;
-      try {
-        const range = await openNativeStorageRangeSource(nativePath, stagedSource.size);
-        book = (await parseMobiRangeLazy(range, file.name)) as Book | null;
-      } catch (rangeErr) {
-        if ((stagedSource.size || 0) > 128 * 1024 * 1024 || !shouldFallbackNativeImport(rangeErr)) {
-          throw rangeErr;
-        }
-        console.warn('[HOMURA] 原生 MOBI 分块读取不可用，回退完整文件解析', rangeErr);
-        const readStarted = now();
-        let materialized: ImportFile;
+      if (!managed) {
+        book = (await parseMobiNativeMetadataLazy(nativePath, file.name)) as Book | null;
+      }
+      if (!book) {
         try {
-          materialized = await materializeStagedNativeImportFile(file, nativePath);
-        } finally {
-          metrics.readMs += now() - readStarted;
+          const range = await openNativeStorageRangeSource(nativePath, stagedSource.size);
+          try {
+            book = (await parseMobiRangeLazy(range, file.name, { metadataOnly: !managed })) as Book | null;
+            if (managed && book?.type === 'manga') book.sourceDispose = () => range.close?.();
+          } finally {
+            if (!book?.sourceDispose) await Promise.resolve(range.close?.()).catch(() => {});
+          }
+        } catch (rangeErr) {
+          if ((stagedSource.size || 0) > 128 * 1024 * 1024 || !shouldFallbackNativeImport(rangeErr)) {
+            throw rangeErr;
+          }
+          console.warn('[HOMURA] 原生 MOBI 分块读取不可用，回退完整文件解析', rangeErr);
+          const readStarted = now();
+          let materialized: ImportFile;
+          try {
+            materialized = await materializeStagedNativeImportFile(file, nativePath);
+          } finally {
+            metrics.readMs += now() - readStarted;
+          }
+          book = (await parseMobiFileLazy(materialized, { metadataOnly: !managed })) as Book | null;
         }
-        book = (await parseMobiFileLazy(materialized)) as Book | null;
       }
     } catch (err: unknown) {
       if (viaAndroidUri && !stagedSource && shouldFallbackNativeImport(err)) {
@@ -1044,16 +1070,21 @@ export function useImporter() {
   async function prepareImportTask(task: ImportTask, metrics: ImportMetrics): Promise<Prepared | null> {
     let prepared: Prepared | null = null;
     const file = task.file;
-    if (file?.nativeReference && (task.kind === 'pdf' || ((isAndroid || !canUseNativeArchive()) && (task.kind === 'epub' || task.kind === 'archive')))) {
+    if (file?.nativeReference && (task.kind === 'pdf' || task.kind === 'mobi' || ((isAndroid || !canUseNativeArchive()) && (task.kind === 'epub' || task.kind === 'archive')))) {
+      let range: Awaited<ReturnType<typeof openNativeReferenceSource>> | null = null;
       try {
         const id = `${task.kind}_${crypto.randomUUID()}`;
         const source = await stageNativePathSource(id, file);
-        const range = await openNativeReferenceSource(file.nativeReference, source);
+        range = await openNativeReferenceSource(file.nativeReference, source);
         const book = await parseRangeBook(range, file.name, id, { metadataOnly: true });
         if (book) prepared = { book, source };
       } catch (err) {
         markTaskFailure(task, err);
         return null;
+      } finally {
+        if (!prepared && range) {
+          await Promise.resolve(range.close?.()).catch(() => {});
+        }
       }
     } else if (task.kind === 'epub') prepared = await prepareEpubTask(task, metrics);
     else if (task.kind === 'archive') prepared = await prepareArchiveTask(task, metrics);
@@ -1215,11 +1246,15 @@ export function useImporter() {
 
     importProgress.setPhase('cover');
     const coverStarted = now();
-    prepared.coverThumb = await createCoverThumbnail(
-      prepared.book.coverBlob ?? null,
-      undefined,
-      prepared.source.nativeReference ? null : prepared.book.coverNative as { archivePath?: string; entryPath?: string } | null | undefined
-    ).catch(() => null);
+    if (prepared.book.coverIsThumb === true) {
+      prepared.coverThumb = prepared.book.coverBlob ?? null;
+    } else {
+      prepared.coverThumb = await createCoverThumbnail(
+        prepared.book.coverBlob ?? null,
+        undefined,
+        prepared.source.nativeReference ? null : prepared.book.coverNative as { archivePath?: string; entryPath?: string } | null | undefined
+      ).catch(() => null);
+    }
     metrics.coverMs += now() - coverStarted;
     return prepared;
   }
@@ -1236,6 +1271,7 @@ export function useImporter() {
     }
     await releaseReadingResources(book, cover);
     book.cover = cover;
+    (book as { coverIsThumb?: unknown }).coverIsThumb = false;
     (book as { chapters?: unknown }).chapters = null;
     (book as { pageItems?: unknown }).pageItems = null;
     (book as { chmOutline?: unknown }).chmOutline = null;
