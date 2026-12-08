@@ -42,6 +42,15 @@ HOMURA 是一个**本地优先**的阅读器：漫画、轻小说、PDF、CHM �
 - 仓库：[Leon-Ning-san/HomuraReader](https://github.com/Leon-Ning-san/HomuraReader)
 - 下载：[GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases)
 
+## 展示视频
+
+<div align="center">
+  <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">
+    <img src=".github/assets/promo-mobile-v239-cover.jpg" width="760" alt="HOMURA 2.3.9 手机版宣传视频（点击查看 1080P MP4）" />
+  </a>
+  <p><sub>点击封面查看或下载 <strong>HOMURA 2.3.9 手机版（Android）1080P 宣传视频</strong>（01:41 · MP4）</sub></p>
+</div>
+
 ## 特性速览
 
 - **多格式书架**：EPUB / KEPUB、CBZ / ZIP 漫画压缩包、PDF、MOBI、AZW3 / KF8、CHM、TXT、Markdown 与图片文件夹；支持书名与作者拼音搜索（`Cmd/Ctrl + F`）与书本详情页。

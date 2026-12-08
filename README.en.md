@@ -41,6 +41,15 @@ HOMURA is a **local-first** reader: import manga, light novels, PDFs, CHM docume
 - Repository: [Leon-Ning-san/HomuraReader](https://github.com/Leon-Ning-san/HomuraReader)
 - Download: [GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases)
 
+## Showcase Video
+
+<div align="center">
+  <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">
+    <img src=".github/assets/promo-mobile-v239-cover.jpg" width="760" alt="HOMURA 2.3.9 Mobile (Android) Showcase Video (Click for 1080p MP4)" />
+  </a>
+  <p><sub>Click the cover to watch or download the <strong>HOMURA 2.3.9 Mobile (Android) 1080p Showcase Video</strong> (01:41 · MP4)</sub></p>
+</div>
+
 ## Features
 
 - **Multi-format shelf**: EPUB / KEPUB, CBZ / ZIP manga archives, PDF, MOBI, AZW3 / KF8, CHM, TXT, Markdown and image folders; supports pinyin search across titles and authors (`Cmd/Ctrl + F`) and a book detail view.

@@ -42,6 +42,15 @@ HOMURA は**ローカルファースト**のリーダーです。漫画、ライ
 - リポジトリ：[Leon-Ning-san/HomuraReader](https://github.com/Leon-Ning-san/HomuraReader)
 - ダウンロード：[GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases)
 
+## 紹介動画
+
+<div align="center">
+  <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">
+    <img src=".github/assets/promo-mobile-v239-cover.jpg" width="760" alt="HOMURA 2.3.9 モバイル版（Android）紹介動画（クリックして 1080P MP4 を開く）" />
+  </a>
+  <p><sub>カバーをクリックして <strong>HOMURA 2.3.9 モバイル版（Android）1080P 紹介動画</strong>（01:41・MP4）を視聴・ダウンロード</sub></p>
+</div>
+
 ## 機能概要
 
 - **マルチフォーマット本棚**：EPUB / KEPUB、CBZ / ZIP 漫画アーカイブ、PDF、MOBI、AZW3 / KF8、CHM、TXT、Markdown、画像フォルダ。書名・著者のピンイン検索（`Cmd/Ctrl + F`）と書籍詳細画面に対応。
