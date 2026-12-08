@@ -34,7 +34,7 @@
 
 ## About
 
-HOMURA is a **local-first** reader: import manga, light novels, PDFs and image galleries and read them right away. Parsing, pagination and rendering all happen on your machine — book content is never uploaded. The desktop app is packaged with Tauri 2, and the same frontend also ships an Android build.
+HOMURA is a **local-first** reader: import manga, light novels, PDFs, CHM documents and image galleries and read them right away. Parsing, pagination and rendering all happen on your machine — book content is never uploaded. The desktop app is packaged with Tauri 2, and the same frontend also ships an Android build.
 
 - Version: **2.3.9**
 - Stack: Vue 3 + Pinia + Vite 6 + Tauri 2 + TypeScript
