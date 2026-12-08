@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="https://github.com/user-attachments/assets/818e7aba-f12a-49e1-8640-8852cb852b8b" width="180" alt="HOMURA" />
+  <img src="https://github.com/user-attachments/assets/818e7aba-f12a-49e1-8640-8852cb852b8b" width="120" alt="HOMURA" />
   <h1>HOMURA</h1>
   <p><b>A local-first ACGN reader</b></p>
   <p>
@@ -18,19 +18,7 @@
       <img alt="Platform" src="https://img.shields.io/badge/platform-Android%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux-555">
     </a>
   </p>
-  <p>
-    <a href="https://github.com/Leon-Ning-san/HomuraReader/stargazers">
-      <sub>STAR MEOW STAR MEOW!!! GIVE ME STAR 🐱🐱🐱</sub>
-    </a>
-  </p>
-  <p>
-    <em>Stories are found things, like fossils in the ground.</em><br>
-    <sub>— Stephen William Hawking</sub>
-  </p>
-  <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="160" alt="HOMURA animation" />
 </div>
-
-> This fish keeps your books on your local shelf; sharing reading progress across devices is your choice. 🐋
 
 ## About
 
@@ -41,7 +29,53 @@ HOMURA is a **local-first** reader: import manga, light novels, PDFs, CHM docume
 - Repository: [Leon-Ning-san/HomuraReader](https://github.com/Leon-Ning-san/HomuraReader)
 - Download: [GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases)
 
-## Showcase Video
+> This fish keeps your books on your local shelf; sharing reading progress across devices is your choice. 🐋
+
+## Download & Install
+
+Get the right installer from [GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases):
+
+| Platform | Artifact |
+| --- | --- |
+| macOS | `.dmg`, Universal (Apple Silicon / Intel), min 10.15 |
+| Windows | `.msi` or NSIS `-setup.exe` |
+| Linux | `.deb` and `.rpm` |
+| Android | `.apk`, arm64-v8a / armeabi-v7a, signed with release keystore |
+
+> **macOS**: the installer is not yet signed or notarized. On first launch you may need to right-click → "Open", or run `xattr -cr /Applications/HOMURA.app`.
+>
+> **Android**: you must allow "Install unknown apps". Debug and release signatures cannot upgrade over each other — uninstall the old version before switching.
+
+<details>
+<summary><strong>Android startup issues and WebView updates</strong></summary>
+
+If the app fails to open or the launch icon gets stuck in the top-left corner on a device running older software such as Android 10 or EMUI 10, try updating the WebView your device currently uses. On devices that offer this setting, check **Developer options → WebView implementation**. See the [Chromium WebView documentation](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider).
+
+- If your device uses Google's Android System WebView (`com.google.android.webview`), update it through Google Play when available. If you cannot use Google Play, choose a stable APKMirror release that matches your Android version and CPU architecture. [https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
+- If your device uses an AOSP or vendor WebView, or you are unsure which WebView it uses, check for updates through your device manufacturer's system updater or official app store.
+
+</details>
+
+## App Preview
+
+### Android Screenshots
+
+<p align="center">
+  <a href=".github/assets/android-bookshelf.jpg"><img src=".github/assets/android-bookshelf.jpg" width="31%" alt="Android bookshelf" /></a>
+  <a href=".github/assets/android-book-detail.jpg"><img src=".github/assets/android-book-detail.jpg" width="31%" alt="Android book details and reading progress" /></a>
+  <a href=".github/assets/android-vertical-reading.jpg"><img src=".github/assets/android-vertical-reading.jpg" width="31%" alt="Vertical light novel layout on Android" /></a>
+</p>
+
+### Desktop Screenshots
+
+<p align="center">
+  <a href=".github/assets/desktop-bookshelf.jpg"><img src=".github/assets/desktop-bookshelf.jpg" width="31%" alt="Desktop bookshelf" /></a>
+  <a href=".github/assets/desktop-reading-settings.jpg"><img src=".github/assets/desktop-reading-settings.jpg" width="31%" alt="Vertical reading and layout settings on desktop" /></a>
+  <a href=".github/assets/desktop-series-detail.jpg"><img src=".github/assets/desktop-series-detail.jpg" width="31%" alt="Desktop series collection details" /></a>
+</p>
+
+<details>
+<summary><strong>Android showcase video (01:41)</strong></summary>
 
 <div align="center">
   <a href="https://leon-ning-san.github.io/HomuraReader/">
@@ -50,23 +84,7 @@ HOMURA is a **local-first** reader: import manga, light novels, PDFs, CHM docume
   <p><sub>Click the cover to <a href="https://leon-ning-san.github.io/HomuraReader/"><strong>watch the HOMURA 2.3.9 Mobile (Android) 1080p Showcase Video online</strong></a> (01:41) · <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">Download MP4</a></sub></p>
 </div>
 
-## Android Screenshots
-
-<p align="center">
-  <a href=".github/assets/android-bookshelf.jpg"><img src=".github/assets/android-bookshelf.jpg" width="29%" alt="Android bookshelf" /></a>
-  <a href=".github/assets/android-book-detail.jpg"><img src=".github/assets/android-book-detail.jpg" width="29%" alt="Android book details and reading progress" /></a>
-  <a href=".github/assets/android-vertical-reading.jpg"><img src=".github/assets/android-vertical-reading.jpg" width="29%" alt="Vertical light novel layout on Android" /></a>
-</p>
-
-## Desktop Screenshots
-
-<p align="center">
-  <a href=".github/assets/desktop-bookshelf.jpg"><img src=".github/assets/desktop-bookshelf.jpg" width="760" alt="Desktop bookshelf" /></a>
-</p>
-<p align="center">
-  <a href=".github/assets/desktop-reading-settings.jpg"><img src=".github/assets/desktop-reading-settings.jpg" width="44%" alt="Vertical reading and layout settings on desktop" /></a>
-  <a href=".github/assets/desktop-series-detail.jpg"><img src=".github/assets/desktop-series-detail.jpg" width="44%" alt="Desktop series collection details" /></a>
-</p>
+</details>
 
 ## Features
 
@@ -91,26 +109,6 @@ HOMURA is a **local-first** reader: import manga, light novels, PDFs, CHM docume
 | CHM | `.chm` | Native on-demand reading on desktop & Android with HHC multi-level TOC, lazy chapter loading and embedded images; no DRM |
 | Plain text / Markdown | `.txt`, `.md` | Multi-encoding support, chapter split by headings, safe GFM rendering |
 | Image folder | `.jpg`, `.png`, `.webp`, etc. | Grouped by subfolder, each group treated as one manga |
-
-## Download & Install
-
-Get the right installer from [GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases):
-
-| Platform | Artifact |
-| --- | --- |
-| macOS | `.dmg`, Universal (Apple Silicon / Intel), min 10.15 |
-| Windows | `.msi` or NSIS `-setup.exe` |
-| Linux | `.deb` and `.rpm` |
-| Android | `.apk`, arm64-v8a / armeabi-v7a, signed with release keystore |
-
-> **macOS**: the installer is not yet signed or notarized. On first launch you may need to right-click → "Open", or run `xattr -cr /Applications/HOMURA.app`.
->
-> **Android**: you must allow "Install unknown apps". Debug and release signatures cannot upgrade over each other — uninstall the old version before switching.
->
-> If the app fails to open or the launch icon gets stuck in the top-left corner on a device running older software such as Android 10 or EMUI 10, try updating the WebView your device currently uses. On devices that offer this setting, check **Developer options → WebView implementation**. See the [Chromium WebView documentation](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider).
->
-> - If your device uses Google's Android System WebView (`com.google.android.webview`), update it through Google Play when available. If you cannot use Google Play, choose a stable APKMirror release that matches your Android version and CPU architecture. [https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
-> - If your device uses an AOSP or vendor WebView, or you are unsure which WebView it uses, check for updates through your device manufacturer's system updater or official app store.
 
 ## Quick Start
 
@@ -156,6 +154,19 @@ Thanks to all contributors involved in developing and maintaining HOMURA, as wel
 If you don't want this fish to go hungry, drop a Star 🐋
 
 ---
+
+<div align="center">
+  <p>
+    <a href="https://github.com/Leon-Ning-san/HomuraReader/stargazers">
+      <sub>STAR MEOW STAR MEOW!!! GIVE ME STAR 🐱🐱🐱</sub>
+    </a>
+  </p>
+  <p>
+    <em>Stories are found things, like fossils in the ground.</em><br>
+    <sub>— Stephen William Hawking</sub>
+  </p>
+  <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="120" alt="HOMURA animation" />
+</div>
 
 *README organized for v2.3.9; see [`docs/features.md`](docs/features.md) for details. Feature status follows the code — this fish is off to grab some dried fish now.* 🐋
 

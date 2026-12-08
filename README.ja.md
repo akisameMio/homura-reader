@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="https://github.com/user-attachments/assets/818e7aba-f12a-49e1-8640-8852cb852b8b" width="180" alt="HOMURA" />
+  <img src="https://github.com/user-attachments/assets/818e7aba-f12a-49e1-8640-8852cb852b8b" width="120" alt="HOMURA" />
   <h1>HOMURA</h1>
   <p><b>ローカルファーストの漫画・ライトノベルリーダー</b></p>
   <p>
@@ -18,20 +18,7 @@
       <img alt="対応プラットフォーム" src="https://img.shields.io/badge/platform-Android%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux-555">
     </a>
   </p>
-  <p>
-    <a href="https://github.com/Leon-Ning-san/HomuraReader/stargazers">
-      <sub>STAR にゃ STAR にゃ！！！🐱🐱🐱</sub>
-    </a>
-  </p>
-  <p>
-    <em>Stories are found things, like fossils in the ground.</em><br>
-    <sub>物語は地面に埋もれた化石のようなもの。</sub><br>
-    <sub>— Stephen William Hawking</sub>
-  </p>
-  <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="160" alt="HOMURA アニメーション" />
 </div>
-
-> この魚は本をローカル本棚に残します。読書の進捗を端末間で共有するかは、あなた次第。🐋
 
 ## プロジェクトについて
 
@@ -42,7 +29,53 @@ HOMURA は**ローカルファースト**のリーダーです。漫画、ライ
 - リポジトリ：[Leon-Ning-san/HomuraReader](https://github.com/Leon-Ning-san/HomuraReader)
 - ダウンロード：[GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases)
 
-## 紹介動画
+> この魚は本をローカル本棚に残します。読書の進捗を端末間で共有するかは、あなた次第。🐋
+
+## ダウンロードとインストール
+
+[GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases) から対応するインストーラーをダウンロードしてください：
+
+| プラットフォーム | 配布物 |
+| --- | --- |
+| macOS | `.dmg`、Universal（Apple Silicon / Intel）、最低 10.15 |
+| Windows | `.msi` または NSIS `-setup.exe` |
+| Linux | `.deb` と `.rpm` |
+| Android | `.apk`、arm64-v8a / armeabi-v7a、release keystore 署名 |
+
+> **macOS**：インストーラーはまだ署名・公証されていません。初回起動時に右クリック →「開く」が必要な場合があります。または `xattr -cr /Applications/HOMURA.app` を実行してください。
+>
+> **Android**：「提供元不明のアプリをインストール」を許可する必要があります。debug と release の署名は相互に上書きアップデートできないため、切り替える前に旧バージョンをアンインストールしてください。
+
+<details>
+<summary><strong>Android の起動トラブルと WebView の更新</strong></summary>
+
+Android 10 や EMUI 10 などを搭載した端末でアプリアイコンが左上に表示されたままになる、またはアプリが起動しない場合は、端末で現在使われている WebView の更新をお試しください。「開発者向けオプション → WebView の実装」がある端末では、そこで確認できます。詳しくは [Chromium の WebView ドキュメント](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider)を参照してください。
+
+- Google 版の Android System WebView（`com.google.android.webview`）を使用している場合は、Google Play で更新してください。Google Play を利用できない場合は、APKMirror で端末の Android バージョンと CPU アーキテクチャに合う安定版を選んでください。[https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
+- AOSP 版や端末メーカー独自の WebView を使用している場合や、使用中の WebView を確認できない場合は、端末メーカーのシステムアップデートか公式アプリストアで更新を確認してください。
+
+</details>
+
+## 画面プレビュー
+
+### Android 実機スクリーンショット
+
+<p align="center">
+  <a href=".github/assets/android-bookshelf.jpg"><img src=".github/assets/android-bookshelf.jpg" width="31%" alt="Android 版の本棚" /></a>
+  <a href=".github/assets/android-book-detail.jpg"><img src=".github/assets/android-book-detail.jpg" width="31%" alt="Android 版の書籍詳細と読書の進捗" /></a>
+  <a href=".github/assets/android-vertical-reading.jpg"><img src=".github/assets/android-vertical-reading.jpg" width="31%" alt="Android 版でのライトノベルの縦書き表示" /></a>
+</p>
+
+### デスクトップ版のスクリーンショット
+
+<p align="center">
+  <a href=".github/assets/desktop-bookshelf.jpg"><img src=".github/assets/desktop-bookshelf.jpg" width="31%" alt="デスクトップ版の本棚" /></a>
+  <a href=".github/assets/desktop-reading-settings.jpg"><img src=".github/assets/desktop-reading-settings.jpg" width="31%" alt="デスクトップ版の縦書き表示とレイアウト設定" /></a>
+  <a href=".github/assets/desktop-series-detail.jpg"><img src=".github/assets/desktop-series-detail.jpg" width="31%" alt="デスクトップ版のシリーズ書庫の詳細" /></a>
+</p>
+
+<details>
+<summary><strong>Android 版の紹介動画（01:41）</strong></summary>
 
 <div align="center">
   <a href="https://leon-ning-san.github.io/HomuraReader/">
@@ -51,23 +84,7 @@ HOMURA は**ローカルファースト**のリーダーです。漫画、ライ
   <p><sub>カバーをクリックして <a href="https://leon-ning-san.github.io/HomuraReader/"><strong>HOMURA 2.3.9 モバイル版（Android）1080P 紹介動画をオンライン視聴</strong></a>（01:41） · <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">MP4 をダウンロード</a></sub></p>
 </div>
 
-## Android 実機スクリーンショット
-
-<p align="center">
-  <a href=".github/assets/android-bookshelf.jpg"><img src=".github/assets/android-bookshelf.jpg" width="29%" alt="Android 版の本棚" /></a>
-  <a href=".github/assets/android-book-detail.jpg"><img src=".github/assets/android-book-detail.jpg" width="29%" alt="Android 版の書籍詳細と読書の進捗" /></a>
-  <a href=".github/assets/android-vertical-reading.jpg"><img src=".github/assets/android-vertical-reading.jpg" width="29%" alt="Android 版でのライトノベルの縦書き表示" /></a>
-</p>
-
-## デスクトップ版のスクリーンショット
-
-<p align="center">
-  <a href=".github/assets/desktop-bookshelf.jpg"><img src=".github/assets/desktop-bookshelf.jpg" width="760" alt="デスクトップ版の本棚" /></a>
-</p>
-<p align="center">
-  <a href=".github/assets/desktop-reading-settings.jpg"><img src=".github/assets/desktop-reading-settings.jpg" width="44%" alt="デスクトップ版の縦書き表示とレイアウト設定" /></a>
-  <a href=".github/assets/desktop-series-detail.jpg"><img src=".github/assets/desktop-series-detail.jpg" width="44%" alt="デスクトップ版のシリーズ書庫の詳細" /></a>
-</p>
+</details>
 
 ## 機能概要
 
@@ -92,26 +109,6 @@ HOMURA は**ローカルファースト**のリーダーです。漫画、ライ
 | CHM | `.chm` | デスクトップ・Android ネイティブでのオンデマンド読み込み、HHC 多階層目次、章の遅延読み込み、埋め込み画像に対応（DRM 非対応） |
 | プレーンテキスト / Markdown | `.txt`、`.md` | 複数エンコーディング対応、見出しで章分割、安全な GFM レンダリング |
 | 画像フォルダ | `.jpg`、`.png`、`.webp` など | サブフォルダごとにグループ化し、各グループを 1 冊の漫画として扱う |
-
-## ダウンロードとインストール
-
-[GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases) から対応するインストーラーをダウンロードしてください：
-
-| プラットフォーム | 配布物 |
-| --- | --- |
-| macOS | `.dmg`、Universal（Apple Silicon / Intel）、最低 10.15 |
-| Windows | `.msi` または NSIS `-setup.exe` |
-| Linux | `.deb` と `.rpm` |
-| Android | `.apk`、arm64-v8a / armeabi-v7a、release keystore 署名 |
-
-> **macOS**：インストーラーはまだ署名・公証されていません。初回起動時に右クリック →「開く」が必要な場合があります。または `xattr -cr /Applications/HOMURA.app` を実行してください。
->
-> **Android**：「提供元不明のアプリをインストール」を許可する必要があります。debug と release の署名は相互に上書きアップデートできないため、切り替える前に旧バージョンをアンインストールしてください。
->
-> Android 10 や EMUI 10 などを搭載した端末でアプリアイコンが左上に表示されたままになる、またはアプリが起動しない場合は、端末で現在使われている WebView の更新をお試しください。「開発者向けオプション → WebView の実装」がある端末では、そこで確認できます。詳しくは [Chromium の WebView ドキュメント](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider)を参照してください。
->
-> - Google 版の Android System WebView（`com.google.android.webview`）を使用している場合は、Google Play で更新してください。Google Play を利用できない場合は、APKMirror で端末の Android バージョンと CPU アーキテクチャに合う安定版を選んでください。[https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
-> - AOSP 版や端末メーカー独自の WebView を使用している場合や、使用中の WebView を確認できない場合は、端末メーカーのシステムアップデートか公式アプリストアで更新を確認してください。
 
 ## クイックスタート
 
@@ -157,6 +154,20 @@ HOMURA の開発・保守に参加いただいたすべてのコントリビュ�
 この魚を飢えさせたくなければ、Star をぽちっと 🐋
 
 ---
+
+<div align="center">
+  <p>
+    <a href="https://github.com/Leon-Ning-san/HomuraReader/stargazers">
+      <sub>STAR にゃ STAR にゃ！！！🐱🐱🐱</sub>
+    </a>
+  </p>
+  <p>
+    <em>Stories are found things, like fossils in the ground.</em><br>
+    <sub>物語は地面に埋もれた化石のようなもの。</sub><br>
+    <sub>— Stephen William Hawking</sub>
+  </p>
+  <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="120" alt="HOMURA アニメーション" />
+</div>
 
 *README は v2.3.9 に合わせて整理しています。詳細は [`docs/features.md`](docs/features.md) を参照してください。機能の状態はコードに準拠します。この魚は小魚のおやつを食べに行きます。* 🐋
 

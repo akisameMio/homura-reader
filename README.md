@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="https://github.com/user-attachments/assets/818e7aba-f12a-49e1-8640-8852cb852b8b" width="180" alt="HOMURA" />
+  <img src="https://github.com/user-attachments/assets/818e7aba-f12a-49e1-8640-8852cb852b8b" width="120" alt="HOMURA" />
   <h1>HOMURA</h1>
   <p><b>本地漫画与轻小说阅读器</b></p>
   <p>
@@ -18,20 +18,7 @@
       <img alt="支持平台" src="https://img.shields.io/badge/platform-Android%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux-555">
     </a>
   </p>
-  <p>
-    <a href="https://github.com/Leon-Ning-san/HomuraReader/stargazers">
-      <sub>STAR 喵 STAR 喵！！！🐱🐱🐱</sub>
-    </a>
-  </p>
-  <p>
-    <em>Stories are found things, like fossils in the ground.</em><br>
-    <sub>故事是埋在地下的宝藏，静待有心人拾起。</sub><br>
-    <sub>— Stephen William Hawking</sub>
-  </p>
-  <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="160" alt="HOMURA 动图" />
 </div>
-
-> 本鱼把书留在你的本地书架；阅读进度要不要跨设备，听你的。🐋
 
 ## 关于项目
 
@@ -42,7 +29,53 @@ HOMURA 是一个**本地优先**的阅读器：漫画、轻小说、PDF、CHM �
 - 仓库：[Leon-Ning-san/HomuraReader](https://github.com/Leon-Ning-san/HomuraReader)
 - 下载：[GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases)
 
-## 展示视频
+> 本鱼把书留在你的本地书架；阅读进度要不要跨设备，听你的。🐋
+
+## 下载安装
+
+到 [GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases) 下载对应安装包：
+
+| 平台 | 发布产物 |
+| --- | --- |
+| macOS | `.dmg`，Universal（Apple Silicon / Intel），最低 10.15 |
+| Windows | `.msi` 或 NSIS `-setup.exe` |
+| Linux | `.deb` 与 `.rpm` |
+| Android | `.apk`，arm64-v8a / armeabi-v7a，release keystore 签名 |
+
+> **macOS**：安装包暂未签名与公证，首次打开可能需右键「打开」，或执行 `xattr -cr /Applications/HOMURA.app`。
+>
+> **Android**：需允许「安装未知来源应用」。debug 与 release 签名不能互相覆盖升级，切换前请先卸载旧版。
+
+<details>
+<summary><strong>Android 启动异常与 WebView 更新</strong></summary>
+
+如果应用在 Android 10、EMUI 10 等旧版系统上无法打开，或启动图标卡在左上角，请尝试更新系统当前使用的 WebView。若设备提供「开发者选项 → WebView 实现」，可在那里确认。参见 [Chromium 的 WebView 说明](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider)。
+
+- 当前使用 Google 版 Android System WebView（`com.google.android.webview`）时，优先通过 Google Play 更新。无法使用 Google Play 时，可在 APKMirror 选择与设备 Android 版本和 CPU 架构匹配的稳定版。[https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
+- 当前使用 AOSP 或厂商版 WebView，或无法确认系统使用哪一种 WebView 时，请通过设备厂商的系统更新或官方应用商店获取更新。
+
+</details>
+
+## 界面展示
+
+### Android 真机实拍
+
+<p align="center">
+  <a href=".github/assets/android-bookshelf.jpg"><img src=".github/assets/android-bookshelf.jpg" width="31%" alt="Android 书架" /></a>
+  <a href=".github/assets/android-book-detail.jpg"><img src=".github/assets/android-book-detail.jpg" width="31%" alt="Android 书本详情与阅读进度" /></a>
+  <a href=".github/assets/android-vertical-reading.jpg"><img src=".github/assets/android-vertical-reading.jpg" width="31%" alt="Android 轻小说竖排阅读" /></a>
+</p>
+
+### 桌面端实拍
+
+<p align="center">
+  <a href=".github/assets/desktop-bookshelf.jpg"><img src=".github/assets/desktop-bookshelf.jpg" width="31%" alt="桌面端书架" /></a>
+  <a href=".github/assets/desktop-reading-settings.jpg"><img src=".github/assets/desktop-reading-settings.jpg" width="31%" alt="桌面端竖排阅读与排版设置" /></a>
+  <a href=".github/assets/desktop-series-detail.jpg"><img src=".github/assets/desktop-series-detail.jpg" width="31%" alt="桌面端系列书库详情" /></a>
+</p>
+
+<details>
+<summary><strong>Android 宣传视频（01:41）</strong></summary>
 
 <div align="center">
   <a href="https://leon-ning-san.github.io/HomuraReader/">
@@ -51,23 +84,7 @@ HOMURA 是一个**本地优先**的阅读器：漫画、轻小说、PDF、CHM �
   <p><sub>点击封面 <a href="https://leon-ning-san.github.io/HomuraReader/"><strong>在线观看 HOMURA 2.3.9 手机版（Android）1080P 宣传视频</strong></a>（01:41） · <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">下载原片 MP4</a></sub></p>
 </div>
 
-## Android 真机实拍
-
-<p align="center">
-  <a href=".github/assets/android-bookshelf.jpg"><img src=".github/assets/android-bookshelf.jpg" width="29%" alt="Android 书架" /></a>
-  <a href=".github/assets/android-book-detail.jpg"><img src=".github/assets/android-book-detail.jpg" width="29%" alt="Android 书本详情与阅读进度" /></a>
-  <a href=".github/assets/android-vertical-reading.jpg"><img src=".github/assets/android-vertical-reading.jpg" width="29%" alt="Android 轻小说竖排阅读" /></a>
-</p>
-
-## 桌面端实拍
-
-<p align="center">
-  <a href=".github/assets/desktop-bookshelf.jpg"><img src=".github/assets/desktop-bookshelf.jpg" width="760" alt="桌面端书架" /></a>
-</p>
-<p align="center">
-  <a href=".github/assets/desktop-reading-settings.jpg"><img src=".github/assets/desktop-reading-settings.jpg" width="44%" alt="桌面端竖排阅读与排版设置" /></a>
-  <a href=".github/assets/desktop-series-detail.jpg"><img src=".github/assets/desktop-series-detail.jpg" width="44%" alt="桌面端系列书库详情" /></a>
-</p>
+</details>
 
 ## 特性速览
 
@@ -92,26 +109,6 @@ HOMURA 是一个**本地优先**的阅读器：漫画、轻小说、PDF、CHM �
 | CHM | `.chm` | 桌面与 Android 原生按需读取，支持 HHC 多级目录、章节懒加载与内嵌图片解析，不支持 DRM |
 | 纯文本 / Markdown | `.txt`、`.md` | 多编码兼容，按章节标题切分，GFM 安全渲染 |
 | 图片文件夹 | `.jpg`、`.png`、`.webp` 等 | 按子文件夹分组，每组视为一本漫画 |
-
-## 下载安装
-
-到 [GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases) 下载对应安装包：
-
-| 平台 | 发布产物 |
-| --- | --- |
-| macOS | `.dmg`，Universal（Apple Silicon / Intel），最低 10.15 |
-| Windows | `.msi` 或 NSIS `-setup.exe` |
-| Linux | `.deb` 与 `.rpm` |
-| Android | `.apk`，arm64-v8a / armeabi-v7a，release keystore 签名 |
-
-> **macOS**：安装包暂未签名与公证，首次打开可能需右键「打开」，或执行 `xattr -cr /Applications/HOMURA.app`。
->
-> **Android**：需允许「安装未知来源应用」。debug 与 release 签名不能互相覆盖升级，切换前请先卸载旧版。
->
-> 如果应用在 Android 10、EMUI 10 等旧版系统上无法打开，或启动图标卡在左上角，请尝试更新系统当前使用的 WebView。若设备提供「开发者选项 → WebView 实现」，可在那里确认。参见 [Chromium 的 WebView 说明](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider)。
->
-> - 当前使用 Google 版 Android System WebView（`com.google.android.webview`）时，优先通过 Google Play 更新。无法使用 Google Play 时，可在 APKMirror 选择与设备 Android 版本和 CPU 架构匹配的稳定版。[https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
-> - 当前使用 AOSP 或厂商版 WebView，或无法确认系统使用哪一种 WebView 时，请通过设备厂商的系统更新或官方应用商店获取更新。
 
 ## 快速开始
 
@@ -157,6 +154,20 @@ npm run build      # tauri build，先构建前端再打包安装包
 不想让本鱼饿肚子的话，顺手点个 Star 吧 🐋
 
 ---
+
+<div align="center">
+  <p>
+    <a href="https://github.com/Leon-Ning-san/HomuraReader/stargazers">
+      <sub>STAR 喵 STAR 喵！！！🐱🐱🐱</sub>
+    </a>
+  </p>
+  <p>
+    <em>Stories are found things, like fossils in the ground.</em><br>
+    <sub>故事是埋在地下的宝藏，静待有心人拾起。</sub><br>
+    <sub>— Stephen William Hawking</sub>
+  </p>
+  <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="120" alt="HOMURA 动图" />
+</div>
 
 *README 按 v2.3.9 整理；详细说明见 [`docs/features.md`](docs/features.md)。功能状态以代码为准；本鱼写完先去吃小鱼干了。* 🐋
 
