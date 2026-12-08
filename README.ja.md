@@ -51,6 +51,24 @@ HOMURA は**ローカルファースト**のリーダーです。漫画、ライ
   <p><sub>カバーをクリックして <a href="https://leon-ning-san.github.io/HomuraReader/"><strong>HOMURA 2.3.9 モバイル版（Android）1080P 紹介動画をオンライン視聴</strong></a>（01:41） · <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">MP4 をダウンロード</a></sub></p>
 </div>
 
+## Android 実機スクリーンショット
+
+<p align="center">
+  <a href=".github/assets/android-bookshelf.jpg"><img src=".github/assets/android-bookshelf.jpg" width="29%" alt="Android 版の本棚" /></a>
+  <a href=".github/assets/android-book-detail.jpg"><img src=".github/assets/android-book-detail.jpg" width="29%" alt="Android 版の書籍詳細と読書の進捗" /></a>
+  <a href=".github/assets/android-vertical-reading.jpg"><img src=".github/assets/android-vertical-reading.jpg" width="29%" alt="Android 版でのライトノベルの縦書き表示" /></a>
+</p>
+
+## デスクトップ版のスクリーンショット
+
+<p align="center">
+  <a href=".github/assets/desktop-bookshelf.jpg"><img src=".github/assets/desktop-bookshelf.jpg" width="760" alt="デスクトップ版の本棚" /></a>
+</p>
+<p align="center">
+  <a href=".github/assets/desktop-reading-settings.jpg"><img src=".github/assets/desktop-reading-settings.jpg" width="44%" alt="デスクトップ版の縦書き表示とレイアウト設定" /></a>
+  <a href=".github/assets/desktop-series-detail.jpg"><img src=".github/assets/desktop-series-detail.jpg" width="44%" alt="デスクトップ版のシリーズ書庫の詳細" /></a>
+</p>
+
 ## 機能概要
 
 - **マルチフォーマット本棚**：EPUB / KEPUB、CBZ / ZIP 漫画アーカイブ、PDF、MOBI、AZW3 / KF8、CHM、TXT、Markdown、画像フォルダ。書名・著者のピンイン検索（`Cmd/Ctrl + F`）と書籍詳細画面に対応。

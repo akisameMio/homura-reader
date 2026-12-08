@@ -51,6 +51,24 @@ HOMURA 是一个**本地优先**的阅读器：漫画、轻小说、PDF、CHM �
   <p><sub>点击封面 <a href="https://leon-ning-san.github.io/HomuraReader/"><strong>在线观看 HOMURA 2.3.9 手机版（Android）1080P 宣传视频</strong></a>（01:41） · <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">下载原片 MP4</a></sub></p>
 </div>
 
+## Android 真机实拍
+
+<p align="center">
+  <a href=".github/assets/android-bookshelf.jpg"><img src=".github/assets/android-bookshelf.jpg" width="29%" alt="Android 书架" /></a>
+  <a href=".github/assets/android-book-detail.jpg"><img src=".github/assets/android-book-detail.jpg" width="29%" alt="Android 书本详情与阅读进度" /></a>
+  <a href=".github/assets/android-vertical-reading.jpg"><img src=".github/assets/android-vertical-reading.jpg" width="29%" alt="Android 轻小说竖排阅读" /></a>
+</p>
+
+## 桌面端实拍
+
+<p align="center">
+  <a href=".github/assets/desktop-bookshelf.jpg"><img src=".github/assets/desktop-bookshelf.jpg" width="760" alt="桌面端书架" /></a>
+</p>
+<p align="center">
+  <a href=".github/assets/desktop-reading-settings.jpg"><img src=".github/assets/desktop-reading-settings.jpg" width="44%" alt="桌面端竖排阅读与排版设置" /></a>
+  <a href=".github/assets/desktop-series-detail.jpg"><img src=".github/assets/desktop-series-detail.jpg" width="44%" alt="桌面端系列书库详情" /></a>
+</p>
+
 ## 特性速览
 
 - **多格式书架**：EPUB / KEPUB、CBZ / ZIP 漫画压缩包、PDF、MOBI、AZW3 / KF8、CHM、TXT、Markdown 与图片文件夹；支持书名与作者拼音搜索（`Cmd/Ctrl + F`）与书本详情页。

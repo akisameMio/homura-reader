@@ -50,6 +50,24 @@ HOMURA is a **local-first** reader: import manga, light novels, PDFs, CHM docume
   <p><sub>Click the cover to <a href="https://leon-ning-san.github.io/HomuraReader/"><strong>watch the HOMURA 2.3.9 Mobile (Android) 1080p Showcase Video online</strong></a> (01:41) · <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">Download MP4</a></sub></p>
 </div>
 
+## Android Screenshots
+
+<p align="center">
+  <a href=".github/assets/android-bookshelf.jpg"><img src=".github/assets/android-bookshelf.jpg" width="29%" alt="Android bookshelf" /></a>
+  <a href=".github/assets/android-book-detail.jpg"><img src=".github/assets/android-book-detail.jpg" width="29%" alt="Android book details and reading progress" /></a>
+  <a href=".github/assets/android-vertical-reading.jpg"><img src=".github/assets/android-vertical-reading.jpg" width="29%" alt="Vertical light novel layout on Android" /></a>
+</p>
+
+## Desktop Screenshots
+
+<p align="center">
+  <a href=".github/assets/desktop-bookshelf.jpg"><img src=".github/assets/desktop-bookshelf.jpg" width="760" alt="Desktop bookshelf" /></a>
+</p>
+<p align="center">
+  <a href=".github/assets/desktop-reading-settings.jpg"><img src=".github/assets/desktop-reading-settings.jpg" width="44%" alt="Vertical reading and layout settings on desktop" /></a>
+  <a href=".github/assets/desktop-series-detail.jpg"><img src=".github/assets/desktop-series-detail.jpg" width="44%" alt="Desktop series collection details" /></a>
+</p>
+
 ## Features
 
 - **Multi-format shelf**: EPUB / KEPUB, CBZ / ZIP manga archives, PDF, MOBI, AZW3 / KF8, CHM, TXT, Markdown and image folders; supports pinyin search across titles and authors (`Cmd/Ctrl + F`) and a book detail view.
