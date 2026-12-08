@@ -1,7 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { JSDOM } from 'jsdom';
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.endsWith('?url')) {
+      return { url: 'data:text/javascript,export default "fake-worker.mjs"', shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
+  }
+});
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>');
 globalThis.DOMParser = dom.window.DOMParser;
@@ -14,6 +24,8 @@ const { assertValidNativeSourcePath } = await import('../src/services/nativeStor
 const { openGitHubUrl, openReadingUrl } = await import('../src/services/external.ts');
 const { redactSensitiveText } = await import('../src/services/runtimeLogs.ts');
 const { parseReleaseNotes } = await import('../src/services/updates.ts');
+const { cleanSynopsis } = await import('../src/services/epubDetailPreview.ts');
+const { stripHtmlTags } = await import('../src/services/utils.ts');
 
 test('SVG url() 换行绕过与外部 marker 引用会被拦截，内部 #id 引用保留', () => {
   const bypassed = sanitizeEpubHtml('<svg><rect fill="url(\nhttps://evil.example/leak.svg#a)" marker-end="url(https://evil.example/m#b)"/></svg>');
@@ -131,4 +143,39 @@ test('Tauri fs:scope 明确拒绝前端直接读写原生 WebDAV 凭据文件', 
   const scopeDeny = cap.permissions.find(item => typeof item === 'object' && item?.identifier === 'fs:scope');
   assert.ok(scopeDeny?.deny?.includes('$APPDATA/homura-webdav-credentials.json'));
   assert.ok(scopeDeny?.deny?.includes('$APPDATA/.homura-webdav-credentials.json.tmp'));
+});
+
+test('stripHtmlTags 彻底剥离嵌套与未闭合 HTML 标签且不残留尖括号', () => {
+  const nested = stripHtmlTags('前<<script>script>alert(1)<</script>/script>后');
+  assert.ok(!/<script|<|>/.test(nested), `嵌套标签不应残留：${nested}`);
+  assert.equal(nested, '前alert(1)后');
+
+  const unclosed = stripHtmlTags('正文<img src=x onerror=1');
+  assert.ok(!/<|>/.test(unclosed), `未闭合标签不应残留尖括号：${unclosed}`);
+});
+
+test('cleanSynopsis 在 DOM 与回退路径均会剔除脚本并彻底清除嵌套 HTML 标签', () => {
+  const domOut = cleanSynopsis('<p>第一段<br>第二行</p><script>alert(1)</script><style>body{}</style><p>第三段</p>');
+  assert.ok(!domOut.includes('alert(1)'), `DOM 模式不应保留 script 内容：${domOut}`);
+  assert.ok(!domOut.includes('body{}'), `DOM 模式不应保留 style 内容：${domOut}`);
+  assert.equal(domOut, '第一段\n第二行\n第三段');
+
+  const prevDomParser = globalThis.DOMParser;
+  try {
+    globalThis.DOMParser = class ThrowingDomParser {
+      parseFromString() {
+        throw new Error('DOMParser failed');
+      }
+    };
+    const fallbackOut = cleanSynopsis('<div>简介</div><<script>script>alert(1)<</script>/script>');
+    assert.ok(!/<script|<|>/.test(fallbackOut), `回退路径不应残留标签或尖括号：${fallbackOut}`);
+    assert.equal(fallbackOut, '简介alert(1)');
+
+    globalThis.DOMParser = undefined;
+    const noDomOut = cleanSynopsis('<p>无DOM</p><<script>script>x<</script>/script>');
+    assert.ok(!/<script|<|>/.test(noDomOut), `无 DOMParser 路径不应残留标签或尖括号：${noDomOut}`);
+    assert.equal(noDomOut, '无DOMx');
+  } finally {
+    globalThis.DOMParser = prevDomParser;
+  }
 });

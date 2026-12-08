@@ -10,6 +10,18 @@ export function escapeHtml(str: unknown) {
   } as Record<string, string>)[m]);
 }
 
+/** 反复剥离可能嵌套构造的 HTML 标签，消除残留尖括号 */
+export function stripHtmlTags(input: unknown): string {
+  let result = String(input ?? '');
+  if (!result) return '';
+  let previous = '';
+  while (result !== previous) {
+    previous = result;
+    result = result.replace(/<[^<>]*>/g, '');
+  }
+  return result.replace(/[<>]/g, '');
+}
+
 // 优先将应用内的滚动容器回到顶部，使用窗口滚动的布局走窗口。
 export function scrollAppToTop(behavior: ScrollBehavior = 'auto') {
   const scrollers = document.querySelectorAll('[data-app-scroll]');

@@ -16,6 +16,7 @@ import { createRangeEpubArchive } from './rangeBook.ts';
 import { openRemoteZip } from './remoteZip.ts';
 import { deserializeManagedNovelSource } from './smartStorage.ts';
 import { loadSmartArchive } from './smartStorageRuntime.ts';
+import { stripHtmlTags } from './utils.ts';
 
 export interface EpubTocPreviewItem {
   title: string;
@@ -81,21 +82,26 @@ function elementsByLocalName(root: Document | Element | null | undefined, localN
   );
 }
 
-function cleanSynopsis(raw: string | null | undefined): string {
+export function cleanSynopsis(raw: string | null | undefined): string {
   if (!raw) return '';
   const trimmed = raw.trim();
   if (!trimmed) return '';
   let text = trimmed;
   if (/<[a-z][\s\S]*>/i.test(trimmed)) {
-    try {
-      const doc = new DOMParser().parseFromString(trimmed, 'text/html');
-      doc.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
-      doc.querySelectorAll('p, div, li').forEach(block => {
-        block.append('\n');
-      });
-      text = doc.body?.textContent ?? trimmed;
-    } catch {
-      text = trimmed.replace(/<[^>]+>/g, '');
+    if (typeof DOMParser !== 'undefined') {
+      try {
+        const doc = new DOMParser().parseFromString(trimmed, 'text/html');
+        doc.querySelectorAll('script, style, noscript, template').forEach(el => el.remove());
+        doc.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
+        doc.querySelectorAll('p, div, li').forEach(block => {
+          block.append('\n');
+        });
+        text = doc.body ? (doc.body.textContent ?? '') : stripHtmlTags(trimmed);
+      } catch {
+        text = stripHtmlTags(trimmed);
+      }
+    } else {
+      text = stripHtmlTags(trimmed);
     }
   }
   return text
