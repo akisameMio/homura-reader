@@ -140,6 +140,8 @@ npm run build      # tauri build，先构建前端再打包安装包
 
 ## 贡献者
 
+这是我一直以来想完成的项目，谢谢大家的支持。
+
 特别致谢 [**Rin (@akisameMio)**](https://github.com/akisameMio)——这是我制作这款软件的主心骨，感谢一路以来的核心贡献与出色的 **UI 设计**。
 
 同时感谢所有参与开发与维护的贡献者，以及协助进行问题排查与代码修复的 **Google Gemini** 与 **Claude**。

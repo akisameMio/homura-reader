@@ -140,6 +140,8 @@ Before committing, run `npm test` (unit tests), `npm run typecheck`, and `npm ru
 
 ## Contributors
 
+This is a project I have always wanted to build — thank you all for your support.
+
 Special thanks to [**Rin (@akisameMio)**](https://github.com/akisameMio) — the backbone behind making this software, with deep appreciation for the core work and **UI design**.
 
 Thanks also to all contributors involved in developing and maintaining HOMURA, as well as **Google Gemini** and **Claude** for assisting with debugging and bug fixes.
