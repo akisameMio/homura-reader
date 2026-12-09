@@ -38,11 +38,11 @@ import {
 import { createCoverThumbnail } from './coverThumb.ts';
 import { hasStoredBookCover, requestBookCover } from './bookCover.ts';
 import {
+  archiveFallbackSizeError,
   canUseNativeArchive,
   canUseNativePdf,
   closeNativeArchive,
   ensureNativeArchiveSession,
-  NATIVE_ONLY_ARCHIVE_BYTES,
   openNativePdf,
   readNativePageBlob,
   shouldFallbackNativeArchive
@@ -712,9 +712,9 @@ async function resolveStoredFile(source: StoredSource, displayName: string) {
   return { file: null, failures };
 }
 
-function parseStoredFile(file: File, options: { id?: string; signal?: AbortSignal; metadataOnly?: boolean } = {}) {
+function parseStoredFile(file: File, { skipPdfCover, ...options }: { id?: string; signal?: AbortSignal; skipPdfCover?: boolean } = {}) {
   if (/\.epub$/i.test(file.name)) return parseEpubFileLazy(file, options);
-  if (/\.pdf$/i.test(file.name)) return parsePdfFileLazy(file, { signal: options.signal, metadataOnly: options.metadataOnly });
+  if (/\.pdf$/i.test(file.name)) return parsePdfFileLazy(file, { signal: options.signal, metadataOnly: skipPdfCover });
   if (/\.(cbz|zip)$/i.test(file.name)) return parseCbzFileLazy(file, options);
   if (/\.(mobi|prc|azw|azw3|kf8)$/i.test(file.name)) return parseMobiFileLazy(file);
   if (/\.chm$/i.test(file.name)) return parseChmFileLazy(file, options);
@@ -1130,10 +1130,12 @@ export async function readStoredBook(
 
     if (!parsed) {
       if (signal?.aborted) return null;
-      if ((source.size || 0) > NATIVE_ONLY_ARCHIVE_BYTES
-        && /\.(epub|cbz|zip)$/i.test(source.name || '')) {
-        console.warn('[HOMURA] 大型压缩包需要原生通道，跳过整包回退', book.id);
-        return null;
+      if (/\.(epub|cbz|zip)$/i.test(source.name || '')) {
+        const sizeError = archiveFallbackSizeError(source.size || 0, !!source.nativePath);
+        if (sizeError) {
+          console.warn('[HOMURA] 大型压缩包需要原生通道，跳过整包回退', book.id, sizeError.message);
+          return null;
+        }
       }
       const { file, failures } = await resolveStoredFile(source, source.name || 'book');
       if (signal?.aborted) return null;
@@ -1146,7 +1148,7 @@ export async function readStoredBook(
         parsed = (await parseStoredFile(file, {
           id: book.id,
           signal,
-          metadataOnly: hasStoredBookCover(book) || !!book.cover
+          skipPdfCover: hasStoredBookCover(book) || !!book.cover
         })) as unknown as Book;
       } catch (err) {
         console.error('[HOMURA] 本地存档解析失败', err);

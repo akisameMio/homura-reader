@@ -117,7 +117,7 @@ export function importFailureReason(error: unknown) {
   if (/end of central directory|not a zip|invalid zip/i.test(message)) return t('文件不是有效的 EPUB 压缩包');
   if (/password|encrypted|drm/i.test(message)) return t('文件受密码或 DRM 保护');
   if (err.code === 'NATIVE_INVALID_DATA') return message || t('无法读取导入的文件内容');
-  return message || t('无法读取这个文件');
+  return message ? t(message) : t('无法读取这个文件');
 }
 
 function normalizeRetryFiles(files: FileList | File[] | null) {
@@ -140,6 +140,7 @@ export const useImportProgressStore = defineStore('importProgress', () => {
   const failures = ref<{ name: string; reason: string; kind: string }[]>([]);
   const failureEntries = shallowRef<{ order: number; seq: number; item: { name: string; reason: string; kind: string }; files: File[] }[]>([]);
   let failureSeq = 0;
+  const retryItems = ref<{ order: number; name: string; status: 'queued' | 'running' | 'saved' | 'skipped' | 'failed'; reason: string }[]>([]);
   const targetLabel = ref(t('全部作品'));
   const targetId = ref('');
   const startedAt = ref(0);
@@ -169,7 +170,22 @@ export const useImportProgressStore = defineStore('importProgress', () => {
     && !cancelRequested.value
   ));
 
+  function updateRetryItem(order: number | undefined, nextStatus: 'queued' | 'running' | 'saved' | 'skipped' | 'failed', reason?: string) {
+    if (typeof order !== 'number' || !retryItems.value.length) return;
+    const index = retryItems.value.findIndex(item => item.order === order);
+    if (index === -1) return;
+    const current = retryItems.value[index];
+    const next = retryItems.value.slice();
+    next[index] = {
+      ...current,
+      status: nextStatus,
+      reason: typeof reason === 'string' ? reason : current.reason
+    };
+    retryItems.value = next;
+  }
+
   function begin(options: Record<string, any> = {}) {
+    const previousFailures = options.retry ? failures.value.slice() : [];
     status.value = 'running';
     total.value = Math.max(0, Number(options.total) || 0);
     done.value = 0;
@@ -185,6 +201,24 @@ export const useImportProgressStore = defineStore('importProgress', () => {
     failures.value = [];
     failureEntries.value = [];
     failureSeq = 0;
+    if (options.retry) {
+      const incoming = Array.isArray(options.retryItems) ? options.retryItems : [];
+      retryItems.value = incoming.length
+        ? incoming.map((item: { order?: number; name?: string }, idx: number) => ({
+          order: typeof item.order === 'number' ? item.order : idx,
+          name: item.name || t('未命名文件'),
+          status: 'queued' as const,
+          reason: ''
+        }))
+        : previousFailures.map((item, idx) => ({
+          order: idx,
+          name: item.name || t('未命名文件'),
+          status: 'queued' as const,
+          reason: ''
+        }));
+    } else {
+      retryItems.value = [];
+    }
     targetLabel.value = options.targetLabel || t('全部作品');
     targetId.value = options.targetId || '';
     startedAt.value = Date.now();
@@ -195,9 +229,11 @@ export const useImportProgressStore = defineStore('importProgress', () => {
     retryCount.value = options.retry ? retryCount.value + 1 : 0;
   }
 
-  function taskStarted(_task: unknown, name = '') {
+  function taskStarted(task: unknown, name = '') {
     if (status.value !== 'running') return;
     if (name) currentName.value = name;
+    const order = (task as { order?: number } | null | undefined)?.order;
+    updateRetryItem(order, 'running', '');
   }
 
   function taskSettled(_task: unknown, bytes = 0) {
@@ -216,16 +252,18 @@ export const useImportProgressStore = defineStore('importProgress', () => {
     currentName.value = name || '';
   }
 
-  function addSaved(count = 1) {
+  function addSaved(count = 1, order?: number) {
     const settled = Math.max(0, Number(count) || 0);
     saved.value += settled;
     pending.value = Math.max(0, pending.value - settled);
+    updateRetryItem(order, 'saved', '');
   }
 
-  function addSkipped(count = 1) {
+  function addSkipped(count = 1, order?: number) {
     const settled = Math.max(0, Number(count) || 0);
     skipped.value += settled;
     pending.value = Math.max(0, pending.value - settled);
+    updateRetryItem(order, 'skipped', '');
   }
 
   function recordFailure({ name = '', reason = t('无法读取这个文件'), kind = '', files = null, order, retryable }: { name?: string; reason?: string; kind?: string; files?: FileList | File[] | null; order?: number; retryable?: boolean } = {}) {
@@ -248,6 +286,7 @@ export const useImportProgressStore = defineStore('importProgress', () => {
     failed.value++;
     pending.value = Math.max(0, pending.value - 1);
     retryFiles.value = nextEntries.flatMap(entry => entry.files);
+    updateRetryItem(order, 'failed', normalizedReason);
   }
 
   function requestCancel() {
@@ -285,6 +324,7 @@ export const useImportProgressStore = defineStore('importProgress', () => {
     failures.value = [];
     failureEntries.value = [];
     failureSeq = 0;
+    retryItems.value = [];
     targetLabel.value = t('全部作品');
     targetId.value = '';
     startedAt.value = 0;
@@ -308,6 +348,7 @@ export const useImportProgressStore = defineStore('importProgress', () => {
     skipped,
     failed,
     failures,
+    retryItems,
     targetLabel,
     targetId,
     startedAt,

@@ -180,7 +180,9 @@ let renderRunId = 0;
 let renderBusy = false;
 const queuedTurns: { direction: string; index: number }[] = [];
 let settlingCover = false;
+const SKELETON_SHOW_DELAY_MS = 280;
 let loadingIndicatorTimer: number | null = null;
+let gestureLoadingTimer: number | null = null;
 let loadingFadeAnim: Animation | null = null;
 let skeletonRevealTimer: number | null = null;
 let enhanceGeneration = 0;
@@ -194,6 +196,12 @@ function clearLoadingIndicatorTimer() {
     loadingFadeAnim = null;
   }
 }
+function clearGestureLoadingTimer() {
+  if (gestureLoadingTimer !== null) {
+    window.clearTimeout(gestureLoadingTimer);
+    gestureLoadingTimer = null;
+  }
+}
 function clearSkeletonReveal() {
   if (skeletonRevealTimer !== null) {
     window.clearTimeout(skeletonRevealTimer);
@@ -203,6 +211,7 @@ function clearSkeletonReveal() {
 }
 function revealFromSkeleton(slot: number) {
   clearLoadingIndicatorTimer();
+  clearGestureLoadingTimer();
   clearSkeletonReveal();
   const el = stageEls[slot];
   if (!el || prefersReducedMotion()) {
@@ -212,7 +221,7 @@ function revealFromSkeleton(slot: number) {
   const isDouble = el.classList.contains('is-cover-loading-double');
   stageEls.forEach((stage, index) => {
     if (!stage) return;
-    stage.classList.remove('is-cover-loading', 'is-cover-revealing', 'is-cover-loading-double');
+    stage.classList.remove('is-cover-pending', 'is-cover-loading', 'is-cover-revealing', 'is-cover-loading-double');
     stage.style.opacity = index === slot ? '1' : '0';
     stage.style.transform = 'translate3d(0,0,0)';
     stage.style.zIndex = index === slot ? '20' : '10';
@@ -298,7 +307,7 @@ function buildSlotVM(pair: ReaderPage[], total: number): SlotVM {
   const folios = resolveReaderFolios(pair, {
     rtl,
     singleOnRight: reader.effectiveDouble && !isManga.value,
-    startIndex: Math.max(0, reader.activePages.indexOf(pair[0]!))
+    startIndex: Math.max(0, pair[0]?.index ?? ((pair[0]?.pageNumber ?? 1) - 1))
   });
   if (pair.length === 1) {
     return {
@@ -411,11 +420,12 @@ function prepareSlot(
 }
 
 function showSlot(slot: number, settled = true) {
+  clearGestureLoadingTimer();
   clearSkeletonReveal();
   lastStageVisualChangeAt = performance.now();
   stageEls.forEach((element, index) => {
     if (!element) return;
-    element.classList.remove('is-cover-loading', 'is-cover-revealing', 'is-cover-loading-double');
+    element.classList.remove('is-cover-pending', 'is-cover-loading', 'is-cover-revealing', 'is-cover-loading-double');
     element.style.opacity = index === slot ? '1' : '0';
     element.style.transform = 'translate3d(0,0,0)';
     element.style.zIndex = index === slot ? '20' : '10';
@@ -461,6 +471,7 @@ function fadeBuffer(outgoing: HTMLElement, incoming: HTMLElement, slot: number) 
 
 function stopPaperTurn() {
   clearLoadingIndicatorTimer();
+  clearGestureLoadingTimer();
   cancelBufferAnimations();
   previewGeneration++;
   gesturePreview = null;
@@ -711,7 +722,7 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
               outStage.classList.add('pointer-events-none');
             }
           }
-        }, 120);
+        }, SKELETON_SHOW_DELAY_MS);
       }
       const prepared = await prepareSlot(nextSlot, pair, total, valid);
       if (!valid()) return;
@@ -904,8 +915,18 @@ function prepareGestureTurn() {
   const createController = (pendingContent: boolean, snapshot: PageSnapshotTexture | null = null, peelCurrent = false) => {
     resetStageTransform();
     const incoming = stageEls[nextSlot]!;
-    incoming.classList.toggle('is-cover-loading', pendingContent);
-    incoming.classList.toggle('is-cover-loading-double', pendingContent && pair.length === 2);
+    clearGestureLoadingTimer();
+    incoming.classList.remove('is-cover-loading', 'is-cover-revealing', 'is-cover-loading-double');
+    incoming.classList.toggle('is-cover-pending', pendingContent);
+    if (pendingContent && isManga.value) {
+      gestureLoadingTimer = window.setTimeout(() => {
+        gestureLoadingTimer = null;
+        if (!valid()) return;
+        incoming.classList.remove('is-cover-pending');
+        incoming.classList.add('is-cover-loading');
+        incoming.classList.toggle('is-cover-loading-double', pair.length === 2);
+      }, SKELETON_SHOW_DELAY_MS);
+    }
     const turnForward = peelCurrent && snapshot ? true : forward;
     const turnSide: TurnSide = peelCurrent && snapshot ? (-side as TurnSide) : side;
     const controller = createPageTurn({
@@ -991,12 +1012,15 @@ function prepareGestureTurn() {
       })
     : null;
   preview.ready = prepareSlot(nextSlot, pair, reader.activePages.length, valid, Boolean(isManga.value)).then(async ready => {
+    if (!valid()) return false;
+    clearGestureLoadingTimer();
     if (!ready) {
-      if (style === 'slide' && valid()) stageEls[nextSlot]?.classList.remove('is-cover-loading', 'is-cover-loading-double');
+      if (style === 'slide') stageEls[nextSlot]?.classList.remove('is-cover-pending', 'is-cover-loading', 'is-cover-loading-double');
       return false;
     }
     if (style === 'slide') {
       const targetStage = stageEls[nextSlot];
+      targetStage?.classList.remove('is-cover-pending');
       if (targetStage?.classList.contains('is-cover-loading') && !prefersReducedMotion()) {
         targetStage.classList.remove('is-cover-loading');
         clearSkeletonReveal();
@@ -1027,6 +1051,7 @@ function prepareGestureTurn() {
     return true;
   }).catch(error => {
     if (valid()) {
+      clearGestureLoadingTimer();
       console.warn('跟手翻页准备失败', error);
       if (preview.commitToken === null) stopPaperTurn();
     }
@@ -1036,6 +1061,7 @@ function prepareGestureTurn() {
 }
 
 function cancelGestureTurn(velocity = 0) {
+  clearGestureLoadingTimer();
   const controller = gesturePreview?.controller;
   previewGeneration++;
   gesturePreview = null;

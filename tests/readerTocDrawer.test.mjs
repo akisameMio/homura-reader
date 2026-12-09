@@ -60,7 +60,7 @@ const drawer = await compile('ReaderTocDrawer', [
 ]);
 const { default: ReaderTocDrawer } = await import(drawer);
 
-async function mount({ collection = true, manga = false, pdf = false, outline = null, openResult = true, compact = false } = {}) {
+async function mount({ collection = true, manga = false, pdf = false, outline = null, openResult = true, compact = false, pageCount = 3, currentIndex = 1 } = {}) {
   window.innerWidth = compact ? 390 : 1440;
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -73,12 +73,12 @@ async function mount({ collection = true, manga = false, pdf = false, outline = 
     },
     currentCollection: collection ? { id: 'shelf', title: '测试书库' } : null,
     collectionBooks: [{ id: 'a', title: '当前书本' }, { id: 'b', title: '下一本书' }],
-    activePages: [
+    activePages: manga ? Array.from({ length: pageCount }) : [
       { chapterIndex: 0, title: '第一章' },
       { chapterIndex: 0, title: '第一章' },
       { chapterIndex: 1, title: '第二章' }
     ],
-    currentIndex: 1,
+    currentIndex,
     openingBook: false,
     jumpToPage(index) { calls.push(['jump', index]); },
     async openCollectionBook(id) { calls.push(['open', id]); return openResult; }
@@ -212,6 +212,40 @@ test('PDF 有书签目录时按书签显示并跳转到对应页', async () => {
     buttons[2].click();
     assert.deepEqual(context.calls, [['jump', 2]]);
     assert.equal(context.ui.tocOpen, false);
+  } finally { context.cleanup(); }
+});
+
+test('大部漫画目录在抽屉尺寸落定前也只挂载附近行，支持键盘定位和输入页码', async t => {
+  const prototype = window.Element.prototype;
+  const original = Object.getOwnPropertyDescriptor(prototype, 'clientHeight');
+  Object.defineProperty(prototype, 'clientHeight', {
+    ...original,
+    get() {
+      return this.classList.contains('reader-toc-scroll') ? 130_000 : original.get.call(this);
+    }
+  });
+  t.after(() => Object.defineProperty(prototype, 'clientHeight', original));
+  const context = await mount({ manga: true, pageCount: 13000, currentIndex: 9999, compact: true });
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    const buttons = () => [...document.querySelectorAll('.reader-toc-pages button')];
+    const current = document.querySelector('.reader-toc-pages [aria-current="page"]');
+    assert.equal(current.textContent, '10000');
+    assert.ok(buttons().length < 150);
+    current.focus();
+    current.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    await nextTick();
+    assert.equal(document.activeElement.textContent, '13000');
+    assert.ok(buttons().length < 150);
+
+    const input = document.querySelector('.reader-toc-jump input');
+    input.value = '12345';
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    input.form.requestSubmit();
+    assert.deepEqual(context.calls, [['jump', 12344]]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(buttons().length, 0);
+    assert.equal(document.activeElement, context.trigger);
   } finally { context.cleanup(); }
 });
 

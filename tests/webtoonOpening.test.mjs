@@ -13,38 +13,7 @@ const vueUrl = pathToFileURL(require.resolve('vue')).href;
 const dom = new JSDOM('<div id="app"></div>', { url: 'http://localhost/' });
 const { window } = dom;
 
-let layoutState = {
-  clientHeight: 600,
-  gap: 8,
-  defaultUnloadedHeight: 500,
-  decodedHeights: new Map(),
-  offsetMode: 'normal',
-  throwOnInstant: false,
-  resizeCallbacks: new Set()
-};
-
-function pageHeightFor(idx) {
-  if (layoutState.decodedHeights.has(idx)) return layoutState.decodedHeights.get(idx);
-  return layoutState.defaultUnloadedHeight;
-}
-
-function pageTopFor(idx) {
-  if (layoutState.offsetMode === 'all-zero') return 0;
-  let top = 0;
-  for (let i = 0; i < idx; i++) {
-    top += pageHeightFor(i) + layoutState.gap;
-  }
-  return top;
-}
-
-function totalMangaHeight(count) {
-  if (layoutState.offsetMode === 'all-zero') return 0;
-  let total = 72;
-  for (let i = 0; i < count; i++) {
-    total += pageHeightFor(i) + layoutState.gap;
-  }
-  return total;
-}
+let layoutState;
 
 let rafQueue = [];
 let rafId = 1;
@@ -57,10 +26,6 @@ Object.assign(globalThis, {
   SVGElement: window.SVGElement,
   Node: window.Node,
   getComputedStyle: window.getComputedStyle.bind(window),
-  IntersectionObserver: class {
-    observe() {}
-    disconnect() {}
-  },
   ResizeObserver: class {
     constructor(callback) {
       this.callback = callback;
@@ -87,39 +52,20 @@ function flushAnimationFrames() {
   for (const item of batch) item.cb(performance.now());
 }
 
-Object.defineProperty(window.HTMLElement.prototype, 'offsetParent', {
-  get() {
-    if (this.classList?.contains('webtoon-page')) return this.parentElement;
-    return document.body;
-  }
-});
+Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { get: () => 400 });
 
-Object.defineProperty(window.HTMLElement.prototype, 'offsetTop', {
-  get() {
-    if (this.classList?.contains('webtoon-page')) {
-      const idx = Number(this.id.replace('webtoon-page-', ''));
-      return pageTopFor(idx);
-    }
-    return 0;
-  }
-});
-
-Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', {
-  get() {
-    if (this.matches?.('[data-reader-scroll]')) return layoutState.clientHeight;
-    if (this.classList?.contains('webtoon-page')) {
-      const idx = Number(this.id.replace('webtoon-page-', ''));
-      return pageHeightFor(idx);
-    }
-    return layoutState.clientHeight;
-  }
-});
+Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', { get: () => layoutState.clientHeight });
 
 Object.defineProperty(window.HTMLElement.prototype, 'scrollHeight', {
   get() {
     if (this.matches?.('[data-reader-scroll]')) {
-      const mangaCount = this.querySelectorAll('.webtoon-page').length;
-      if (mangaCount > 0) return totalMangaHeight(mangaCount);
+      if (this.dataset.webtoonFit) {
+        return Array.from(this.children).reduce((height, child) => {
+          if (child.style.display === 'none') return height;
+          const childHeight = child.style.height.startsWith('calc(') ? 72 : parseFloat(child.style.height) || 0;
+          return height + childHeight + (parseFloat(child.style.marginBottom) || 0);
+        }, 16);
+      }
       return this.querySelectorAll('[data-novel-section]').length * 1000;
     }
     return 0;
@@ -129,13 +75,6 @@ Object.defineProperty(window.HTMLElement.prototype, 'scrollHeight', {
 window.HTMLElement.prototype.getBoundingClientRect = function () {
   if (this.matches?.('[data-reader-scroll]')) {
     return { top: 0, bottom: layoutState.clientHeight, height: layoutState.clientHeight, left: 0, right: 400, width: 400 };
-  }
-  if (this.classList?.contains('webtoon-page')) {
-    const root = this.closest('[data-reader-scroll]');
-    const idx = Number(this.id.replace('webtoon-page-', ''));
-    const top = pageTopFor(idx) - (root?.scrollTop || 0);
-    const height = pageHeightFor(idx);
-    return { top, bottom: top + height, height, left: 0, right: 400, width: 400 };
   }
   if (this.matches?.('[data-novel-section]')) {
     const idx = Number(this.id.replace('webtoon-page-', ''));
@@ -150,19 +89,6 @@ window.HTMLElement.prototype.scrollTo = function (options) {
   }
   const maxScroll = Math.max(0, this.scrollHeight - this.clientHeight);
   this.scrollTop = Math.min(maxScroll, Math.max(0, Number(options?.top) || 0));
-};
-
-window.HTMLElement.prototype.scrollIntoView = function (options) {
-  if (layoutState.throwOnInstant && options?.behavior === 'instant') {
-    throw new TypeError("Failed to execute 'scrollIntoView' on 'Element': The provided value 'instant' is not a valid enum value of type ScrollBehavior.");
-  }
-  const root = this.closest?.('[data-reader-scroll]');
-  if (!root) return;
-  if (this.classList?.contains('webtoon-page')) {
-    const idx = Number(this.id.replace('webtoon-page-', ''));
-    const maxScroll = Math.max(0, root.scrollHeight - root.clientHeight);
-    root.scrollTop = Math.min(maxScroll, Math.max(0, pageTopFor(idx)));
-  }
 };
 
 const IMPORT_FROM_RE = /^import\s+(?:type\s+)?[\s\S]*?\s+from\s+['"]([^'"]+)['"];?/gm;
@@ -279,7 +205,6 @@ function makeReaderState(book, currentIndex, layout = {}) {
       ...layout
     },
     webtoonBounds: { atStart: false, atEnd: false },
-    webtoonObserver: null,
     webtoonScrollBy: null,
     webtoonScrollTo: null,
     pageIndicator: '1 / 1',
@@ -292,10 +217,6 @@ function resetTestEnv(overrides = {}) {
   rafQueue = [];
   layoutState = {
     clientHeight: 600,
-    gap: 8,
-    defaultUnloadedHeight: 500,
-    decodedHeights: new Map(),
-    offsetMode: 'normal',
     throwOnInstant: false,
     resizeCallbacks: new Set(),
     ...overrides
@@ -308,7 +229,7 @@ async function flushMicrotasks(rounds = 8) {
 
 test('稳定尺寸 EPUB 漫画在条漫开屏（首页与第 30 页）正确触发 first-frame', async () => {
   for (const initialIndex of [0, 30]) {
-    resetTestEnv({ defaultUnloadedHeight: 500 });
+    resetTestEnv();
     const book = makeMangaBook(50, true);
     globalThis.webtoonOpeningTestReader = makeReaderState(book, initialIndex);
     const decoded = [];
@@ -341,7 +262,7 @@ test('稳定尺寸 EPUB 漫画在条漫开屏（首页与第 30 页）正确触�
       } else {
         assert.equal(events[0].cover, null);
         const root = document.querySelector('[data-reader-scroll]');
-        assert.equal(root.scrollTop, pageTopFor(initialIndex), '恢复第 30 页时应提前对齐滚动位置');
+        assert.equal(root.scrollTop, 8 + initialIndex * (504 + 8) - 56, '恢复第 30 页时应提前对齐滚动位置');
       }
       assert.ok(decoded.includes(initialIndex));
     } finally {
@@ -352,8 +273,8 @@ test('稳定尺寸 EPUB 漫画在条漫开屏（首页与第 30 页）正确触�
   delete globalThis.webtoonOpeningTestDecode;
 });
 
-test('挂载瞬间容器未布局且偏移全为 0 时，不回落末页并等布局就绪后正常完成开屏', async () => {
-  resetTestEnv({ clientHeight: 0, offsetMode: 'all-zero', defaultUnloadedHeight: 500 });
+test('挂载瞬间容器未布局时，不回落末页并等布局就绪后正常完成开屏', async () => {
+  resetTestEnv({ clientHeight: 0 });
   const book = makeMangaBook(50, true);
   globalThis.webtoonOpeningTestReader = makeReaderState(book, 0);
   const decoded = [];
@@ -383,7 +304,6 @@ test('挂载瞬间容器未布局且偏移全为 0 时，不回落末页并等�
     assert.equal(events.length, 0, '容器 clientHeight=0 时不应过早报告首帧就绪');
 
     layoutState.clientHeight = 600;
-    layoutState.offsetMode = 'normal';
     for (const cb of layoutState.resizeCallbacks) cb();
     flushAnimationFrames();
     await flushMicrotasks(12);
@@ -400,7 +320,7 @@ test('挂载瞬间容器未布局且偏移全为 0 时，不回落末页并等�
 });
 
 test('无预设尺寸 EPUB 漫画在第 30 页（大于窗口阈值 18）重开时不死锁且优先解码目标页附近', async () => {
-  resetTestEnv({ defaultUnloadedHeight: 0 });
+  resetTestEnv();
   const book = makeMangaBook(50, false);
   globalThis.webtoonOpeningTestReader = makeReaderState(book, 30);
   const decoded = [];
@@ -408,7 +328,6 @@ test('无预设尺寸 EPUB 漫画在第 30 页（大于窗口阈值 18）重开�
     const idx = pageObj.nativeIndex;
     decoded.push(idx);
     await Promise.resolve();
-    layoutState.decodedHeights.set(idx, 500);
     imgEl.setAttribute('src', `blob:page-${idx}`);
     Object.defineProperty(imgEl, 'complete', { value: true, configurable: true });
     Object.defineProperty(imgEl, 'naturalWidth', { value: 800, configurable: true });
@@ -443,7 +362,7 @@ test('无预设尺寸 EPUB 漫画在第 30 页（大于窗口阈值 18）重开�
 
 test('旧版 Android WebView 不支持 behavior="instant" 时漫画与小说条漫恢复进度不抛异常', async () => {
   for (const mode of ['manga', 'novel']) {
-    resetTestEnv({ throwOnInstant: true, defaultUnloadedHeight: 500 });
+    resetTestEnv({ throwOnInstant: true });
     const book = mode === 'manga'
       ? makeMangaBook(40, true)
       : { id: 'novel-1', type: 'novel', format: 'epub', title: 'Novel' };
@@ -486,6 +405,54 @@ test('旧版 Android WebView 不支持 behavior="instant" 时漫画与小说条�
   }
   delete globalThis.webtoonOpeningTestReader;
   delete globalThis.webtoonOpeningTestDecode;
+});
+
+test('超长条漫只挂载可视窗口，跨段跳页和滑条仍指向整卷', async () => {
+  resetTestEnv();
+  const book = makeMangaBook(13000, true);
+  for (const item of book.pageItems) item.imageHeight = 8000;
+  for (const item of book.pageItems.slice(-4)) {
+    item.imageWidth = 0;
+    item.imageHeight = 0;
+  }
+  const state = makeReaderState(book, 9400, { webtoonFit: 'wide' });
+  globalThis.webtoonOpeningTestReader = state;
+  globalThis.webtoonOpeningTestDecode = async (imgEl, item) => {
+    imgEl.setAttribute('src', `blob:page-${item.nativeIndex}`);
+    Object.defineProperties(imgEl, {
+      complete: { value: true },
+      naturalWidth: { value: 800 },
+      naturalHeight: { value: item.nativeIndex >= 12996 ? 300 : 8000 }
+    });
+    return true;
+  };
+  const app = createApp({ render: () => h(WebtoonView, { opening: false }) });
+  app.mount('#app');
+  try {
+    await flushMicrotasks(20);
+    const root = document.querySelector('[data-reader-scroll]');
+    const pages = () => root.querySelectorAll('.webtoon-page');
+    const inWindow = index => !!root.querySelector(`#webtoon-page-${index}`);
+    assert.equal(state.currentIndex, 9400);
+    assert.ok(inWindow(9400) && pages().length <= 20);
+    assert.ok(root.scrollHeight < 17_000_000);
+
+    state.webtoonScrollTo(100);
+    await flushMicrotasks(20);
+    assert.equal(state.currentIndex, 100);
+    assert.ok(inWindow(100) && !inWindow(9400));
+
+    state.webtoonScrollToRatio(1);
+    await flushMicrotasks(20);
+    assert.equal(state.currentIndex, 12999);
+    assert.ok(inWindow(12999) && pages().length <= 20);
+    assert.equal(state.webtoonScrollRatio, 1);
+    assert.equal(state.webtoonBounds.atEnd, true);
+  } finally {
+    app.unmount();
+    delete globalThis.webtoonOpeningTestReader;
+    delete globalThis.webtoonOpeningTestDecode;
+  }
 });
 
 test('ReaderModal 在 WebtoonView 挂载时已解除外层 display: none 隐藏', async () => {
@@ -621,7 +588,7 @@ test('流式 EPUB 在纵向滚动视图挂载 Shadow DOM，注入原书样式，
 
 test('条漫开屏时页面解码悬挂但图已加载完成，仍必须补报首帧而不是等到 App 超时兜底', async () => {
   for (const initialIndex of [0, 20]) {
-    resetTestEnv({ defaultUnloadedHeight: 500 });
+    resetTestEnv();
     const book = makeMangaBook(50, false);
     globalThis.webtoonOpeningTestReader = makeReaderState(book, initialIndex);
     globalThis.webtoonOpeningTestDecode = async (imgEl, pageObj) => {

@@ -14,6 +14,7 @@ import {
   runBitmapEncodeTask
 } from './computeWorkerClient.ts';
 import { isAndroid } from './platform.ts';
+import { setPageItemUrl } from './pagination.ts';
 import { createPriorityQueue, type PriorityQueue, type TaskPriority } from './priorityQueue.ts';
 import PdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
@@ -91,7 +92,7 @@ function rememberRenderedUrl(document: PdfDocLike, pageItem: PdfPageItem, url: s
     const evicted = renderedUrls.shift()!;
     if (evicted.pageItem.url === evicted.url) {
       URL.revokeObjectURL(evicted.url);
-      evicted.pageItem.url = '';
+      setPageItemUrl(evicted.pageItem, '');
     }
   }
 }

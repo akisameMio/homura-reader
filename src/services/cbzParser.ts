@@ -10,11 +10,11 @@ import type { Book } from '../types.ts';
 import { openRemoteZip } from './remoteZip.ts';
 import { canUseComputeWorker } from './computeWorkerClient.ts';
 import {
+  archiveFallbackSizeError,
   canUseNativeArchive,
   clearNativeArchiveBookCache,
   closeNativeArchive,
   openNativeArchive,
-  NATIVE_ONLY_ARCHIVE_BYTES,
   readNativePageBlob,
   shouldFallbackNativeArchive
 } from './nativeArchive.ts';
@@ -116,13 +116,14 @@ export async function parseCbzFileLazy(file: File | null | undefined, options: C
         name
       });
     } catch (err) {
-      if (archiveSize > NATIVE_ONLY_ARCHIVE_BYTES || !shouldFallbackNativeArchive(err)) throw err;
+      if (!shouldFallbackNativeArchive(err)) throw err;
+      const sizeError = archiveFallbackSizeError(archiveSize, true, err);
+      if (sizeError) throw sizeError;
       console.warn('[HOMURA] 原生压缩包解析失败，回退 JSZip', err);
     }
   }
-  if (archiveSize > NATIVE_ONLY_ARCHIVE_BYTES) {
-    throw new Error('超过 4 GiB 的压缩包需要原生读取');
-  }
+  const sizeError = archiveFallbackSizeError(archiveSize, !!options.nativePath || !!options.loadFallbackFile);
+  if (sizeError) throw sizeError;
   const fallbackFile = typeof options.loadFallbackFile === 'function'
     ? await options.loadFallbackFile()
     : file;

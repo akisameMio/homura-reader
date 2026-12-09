@@ -417,8 +417,9 @@ const buttonWidth = computed(() => {
   const labelLength = [...String(heldAction.value.label || '')].length;
   const iconWidth = heldAction.value.icon ? 20 : 0;
   const iconGap = heldAction.value.icon ? 7 : 0;
+  const minWidth = surface.value === 'import' ? 126 : 104;
   const actionWidth = Math.ceil(30 + iconWidth + iconGap + labelLength * 13.2);
-  return Math.min(Math.floor(surfaceWidth.value * 0.58), Math.max(104, actionWidth));
+  return Math.min(Math.floor(surfaceWidth.value * 0.58), Math.max(minWidth, actionWidth));
 });
 const buttonTitle = computed(() => (
   actionFaceShown.value ? heldAction.value?.label || t('处理中') : importButtonTitle.value

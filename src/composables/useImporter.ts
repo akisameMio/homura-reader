@@ -27,10 +27,10 @@ import {
   stageNativePathSource
 } from '../services/restore.ts';
 import {
+  archiveFallbackSizeError,
   canUseNativeArchive,
   canUseNativePdf,
   closeNativeArchive,
-  NATIVE_ONLY_ARCHIVE_BYTES,
   openNativePdf,
   releaseNativeArchiveSession,
   shouldFallbackNativeArchive
@@ -51,7 +51,6 @@ import {
 import { createCoverThumbnail } from '../services/coverThumb.ts';
 import { releaseReadingResources } from '../services/readingSession.ts';
 import { runShelfMutation } from '../services/mutationQueue.ts';
-import { NativeErrorCode } from '../services/nativeRuntime.ts';
 import { fingerprintNativeReference, openNativeReferenceSource, pickNativeReferenceFiles, pickNativeReferenceFolder, readNativeReferenceFile } from '../services/nativeReference.ts';
 import { releaseUnusedReferences } from '../services/bookStorage.ts';
 import { parseRangeBook } from '../services/rangeBook.ts';
@@ -653,12 +652,13 @@ export function useImporter() {
         nativePath = staged.nativePath;
         if (viaNativePath) metrics.nativeStageMs += now() - started;
       } catch (err) {
-        if (file.size > NATIVE_ONLY_ARCHIVE_BYTES || !shouldFallbackNativeImport(err)) {
+        const fallbackError = shouldFallbackNativeImport(err) ? archiveFallbackSizeError(file.size, true, err) : err;
+        if (fallbackError) {
           console.warn('[HOMURA] 原生 EPUB 预存被拒绝', err);
           // 安全、超限或大型压缩包的原生失败都不会回退；已写一半的 AppData 也要回收，
           // 否则会留下没有书目指向的孤儿文件。
           await removeNativeBookDir(bookId).catch(() => {});
-          markTaskFailure(task, err);
+          markTaskFailure(task, fallbackError);
           return null;
         }
         // Android 的 content:// 授权只存在于当前选择会话。普通复制失败时
@@ -690,69 +690,29 @@ export function useImporter() {
 
     const parseStarted = now();
     let book: Book | null = null;
-    const parseOptions = {
-      id: bookId,
-      name: file.name,
-      nativePath,
-      archiveSize: source.size,
-      loadFallbackFile: nativePath
-        ? () => file.nativeReference
-          ? readNativeReferenceFile(file.nativeReference, source)
-          : materializeStagedNativeImportFile(file, nativePath)
-        : undefined
-    };
-    const parseFullEpub = () => parseEpubFile(file, parseOptions);
     importProgress.setPhase('parse');
-    let parseFailure: unknown = null;
     try {
-      let metadataError: unknown = null;
-      try {
-        book = await parseEpubFile(file, { ...parseOptions, metadataOnly: true });
-      } catch (err) {
-        metadataError = err;
-        parseFailure = err;
-      }
-
-      if (metadataError) {
-        const metadataCode = (metadataError as { code?: string }).code;
-        const canRetryFull = metadataCode !== NativeErrorCode.SECURITY_LIMIT
-          && metadataCode !== NativeErrorCode.LIMIT_EXCEEDED
-          && metadataCode !== NativeErrorCode.CANCELLED
-          && (source.size || file.size) <= NATIVE_ONLY_ARCHIVE_BYTES;
-        if (!canRetryFull) {
-          console.warn('[HOMURA] EPUB 被安全或限额规则拒绝，不再回退', metadataError);
-        } else {
-          try {
-            book = await parseFullEpub();
-          } catch (fullError) {
-            console.warn('[HOMURA] EPUB 解析失败', fullError);
-            parseFailure = fullError;
-          }
-        }
-      } else if (book?.needsFullParse || (book?.type === 'manga' && !book.pageItems?.length)
-        || (book?.type === 'epub' && managedImportFiles.has(task.file!))) {
-        if (IMPORT_TIMING_ENABLED) console.info('[HOMURA] EPUB 元数据采样不足，回退全量解析');
-        try {
-          book = await parseFullEpub();
-        } catch (fullError) {
-          if (book?.needsFullParse) {
-            console.warn('[HOMURA] EPUB 解析失败', fullError);
-            parseFailure = fullError;
-            book = null;
-          } else {
-            // 漫画索引失败时仍允许入架，首次打开会回退到完整解析。
-            console.warn('[HOMURA] EPUB 漫画页清单生成失败，保留元数据', fullError);
-          }
-        }
-      }
+      book = await parseEpubFile(file, {
+        id: bookId,
+        name: file.name,
+        nativePath,
+        archiveSize: source.size,
+        forImport: true,
+        metadataOnly: !managedImportFiles.has(task.file!),
+        loadFallbackFile: nativePath
+          ? () => file.nativeReference
+            ? readNativeReferenceFile(file.nativeReference, source)
+            : materializeStagedNativeImportFile(file, nativePath)
+          : undefined
+      });
+    } catch (err) {
+      console.warn('[HOMURA] EPUB 解析失败', err);
+      markTaskFailure(task, err);
     } finally {
       metrics.parseMs += now() - parseStarted;
+      if (!book && nativePath && !file.nativeReference) await removeNativeBookDir(bookId).catch(() => {});
     }
-    if (!book) {
-      markTaskFailure(task, parseFailure || new Error(t('无法解析 EPUB')));
-      if (nativePath) await removeNativeBookDir(bookId).catch(() => {});
-      return null;
-    }
+    if (!book) return null;
     book.nativeArchiveStaged = !!nativePath && !file.nativeReference;
     const pageManifest = createNativeMangaManifest(book);
     if (pageManifest) source = { ...source, nativePageManifest: pageManifest } as BookSource;
@@ -779,10 +739,11 @@ export function useImporter() {
         nativePath = staged.nativePath as string;
         if (viaNativePath) metrics.nativeStageMs += now() - started;
       } catch (err) {
-        if (file.size > NATIVE_ONLY_ARCHIVE_BYTES || !shouldFallbackNativeImport(err)) {
+        const fallbackError = shouldFallbackNativeImport(err) ? archiveFallbackSizeError(file.size, true, err) : err;
+        if (fallbackError) {
           console.warn('[HOMURA] 原生压缩包预存被拒绝', err);
           await removeNativeBookDir(bookId).catch(() => {});
-          markTaskFailure(task, err);
+          markTaskFailure(task, fallbackError);
           return null;
         }
         if (isAndroidContentUri(file.nativePath)) {
@@ -1407,7 +1368,7 @@ export function useImporter() {
           importProgress.setPhase('save');
           if (!keep) {
             metrics.skipped++;
-            importProgress.addSkipped(1);
+            importProgress.addSkipped(1, task?.order);
             await discardParsedBook(book);
             continue;
           }
@@ -1441,7 +1402,7 @@ export function useImporter() {
       const task = taskByBookId.get(book.id);
       if (task) onSaved(book, task);
       metrics.saved++;
-      importProgress.addSaved(1);
+      importProgress.addSaved(1, task?.order);
     };
     importProgress.setPhase('save');
     importProgress.setCurrentName(
@@ -1536,7 +1497,8 @@ export function useImporter() {
         skipped: preflight.skipped,
         targetId,
         targetLabel: targetLabel || targetCollection?.title || t('全部作品'),
-        retry
+        retry,
+        retryItems: retry ? importTasks.map((task, order) => ({ order, name: task.title || t('未命名文件') })) : undefined
       });
 
       const savedBooks: Book[] = [];

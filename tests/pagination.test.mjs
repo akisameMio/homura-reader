@@ -452,6 +452,31 @@ test('没有后备来源的纯 URL 页不会被回收', () => {
   assert.equal(pages[1].url, 'data:image/svg+xml;utf8,page-2');
 });
 
+test('大部漫画只检查已载入的页图 URL，回收后可再次加载', async () => {
+  const file = new Blob(['page']);
+  const items = Array.from({ length: 13000 }, () => ({ file, url: '' }));
+  let reads = 0;
+  const pageItems = new Proxy(items, {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const book = { type: 'manga', pageItems };
+  buildActivePages(book, {}, null);
+  const old = await ensurePageUrlLoaded(items[2]);
+  const current = await ensurePageUrlLoaded(items[9500]);
+  reads = 0;
+  releaseDistantPageUrls(book, 9500);
+  assert.equal(reads, 1);
+  assert.equal(items[2].url, '');
+  assert.equal(items[9500].url, current);
+  assert.notEqual(await ensurePageUrlLoaded(items[2]), old);
+  releaseBookPageUrls(book);
+  assert.equal(items[2].url, '');
+  assert.equal(items[9500].url, '');
+});
+
 test('原生页优先返回 asset URL，不走字节拷贝', async () => {
   const calls = [];
   window.__TAURI__ = {
@@ -474,6 +499,25 @@ test('原生页优先返回 asset URL，不走字节拷贝', async () => {
   } finally {
     delete window.__TAURI__;
   }
+});
+
+test('原生页触发限额时停止读取，不再通过 Blob 通道重复提取', async t => {
+  const original = window.__TAURI__;
+  const calls = [];
+  window.__TAURI__ = {
+    core: {
+      invoke: async command => {
+        calls.push(command);
+        throw 'NATIVE_LIMIT_EXCEEDED: 单页图片过大';
+      },
+      convertFileSrc: () => 'http://asset.localhost/page'
+    }
+  };
+  t.after(() => { window.__TAURI__ = original; });
+  const item = { nativeArchiveId: 'book-1', nativeIndex: 1 };
+  assert.equal(await ensurePageUrlLoaded(item), '');
+  assert.deepEqual(calls, ['extract']);
+  assert.equal(item.nativeAssetUnavailable, undefined);
 });
 
 test('asset 图片解码失败时清掉 URL，交给 Blob 通道重试', async () => {

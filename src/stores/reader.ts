@@ -214,7 +214,6 @@ export const useReaderStore = defineStore('reader', () => {
   const activePages = shallowRef<ReaderPage[]>([]);
   const preservedSpread = shallowRef<{ index: number; start: number } | null>(null);
   const renderToken = ref(0);
-  const webtoonObserver = shallowRef<ResizeObserver | null>(null);
   const lastWheelTurnTime = ref(0);
 
   // Double-Buffer State for 60fps / 120fps Hardware-Accelerated Page Turning
@@ -905,8 +904,6 @@ export const useReaderStore = defineStore('reader', () => {
     cancelNovelPagination();
     cancelPdfOutlineSchedule();
     renderToken.value++;
-    webtoonObserver.value?.disconnect();
-    webtoonObserver.value = null;
     for (const timer of [preloadTimer.value, resizeTimer.value, fontPaginationTimer]) {
       window.clearTimeout(timer ?? undefined);
     }
@@ -1552,7 +1549,6 @@ export const useReaderStore = defineStore('reader', () => {
     currentIndex,
     activePages,
     renderToken,
-    webtoonObserver,
     lastWheelTurnTime,
     currentStageModeKey,
     activeBufferSlot,

@@ -1,7 +1,4 @@
 <template>
-  <div v-if="!isAndroid && !currentCollection && pendingImportCount > 0" class="min-h-11 px-4 min-[900px]:px-7 pt-3 flex items-center">
-    <span class="shelf-import-status">{{ t('正在导入 {0} 本', { 0: pendingImportCount }) }}</span>
-  </div>
   <div v-if="currentCollection" class="relative mx-4 min-[900px]:mx-7 mt-2 flex items-center gap-2">
     <MdIconButton
       class="shelf-back-button w-11 h-11 shrink-0 rounded-full grid place-items-center text-[var(--md-on-secondary-container)]"
@@ -71,7 +68,6 @@ import { useViewport } from '../composables/useViewport.ts';
 import { compareBookTitles, normalizeBookTitle } from '../services/bookTitles.ts';
 import { collectionPath } from '../services/collections.ts';
 import { groupShelfBooks } from '../services/shelfSections.ts';
-import { isAndroid } from '../services/platform.ts';
 import { prefersReducedMotion } from '../services/spring.ts';
 import BookCard from './BookCard.vue';
 import ContinueReading from './ContinueReading.vue';
@@ -742,25 +738,6 @@ onBeforeUnmount(() => {
   }
 }
 
-.shelf-import-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
-  font-size: 12px;
-  font-weight: 600;
-}
-.shelf-import-status::before {
-  content: '';
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--md-primary);
-}
 .shelf-import-placeholder {
   pointer-events: none;
   overflow-anchor: none;

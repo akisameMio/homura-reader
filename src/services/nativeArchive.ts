@@ -17,6 +17,7 @@ import {
 
 // 大于 4 GiB 的 ZIP 不能交给 JSZip 整包载入 WebView 内存。
 export const NATIVE_ONLY_ARCHIVE_BYTES = 4 * 1024 * 1024 * 1024;
+const ANDROID_ARCHIVE_FALLBACK_BYTES = 64 * 1024 * 1024;
 
 const openArchives = new Set<string>();
 const lifecycleQueues = new Map<string, Promise<unknown>>();
@@ -81,6 +82,16 @@ const ARCHIVE_FALLBACK_CODES: Set<string> = new Set([
 export function shouldFallbackNativeArchive(error: unknown) {
   const normalized = normalizeNativeError(error, { feature: 'archive' });
   return ARCHIVE_FALLBACK_CODES.has(normalized.code);
+}
+
+export function archiveFallbackSizeError(size: number, nativeSource = false, cause?: unknown) {
+  if (isAndroid && (nativeSource || canUseNativeArchive()) && size > ANDROID_ARCHIVE_FALLBACK_BYTES) {
+    return Object.assign(new Error('Android 无法回退读取超过 64 MiB 的压缩包。请更新 HOMURA 或将文件拆成较小的分卷后重试。'), { cause });
+  }
+  if (size > NATIVE_ONLY_ARCHIVE_BYTES) {
+    return cause instanceof Error ? cause : new Error('超过 4 GiB 的压缩包需要原生读取');
+  }
+  return null;
 }
 
 // open / close 必须按压缩包串行，避免快速切书时 close 晚于下一轮 open 执行。
@@ -162,8 +173,10 @@ export function openNativePdf(
   });
 }
 
-export function extractNativePage(archiveId: string, index: number) {
-  return invokeNative('extract', { archiveId, index });
+export function extractNativePage(archiveId: string, index: number, prefetchIndices?: number[]) {
+  const args: Record<string, unknown> = { archiveId, index };
+  if (isAndroid && prefetchIndices) args.prefetchIndices = prefetchIndices;
+  return invokeNative('extract', args);
 }
 
 export function extractNativeEntry(archiveId: string, index: number) {
@@ -258,9 +271,9 @@ export function releaseNativeArchiveSession(book: ArchiveSessionBook | null | un
 }
 
 // 缓存文件位于 AppCache；读取路径由 plugin-fs 的 appcache 递归读权限覆盖。
-export async function ensureNativePageAsset(archiveId: string, index: number) {
+export async function ensureNativePageAsset(archiveId: string, index: number, prefetchIndices?: number[]) {
   if (!Number.isInteger(index)) return null;
-  const file = await extractNativePage(archiveId, index) as NativeFileResult | null | undefined;
+  const file = await extractNativePage(archiveId, index, prefetchIndices) as NativeFileResult | null | undefined;
   if (!file?.path) return null;
   const convertFileSrc = typeof window !== 'undefined'
     ? window.__TAURI__?.core?.convertFileSrc

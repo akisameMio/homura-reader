@@ -9,7 +9,8 @@ import { escapeHtml } from './utils.ts';
 import { clearOriginalImageSource, rememberOriginalImageSource } from './imageUpscaler.ts';
 import { resolveProseStyle, resolveReaderMetrics } from './readerLayout.ts';
 import { hasArchiveSource, readArchiveBlobByPath, readArchivePageBlob } from './archiveAccess.ts';
-import { ensureNativePageAsset } from './nativeArchive.ts';
+import { ensureNativePageAsset, shouldFallbackNativeArchive } from './nativeArchive.ts';
+import { isAndroid } from './platform.ts';
 import { createEpubColumnPaginator, shouldUseEpubColumns } from './epubColumns.ts';
 import { isIgnorableInlineAnchor, isTocLinkNode, normalizeInlineLinkLists } from './sanitize.ts';
 import type { Book, ChapterItem, ReaderPage, ReaderLayoutConfig } from '../types.ts';
@@ -23,6 +24,7 @@ export interface MangaPageItem {
   mobiRange?: [number, number] | null;
   mobiMime?: string;
   nativeArchiveId?: string | null;
+  nativeArchiveMode?: string;
   nativeIndex?: number;
   zipEntry?: unknown;
   render?: (options?: { priority?: 'high' | 'low' }) => Promise<unknown>;
@@ -78,9 +80,56 @@ let nativeAssetUsable = true;
 let nativeAssetFailureStreak = 0;
 const NATIVE_ASSET_FAILURE_LIMIT = 2;
 
+interface BookPageUrls {
+  items: MangaPageItem[];
+  loaded: Set<number>;
+}
+
+const bookPageUrls = new WeakMap<Book, BookPageUrls>();
+const pageUrlOwners = new WeakMap<MangaPageItem, { pages: BookPageUrls; index: number }>();
+
+function trackBookPageUrls(book: Book) {
+  const items = (book.pageItems || []) as MangaPageItem[];
+  const cached = bookPageUrls.get(book);
+  if (cached?.items === items) return cached;
+  const loaded = new Set<number>();
+  const urls = { items, loaded };
+  items.forEach((item, index) => {
+    if (!canReloadPageUrl(item)) return;
+    pageUrlOwners.set(item, { pages: urls, index });
+    if (item.url) loaded.add(index);
+  });
+  bookPageUrls.set(book, urls);
+  return urls;
+}
+
+export function setPageItemUrl(item: MangaPageItem, url: string | undefined) {
+  item.url = url;
+  const owner = pageUrlOwners.get(item);
+  if (owner) {
+    if (url) owner.pages.loaded.add(owner.index);
+    else owner.pages.loaded.delete(owner.index);
+  }
+  return url;
+}
+
 function canUseNativeAsset() {
   return typeof window !== 'undefined'
     && typeof window.__TAURI__?.core?.convertFileSrc === 'function';
+}
+
+function upcomingNativePages(page: MangaPageItem) {
+  if (!isAndroid || page.nativeArchiveMode === 'pages' || page.nativeArchiveMode === 'pdf') return undefined;
+  const owner = pageUrlOwners.get(page);
+  if (!owner) return undefined;
+  const upcoming: number[] = [];
+  for (const next of owner.pages.items.slice(owner.index + 1, owner.index + 3)) {
+    if (next.nativeArchiveId === page.nativeArchiveId && typeof next.nativeIndex === 'number'
+      && Number.isInteger(next.nativeIndex) && next.nativeIndex >= 0 && next.nativeIndex !== page.nativeIndex) {
+      upcoming.push(next.nativeIndex);
+    }
+  }
+  return upcoming;
 }
 
 // ---- 页面资源：漫画图 / EPUB 内嵌图按需生成 URL 并解码 ----
@@ -92,22 +141,22 @@ export async function ensurePageUrlLoaded(
   if (!pageObj || pageObj.signal?.aborted) return '';
   if (pageObj.url) return pageObj.url;
   if (pageObj.file) {
-    pageObj.url = URL.createObjectURL(pageObj.file);
-    return pageObj.url;
+    return setPageItemUrl(pageObj, URL.createObjectURL(pageObj.file));
   }
   // MOBI 漫画页只记录原文件里的记录区间，翻到哪页才切哪页的 Blob，避免整本解压进内存。
   if (pageObj.mobiFile && pageObj.mobiRange) {
     const [start, end] = pageObj.mobiRange;
-    pageObj.url = URL.createObjectURL(pageObj.mobiFile.slice(start, end, pageObj.mobiMime || ''));
-    return pageObj.url;
+    return setPageItemUrl(pageObj, URL.createObjectURL(pageObj.mobiFile.slice(start, end, pageObj.mobiMime || '')));
   }
-  // 原生页优先走 asset:// 直连：Android 已降采样转码，桌面直接复用原图，
+  // 原生页优先走 asset:// 直连：Android 按需降采样，桌面直接复用原图，
   // WebView 只读本地文件，不再把整页字节经 IPC 拷进 JS。
   if (pageObj.nativeArchiveId != null && nativeAssetUsable
     && !pageObj.nativeAssetUnavailable && canUseNativeAsset()) {
     if (!pageObj.assetTask) {
-      pageObj.assetTask = ensureNativePageAsset(pageObj.nativeArchiveId, pageObj.nativeIndex as number)
+      const prefetchIndices = options?.priority === 'low' ? undefined : upcomingNativePages(pageObj);
+      pageObj.assetTask = ensureNativePageAsset(pageObj.nativeArchiveId, pageObj.nativeIndex as number, prefetchIndices)
         .catch(err => {
+          if (!shouldFallbackNativeArchive(err)) throw err;
           if (!pageObj.signal?.aborted) console.warn('[HOMURA] 原生页资源不可用，回退 Blob', err);
           return null;
         });
@@ -116,10 +165,12 @@ export async function ensurePageUrlLoaded(
       const asset = await pageObj.assetTask;
       if (pageObj.signal?.aborted) return '';
       if (asset?.url) {
-        pageObj.url = asset.url;
         pageObj.urlIsAsset = true;
-        return pageObj.url;
+        return setPageItemUrl(pageObj, asset.url);
       }
+    } catch (err) {
+      if (!pageObj.signal?.aborted) console.warn('[HOMURA] 原生页读取终止', err);
+      return '';
     } finally {
       pageObj.assetTask = null;
     }
@@ -133,7 +184,7 @@ export async function ensurePageUrlLoaded(
     if (!pageObj.archiveTask) {
       const task = readArchivePageBlob(pageObj as { nativeArchiveId?: string | null; nativeIndex?: number; zipEntry?: { async(type: 'blob'): Promise<Blob> } | null })
         .then(blob => {
-          if (blob && !pageObj.url && !pageObj.signal?.aborted) pageObj.url = URL.createObjectURL(blob);
+          if (blob && !pageObj.url && !pageObj.signal?.aborted) setPageItemUrl(pageObj, URL.createObjectURL(blob));
           return pageObj.url || '';
         })
         .catch(err => {
@@ -161,7 +212,7 @@ export async function ensurePageUrlLoaded(
         if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
         return '';
       }
-      pageObj.url = url;
+      setPageItemUrl(pageObj, url);
     } finally {
       pageObj.renderTask = null;
     }
@@ -173,40 +224,46 @@ export async function ensurePageUrlLoaded(
 // ---- 页图 URL 生命周期：只保留当前阅读窗口，其余立即回收 ----
 // 一张 4K 漫画页解码后是几十 MB；整本读过的页若一直挂在内存里，
 // 安卓 WebView 会越读越卡。首页与书封共用同一个 URL，不能误回收。
-function releasePageItemUrl(book: Book, item: MangaPageItem | null | undefined) {
-  if (!item || !item.url) return;
+function canReloadPageUrl(item: MangaPageItem) {
   // 只有能重新解出来的页才允许回收；示例书这类纯 URL 页没有后备来源，
   // 清掉就再也拿不回来了。
-  const canReload = !!(
+  return !!(
     item.file
     || (item.mobiFile && item.mobiRange)
     || item.zipEntry
     || item.nativeArchiveId != null
     || item.render
   );
-  if (!canReload) return;
+}
+
+function releasePageItemUrl(book: Book, urls: BookPageUrls, index: number) {
+  const item = urls.items[index];
+  if (!item?.url) {
+    urls.loaded.delete(index);
+    return;
+  }
   const url = item.url;
-  if (url === (book.cover as string)) return;
-  if (typeof url === 'string' && url.startsWith('blob:')) URL.revokeObjectURL(url);
-  item.url = '';
+  if (url === book.cover) return;
+  if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+  setPageItemUrl(item, '');
   // 单页可能只是撞上原生缓存轮换；回收后允许下次重新走 asset，而不是永久降级 Blob
   if (item.nativeArchiveId != null) item.nativeAssetUnavailable = false;
 }
 
 export function releaseDistantPageUrls(book: Book, currentIndex: number, radius = 4) {
   if (!book || book.type !== 'manga') return;
-  const items = (book.pageItems || []) as unknown as MangaPageItem[];
+  const urls = trackBookPageUrls(book);
   const keepFrom = currentIndex - radius;
   const keepTo = currentIndex + radius;
-  for (let i = 0; i < items.length; i++) {
-    if (i >= keepFrom && i <= keepTo) continue;
-    releasePageItemUrl(book, items[i]);
+  for (const index of urls.loaded) {
+    if (index < keepFrom || index > keepTo) releasePageItemUrl(book, urls, index);
   }
 }
 
 export function releaseBookPageUrls(book: Book) {
   if (!book || book.type !== 'manga') return;
-  ((book.pageItems || []) as unknown as MangaPageItem[]).forEach((item) => releasePageItemUrl(book, item));
+  const urls = trackBookPageUrls(book);
+  for (const index of urls.loaded) releasePageItemUrl(book, urls, index);
 }
 
 // WKWebView 的 decode() 偶尔不结算。先检查已加载的图，仍在加载时给浏览器留出时间。
@@ -294,7 +351,7 @@ export async function decodeImgIntoElement(imgEl: HTMLImageElement, url: string,
         // 连续两页都失败才认为 asset 通道整体不可用，避免一次缓存竞态整本书退回 Blob
         if (nativeAssetFailureStreak >= NATIVE_ASSET_FAILURE_LIMIT) nativeAssetUsable = false;
         pageObj.nativeAssetUnavailable = true;
-        pageObj.url = '';
+        setPageItemUrl(pageObj, '');
         pageObj.urlIsAsset = false;
       }
       return false;
@@ -1252,7 +1309,7 @@ export function buildActivePages(book: Book, layoutConfig: ReaderLayoutConfig, m
 
 export function* buildActivePageSteps(book: Book, layoutConfig: ReaderLayoutConfig, measurer: HTMLElement): Generator<void, ReaderPage[]> {
   if (book.type === 'manga') {
-    return ((book.pageItems || []) as unknown as MangaPageItem[]).map((item, idx) => ({
+    return trackBookPageUrls(book).items.map((item, idx) => ({
       pageNumber: idx + 1,
       itemRef: item,
       imageWidth: item.imageWidth || 0,

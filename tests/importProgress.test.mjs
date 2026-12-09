@@ -208,3 +208,50 @@ test('运行目标进度随阶段单调递增，完成冲刺时长保证从 0 �
   assert.equal(importSprintDuration(0), IMPORT_SPRINT_FULL_MS);
   assert.equal(importSprintDuration(0.95), IMPORT_SPRINT_MIN_MS);
 });
+
+test('原位重试队列逐项同步 queued / running / saved / skipped / failed 状态并在新导入或关闭后清空', () => {
+  const store = createStore();
+  const task0 = { order: 0 };
+  const task1 = { order: 1 };
+  const task2 = { order: 2 };
+
+  store.begin({
+    total: 3,
+    retry: true,
+    retryItems: [
+      { order: 0, name: '第一卷.epub' },
+      { order: 1, name: '第二卷.epub' },
+      { order: 2, name: '第三卷.epub' }
+    ]
+  });
+
+  assert.deepEqual(
+    store.retryItems.map(item => [item.order, item.name, item.status]),
+    [
+      [0, '第一卷.epub', 'queued'],
+      [1, '第二卷.epub', 'queued'],
+      [2, '第三卷.epub', 'queued']
+    ]
+  );
+
+  store.taskStarted(task0, '第一卷.epub');
+  assert.equal(store.retryItems[0].status, 'running');
+  store.addSaved(1, 0);
+  assert.equal(store.retryItems[0].status, 'saved');
+
+  store.taskStarted(task1, '第二卷.epub');
+  store.addSkipped(1, 1);
+  assert.equal(store.retryItems[1].status, 'skipped');
+
+  store.taskStarted(task2, '第三卷.epub');
+  store.recordFailure({ name: '第三卷.epub', reason: '无法读取这个文件', order: 2 });
+  assert.equal(store.retryItems[2].status, 'failed');
+  assert.equal(store.retryItems[2].reason, '无法读取这个文件');
+
+  store.finish();
+  store.dismiss();
+  assert.equal(store.retryItems.length, 0);
+
+  store.begin({ total: 1 });
+  assert.equal(store.retryItems.length, 0);
+});

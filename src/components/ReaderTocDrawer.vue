@@ -14,8 +14,9 @@
     @cancel="ui.closeToc()"
     @opened="scrollCurrentIntoView"
   >
-    <template v-if="reader.currentCollection" #status>
+    <template #status>
       <MdSegmentedControl
+        v-if="reader.currentCollection"
         class="reader-toc-tabs"
         data-sheet-no-drag
         :model-value="activeTab"
@@ -24,6 +25,23 @@
         :aria-label="t('目录分类')"
         @update:model-value="activeTab = String($event)"
       />
+      <form v-if="largeMangaGrid" v-show="activeTab === 'book'" class="reader-toc-jump" data-sheet-no-drag @submit.prevent="jumpToPageNumber">
+        <input
+          v-model="jumpPageNumber"
+          class="md-mobile-sheet-field"
+          type="number"
+          inputmode="numeric"
+          enterkeyhint="go"
+          required
+          min="1"
+          :max="mangaPageCount"
+          :placeholder="t('页码')"
+          :aria-label="t('页码')"
+        />
+        <button type="submit" class="md-toc-page" :aria-label="t('跳转页码')" :title="t('跳转页码')">
+          <MdIcon name="arrow_forward" :size="18" />
+        </button>
+      </form>
     </template>
 
     <section
@@ -80,17 +98,24 @@
         <div v-if="isVirtualized && virtualRange.bottomSpacer > 0" :style="{ height: `${virtualRange.bottomSpacer}px` }" aria-hidden="true"></div>
       </nav>
 
-      <nav v-else-if="isManga" class="reader-toc-card reader-toc-pages md-toc-grid" :aria-label="t('漫画页码')">
-        <button
-          v-for="(_page, idx) in reader.activePages"
-          :key="idx"
-          type="button"
-          @click="jumpTo(idx)"
-          class="md-toc-page"
-          :class="{ 'is-active': idx === reader.currentIndex }"
-          :aria-label="t('跳转到第 {0} 页', { 0: idx + 1 })"
-          :aria-current="idx === reader.currentIndex ? 'page' : undefined"
-        >{{ idx + 1 }}</button>
+      <nav v-else-if="isManga" ref="mangaGrid" class="reader-toc-card reader-toc-pages" :class="{ 'is-virtual': largeMangaGrid }" :aria-label="t('漫画页码')" tabindex="-1" @keydown="onMangaGridKeydown">
+        <div v-if="mangaRange.topSpacer" :style="{ height: `${mangaRange.topSpacer}px` }" aria-hidden="true"></div>
+        <div class="md-toc-grid" :style="largeMangaGrid ? { gridTemplateColumns: `repeat(${mangaColumns}, minmax(0, 1fr))` } : undefined">
+          <button
+            v-for="page in mangaRange.end - mangaRange.start"
+            :key="mangaRange.start + page"
+            type="button"
+            class="md-toc-page"
+            :class="{ 'is-active': mangaRange.start + page - 1 === reader.currentIndex }"
+            :data-page-number="mangaRange.start + page"
+            :aria-label="t('跳转到第 {0} 页', { 0: mangaRange.start + page })"
+            :aria-current="mangaRange.start + page - 1 === reader.currentIndex ? 'page' : undefined"
+            :tabindex="largeMangaGrid ? (mangaRange.start + page - 1 === mangaTabIndex ? 0 : -1) : undefined"
+            @focus="mangaFocusIndex = mangaRange.start + page - 1"
+            @click="jumpTo(mangaRange.start + page - 1)"
+          >{{ mangaRange.start + page }}</button>
+        </div>
+        <div v-if="mangaRange.bottomSpacer" :style="{ height: `${mangaRange.bottomSpacer}px` }" aria-hidden="true"></div>
       </nav>
 
       <nav v-else ref="bookListRef" class="reader-toc-card reader-toc-list" :aria-label="t('章节目录')">
@@ -164,6 +189,11 @@ const { t } = useI18n();
 const VIRTUAL_THRESHOLD = 400;
 const VIRTUAL_ITEM_HEIGHT = 44;
 const VIRTUAL_OVERSCAN = 12;
+const MANGA_GRID_PADDING = 10;
+const MANGA_CELL_HEIGHT = 44;
+const MANGA_CELL_GAP = 6;
+const MANGA_ROW_STRIDE = MANGA_CELL_HEIGHT + MANGA_CELL_GAP;
+const MANGA_ROW_OVERSCAN = 4;
 
 const reader = useReaderStore();
 const ui = useUiStore();
@@ -173,6 +203,11 @@ const bookListRef = shallowRef<HTMLElement | null>(null);
 const virtualScrollTop = ref(0);
 const virtualViewportHeight = ref(600);
 const activeTab = ref('book');
+const mangaGrid = useTemplateRef<HTMLElement>('mangaGrid');
+const mangaColumns = ref(5);
+const mangaGridTop = ref(0);
+const mangaFocusIndex = ref(-1);
+const jumpPageNumber = ref<string | number>('');
 const tabs = [
   { value: 'book', label: '目录' },
   { value: 'collection', label: '书库' }
@@ -191,6 +226,91 @@ const chmOutline = computed(() => {
   const list = reader.currentBook?.chmOutline;
   return Array.isArray(list) && list.length ? list : [];
 });
+
+const mangaPageCount = computed(() => reader.activePages.length);
+const largeMangaGrid = computed(() => isManga.value && !pdfOutline.value.length && !chmOutline.value.length
+  && mangaPageCount.value > VIRTUAL_THRESHOLD);
+const mangaVisibleRow = computed(() => Math.max(0, Math.floor((virtualScrollTop.value - mangaGridTop.value) / MANGA_ROW_STRIDE)));
+const mangaRange = computed(() => {
+  const total = mangaPageCount.value;
+  if (!largeMangaGrid.value) return { start: 0, end: total, topSpacer: 0, bottomSpacer: 0 };
+  const cols = mangaColumns.value;
+  const rows = Math.ceil(total / cols);
+  const first = Math.min(rows - 1, mangaVisibleRow.value);
+  const startRow = Math.max(0, first - MANGA_ROW_OVERSCAN);
+  const endRow = Math.min(rows, first + Math.ceil(virtualViewportHeight.value / MANGA_ROW_STRIDE) + MANGA_ROW_OVERSCAN + 1);
+  return {
+    start: startRow * cols,
+    end: Math.min(total, endRow * cols),
+    topSpacer: startRow * MANGA_ROW_STRIDE,
+    bottomSpacer: (rows - endRow) * MANGA_ROW_STRIDE
+  };
+});
+
+const mangaTabIndex = computed(() => {
+  const index = mangaFocusIndex.value < 0 ? reader.currentIndex : mangaFocusIndex.value;
+  const { start, end } = mangaRange.value;
+  return index >= start && index < end ? index : Math.min(end - 1, mangaVisibleRow.value * mangaColumns.value);
+});
+
+function syncMangaGridMetrics(body: HTMLElement, grid: HTMLElement) {
+  const width = grid.clientWidth - MANGA_GRID_PADDING * 2;
+  if (width <= 0) return;
+  const maxColumns = window.innerWidth < 900 ? 5 : 6;
+  mangaColumns.value = Math.min(maxColumns, Math.max(1, Math.floor((width + MANGA_CELL_GAP) / MANGA_ROW_STRIDE)));
+  mangaGridTop.value = Math.max(0, body.scrollTop + grid.getBoundingClientRect().top - body.getBoundingClientRect().top + MANGA_GRID_PADDING);
+}
+
+function tocViewportHeight(body: HTMLElement) {
+  return Math.min(body.clientHeight || virtualViewportHeight.value, window.innerHeight);
+}
+
+function scrollMangaPageIntoView(index: number, center = false) {
+  const body = sheet.value?.body;
+  if (!body) return;
+  const top = mangaGridTop.value + Math.floor(index / mangaColumns.value) * MANGA_ROW_STRIDE;
+  const height = tocViewportHeight(body);
+  if (center) body.scrollTop = Math.max(0, top - (height - MANGA_CELL_HEIGHT) / 2);
+  else if (top < body.scrollTop) body.scrollTop = top;
+  else if (top + MANGA_CELL_HEIGHT > body.scrollTop + height) body.scrollTop = top + MANGA_CELL_HEIGHT - height;
+  virtualScrollTop.value = body.scrollTop;
+  virtualViewportHeight.value = height;
+}
+
+watch(mangaRange, ({ start, end }) => {
+  const focused = document.activeElement as HTMLElement | null;
+  if (!focused || !mangaGrid.value?.contains(focused)) return;
+  const index = Number(focused.dataset.pageNumber) - 1;
+  if (index < start || index >= end) mangaGrid.value.focus({ preventScroll: true });
+});
+
+async function onMangaGridKeydown(event: KeyboardEvent) {
+  if (!largeMangaGrid.value || event.altKey || event.metaKey || event.ctrlKey) return;
+  const index = Number((event.target as HTMLElement).dataset.pageNumber) - 1;
+  const from = Number.isFinite(index) ? index : mangaTabIndex.value;
+  const columns = mangaColumns.value;
+  let target: number;
+  switch (event.key) {
+    case 'ArrowLeft': target = from - 1; break;
+    case 'ArrowRight': target = from + 1; break;
+    case 'ArrowUp': target = from - columns; break;
+    case 'ArrowDown': target = from + columns; break;
+    case 'Home': target = 0; break;
+    case 'End': target = mangaPageCount.value - 1; break;
+    default: return;
+  }
+  event.preventDefault();
+  target = Math.max(0, Math.min(mangaPageCount.value - 1, target));
+  scrollMangaPageIntoView(target);
+  mangaFocusIndex.value = target;
+  await nextTick();
+  if (tocOpen.value) mangaGrid.value?.querySelector<HTMLButtonElement>(`[data-page-number="${target + 1}"]`)?.focus({ preventScroll: true });
+}
+
+function jumpToPageNumber() {
+  const page = Number(jumpPageNumber.value);
+  if (Number.isInteger(page) && page >= 1 && page <= mangaPageCount.value) jumpTo(page - 1);
+}
 
 const currentPdfEntryIndex = computed(() => {
   const page = reader.currentIndex + 1;
@@ -304,17 +424,29 @@ function isCurrentChapter(group: { index: number; end: number }) {
   return reader.currentIndex >= group.index && reader.currentIndex <= group.end;
 }
 
-watch(() => sheet.value?.body, (body, _prev, onCleanup) => {
+watch([() => sheet.value?.body, mangaGrid], ([body, grid], _prev, onCleanup) => {
   if (!body) return;
   const syncScrollMetrics = () => {
     virtualScrollTop.value = body.scrollTop;
-    if (body.clientHeight > 0) virtualViewportHeight.value = body.clientHeight;
+    if (body.clientHeight > 0) virtualViewportHeight.value = tocViewportHeight(body);
   };
   syncScrollMetrics();
   body.addEventListener('scroll', syncScrollMetrics, { passive: true });
   let observer: ResizeObserver | null = null;
   if (typeof ResizeObserver !== 'undefined') {
-    observer = new ResizeObserver(syncScrollMetrics);
+    observer = new ResizeObserver(async () => {
+      const columns = mangaColumns.value;
+      const index = mangaVisibleRow.value * columns;
+      if (grid && largeMangaGrid.value && activeTab.value === 'book') {
+        syncMangaGridMetrics(body, grid);
+        if (mangaColumns.value !== columns) {
+          await nextTick();
+          if (!tocOpen.value || sheet.value?.body !== body || activeTab.value !== 'book') return;
+          scrollMangaPageIntoView(index);
+        }
+      }
+      syncScrollMetrics();
+    });
     observer.observe(body);
   }
   onCleanup(() => {
@@ -324,14 +456,21 @@ watch(() => sheet.value?.body, (body, _prev, onCleanup) => {
 }, { immediate: true });
 
 // 打开目录时把当前章 / 当前页滚到可视区中间，省去手动翻找
-function scrollCurrentIntoView() {
+async function scrollCurrentIntoView() {
   const body = sheet.value?.body;
   if (!body) return;
+  if (activeTab.value === 'book' && largeMangaGrid.value && mangaGrid.value) {
+    syncMangaGridMetrics(body, mangaGrid.value);
+    await nextTick();
+    if (!tocOpen.value || sheet.value?.body !== body || activeTab.value !== 'book') return;
+    scrollMangaPageIntoView(reader.currentIndex, true);
+    return;
+  }
   if (activeTab.value === 'book' && isVirtualized.value) {
     const activeIdx = activeVirtualIndex.value;
     if (activeIdx < 0) return;
     const listOffset = bookListRef.value ? Math.max(0, bookListRef.value.offsetTop + 8) : 0;
-    const viewportH = body.clientHeight || virtualViewportHeight.value || 600;
+    const viewportH = tocViewportHeight(body);
     const targetTop = listOffset + activeIdx * VIRTUAL_ITEM_HEIGHT - (viewportH - VIRTUAL_ITEM_HEIGHT) / 2;
     body.scrollTop = Math.max(0, targetTop);
     virtualScrollTop.value = body.scrollTop;
@@ -349,6 +488,8 @@ function scrollCurrentIntoView() {
 watch(tocOpen, open => {
   if (open) {
     activeTab.value = 'book';
+    mangaFocusIndex.value = -1;
+    jumpPageNumber.value = '';
     if (reader.currentBook?.format === 'pdf') {
       void reader.ensurePdfOutlineLoaded?.();
     }
@@ -464,9 +605,15 @@ async function openBook(id: string) {
 .reader-toc-current { width: 16px; height: 16px; flex: none; }
 .reader-toc-list button:disabled { opacity: 0.5; cursor: default; }
 .reader-toc-list button:focus-visible,
-.reader-toc-pages button:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -2px; }
-.reader-toc-pages { gap: 6px; padding: 10px; }
+.reader-toc-pages button:focus-visible,
+.reader-toc-jump button:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -2px; }
+.reader-toc-pages { padding: 10px; overflow-anchor: none; }
+.reader-toc-pages .md-toc-grid { gap: 6px; padding: 0; }
 .reader-toc-pages .md-toc-page { min-width: 0; min-height: 40px; border-radius: 10px; }
+.reader-toc-pages.is-virtual .md-toc-page { height: 44px; }
+.reader-toc-jump { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.reader-toc-jump input { width: 76px; height: 44px; padding: 0 8px; border-radius: 12px; }
+.reader-toc-jump button { display: grid; place-items: center; width: 44px; min-height: 44px; }
 .reader-toc-empty { padding: 28px 16px; color: var(--md-on-surface-variant); font-size: 13px; text-align: center; }
 @media (max-width: 899px) {
   :global(#reader-toc-drawer .has-inline-tabs) {

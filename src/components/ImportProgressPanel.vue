@@ -20,15 +20,34 @@
         <span class="md-mobile-sheet-copy"><b>{{ t('跳过 {0} 本', { 0: display.skipped }) }}</b><small>{{ t('同名或重复内容没有导入') }}</small></span>
       </div>
     </div>
-    <p v-if="showFailureState" class="md-mobile-sheet-label">{{ t('未导入 · {0} 本', { 0: display.failed }) }}</p>
-    <div v-if="showFailureState" class="md-mobile-sheet-card" :class="{ 'is-retry-feedback': retryFeedback }">
+    <p v-if="isRetryingInPlace" class="md-mobile-sheet-label">{{ t('正在重试 · {0} 本', { 0: display.retryItems.length }) }}</p>
+    <div v-if="isRetryingInPlace" class="md-mobile-sheet-card">
+      <div v-for="item in display.retryItems" :key="item.order" class="md-mobile-sheet-row">
+        <span
+          class="md-mobile-sheet-icon"
+          :class="{
+            'is-accent': item.status === 'running' || item.status === 'saved',
+            'is-danger': item.status === 'failed',
+            'is-retrying': item.status === 'running'
+          }"
+        >
+          <MdIcon :name="retryItemIcon(item.status)" />
+        </span>
+        <span class="md-mobile-sheet-copy">
+          <b class="import-failure-name" :title="item.name">{{ item.name }}</b>
+          <small>{{ retryItemDetail(item) }}</small>
+        </span>
+      </div>
+    </div>
+    <p v-else-if="showFailureState" class="md-mobile-sheet-label">{{ t('未导入 · {0} 本', { 0: display.failed }) }}</p>
+    <div v-if="!isRetryingInPlace && showFailureState" class="md-mobile-sheet-card" :class="{ 'is-retry-feedback': retryFeedback }">
       <div v-for="(failure, index) in display.failures" :key="`${failure.name}-${index}`" class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon is-danger"><MdIcon name="warning" /></span>
         <span class="md-mobile-sheet-copy"><b class="import-failure-name" :title="failure.name">{{ failure.name }}</b><small>{{ t(failure.reason) }}</small></span>
       </div>
     </div>
     <div class="md-mobile-sheet-card">
-      <div v-if="effectiveRunning" class="md-mobile-sheet-row">
+      <div v-if="effectiveRunning && !isRetryingInPlace" class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon is-accent"><MdIcon name="upload_file" /></span>
         <span class="md-mobile-sheet-copy">
           <b class="import-current-name" :title="shownCurrentName || undefined">{{ formattedCurrentName || t('准备下一本…') }}</b>
@@ -80,6 +99,7 @@ function readProgress() {
     skipped: store.skipped,
     failed: store.failed,
     failures: store.failures,
+    retryItems: store.retryItems,
     targetLabel: store.targetLabel,
     startedAt: store.startedAt,
     finishedAt: store.finishedAt,
@@ -318,6 +338,22 @@ const bytesLabel = computed(() => (
     ? `${formatImportBytes(shownBytesDone.value)} / ${formatImportBytes(display.value.bytesTotal)}`
     : formatImportBytes(shownBytesDone.value)
 ));
+const isRetryingInPlace = computed(() => (
+  effectiveRunning.value && display.value.retryCount > 0 && display.value.retryItems.length > 0
+));
+function retryItemIcon(status: string) {
+  if (status === 'saved') return 'check';
+  if (status === 'failed') return 'warning';
+  if (status === 'skipped') return 'remove';
+  return 'update';
+}
+function retryItemDetail(item: { status: string; reason: string }) {
+  if (item.status === 'failed') return t(item.reason);
+  if (item.status === 'saved') return t('已加入书架');
+  if (item.status === 'skipped') return t('已跳过');
+  if (item.status === 'running') return `${t('正在重试…')} · ${shownPhaseLabel.value}`;
+  return t('等待重试');
+}
 const showFailureState = computed(() => !effectiveRunning.value && display.value.hasFailures);
 const isAllFailed = computed(() => (
   showFailureState.value && display.value.saved === 0 && display.value.skipped === 0
@@ -554,6 +590,16 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial, displayStatus });
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .md-mobile-sheet-icon.is-retrying :deep(svg) {
+    animation: import-retry-spin 1.1s linear infinite;
+  }
+
+  @keyframes import-retry-spin {
+    to { transform: rotate(360deg); }
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -12,6 +12,7 @@ Object.defineProperty(globalThis, 'navigator', {
 globalThis.window = {
   __TAURI__: {
     core: {
+      convertFileSrc: path => `asset://localhost${path}`,
       invoke: async (command, args) => {
         const name = command.split('|').pop();
         await new Promise(resolve => setTimeout(resolve, name === 'open' || name === 'openDocument' ? 20 : 5));
@@ -49,6 +50,8 @@ const {
   readNativeTextBatch,
   releaseNativeArchiveSession
 } = await import('../src/services/nativeArchive.ts');
+
+const { buildActivePages, ensurePageUrlLoaded } = await import('../src/services/pagination.ts');
 
 test('关闭阅读器后按保存的路径懒重开 ZipFile 会话', async () => {
   const book = {
@@ -115,6 +118,22 @@ test('原生文档会话支持批量取文本和按索引取图', async () => {
   const extracted = await extractNativeEntry(archiveId, 3);
   assert.deepEqual(extracted, { path: '/cache/page.jpg', mime: 'image/jpeg', size: 123 });
   await releaseNativeArchiveSession({ nativeArchiveId: archiveId, nativeArchivePath: path });
+});
+
+test('Android EPUB 漫画预取按阅读页序传入原生条目索引', async () => {
+  const archiveId = 'epub-manga-prefetch';
+  const pageItems = [37, 9, 112, 70].map(nativeIndex => ({
+    nativeArchiveId: archiveId, nativeArchiveMode: 'document', nativeIndex
+  }));
+  buildActivePages({ type: 'manga', pageItems }, {}, null);
+  await ensurePageUrlLoaded(pageItems[0]);
+  await ensurePageUrlLoaded(pageItems[1], { priority: 'low' });
+  await ensurePageUrlLoaded(pageItems[3]);
+  assert.deepEqual(calls.filter(call => call.args.archiveId === archiveId).map(call => call.args), [
+    { archiveId, index: 37, prefetchIndices: [9, 112] },
+    { archiveId, index: 9 },
+    { archiveId, index: 70, prefetchIndices: [] }
+  ]);
 });
 
 test('文档会话关闭后使用 openDocument 恢复，而不是页模式 open', async () => {

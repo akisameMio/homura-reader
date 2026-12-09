@@ -3,7 +3,7 @@ import { hasArchiveSource } from './archiveAccess.ts';
 import { retainBookCover } from './bookCover.ts';
 import { ensureNativeArchiveSession, releaseNativeArchiveSession, type ArchiveSessionBook } from './nativeArchive.ts';
 import { destroyPdfDocument } from './pdf.ts';
-import { ensureBookImagesResolved, type MangaPageItem } from './pagination.ts';
+import { ensureBookImagesResolved, setPageItemUrl, type MangaPageItem } from './pagination.ts';
 
 function closeRemoteTransport(book: Book) {
   const closeRemote = book.remoteDispose;
@@ -17,7 +17,7 @@ export async function releaseReadingResources(book: Book, borrowedCover?: string
   const urls = new Set([book.cover, ...((book.resourceUrls as string[] | undefined) ?? [])]);
   for (const item of book.pageItems ?? []) {
     urls.add(item.url);
-    if (item.url !== borrowedCover) item.url = undefined;
+    if (item.url !== borrowedCover) setPageItemUrl(item, undefined);
   }
   for (const url of urls) {
     if (url !== borrowedCover && typeof url === 'string' && url.startsWith('blob:')) URL.revokeObjectURL(url);
