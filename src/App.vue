@@ -1,5 +1,6 @@
 <template>
-  <div v-if="isMacOSTauri" class="window-titlebar-drag-region" data-tauri-drag-region aria-hidden="true"></div>
+  <div v-if="hasOverlayTitlebar && !ui.fullscreen" class="window-titlebar-drag-region" data-tauri-drag-region aria-hidden="true"></div>
+  <WindowsTitleBar v-if="hasWindowsTitlebar" />
 
   <!-- 手机底栏挂在阅读器预见式返回的 transform 容器外，避免长书架把 fixed 底栏带出视口 -->
   <div id="homura-mobile-nav-root"
@@ -282,7 +283,7 @@ import { useSettingsStore } from './stores/settings.ts';
 import { useUiStore } from './stores/ui.ts';
 import { useUpdateStore } from './stores/updates.ts';
 import { useImportProgressStore } from './stores/importProgress.ts';
-import { fileAccept, canPickFolder, hasFileSystemAccess, isAndroid, isMacOSTauri } from './services/platform.ts';
+import { fileAccept, canPickFolder, hasFileSystemAccess, isAndroid, isMacOSTauri, isWindowsTauri } from './services/platform.ts';
 import {
   canUseNativeImport,
   isNativeImportCancelled,
@@ -309,6 +310,7 @@ import LibraryImportActions from './components/LibraryImportActions.vue';
 import ImportProgressSheet from './components/ImportProgressSheet.vue';
 import DesktopIsland from './components/DesktopIsland.vue';
 import DesktopScrollbar from './components/DesktopScrollbar.vue';
+import WindowsTitleBar from './components/WindowsTitleBar.vue';
 import ImportStatusBar from './components/ImportStatusBar.vue';
 import BookShelf from './components/BookShelf.vue';
 import BookDetailView from './components/BookDetailView.vue';
@@ -364,12 +366,15 @@ const containedShelfScroll = computed(() => !isCompact.value && activeNav.value 
 const containedSettingsScroll = computed(() => !isCompact.value && activeNav.value === 'settings');
 const settingsViewRef = shallowRef(null);
 
+const hasWindowsTitlebar = isWindowsTauri && document.documentElement.dataset.windowControls === 'right';
+const hasOverlayTitlebar = isMacOSTauri || hasWindowsTitlebar;
+
 async function syncNativeFullscreen() {
   const nativeWindow = window.__TAURI__?.window?.getCurrentWindow?.();
   if (nativeWindow) ui.fullscreen = await nativeWindow.isFullscreen();
 }
 
-if (isMacOSTauri) {
+if (hasOverlayTitlebar) {
   const onResize = () => { void syncNativeFullscreen().catch(() => {}); };
   onMounted(() => {
     onResize();

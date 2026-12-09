@@ -664,6 +664,10 @@ html[data-android-webview] .reader-image-preview-close {
   backdrop-filter: none;
 }
 
+html[data-window-controls="right"] .reader-image-preview-close {
+  top: max(calc(env(safe-area-inset-top, 0px) + 14px), var(--homura-window-titlebar-inset));
+}
+
 .reader-image-preview-close.is-hidden {
   opacity: 0;
   pointer-events: none;

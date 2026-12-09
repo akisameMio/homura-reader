@@ -449,4 +449,12 @@ onBeforeUnmount(unbind);
     transition: none;
   }
 }
+
+html[data-window-controls="right"] .desktop-scrollbar {
+  top: max(var(--scrollbar-inset-top, 8px), calc(var(--homura-window-titlebar-inset, 0px) + 4px));
+}
+
+html[data-window-controls="right"] .md-mobile-sheet-body-shell > .desktop-scrollbar {
+  top: var(--scrollbar-inset-top, 8px);
+}
 </style>

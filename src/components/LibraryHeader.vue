@@ -465,7 +465,7 @@ function resetFilterAndSort() {
   top: 0;
   flex: none;
   height: var(--library-topbar-height);
-  padding-block-start: var(--homura-safe-top);
+  padding-block-start: max(var(--homura-safe-top), var(--homura-win-header-offset, 0px));
   pointer-events: none;
 }
 .has-contained-shelf-scroll .library-header-bar {

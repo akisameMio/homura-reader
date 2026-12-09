@@ -100,9 +100,9 @@ fn spawn_focus_worker(window: tauri::WebviewWindow) {
 
 #[tauri::command]
 fn window_titlebar_inset() -> f32 {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     return window_state::titlebar_inset();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     return 0.0;
 }
 
@@ -183,7 +183,7 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 if let Some(window) = app.get_webview_window("main") {
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "windows"))]
                     if let Err(err) = window_state::enable_titlebar_overlay(&window) {
                         eprintln!("设置标题栏布局失败: {err}");
                     }

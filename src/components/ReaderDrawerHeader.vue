@@ -77,4 +77,9 @@ defineEmits(['close', 'back', 'drag-start', 'drag-move', 'drag-end', 'drag-cance
     padding-block: 12px 16px;
   }
 }
+@media (min-width: 900px) {
+  html[data-window-controls="right"] .md-drawer-header.is-prominent {
+    padding-top: calc(22px + var(--homura-window-titlebar-inset));
+  }
+}
 </style>

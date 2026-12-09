@@ -1,0 +1,11 @@
+{
+  "identifier": "windows-titlebar",
+  "description": "HOMURA Windows 主窗口标题栏权限",
+  "platforms": ["windows"],
+  "windows": ["main"],
+  "permissions": [
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close"
+  ]
+}

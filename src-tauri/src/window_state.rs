@@ -23,10 +23,10 @@ const SAVE_DEBOUNCE: Duration = Duration::from_millis(350);
 static HAS_SAVED_STATE: AtomicBool = AtomicBool::new(false);
 static RESTORE_MAXIMIZED: AtomicBool = AtomicBool::new(false);
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 static TITLEBAR_INSET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn titlebar_inset() -> f32 {
     f32::from_bits(TITLEBAR_INSET.load(Ordering::Relaxed))
 }
@@ -59,6 +59,17 @@ pub(crate) fn enable_titlebar_overlay(window: &WebviewWindow) -> tauri::Result<(
     }
     native.makeFirstResponder(responder.as_deref());
     TITLEBAR_INSET.store((inset as f32).to_bits(), Ordering::Relaxed);
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+const WINDOWS_TITLEBAR_INSET: f32 = 32.0;
+
+#[cfg(target_os = "windows")]
+pub(crate) fn enable_titlebar_overlay(window: &WebviewWindow) -> tauri::Result<()> {
+    window.set_decorations(false)?;
+    let _ = window.set_shadow(true);
+    TITLEBAR_INSET.store(WINDOWS_TITLEBAR_INSET.to_bits(), Ordering::Relaxed);
     Ok(())
 }
 

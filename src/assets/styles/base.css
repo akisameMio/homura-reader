@@ -121,14 +121,23 @@
       --library-toolbar-height: 104px;
       --library-topbar-height: calc(var(--library-toolbar-height) + var(--homura-safe-top));
       --homura-window-titlebar-inset: var(--homura-native-titlebar-height, 0px);
+      --homura-win-header-offset: 0px;
       --homura-safe-top: max(env(safe-area-inset-top, 0px), var(--homura-android-safe-top, 0px));
       --homura-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--homura-android-safe-bottom, 0px));
       --homura-z-mobile-nav: 40;
       --homura-z-settings-detail: 49;
     }
 
-    :root.native-fullscreen {
+    html[data-window-controls="right"] {
+      --homura-win-header-offset: 16px;
+      --homura-win-controls-width: 138px;
+      --library-topbar-height: calc(var(--library-toolbar-height) + max(var(--homura-safe-top), var(--homura-win-header-offset)));
+    }
+
+    :root.native-fullscreen,
+    html[data-window-controls="right"].native-fullscreen {
       --homura-window-titlebar-inset: 0px;
+      --homura-win-header-offset: 0px;
     }
 
     .window-titlebar-drag-region {
@@ -136,6 +145,12 @@
       inset: 0 0 auto;
       height: min(16px, var(--homura-window-titlebar-inset));
       z-index: 51;
+    }
+
+    html[data-window-controls="right"] .window-titlebar-drag-region {
+      inset: 0 var(--homura-win-controls-width) auto 0;
+      height: var(--homura-window-titlebar-inset);
+      z-index: 56;
     }
 
     html:has(.library-header-bar) {

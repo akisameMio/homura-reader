@@ -869,6 +869,9 @@
         min-height: 72px;
         padding: 16px 16px 12px 24px;
       }
+      html[data-window-controls="right"] .md-drawer-header {
+        padding-top: calc(16px + var(--homura-window-titlebar-inset));
+      }
     }
 
     .md-drawer-body {

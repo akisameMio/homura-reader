@@ -2187,6 +2187,7 @@ onBeforeUnmount(() => {
   position: sticky;
   top: 0;
   z-index: 20;
+  padding-top: var(--homura-win-header-offset, 0px);
   pointer-events: none;
 }
 
@@ -2250,7 +2251,7 @@ onBeforeUnmount(() => {
 }
 
 .settings-detail-scroll {
-  --settings-detail-topbar-height: 104px;
+  --settings-detail-topbar-height: calc(104px + var(--homura-win-header-offset, 0px));
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -4121,7 +4122,7 @@ button.settings-list-row {
 
 @container settings (max-width: 699px) {
   .settings-detail-scroll {
-    --settings-detail-topbar-height: 92px;
+    --settings-detail-topbar-height: calc(92px + var(--homura-win-header-offset, 0px));
   }
 
   .has-detail .settings-topbar-inner {

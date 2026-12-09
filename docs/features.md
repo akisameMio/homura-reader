@@ -64,6 +64,7 @@
 - 翻页方式可选圆角覆盖式滑动、WebGL 纸面快照卷页、淡入和条漫；上一页沿同一纸面轨迹逆向还原。条漫与长卷阅读提供竖向进度条、章节刻度预览与触屏长按吸附（Android 附带振动反馈），切回分页时恢复之前的左右方向。
 - 分页与条漫阅读中的插图及漫画页面支持轻点/双指缩放预览与下滑关闭；漫画阅读器顶栏与分页箭头会根据画面亮度自动调整对比度。
 - 全屏按钮默认只在 Windows 的阅读器与主页顶栏显示；其他系统可在「设置 → 调试」中开启「显示全屏按钮」。
+- Windows 窗口可在顶部空白处拖动，右上角提供最小化、最大化和关闭按钮。全屏时收起窗口控制区。
 - 阅读工具栏在无操作 2.2 秒后自动隐藏；设置抽屉或目录抽屉打开时不会自动隐藏。手机端抽屉可从顶部拖拽条或卡片留白处上拖到状态栏下方，下拉先回默认档、继续下拉才关闭；桌面侧栏抽屉支持向右拖动收回。
 - 阅读书库内作品时，翻页和滚动到首尾会停留在当前书本。目录抽屉的「书库」页签按进入阅读器时的顺序列出书库内的作品，高亮当前书本，可在此手动切换。
 - 鼠标和触屏均支持横向跟手翻页。短点在松手时生效，画布左右各 20%（每侧最多 180px）对应左右方向键，中间区域切换工具栏。长按达到 300ms 或移动达到 8px 后不再视为点击，滑动不足翻页距离会回弹。
@@ -145,7 +146,7 @@ homura-reader/
 │   │                           # useReaderBackDismiss / useAndroidBackExit / useSettingsTransition /
 │   │                           # useVolumeKeys / usePanelResizeTransition / useSpringExpand /
 │   │                           # useReaderChromeContrast / useVisibleBookCover
-│   └── components/             # 58 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
+│   └── components/             # 59 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
 │                               # ReaderModal、PaginatedView、WebtoonView、ReaderImagePreview、DesktopIsland、SettingsView 等
 ├── tests/                      # 98 个 .test.mjs（node:test + jsdom）
 ├── scripts/                    # check-dark-glow / free-dev-port / generate-icons / release-notes /

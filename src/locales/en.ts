@@ -1054,4 +1054,8 @@ export default {
   '网格视图': 'Grid view',
   '清单视图': 'List view',
   '切换视图': 'Switch view',
+  '窗口控制': 'Window controls',
+  '最小化': 'Minimize',
+  '最大化': 'Maximize',
+  '向下还原': 'Restore down',
 } satisfies Readonly<Record<string, string>>;
