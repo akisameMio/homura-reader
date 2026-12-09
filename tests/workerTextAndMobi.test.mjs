@@ -526,3 +526,67 @@ test('parseRangeBook 支持 .mobi/.azw3 的 metadataOnly 与完整解析并正�
   await mangaBook.sourceDispose?.();
   assert.equal(closedManga, 1);
 });
+
+test('parseRangeBook 解析 CBZ 生成封面缩略图后标记 coverIsThumb 避免导入重复缩略', async () => {
+  const { crc32 } = await import('node:zlib');
+  const { parseRangeBook } = await import('../src/services/rangeBook.ts');
+
+  // 构造最小 STORED ZIP（含 1 个 jpg 条目，补齐合法 CRC-32）
+  const name = Buffer.from('001.jpg');
+  const payload = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const crc = crc32(payload) >>> 0;
+  const lfh = Buffer.alloc(30 + name.length + payload.length);
+  lfh.writeUInt32LE(0x04034b50, 0);
+  lfh.writeUInt16LE(20, 4);
+  lfh.writeUInt32LE(crc, 14);
+  lfh.writeUInt32LE(payload.length, 18);
+  lfh.writeUInt32LE(payload.length, 22);
+  lfh.writeUInt16LE(name.length, 26);
+  name.copy(lfh, 30);
+  payload.copy(lfh, 30 + name.length);
+
+  const cdh = Buffer.alloc(46 + name.length);
+  cdh.writeUInt32LE(0x02014b50, 0);
+  cdh.writeUInt16LE(20, 4);
+  cdh.writeUInt16LE(20, 6);
+  cdh.writeUInt32LE(crc, 16);
+  cdh.writeUInt32LE(payload.length, 20);
+  cdh.writeUInt32LE(payload.length, 24);
+  cdh.writeUInt16LE(name.length, 28);
+  cdh.writeUInt32LE(0, 42);
+  name.copy(cdh, 46);
+
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(cdh.length, 12);
+  eocd.writeUInt32LE(lfh.length, 16);
+
+  const zipBytes = Buffer.concat([lfh, cdh, eocd]);
+  const originalWindow = globalThis.window;
+  globalThis.window = {
+    __TAURI__: {
+      core: {
+        invoke: async (cmd) => {
+          if (cmd === 'create_cover_thumbnail') {
+            return { changed: false, mime: 'image/jpeg', width: 100, height: 100 };
+          }
+          throw new Error(`unexpected cmd: ${cmd}`);
+        }
+      }
+    }
+  };
+  try {
+    const book = await parseRangeBook({
+      size: zipBytes.length,
+      async read(start, end) { return zipBytes.subarray(start, end); }
+    }, 'ref.cbz', 'cbz_ref_1');
+    assert.equal(book.format, 'cbz');
+    assert.equal(book.coverIsThumb, true);
+    assert.equal(book.pageCount, 1);
+  } finally {
+    globalThis.window = originalWindow;
+    resetNativeRuntimeState();
+  }
+});

@@ -398,10 +398,11 @@ fn replace_registry_file(temporary: &Path, target: &Path) -> Result<(), String> 
     Ok(())
 }
 
-fn loaded_registry(
-    app: &AppHandle,
-    state: &NativeReferenceState,
-) -> Result<ReferenceRegistry, String> {
+fn lookup_record(app: &AppHandle, token: &str) -> Result<ReferenceRecord, String> {
+    if !valid_token(token) {
+        return Err(security_limit("引用 token 无效"));
+    }
+    let state = app.state::<NativeReferenceState>();
     let mut guard = state
         .registry
         .lock()
@@ -411,16 +412,7 @@ fn loaded_registry(
     }
     guard
         .as_ref()
-        .cloned()
-        .ok_or_else(|| command_failed("引用登记不可用"))
-}
-
-fn lookup_record(app: &AppHandle, token: &str) -> Result<ReferenceRecord, String> {
-    if !valid_token(token) {
-        return Err(security_limit("引用 token 无效"));
-    }
-    let state = app.state::<NativeReferenceState>();
-    loaded_registry(app, state.inner())?
+        .ok_or_else(|| command_failed("引用登记不可用"))?
         .references
         .get(token)
         .cloned()

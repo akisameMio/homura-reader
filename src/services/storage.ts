@@ -236,7 +236,12 @@ export const HomuraStore = (() => {
     return run(STORE_SOURCES, 'readonly', (store) => store.get(id));
   }
 
-  function idbPatchSource(id: string, patch: Record<string, unknown>, errorLabel: string) {
+  function idbPatchSource(
+    id: string,
+    patch: Record<string, unknown>,
+    errorLabel: string,
+    expectedReference?: string
+  ) {
     if (disabled) return Promise.reject(new Error(`本地存储不可用，${errorLabel}`));
     return openDb().then(db => new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_SOURCES, 'readwrite');
@@ -245,10 +250,13 @@ export const HomuraStore = (() => {
       const req = store.get(id);
       req.onsuccess = () => {
         if (!req.result) return;
+        if (expectedReference !== undefined && req.result.nativeReference !== expectedReference) return;
         found = true;
         store.put({ ...req.result, ...patch });
       };
-      tx.oncomplete = () => found ? resolve() : reject(new Error('书目来源不存在'));
+      tx.oncomplete = () => found ? resolve() : reject(new Error(
+        expectedReference === undefined ? '书目来源不存在' : '书目来源已移除或替换'
+      ));
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
     }));
@@ -551,6 +559,10 @@ export const HomuraStore = (() => {
     return idbUpdateSourcePdfOutline(id, pdfOutline);
   }
 
+  function updateSourceContentFingerprint(id: string, nativeReference: string, contentFingerprint: string) {
+    return idbPatchSource(id, { contentFingerprint }, '内容指纹未保存', nativeReference);
+  }
+
   async function updateBookFavorite(id: string, favorite: boolean) {
     await writeAndMirror(() => idbUpdateBook(id, { favorite: !!favorite }), upsertNativeBook, notifyMetadataChanges);
   }
@@ -745,6 +757,7 @@ export const HomuraStore = (() => {
     replaceBookSource,
     updateSourceManifest,
     updateSourcePdfOutline,
+    updateSourceContentFingerprint,
     listCollections,
     saveCollections,
     saveProgress,

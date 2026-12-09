@@ -407,9 +407,9 @@ function selectMode(mode: string, event: MouseEvent) {
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 10px;
+  padding: 9px;
   border: 1.5px solid color-mix(in oklab, var(--md-outline-variant) 34%, transparent);
-  border-radius: 24px;
+  border-radius: 20px;
   background: var(--md-surface);
   transition:
     border-color var(--md-duration-short) var(--md-ease-emphasized),
@@ -422,11 +422,11 @@ function selectMode(mode: string, event: MouseEvent) {
 }
 
 .is-cards .surface-mode-card {
-  height: 86px;
+  height: 70px;
   aspect-ratio: auto;
   padding: 0;
   border: 0;
-  border-radius: 14px;
+  border-radius: 12px;
   box-shadow: none;
   background: transparent;
   transform: none;
@@ -444,8 +444,8 @@ function selectMode(mode: string, event: MouseEvent) {
 
 .is-cards .surface-mode-sheet {
   justify-content: space-between;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: 6px;
+  padding: 10px 12px;
   border: 1px solid color-mix(in oklab, var(--md-outline-variant) 62%, transparent);
   border-radius: inherit;
   box-shadow: none;
@@ -471,7 +471,7 @@ function selectMode(mode: string, event: MouseEvent) {
 
 .surface-mode-sample-glyph {
   font-family: 'Songti SC', Georgia, serif;
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 600;
   line-height: 1;
   letter-spacing: -0.02em;
@@ -488,7 +488,7 @@ function selectMode(mode: string, event: MouseEvent) {
 .surface-mode-sample-lines {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .surface-mode-sample-lines i {
@@ -515,17 +515,17 @@ function selectMode(mode: string, event: MouseEvent) {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 3px;
+  gap: 2px;
   width: 100%;
-  margin-top: 10px;
-  padding-inline: 4px;
+  margin-top: 8px;
+  padding-inline: 3px;
 }
 
 .is-cards .surface-mode-meta-head {
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
-  min-height: 20px;
+  min-height: 18px;
 }
 
 .is-cards .surface-mode-icon {
@@ -540,18 +540,23 @@ function selectMode(mode: string, event: MouseEvent) {
 
 .surface-mode-description {
   font-size: 11px;
-  line-height: 1.45;
+  line-height: 1.4;
   color: var(--md-on-surface-variant);
 }
 
 .is-cards .surface-mode-check {
   position: static;
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   background: var(--md-primary);
   color: var(--md-on-primary);
   box-shadow: none;
+}
+
+.is-cards .surface-mode-check svg {
+  width: 10px;
+  height: 10px;
 }
 
 /* 底部通栏：跟随设置外观 */
@@ -559,14 +564,14 @@ function selectMode(mode: string, event: MouseEvent) {
   grid-column: 1 / -1;
   flex-direction: row;
   align-items: center;
-  gap: 14px;
-  min-height: 82px;
-  padding: 10px 14px 10px 10px;
+  gap: 12px;
+  min-height: 68px;
+  padding: 9px 12px 9px 9px;
 }
 
 .is-cards .is-follow .surface-mode-card {
-  width: 74px;
-  height: 62px;
+  width: 68px;
+  height: 52px;
   flex: none;
 }
 
@@ -611,6 +616,41 @@ function selectMode(mode: string, event: MouseEvent) {
   .is-cards .surface-mode-option:hover:not(.is-selected) {
     border-color: color-mix(in oklab, var(--md-outline-variant) 85%, transparent);
     background: color-mix(in oklab, var(--md-surface-low) 55%, var(--md-surface));
+  }
+}
+
+@media (max-width: 899px) {
+  .surface-mode-preview.is-cards {
+    gap: 8px;
+  }
+
+  .is-cards .surface-mode-option {
+    padding: 8px;
+    border-radius: 18px;
+  }
+
+  .is-cards .surface-mode-card {
+    height: 62px;
+    border-radius: 11px;
+  }
+
+  .is-cards .surface-mode-sheet {
+    padding: 9px 10px;
+  }
+
+  .is-cards .surface-mode-meta {
+    margin-top: 7px;
+  }
+
+  .is-cards .surface-mode-option.is-follow {
+    min-height: 62px;
+    padding: 8px 10px 8px 8px;
+    gap: 10px;
+  }
+
+  .is-cards .is-follow .surface-mode-card {
+    width: 62px;
+    height: 46px;
   }
 }
 </style>

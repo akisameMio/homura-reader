@@ -4,6 +4,8 @@ export default {
   '关闭图片预览': 'Close image preview',
   '{0}的说明': 'About {0}',
   '原位置入库': 'Add in place',
+  '改用原位置入库': 'Use Add in place instead',
+  '不复制文件，不额外占用空间；开启后需重新选择': 'Keep files in place without extra storage; you will need to choose again',
   '复制到 HOMURA': 'Copy to HOMURA',
   '按所选原文件估算，新增占用约 {0}。最终以存档大小为准，原文件留在原位置。': 'The selected files total about {0}. The archive size may differ. The original files stay where they are.',
   '无法读取原位置。请重新选择，或在「导入偏好」中关闭「原位置入库」后重试。': 'Could not read from the original location. Choose again or turn off Add in place under Import preferences and retry.',

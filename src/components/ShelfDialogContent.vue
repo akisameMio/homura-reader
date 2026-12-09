@@ -55,6 +55,22 @@
         <MdIcon :name="request.confirmIcon || (isDestructive ? 'warning' : 'info')" />
         <p class="md-mobile-sheet-copy">{{ confirmationMessage }}</p>
       </div>
+      <div v-if="request.secondaryAction" class="md-mobile-sheet-card shelf-dialog-secondary-card">
+        <button
+          type="button"
+          class="md-mobile-sheet-row"
+          @click="$emit('resolve', request.secondaryAction.value)"
+        >
+          <span class="md-mobile-sheet-icon is-accent">
+            <MdIcon :name="request.secondaryAction.icon || 'folder_open'" />
+          </span>
+          <span class="md-mobile-sheet-copy">
+            <b>{{ request.secondaryAction.label }}</b>
+            <small v-if="request.secondaryAction.hint">{{ request.secondaryAction.hint }}</small>
+          </span>
+          <MdIcon name="chevron_right" />
+        </button>
+      </div>
     </template>
   </form>
 </template>
@@ -199,6 +215,7 @@ defineExpose({ focusInitial, primaryAction, runPrimaryAction });
 .shelf-dialog-content { font-variant-numeric: tabular-nums; }
 .shelf-dialog-content .md-mobile-sheet-field-meta { justify-content: flex-end; }
 .shelf-dialog-content .md-mobile-sheet-notice p { margin: 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.shelf-dialog-secondary-card { margin-top: 10px; }
 .shelf-dialog-move-label {
   display: -webkit-box;
   overflow: hidden;

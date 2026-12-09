@@ -16,6 +16,7 @@ const COMMANDS: &[&str] = &[
   "hashReference",
   "openReferenceArchive",
   "releaseReference",
+  "inspectReferenceMobi",
 ];
 
 fn main() {

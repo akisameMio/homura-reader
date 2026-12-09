@@ -1,6 +1,6 @@
 <template>
-  <div class="md-segmented-row">
-    <span class="md-segmented-row-label">
+  <div class="md-segmented-row" :class="{ 'is-centered': centered }">
+    <span v-if="!centered" class="md-segmented-row-label">
       <MdIcon v-if="icon" :name="icon" />
       <span>{{ t(label) }}</span>
       <slot name="hint" />
@@ -33,7 +33,8 @@ const props = defineProps({
   modelValue: { type: [String, Number], required: true },
   options: { type: Array as PropType<InstanceType<typeof MdSegmentedControl>['$props']['options']>, required: true },
   disabled: { type: Boolean, default: false },
-  readonly: { type: Boolean, default: false }
+  readonly: { type: Boolean, default: false },
+  centered: { type: Boolean, default: false }
 });
 
 defineEmits(['update:modelValue']);
@@ -47,6 +48,10 @@ const selectedOption = computed(() => props.options.find(option => option.value 
   flex-wrap: wrap;
   align-items: center;
   gap: var(--md-space-100) var(--md-space-150);
+}
+
+.md-segmented-row.is-centered {
+  justify-content: center;
 }
 
 .md-segmented-row-label {
@@ -75,6 +80,15 @@ const selectedOption = computed(() => props.options.find(option => option.value 
   max-inline-size: 100%;
   margin-inline-start: auto;
   border-radius: 999px;
+}
+
+.md-segmented-row.is-centered .md-segmented-row-value,
+.md-segmented-row.is-centered .md-segmented-row-control {
+  margin-inline-start: 0;
+}
+
+.md-segmented-row.is-centered .md-segmented-row-control {
+  min-inline-size: min(256px, 100%);
 }
 
 .md-segmented-row-control :deep(.md-segmented-option) {

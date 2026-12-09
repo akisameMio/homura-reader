@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-inspectReferenceMobi"
+description = "Enables the inspectReferenceMobi command without any pre-configured scope."
+commands.allow = ["inspectReferenceMobi"]
+
+[[permission]]
+identifier = "deny-inspectReferenceMobi"
+description = "Denies the inspectReferenceMobi command without any pre-configured scope."
+commands.deny = ["inspectReferenceMobi"]

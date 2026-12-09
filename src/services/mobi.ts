@@ -36,6 +36,7 @@ import { isSafeImageUrl } from './utils.ts';
 import { sanitizeElement } from './sanitize.ts';
 import { sanitizeEpubCss } from './epubCss.ts';
 import { splitOversizedBodyIntoChunks } from './shadowSplit.ts';
+import { isAndroid } from './platform.ts';
 import type { RangeSource } from './webdavBooks.ts';
 
 export { MobiError, NATIVE_MOBI_MAX_BYTES };
@@ -498,22 +499,33 @@ function rethrowMobiNativeRejection(error: unknown): never {
   throw error;
 }
 
+const REFERENCE_PATH_PREFIX = 'homura-reference:';
+
 export async function parseMobiFileMetadata(
   nativePath: string,
   fallbackTitle = 'MOBI',
   coverMaxEdge?: number
 ): Promise<MobiParsedMetadata | null> {
   if (!nativePath || !canUseNativeBridge()) return null;
+  const isRef = nativePath.startsWith(REFERENCE_PATH_PREFIX);
+  const useAndroidRef = isRef && isAndroid;
   let result: NativeMobiFileMetadataPayload | null = null;
   try {
     result = (await runNativeWithFallback({
-      feature: 'mobi-file-metadata',
-      command: 'parse_mobi_file_metadata',
-      args: {
-        nativePath,
-        fallbackTitle,
-        ...(typeof coverMaxEdge === 'number' ? { coverMaxEdge } : {})
-      },
+      feature: useAndroidRef ? 'mobi-reference-metadata' : 'mobi-file-metadata',
+      plugin: useAndroidRef ? 'android-archive' : null,
+      command: useAndroidRef ? 'inspectReferenceMobi' : 'parse_mobi_file_metadata',
+      args: useAndroidRef
+        ? {
+          referenceToken: nativePath.slice(REFERENCE_PATH_PREFIX.length),
+          fallbackTitle,
+          ...(typeof coverMaxEdge === 'number' ? { coverMaxEdge } : {})
+        }
+        : {
+          nativePath,
+          fallbackTitle,
+          ...(typeof coverMaxEdge === 'number' ? { coverMaxEdge } : {})
+        },
       fallback: () => null,
       shouldFallback: (error) => {
         if (/^(MOBI_DRM|MOBI_COMPRESSION)\s*:/.test(error.message)) return false;

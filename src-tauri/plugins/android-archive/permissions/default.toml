@@ -17,5 +17,6 @@ permissions = [
   "allow-readReference",
   "allow-hashReference",
   "allow-openReferenceArchive",
-  "allow-releaseReference"
+  "allow-releaseReference",
+  "allow-inspectReferenceMobi"
 ]

@@ -21,6 +21,7 @@ Allows HOMURA to read CBZ/ZIP pages and EPUB document entries through the Androi
 - `allow-hashReference`
 - `allow-openReferenceArchive`
 - `allow-releaseReference`
+- `allow-inspectReferenceMobi`
 
 ## Permission Table
 
@@ -183,6 +184,32 @@ Enables the inspectImportUris command without any pre-configured scope.
 <td>
 
 Denies the inspectImportUris command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`android-archive:allow-inspectReferenceMobi`
+
+</td>
+<td>
+
+Enables the inspectReferenceMobi command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`android-archive:deny-inspectReferenceMobi`
+
+</td>
+<td>
+
+Denies the inspectReferenceMobi command without any pre-configured scope.
 
 </td>
 </tr>

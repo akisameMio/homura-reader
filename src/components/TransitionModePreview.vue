@@ -173,17 +173,28 @@ defineProps({
   display: flex;
   justify-content: center;
   align-items: center;
-  padding: 18px 18px 6px;
+  padding: 14px 16px 6px;
 }
 
 .transition-viewport {
   position: relative;
-  width: min(100%, 256px);
-  height: 132px;
+  width: 100%;
+  height: 116px;
   overflow: hidden;
   border: 1px solid color-mix(in oklab, var(--md-outline-variant) 68%, transparent);
-  border-radius: 15px;
+  border-radius: 14px;
   background: var(--md-surface-low);
+}
+
+@media (max-width: 899px) {
+  .transition-preview {
+    padding: 12px 14px 4px;
+  }
+
+  .transition-viewport {
+    height: 104px;
+    border-radius: 12px;
+  }
 }
 
 /* 通用微缩书页与排版骨架 */
@@ -333,13 +344,13 @@ defineProps({
   display: flex;
   align-items: center;
   gap: 16px;
-  margin-left: -61px;
+  margin-left: -56px;
   animation: preview-slide-track 2.8s var(--md-ease-emphasized);
 }
 
 .stage-slide .mini-page {
-  width: 122px;
-  height: 90px;
+  width: 112px;
+  height: 80px;
   flex: none;
 }
 
@@ -354,8 +365,8 @@ defineProps({
 
 .curl-book {
   position: relative;
-  width: 120px;
-  height: 96px;
+  width: 110px;
+  height: 84px;
   transform-style: preserve-3d;
 }
 
@@ -416,8 +427,8 @@ defineProps({
 
 .fade-layer {
   position: absolute;
-  width: 124px;
-  height: 96px;
+  width: 114px;
+  height: 84px;
 }
 
 .fade-layer.is-a {
@@ -496,7 +507,7 @@ defineProps({
 /* Keyframes */
 @keyframes preview-slide-track {
   0%, 18% { transform: translateX(0); }
-  45%, 68% { transform: translateX(-138px); }
+  45%, 68% { transform: translateX(-128px); }
   92%, 100% { transform: translateX(0); }
 }
 

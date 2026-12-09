@@ -26,7 +26,15 @@ import {
   stageNativeFileSource,
   stageNativePathSource
 } from '../services/restore.ts';
-import { canUseNativeArchive, NATIVE_ONLY_ARCHIVE_BYTES, releaseNativeArchiveSession } from '../services/nativeArchive.ts';
+import {
+  canUseNativeArchive,
+  canUseNativePdf,
+  closeNativeArchive,
+  NATIVE_ONLY_ARCHIVE_BYTES,
+  openNativePdf,
+  releaseNativeArchiveSession,
+  shouldFallbackNativeArchive
+} from '../services/nativeArchive.ts';
 import { canUseNativeStorage, openNativeStorageRangeSource, removeNativeBookDir } from '../services/nativeStorage.ts';
 import {
   isAndroidContentUri,
@@ -145,6 +153,60 @@ interface FsEntry {
 
 let quotaWarned = false;
 let activeImportBatch: Promise<unknown> | null = null;
+const pendingFingerprintQueue: string[] = [];
+const queuedFingerprintIds = new Set<string>();
+let fingerprintBackfillTimer: ReturnType<typeof setTimeout> | null = null;
+let fingerprintBackfillRunning = false;
+
+function scheduleReferenceFingerprintBackfill(bookIds: string[]) {
+  if (!bookIds.length) return;
+  for (const id of bookIds) {
+    if (!id || queuedFingerprintIds.has(id)) continue;
+    queuedFingerprintIds.add(id);
+    pendingFingerprintQueue.push(id);
+  }
+  if (fingerprintBackfillRunning || fingerprintBackfillTimer !== null) return;
+  const scheduleNext = (delayMs: number) => {
+    fingerprintBackfillTimer = setTimeout(() => {
+      fingerprintBackfillTimer = null;
+      void drainReferenceFingerprintBackfill(scheduleNext);
+    }, delayMs);
+  };
+  scheduleNext(1500);
+}
+
+async function drainReferenceFingerprintBackfill(scheduleNext: (delayMs: number) => void) {
+  if (fingerprintBackfillRunning) return;
+  if (activeImportBatch) {
+    if (pendingFingerprintQueue.length > 0) scheduleNext(1500);
+    return;
+  }
+  fingerprintBackfillRunning = true;
+  try {
+    while (pendingFingerprintQueue.length > 0) {
+      if (activeImportBatch) break;
+      const id = pendingFingerprintQueue.shift()!;
+      queuedFingerprintIds.delete(id);
+      try {
+        const source = await HomuraStore.getSource(id) as BookSource | null;
+        if (source?.nativeReference && !source.contentFingerprint) {
+          const fingerprint = await fingerprintNativeReference(source.nativeReference);
+          await HomuraStore.updateSourceContentFingerprint(id, source.nativeReference, fingerprint);
+        }
+      } catch {
+        // 后台指纹补算失败静默忽略，SmartStorage / WebDAV 会在需要时按需重算。
+      }
+      if (pendingFingerprintQueue.length > 0) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+    }
+  } finally {
+    fingerprintBackfillRunning = false;
+    if (pendingFingerprintQueue.length > 0 && fingerprintBackfillTimer === null) {
+      scheduleNext(1500);
+    }
+  }
+}
 interface FolderImport {
   folders: ImportFolder[];
   sourceKey: string;
@@ -1075,9 +1137,49 @@ export function useImporter() {
       try {
         const id = `${task.kind}_${crypto.randomUUID()}`;
         const source = await stageNativePathSource(id, file);
-        range = await openNativeReferenceSource(file.nativeReference, source);
-        const book = await parseRangeBook(range, file.name, id, { metadataOnly: true });
-        if (book) prepared = { book, source };
+        if (task.kind === 'pdf' && canUseNativePdf()) {
+          importProgress.setPhase('parse');
+          const parseStarted = now();
+          try {
+            const opened = await openNativePdf(id, { referenceToken: file.nativeReference });
+            await closeNativeArchive(id).catch(() => {});
+            const book: Book = {
+              id,
+              type: 'manga',
+              format: 'pdf',
+              title: file.name.replace(/\.pdf$/i, ''),
+              cover: null,
+              coverBlob: null,
+              outline: null,
+              pageItems: [],
+              pageCount: opened.pageCount,
+              nativeReference: file.nativeReference
+            };
+            prepared = { book, source };
+          } catch (pdfErr) {
+            await closeNativeArchive(id).catch(() => {});
+            if (!shouldFallbackNativeArchive(pdfErr)) throw pdfErr;
+          } finally {
+            metrics.parseMs += now() - parseStarted;
+          }
+        } else if (task.kind === 'mobi') {
+          importProgress.setPhase('parse');
+          const parseStarted = now();
+          try {
+            const book = (await parseMobiNativeMetadataLazy(source.nativePath as string, file.name)) as Book | null;
+            if (book) {
+              book.id = id;
+              prepared = { book, source };
+            }
+          } finally {
+            metrics.parseMs += now() - parseStarted;
+          }
+        }
+        if (!prepared) {
+          range = await openNativeReferenceSource(file.nativeReference, source);
+          const book = await parseRangeBook(range, file.name, id, { metadataOnly: true });
+          if (book) prepared = { book, source };
+        }
       } catch (err) {
         markTaskFailure(task, err);
         return null;
@@ -1216,9 +1318,7 @@ export function useImporter() {
 
     const managed = (file && managedImportFiles.has(file)) || task.group?.files.some(entry => managedImportFiles.has(entry));
     try {
-      if (prepared.source.nativeReference) {
-        prepared.source.contentFingerprint = await fingerprintNativeReference(prepared.source.nativeReference);
-      } else if (managed) {
+      if (managed && !prepared.source.nativeReference) {
         prepared.source.managedStorageVersion = 1;
         const archive = canStoreManagedNovel(prepared.book)
           ? await buildManagedNovel(prepared.book, await fingerprintSource(prepared.source)).catch(err => {
@@ -1252,7 +1352,7 @@ export function useImporter() {
       prepared.coverThumb = await createCoverThumbnail(
         prepared.book.coverBlob ?? null,
         undefined,
-        prepared.source.nativeReference ? null : prepared.book.coverNative as { archivePath?: string; entryPath?: string } | null | undefined
+        (isAndroid && prepared.source.nativeReference) ? null : prepared.book.coverNative as { archivePath?: string; entryPath?: string } | null | undefined
       ).catch(() => null);
     }
     metrics.coverMs += now() - coverStarted;
@@ -1440,8 +1540,10 @@ export function useImporter() {
       });
 
       const savedBooks: Book[] = [];
+      const referenceBookIds: string[] = [];
       const recordSaved = (book: Book, task: ImportTask) => {
         savedBooks.push(book);
+        if (task.file?.nativeReference) referenceBookIds.push(book.id);
         onSaved?.(book, task);
       };
       metrics.concurrency = chooseImportConcurrency(importTasks);
@@ -1501,6 +1603,7 @@ export function useImporter() {
         console.warn('[HOMURA] 未找到支持的漫画或小说格式');
       }
       if (savedBooks.length > 0) await warnIfStorageTight();
+      if (referenceBookIds.length > 0) scheduleReferenceFingerprintBackfill(referenceBookIds);
       logImportMetrics(metrics, savedBooks.length);
       return savedBooks.map(book => book.id);
     } finally {
@@ -1615,24 +1718,39 @@ export function useImporter() {
     mode?: string;
     sourceKey?: string;
     folderSelection?: boolean;
-  }) {
+  }): Promise<boolean> {
     if (options.mode === 'copy') {
       const bytes = files.reduce((sum, file) => sum + file.size, 0);
-      const confirmed = await askShelfDialog({
+      const canSuggestInPlace = !(isAndroid && files.every(file => /\.chm$/i.test(file.name)));
+      const result = await askShelfDialog({
         kind: 'confirm',
         title: t('复制到 HOMURA'),
         message: t('按所选原文件估算，新增占用约 {0}。最终以存档大小为准，原文件留在原位置。', { 0: formatBytes(bytes) }),
         confirmLabel: t('复制到 HOMURA'),
-        confirmIcon: 'content_copy'
+        confirmIcon: 'content_copy',
+        ...(canSuggestInPlace ? {
+          secondaryAction: {
+            label: t('改用原位置入库'),
+            hint: t('不复制文件，不额外占用空间；开启后需重新选择'),
+            icon: 'folder_open',
+            value: 'switch-in-place'
+          }
+        } : {})
       });
-      if (!confirmed) return false;
+      if (result === 'switch-in-place') {
+        settings.setImportInPlace(true);
+        return options.folderSelection
+          ? pickNativeFolder('reference')
+          : pickNativeFiles({ ...options, mode: 'reference' });
+      }
+      if (result !== true) return false;
       files.forEach(file => managedImportFiles.add(file as unknown as ImportFile));
     }
     await handleFiles(files, options);
     return true;
   }
 
-  async function pickNativeFiles(options: { offerCollection?: boolean; targetId?: string | null; mode?: string }) {
+  async function pickNativeFiles(options: { offerCollection?: boolean; targetId?: string | null; mode?: string }): Promise<boolean> {
     if (options.mode === 'reference') {
       const files = await pickNativeReferenceFiles();
       if (!files.length) return false;
@@ -1655,7 +1773,7 @@ export function useImporter() {
     return importPickedCopies(files, options);
   }
 
-  async function pickNativeFolder(mode = 'copy') {
+  async function pickNativeFolder(mode = 'copy'): Promise<boolean> {
     if (mode === 'reference') {
       const selection = await pickNativeReferenceFolder();
       if (!selection) return false;

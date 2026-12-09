@@ -38,10 +38,19 @@ async function maintainArchives(book?: Book, activitySnapshot?: ReadingSessionSn
   const idle = new Set(findReclaimableAutoArchives(activities, archives));
   const activityById = new Map(activities.map(item => [item.bookId, item]));
   const active = current && activityById.get(current.id);
-  const candidate = current && active && !archives.some(archive => archive.bookId === current.id)
-    && evaluateSmartTransferEligibility({ activity: active, sourceAvailable: true, archiveBytes: 1 }).eligible
-    ? await buildManagedNovel(current, source?.contentFingerprint)
-    : null;
+  let candidate: Awaited<ReturnType<typeof buildManagedNovel>> = null;
+  if (current && active && source?.nativeReference && !archives.some(archive => archive.bookId === current.id)
+    && evaluateSmartTransferEligibility({ activity: active, sourceAvailable: true, archiveBytes: 1 }).eligible) {
+    try {
+      const fingerprint = source.contentFingerprint || await fingerprintSource(source);
+      if (!source.contentFingerprint) {
+        await HomuraStore.updateSourceContentFingerprint(current.id, source.nativeReference, fingerprint);
+      }
+      candidate = await buildManagedNovel(current, fingerprint);
+    } catch (err) {
+      console.warn('[HOMURA] 无法生成此书的智能存档', err);
+    }
+  }
   const existing = archives.flatMap(archive => {
     const activity = activityById.get(archive.bookId);
     if (!activity || idle.has(archive.bookId)) return [];
@@ -61,9 +70,9 @@ async function maintainArchives(book?: Book, activitySnapshot?: ReadingSessionSn
     return priority || ranked.ranked.findIndex(item => item.bookId === right.bookId)
       - ranked.ranked.findIndex(item => item.bookId === left.bookId);
   });
-  const shouldSave = !!(candidate && current && keep.has(current.id));
+  const archiveToSave = current && keep.has(current.id) ? candidate : null;
   for (const archive of reclaim) {
-    if (keep.has(archive.bookId) || (!idle.has(archive.bookId) && used + (shouldSave ? candidate.bytes : 0) <= budget)) continue;
+    if (keep.has(archive.bookId) || (!idle.has(archive.bookId) && used + (archiveToSave?.bytes ?? 0) <= budget)) continue;
     const original = await HomuraStore.getSource(archive.bookId) as BookSource | null;
     if (original) {
       if (!original.nativeReference || !original.contentFingerprint) continue;
@@ -76,8 +85,8 @@ async function maintainArchives(book?: Book, activitySnapshot?: ReadingSessionSn
     await db.deleteAutoArchive(archive.bookId);
     used -= archive.bytes;
   }
-  if (shouldSave && used + candidate.bytes <= budget) {
-    await db.saveAutoArchive(current.id, candidate);
+  if (current && archiveToSave && used + archiveToSave.bytes <= budget) {
+    await db.saveAutoArchive(current.id, archiveToSave);
   }
 }
 

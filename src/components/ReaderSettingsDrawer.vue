@@ -90,10 +90,24 @@
 
       <h3 class="reader-settings-group-label">{{ isVertical && isManga ? t('滚动尺寸') : t('翻页布局') }}</h3>
       <section class="reader-settings-card">
-        <div v-if="!isVertical" class="reader-settings-row">
-          <h4 class="reader-settings-control-label">{{ t('阅读方向') }}</h4>
-          <MdSegmentedControl class="reader-settings-segment reader-settings-direction" :model-value="config.direction" :options="directions" :aria-label="t('阅读方向')" @update:model-value="reader.setDirection" />
-        </div>
+        <MdSegmentedRow
+          v-if="!isVertical"
+          class="reader-settings-row reader-settings-segment-row"
+          label="阅读方向"
+          :model-value="config.direction"
+          :options="directions"
+          @update:model-value="value => reader.setDirection(String(value))"
+        />
+        <Transition v-bind="expandMotion">
+          <MdSegmentedRow
+            v-if="!isManga && !isVertical"
+            class="reader-settings-row reader-settings-segment-row"
+            label="排版方向"
+            :model-value="config.verticalText ? 'vertical' : 'horizontal'"
+            :options="writingModes"
+            @update:model-value="value => reader.setVerticalText(value === 'vertical')"
+          />
+        </Transition>
         <MdSegmentedRow
           v-if="!isVertical"
           class="reader-settings-row reader-settings-segment-row"
@@ -107,16 +121,6 @@
             <MdInfoHint v-if="!allowSpreadChoice" :label="t('页面布局')">{{ t('当前屏幕按单页显示，窗口变宽后可选择双页。') }}</MdInfoHint>
           </template>
         </MdSegmentedRow>
-        <Transition v-bind="expandMotion">
-          <MdSegmentedRow
-            v-if="!isManga && !isVertical"
-            class="reader-settings-row reader-settings-segment-row"
-            label="排版方向"
-            :model-value="config.verticalText ? 'vertical' : 'horizontal'"
-            :options="writingModes"
-            @update:model-value="value => reader.setVerticalText(value === 'vertical')"
-          />
-        </Transition>
         <div v-if="canFollowBookLayout" class="reader-settings-row reader-settings-switch">
           <MdSwitch :model-value="config.followBookLayout" @update:model-value="reader.setFollowBookLayout">{{ t('跟随原书排版') }}</MdSwitch>
         </div>
@@ -130,7 +134,7 @@
 
       <template v-if="isAndroid">
         <h3 class="reader-settings-group-label">{{ t('翻页控制') }}<MdInfoHint :label="t('翻页控制')">{{ t('音量加键上一页、音量减键下一页；该设置全局生效。') }}</MdInfoHint></h3>
-        <section class="reader-settings-card reader-settings-row">
+        <section class="reader-settings-card reader-settings-row reader-settings-switch">
           <MdSwitch :model-value="settings.volumeKeysTurnPage" :title="t('音量加键上一页、音量减键下一页')" @update:model-value="settings.setVolumeKeysTurnPage">{{ t('音量键翻页') }}</MdSwitch>
         </section>
       </template>
@@ -158,9 +162,14 @@
           :scroll-fit="config.webtoonFit"
           :manga="isManga"
         />
-        <div class="reader-settings-row">
-          <MdSegmentedControl class="reader-settings-segment" :model-value="selectedTransitionStyle" :options="transitionOptions" :aria-label="t('翻页方式')" @update:model-value="selectTransitionStyle" />
-        </div>
+        <MdSegmentedRow
+          class="reader-settings-row reader-settings-segment-row"
+          label="翻页方式"
+          centered
+          :model-value="selectedTransitionStyle"
+          :options="transitionOptions"
+          @update:model-value="value => selectTransitionStyle(String(value))"
+        />
         <div class="reader-settings-scroll-fit reader-settings-availability" :class="{ 'is-unavailable': !canSetScrollWidth }">
           <SettingsSelectRow :label="t('滚动宽度')" :model-value="config.webtoonFit" :disabled="!canSetScrollWidth" :options="isManga ? webtoonFits : novelScrollWidths" @update:model-value="value => reader.setWebtoonFit(String(value))" />
         </div>
@@ -356,8 +365,8 @@ watch(() => reader.currentBook?.id, cancelPendingTransitionStyle, { flush: 'sync
 onBeforeUnmount(cancelPendingTransitionStyle);
 
 const directions = [
-  { value: 'ltr', label: '从左到右', title: '普通排版', icon: 'chevron_right' },
-  { value: 'rtl', label: '从右到左', title: '日漫', icon: 'chevron_left' }
+  { value: 'ltr', label: '从左到右', title: '普通排版' },
+  { value: 'rtl', label: '从右到左', title: '日漫' }
 ];
 
 const writingModes = [
@@ -365,7 +374,7 @@ const writingModes = [
   { value: 'vertical', label: '竖排', title: '文字从上往下，各列从右往左排列' }
 ];
 
-const transitionOptions = TRANSITION_OPTIONS;
+const transitionOptions = TRANSITION_OPTIONS.map(({ value, label }) => ({ value, label }));
 
 const spreadOptions = [
   { value: 1, label: '单页' },
@@ -458,9 +467,38 @@ function selectTab(tab: SettingsTab) {
 </script>
 
 <style scoped>
-:global(#reader-settings-drawer .has-inline-tabs) { flex-wrap: wrap; }
+:global(#reader-settings-drawer.md-mobile-sheet) {
+  border-radius: 24px 24px 0 0;
+}
+:global(#reader-settings-drawer .mobile-sheet-drag-zone.is-prominent) {
+  height: 18px;
+}
+:global(#reader-settings-drawer .has-inline-tabs) {
+  flex-wrap: wrap;
+  min-height: 68px;
+  gap: 10px;
+  padding: 14px 16px;
+}
+:global(#reader-settings-drawer .has-inline-tabs .md-drawer-title) { font-size: 17px; }
+:global(#reader-settings-drawer .has-inline-tabs .md-icon-button) { position: relative; width: 36px; height: 36px; }
+:global(#reader-settings-drawer .has-inline-tabs .md-icon-button::after) {
+  position: absolute;
+  inset: -4px;
+  content: '';
+}
+:global(#reader-settings-drawer .has-inline-tabs .md-icon-button svg) { width: 18px; height: 18px; }
 :global(#reader-settings-drawer .md-drawer-heading) { flex-basis: auto; }
-.reader-drawer-tabs { max-width: 100%; margin-inline-start: auto; }
+.reader-drawer-tabs { max-width: 100%; margin-inline-start: auto; border-radius: 999px; }
+.reader-drawer-tabs :deep(.md-segmented-options),
+.reader-drawer-tabs :deep(.md-segmented-labels) {
+  grid-template-columns: repeat(var(--md-segment-count), minmax(46px, 1fr));
+}
+.reader-drawer-tabs :deep(.md-segmented-option) {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+}
 .reader-font-step:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 3px; }
 :global(.md-mobile-sheet-body.reader-settings-panels:last-child) {
   position: relative;
@@ -470,7 +508,7 @@ function selectTab(tab: SettingsTab) {
 .reader-settings-scroll {
   position: absolute;
   inset: 0;
-  padding: 0 18px max(20px, env(safe-area-inset-bottom));
+  padding: 0 16px max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
   overflow-anchor: none;
   scrollbar-width: none;
   -ms-overflow-style: none;
@@ -492,65 +530,73 @@ function selectTab(tab: SettingsTab) {
   transition-delay: 0s;
 }
 .reader-settings-card {
-  margin-bottom: 18px;
+  margin-bottom: 14px;
   overflow: hidden;
-  border-radius: 26px;
+  border-radius: 20px;
   background: var(--md-surface);
   color: var(--md-on-surface);
 }
-.reader-settings-preview { padding-block: 18px; }
+.reader-settings-preview { padding-block: 14px; }
 .reader-settings-preview-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   color: var(--md-on-surface-variant);
-  font-size: 10px;
+  font-size: 11px;
 }
 .reader-settings-preview-head span:first-child { display: inline-flex; align-items: center; gap: 5px; }
 .reader-settings-preview p {
   display: -webkit-box;
-  margin-top: 10px;
+  margin-top: 8px;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   letter-spacing: 0.01em;
 }
 .reader-settings-preview p + p { margin-top: var(--md-space-75); }
-.reader-settings-font { padding: 18px; }
+.reader-settings-font { padding: 14px 16px; }
 .reader-settings-row-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.reader-settings-row-head h3 { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.reader-settings-row-head h3 { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .reader-settings-row-head > span { color: var(--md-on-surface-variant); font-size: 12px; }
-.reader-font-control { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.reader-font-control { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
 .reader-font-range { min-width: 0; flex: 1; --md-range-halo: var(--md-surface); }
 .reader-font-range.is-bubble :deep(.md-range-tick) { display: none; }
 .reader-font-range.is-bubble :deep(.md-range-track) { background: var(--md-surface-highest); }
 .reader-font-range.is-bubble :deep(.md-range-thumb) {
   background: var(--md-primary);
   color: var(--md-on-primary);
-  box-shadow: 0 0 0 4px var(--md-surface);
+  box-shadow: 0 0 0 3px var(--md-surface);
 }
 .reader-font-step {
-  width: 48px;
-  height: 48px;
-  flex: 0 0 48px;
+  position: relative;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
   padding: 0;
   border-radius: 50%;
-  background: transparent;
+  background: var(--md-surface-low);
   color: var(--md-on-surface);
-  font-size: 21px;
+  font-size: 14px;
+  font-weight: 600;
   cursor: pointer;
+  transition: background-color 150ms ease;
+}
+.reader-font-step::after {
+  position: absolute;
+  inset: -5px;
+  content: '';
 }
 .reader-font-step:disabled { opacity: 0.35; cursor: default; }
 .reader-settings-font-row {
   position: relative;
   display: flex;
   width: 100%;
-  min-height: var(--md-space-700);
+  min-height: 48px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: var(--md-space-150) 18px;
+  padding: 10px 16px;
   border: 0;
   background: transparent;
   color: var(--md-on-surface);
@@ -558,7 +604,7 @@ function selectTab(tab: SettingsTab) {
   text-align: left;
   cursor: pointer;
 }
-.reader-settings-font-row:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -4px; border-radius: 16px; }
+.reader-settings-font-row:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -4px; border-radius: 14px; }
 .reader-settings-font-label { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; }
 .reader-settings-font-value {
   display: inline-flex;
@@ -571,7 +617,7 @@ function selectTab(tab: SettingsTab) {
 }
 .reader-settings-font-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reader-settings-font-value > [aria-hidden="true"] { flex: none; }
-.reader-settings-selects :deep(.settings-select-row) { padding-inline: 18px; gap: 8px; }
+.reader-settings-selects :deep(.settings-select-row) { min-height: 48px; padding: 10px 16px; gap: 8px; }
 .reader-settings-selects :deep(.settings-select-label) { font-size: 13px; }
 .reader-settings-selects :deep(.settings-select-control) { font-size: 12px; }
 .reader-settings-selects :deep(.settings-select-row > svg) { width: 18px; height: 18px; }
@@ -580,23 +626,40 @@ function selectTab(tab: SettingsTab) {
 .reader-settings-row + .reader-settings-row::before {
   position: absolute;
   top: 0;
-  right: 18px;
-  left: 18px;
+  right: 16px;
+  left: 16px;
   height: 1px;
   background: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
   content: '';
 }
-.reader-settings-group-label { display: flex; align-items: center; gap: 8px; margin: 22px 14px 10px; color: var(--md-on-surface-variant); font-size: 12px; font-weight: 600; }
+.reader-settings-group-label { display: flex; align-items: center; gap: 6px; margin: 18px 12px 8px; color: var(--md-on-surface-variant); font-size: 12px; font-weight: 600; }
 .reader-settings-group-label:first-child { margin-top: 2px; }
-.reader-settings-row { position: relative; padding: var(--md-space-150) 18px; }
-.reader-settings-segment-row { padding-block: var(--md-space-100); }
+.reader-settings-row { position: relative; padding: 10px 16px; }
+.reader-settings-segment-row { min-height: 48px; padding-block: 7px; }
+.reader-settings-segment-row :deep(.md-segmented-row-label) { font-size: 13px; font-weight: 500; }
+.reader-settings-segment-row:not(.is-centered) :deep(.md-segmented-row-control) {
+  min-inline-size: min(164px, 100%);
+}
+.reader-settings-segment-row.is-centered { padding-block: 8px 12px; }
+.reader-settings-segment-row.is-centered :deep(.md-segmented-row-control) {
+  width: 100%;
+  min-inline-size: 0;
+}
+.reader-settings-segment-row :deep(.md-segmented-option) {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.reader-settings-segment-row :deep(button.md-segmented-option::after) {
+  inset: -6px 0;
+}
 .reader-settings-scroll-fit { position: relative; }
-.reader-settings-scroll-fit :deep(.settings-select-row) { padding-inline: 18px; gap: 8px; }
+.reader-settings-scroll-fit :deep(.settings-select-row) { min-height: 46px; padding: 8px 16px; gap: 8px; }
 .reader-settings-scroll-fit::before {
   position: absolute;
   top: 0;
-  right: 18px;
-  left: 18px;
+  right: 16px;
+  left: 16px;
   height: 1px;
   background: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
   content: '';
@@ -604,24 +667,28 @@ function selectTab(tab: SettingsTab) {
 .reader-settings-scroll-fit :deep(.settings-select-label) { font-size: 13px; }
 .reader-settings-scroll-fit :deep(.settings-select-control) { font-size: 12px; }
 .reader-settings-scroll-fit :deep(.settings-select-row > svg) { width: 18px; height: 18px; }
-.reader-settings-control-label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
 .reader-settings-segment,
 .reader-settings-segment-row {
   --md-segmented-bg: var(--md-surface-low);
-  --md-segmented-selected-bg: var(--md-secondary-container);
-  --md-segmented-selected-color: var(--md-on-secondary-container);
 }
-.reader-settings-segment { margin-top: 12px; }
+.reader-settings-segment { margin-top: 10px; }
 .reader-settings-segment-solo { margin-top: 0; }
-.reader-settings-segment :deep(.md-segmented-option) { min-height: 48px; padding-inline: 4px; font-size: 12px; }
-.reader-settings-direction :deep(.md-segmented-option) { font-size: 14px; }
-.reader-settings-switch { padding-block: var(--md-space-50); font-size: 13px; }
+.reader-settings-segment :deep(.md-segmented-option) { min-height: 36px; padding-inline: 6px; font-size: 12px; }
+.reader-settings-switch { padding-block: 2px; font-size: 13px; font-weight: 500; }
+.reader-settings-switch :deep(.md-switch-row) { min-height: 44px; }
+.reader-settings-switch :deep(.md-switch-track) { width: 44px; height: 26px; }
+.reader-settings-switch :deep(.md-switch-thumb) {
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  transform: translate3d(calc(18px * var(--switch-progress)), -50%, 0);
+}
 .reader-settings-availability { transition: opacity 200ms ease; }
 .reader-settings-availability.is-unavailable { opacity: 0.45; pointer-events: none; }
 .reader-settings-availability :deep(button:disabled) { opacity: 1; }
 
-.reader-settings-cover { padding: 28px 20px 22px; text-align: center; }
-.reader-cover-preview { width: 148px; aspect-ratio: 3 / 4; margin: 0 auto 24px; overflow: hidden; border-radius: 6px 13px 13px 6px; background: var(--md-primary-container); box-shadow: 0 8px 20px color-mix(in oklab, var(--md-shadow-color-soft) 12%, transparent); }
+.reader-settings-cover { padding: 24px 18px 20px; text-align: center; }
+.reader-cover-preview { width: 140px; aspect-ratio: 3 / 4; margin: 0 auto 20px; overflow: hidden; border-radius: 6px 13px 13px 6px; background: var(--md-primary-container); box-shadow: 0 8px 20px color-mix(in oklab, var(--md-shadow-color-soft) 12%, transparent); }
 .reader-cover-preview img { width: 100%; height: 100%; object-fit: cover; }
 .reader-cover-placeholder { display: flex; height: 100%; flex-direction: column; justify-content: center; align-items: center; gap: 20px; padding: 20px; color: var(--md-on-primary-container); }
 .reader-cover-placeholder > svg { flex: none; }
@@ -645,13 +712,47 @@ function selectTab(tab: SettingsTab) {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.reader-settings-upload { width: 100%; margin-top: 20px; }
-.reader-settings-restore-cover { width: 100%; margin-top: 8px; }
+.reader-settings-upload { width: 100%; margin-top: 18px; }
+.reader-settings-restore-cover { width: 100%; margin-top: 6px; }
 .reader-settings-cover-error { margin-top: 12px; color: var(--md-error); font-size: 12px; line-height: 1.7; }
-.reader-settings-reset-card { padding: 8px; }
-.reader-settings-reset { width: 100%; color: var(--md-on-surface-variant); }
+.reader-settings-reset-card { padding: 4px; border-radius: 16px; }
+.reader-settings-reset { width: 100%; min-height: 40px; border-radius: 12px; color: var(--md-on-surface-variant); font-size: 13px; }
 @media (hover: hover) and (pointer: fine) {
   .reader-font-step:hover:not(:disabled) { background: var(--md-surface-high); }
+}
+@media (max-width: 899px) {
+  :global(#reader-settings-drawer .has-inline-tabs) {
+    min-height: 52px;
+    gap: 8px;
+    padding: 4px 14px 10px;
+  }
+  :global(#reader-settings-drawer .has-inline-tabs .md-drawer-title) { font-size: 16px; }
+  :global(#reader-settings-drawer .has-inline-tabs .md-icon-button) { width: 34px; height: 34px; }
+  :global(#reader-settings-drawer .has-inline-tabs .md-icon-button svg) { width: 17px; height: 17px; }
+  .reader-drawer-tabs :deep(.md-segmented-options),
+  .reader-drawer-tabs :deep(.md-segmented-labels) {
+    grid-template-columns: repeat(var(--md-segment-count), minmax(42px, 1fr));
+  }
+  .reader-drawer-tabs :deep(.md-segmented-option) {
+    min-height: 30px;
+    padding: 4px 8px;
+  }
+  .reader-settings-scroll {
+    padding: 0 14px max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+  .reader-settings-card {
+    margin-bottom: 12px;
+    border-radius: 18px;
+  }
+  .reader-settings-group-label {
+    margin: 14px 10px 6px;
+  }
+  .reader-settings-segment-row:not(.is-centered) :deep(.md-segmented-row-control) {
+    min-inline-size: min(152px, 100%);
+  }
+  .reader-settings-segment-row :deep(.md-segmented-option) {
+    padding: 4px 8px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .reader-settings-scroll,

@@ -144,16 +144,19 @@
       cursor: default;
     }
 
-    /* 字号滑条：厚胶囊轨道 + 内嵌数值圆钮（阅读设置专用） */
+    /* 字号滑条：胶囊轨道 + 内嵌数值圆钮（阅读设置专用） */
+    .md-range.is-bubble {
+      height: 36px;
+    }
     .md-range.is-bubble .md-range-track {
-      height: 28px;
+      height: 16px;
       background: color-mix(in oklab, var(--md-on-surface) 16%, var(--md-surface-container));
     }
     .md-range.is-bubble .md-range-track::before {
       display: none;
     }
     .md-range.is-bubble .md-range-fill {
-      width: calc(20px + (100% - 40px) * var(--md-range-ratio));
+      width: calc(14px + (100% - 28px) * var(--md-range-ratio));
       background: var(--md-primary);
       background-image: none;
     }
@@ -171,33 +174,38 @@
       background: var(--md-on-primary);
     }
     .md-range.is-bubble .md-range-thumb {
-      left: calc(20px + (100% - 40px) * var(--md-range-ratio));
+      left: calc(14px + (100% - 28px) * var(--md-range-ratio));
       display: grid;
-      width: 40px;
-      height: 40px;
+      width: 28px;
+      height: 28px;
       border-radius: 50%;
       place-items: center;
       background: var(--md-on-surface);
       color: var(--md-surface);
-      font-size: 14px;
+      font-size: 11.5px;
       font-weight: 620;
       font-variant-numeric: tabular-nums;
       letter-spacing: -0.02em;
       box-shadow:
-        0 3px 10px -2px var(--md-shadow-color-soft),
+        0 2px 8px -2px var(--md-shadow-color-soft),
         0 0 0 1px color-mix(in oklab, var(--md-shadow-color-soft) 26%, transparent);
     }
+    .md-range.is-bubble .md-range-input {
+      top: 50%;
+      height: 44px;
+      transform: translateY(-50%);
+    }
     .md-range.is-bubble .md-range-input::-webkit-slider-thumb {
-      width: 40px;
+      width: 28px;
     }
     .md-range.is-bubble .md-range-input::-moz-range-thumb {
-      width: 40px;
+      width: 28px;
     }
     .md-range.is-bubble .md-range-input:focus-visible + .md-range-track .md-range-thumb {
       box-shadow:
         0 0 0 2px var(--md-range-halo, var(--md-surface)),
         0 0 0 4px var(--md-primary),
-        0 3px 10px -2px var(--md-shadow-color-soft);
+        0 2px 8px -2px var(--md-shadow-color-soft);
     }
     .md-drawer {
       --md-range-halo: var(--md-surface-container);

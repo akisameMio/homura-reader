@@ -14,7 +14,10 @@ Object.assign(globalThis, {
   getComputedStyle: window.getComputedStyle.bind(window),
   requestAnimationFrame: callback => setTimeout(callback, 0), cancelAnimationFrame: clearTimeout
 });
-window.matchMedia = () => ({ matches: true });
+window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+}
 const { createApp, h, nextTick, reactive } = await import('vue');
 const { createPinia, setActivePinia } = await import('pinia');
 const { useUiStore } = await import('../src/stores/ui.ts');
@@ -36,7 +39,10 @@ const iconButton = await compile('MdIconButton', [
   ["'../services/spring.ts'", `'${new URL('../src/services/spring.ts', import.meta.url).href}'`]
 ]);
 const header = await compile('ReaderDrawerHeader', [iconStub, ["'./MdIconButton.vue'", `'${iconButton}'`]]);
-const tabs = await compile('ReaderDrawerTabs');
+const segmented = await compile('MdSegmentedControl', [
+  iconStub,
+  ["'../services/spring.ts'", `'${new URL('../src/services/spring.ts', import.meta.url).href}'`]
+]);
 const sheet = await compile('MobileBottomSheet', [
   ["import DesktopScrollbar from './DesktopScrollbar.vue';", 'const DesktopScrollbar = { render: () => null };'],
   ["'./ReaderDrawerHeader.vue'", `'${header}'`],
@@ -48,7 +54,7 @@ const sheet = await compile('MobileBottomSheet', [
 const drawer = await compile('ReaderTocDrawer', [
   iconStub,
   ["'./MobileBottomSheet.vue'", `'${sheet}'`],
-  ["'./ReaderDrawerTabs.vue'", `'${tabs}'`],
+  ["'./MdSegmentedControl.vue'", `'${segmented}'`],
   ["import { useReaderStore } from '../stores/reader.ts';", 'const useReaderStore = () => globalThis.tocTestReader;'],
   ["'../stores/ui.ts'", `'${new URL('../src/stores/ui.ts', import.meta.url).href}'`]
 ]);

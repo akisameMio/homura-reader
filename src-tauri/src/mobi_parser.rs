@@ -540,6 +540,9 @@ fn resolve_native_source_path_in(data_root: &Path, raw: &str) -> Result<PathBuf,
 }
 
 fn resolve_native_source_path(app: &AppHandle, raw: &str) -> Result<PathBuf, String> {
+    if let Some(reference_path) = crate::native_reference::resolve_archive_spec(app, raw)? {
+        return Ok(reference_path);
+    }
     let data_root = app
         .path()
         .app_data_dir()

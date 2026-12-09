@@ -15,6 +15,12 @@ export interface ShelfDialogOptions {
   options?: Array<{ value: string; title?: string }>;
   confirmLabel?: string;
   confirmIcon?: string;
+  secondaryAction?: {
+    label: string;
+    hint?: string;
+    icon?: string;
+    value: string;
+  };
   validate?: (name: string) => string | null;
 }
 type ShelfDialogResult = string | boolean | null;

@@ -486,7 +486,7 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 夜间表面统一
 | 浮动侧栏与手机胶囊底栏 | `src/components/SideNav.vue` |
 | 书架顶栏与展开搜索胶囊 | `src/components/LibraryHeader.vue` |
 | 阅读器顶栏与常驻页脚 | `src/components/ReaderTopBar.vue`、`src/components/ReaderFooter.vue`、`src/components/NovelCard.vue` |
-| 抽屉外壳、拖拽、页签、标题 | `src/components/ReaderSettingsDrawer.vue`、`ReaderDrawerHeader.vue`、`ReaderDrawerTabs.vue` |
+| 抽屉外壳、拖拽、页签、标题 | `src/components/ReaderSettingsDrawer.vue`、`ReaderDrawerHeader.vue`、`MdSegmentedControl.vue` |
 | 目录 / 字体抽屉 | `src/components/ReaderTocDrawer.vue`、`src/components/ReaderFontDrawer.vue` |
 | 分段选择 / 开关 / 滑条 | `src/components/MdSegmentedControl.vue`、`MdSwitch.vue`、`MdRange.vue` |
 | 外观设置 / 色板 / 预览组件 | `src/components/SettingsView.vue`、`ThemeSwatchGrid.vue`、`SurfaceModePreview.vue`、`SettingsInterfacePreview.vue`、`TransitionModePreview.vue` |

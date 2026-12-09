@@ -39,10 +39,17 @@ export async function pickNativeReferenceFiles(multiple = true): Promise<NativeR
     for (const entry of entries) {
       const reference = isAndroid ? entry.referenceToken : entry.token;
       const name = isAndroid ? entry.name : entry.fileName;
+      if (entry.referenceAvailable === false) {
+        throw unsupported(String(entry.referenceError || '所选来源无法作为书籍引用保存'));
+      }
       if (!reference || !BOOK_EXTENSIONS.test(name || '')) {
         throw unsupported('所选来源无法作为书籍引用保存');
       }
-      const info = await inspectNativeReference(reference);
+      if (entry.changed || entry.stale || entry.seekable === false) {
+        throw unsupported('原文件已变更或文件来源不支持随机读取');
+      }
+      const hasInlineMeta = Number.isSafeInteger(entry.size) && entry.size >= 0;
+      const info = hasInlineMeta ? entry : await inspectNativeReference(reference);
       files.push({
         name,
         size: info.size,

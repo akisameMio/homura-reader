@@ -370,26 +370,55 @@ function onFontMenuKeydown(event: KeyboardEvent) {
 </script>
 
 <style scoped>
-:global(#reader-font-menu .has-inline-tabs) { flex-wrap: wrap; }
-:global(#reader-font-menu .md-drawer-heading) { flex-basis: auto; }
-.reader-font-tabs { max-width: 100%; margin-inline-start: auto; }
-:global(.md-mobile-sheet-body.reader-font-body) {
-  padding: 0 14px 4px;
+:global(#reader-font-menu.md-mobile-sheet) {
+  border-radius: 24px 24px 0 0;
 }
-.reader-font-default, .reader-font-list { overflow: hidden; border-radius: 24px; background: var(--md-surface); }
+:global(#reader-font-menu .mobile-sheet-drag-zone.is-prominent) {
+  height: 18px;
+}
+:global(#reader-font-menu .has-inline-tabs) {
+  flex-wrap: wrap;
+  min-height: 68px;
+  gap: 10px;
+  padding: 14px 16px;
+}
+:global(#reader-font-menu .has-inline-tabs .md-drawer-title) { font-size: 17px; }
+:global(#reader-font-menu .has-inline-tabs .md-icon-button) { position: relative; width: 36px; height: 36px; }
+:global(#reader-font-menu .has-inline-tabs .md-icon-button::after) {
+  position: absolute;
+  inset: -4px;
+  content: '';
+}
+:global(#reader-font-menu .has-inline-tabs .md-icon-button svg) { width: 18px; height: 18px; }
+:global(#reader-font-menu .md-drawer-heading) { flex-basis: auto; }
+.reader-font-tabs { max-width: 100%; margin-inline-start: auto; border-radius: 999px; }
+.reader-font-tabs :deep(.md-segmented-options),
+.reader-font-tabs :deep(.md-segmented-labels) {
+  grid-template-columns: repeat(var(--md-segment-count), minmax(46px, 1fr));
+}
+.reader-font-tabs :deep(.md-segmented-option) {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+:global(.md-mobile-sheet-body.reader-font-body) {
+  padding: 0 16px 4px;
+}
+.reader-font-default, .reader-font-list { overflow: hidden; border-radius: 20px; background: var(--md-surface); }
 .reader-font-item {
   position: relative;
   display: flex;
   align-items: center;
-  min-height: 60px;
+  min-height: 48px;
 }
 .reader-font-item + .reader-font-item::before {
   position: absolute;
   top: 0;
-  right: 18px;
-  left: 18px;
+  right: 16px;
+  left: 16px;
   height: 1px;
-  background: color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
+  background: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
   content: '';
   pointer-events: none;
 }
@@ -398,52 +427,95 @@ function onFontMenuKeydown(event: KeyboardEvent) {
   display: flex;
   min-width: 0;
   flex: 1;
-  min-height: 60px;
+  min-height: 48px;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 16px 18px;
+  gap: 10px;
+  padding: 10px 16px;
   color: var(--md-on-surface);
   text-align: left;
 }
-.reader-font-item.has-pin .reader-font-option { padding-right: 8px; }
-.reader-font-option > svg { width: 22px; height: 22px; flex: none; color: var(--md-primary); }
+.reader-font-item.has-pin .reader-font-option { padding-right: 6px; }
+.reader-font-option > svg { width: 18px; height: 18px; flex: none; color: var(--md-primary); }
 .reader-font-pin {
+  position: relative;
   display: grid;
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   flex: none;
-  margin-right: 8px;
+  margin-right: 6px;
   place-items: center;
   border-radius: 50%;
   color: var(--md-on-surface-variant);
   opacity: 0.52;
   transition: color var(--md-duration-short) var(--md-ease-emphasized), background-color var(--md-duration-short) var(--md-ease-emphasized), opacity var(--md-duration-short) var(--md-ease-emphasized);
 }
+.reader-font-pin::after {
+  position: absolute;
+  inset: -4px;
+  content: '';
+}
+.reader-font-pin :deep(svg) { width: 16px; height: 16px; }
 .reader-font-pin.is-active {
   color: var(--md-primary);
   opacity: 1;
 }
-.reader-font-default { width: 100%; font-size: 17px; }
-.reader-font-follow { min-height: 60px; padding: 12px 18px; }
-.reader-font-name { min-width: 0; font-size: 19px; line-height: 1.5; overflow-wrap: anywhere; }
-.reader-font-group-title { margin: 24px 16px 12px; color: var(--md-on-surface-variant); font-size: 13px; font-weight: 600; text-align: left; }
-:global(.md-mobile-sheet-footer.reader-font-search-wrap) { padding: 14px 14px max(16px, env(safe-area-inset-bottom)); }
-.reader-font-search { display: flex; min-height: 48px; align-items: center; gap: 10px; padding-left: 16px; overflow: hidden; border-radius: 26px; background: var(--md-surface); color: var(--md-on-surface-variant); }
-.reader-font-search input { width: 0; min-width: 0; min-height: 48px; flex: 1; padding-right: 14px; border: 0; outline: none; background: transparent; color: var(--md-on-surface); font-size: 13px; }
+.reader-font-default { width: 100%; font-size: 14px; font-weight: 500; }
+.reader-font-follow { min-height: 48px; padding: 2px 16px; font-size: 13px; font-weight: 500; }
+.reader-font-follow :deep(.md-switch-track) { width: 44px; height: 26px; }
+.reader-font-follow :deep(.md-switch-thumb) {
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  transform: translate3d(calc(18px * var(--switch-progress)), -50%, 0);
+}
+.reader-font-name { min-width: 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.reader-font-group-title { margin: 16px 12px 8px; color: var(--md-on-surface-variant); font-size: 12px; font-weight: 600; text-align: left; }
+:global(.md-mobile-sheet-footer.reader-font-search-wrap) {
+  padding: 10px 16px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+}
+.reader-font-search { display: flex; min-height: 42px; align-items: center; gap: 8px; padding-left: 14px; overflow: hidden; border-radius: 999px; background: var(--md-surface); color: var(--md-on-surface-variant); }
+.reader-font-search > svg { width: 18px; height: 18px; flex: none; }
+.reader-font-search input { width: 0; min-width: 0; min-height: 42px; flex: 1; padding-right: 12px; border: 0; outline: none; background: transparent; color: var(--md-on-surface); font-size: 13px; }
 .reader-font-search input::placeholder { color: var(--md-on-surface-variant); opacity: 1; }
 .reader-font-search input::-webkit-search-cancel-button { appearance: none; }
-.reader-font-clear { display: grid; width: 48px; height: 48px; flex: none; place-items: center; color: var(--md-on-surface-variant); }
+.reader-font-clear { display: grid; width: 40px; height: 40px; flex: none; place-items: center; color: var(--md-on-surface-variant); }
 .reader-font-search:focus-within { outline: 2px solid var(--md-primary); outline-offset: -2px; }
 .reader-font-option:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -4px; border-radius: 12px; }
 .reader-font-pin:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -3px; opacity: 1; }
 .reader-font-clear:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -3px; }
-.reader-font-empty { padding: 24px 16px; border-radius: 24px; background: var(--md-surface); color: var(--md-on-surface-variant); font-size: 13px; line-height: 1.7; text-align: center; }
+.reader-font-empty { padding: 20px 16px; border-radius: 20px; background: var(--md-surface); color: var(--md-on-surface-variant); font-size: 13px; line-height: 1.65; text-align: center; }
 @media (hover: hover) and (pointer: fine) {
   .reader-font-default:hover:not(:disabled),
   .reader-font-item:hover { background: color-mix(in oklab, var(--md-surface) 92%, var(--md-on-surface)); }
   .reader-font-item:hover .reader-font-pin { opacity: 0.9; }
   .reader-font-pin:hover { background: color-mix(in oklab, var(--md-on-surface) 8%, transparent); opacity: 1; }
+}
+@media (max-width: 899px) {
+  :global(#reader-font-menu .has-inline-tabs) {
+    min-height: 52px;
+    gap: 8px;
+    padding: 4px 14px 10px;
+  }
+  :global(#reader-font-menu .has-inline-tabs .md-drawer-title) { font-size: 16px; }
+  :global(#reader-font-menu .has-inline-tabs .md-icon-button) { width: 34px; height: 34px; }
+  :global(#reader-font-menu .has-inline-tabs .md-icon-button svg) { width: 17px; height: 17px; }
+  .reader-font-tabs :deep(.md-segmented-options),
+  .reader-font-tabs :deep(.md-segmented-labels) {
+    grid-template-columns: repeat(var(--md-segment-count), minmax(42px, 1fr));
+  }
+  .reader-font-tabs :deep(.md-segmented-option) {
+    min-height: 30px;
+    padding: 4px 8px;
+  }
+  :global(.md-mobile-sheet-body.reader-font-body) {
+    padding: 0 14px 4px;
+  }
+  :global(.md-mobile-sheet-footer.reader-font-search-wrap) {
+    padding: 10px 14px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+  .reader-font-default, .reader-font-list, .reader-font-empty { border-radius: 18px; }
+  .reader-font-group-title { margin: 14px 10px 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .reader-font-pin { transition: none; }

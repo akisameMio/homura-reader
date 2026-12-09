@@ -15,7 +15,15 @@
     @opened="scrollCurrentIntoView"
   >
     <template v-if="reader.currentCollection" #status>
-      <ReaderDrawerTabs v-model="activeTab" :options="tabs" id-prefix="reader-toc" :label="t('目录分类')" />
+      <MdSegmentedControl
+        class="reader-toc-tabs"
+        data-sheet-no-drag
+        :model-value="activeTab"
+        :options="tabs"
+        tab-id-prefix="reader-toc"
+        :aria-label="t('目录分类')"
+        @update:model-value="activeTab = String($event)"
+      />
     </template>
 
     <section
@@ -146,7 +154,7 @@ import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useReaderStore } from '../stores/reader.ts';
 import { useUiStore } from '../stores/ui.ts';
 import MobileBottomSheet from './MobileBottomSheet.vue';
-import ReaderDrawerTabs from './ReaderDrawerTabs.vue';
+import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdIcon from './MdIcon.vue';
 import type { ChmOutlineEntry, ReaderPage } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
@@ -154,7 +162,7 @@ import { useI18n } from '../composables/useI18n.ts';
 const { t } = useI18n();
 
 const VIRTUAL_THRESHOLD = 400;
-const VIRTUAL_ITEM_HEIGHT = 52;
+const VIRTUAL_ITEM_HEIGHT = 44;
 const VIRTUAL_OVERSCAN = 12;
 
 const reader = useReaderStore();
@@ -390,17 +398,49 @@ async function openBook(id: string) {
 </script>
 
 <style scoped>
+:global(#reader-toc-drawer.md-mobile-sheet) {
+  border-radius: 24px 24px 0 0;
+}
+:global(#reader-toc-drawer .mobile-sheet-drag-zone.is-prominent) {
+  height: 18px;
+}
+:global(#reader-toc-drawer .has-inline-tabs) {
+  flex-wrap: wrap;
+  min-height: 68px;
+  gap: 10px;
+  padding: 14px 16px;
+}
+:global(#reader-toc-drawer .has-inline-tabs .md-drawer-title) { font-size: 17px; }
+:global(#reader-toc-drawer .has-inline-tabs .md-icon-button) { position: relative; width: 36px; height: 36px; }
+:global(#reader-toc-drawer .has-inline-tabs .md-icon-button::after) {
+  position: absolute;
+  inset: -4px;
+  content: '';
+}
+:global(#reader-toc-drawer .has-inline-tabs .md-icon-button svg) { width: 18px; height: 18px; }
+:global(#reader-toc-drawer .md-drawer-heading) { flex-basis: auto; }
+.reader-toc-tabs { max-width: 100%; margin-inline-start: auto; border-radius: 999px; }
+.reader-toc-tabs :deep(.md-segmented-options),
+.reader-toc-tabs :deep(.md-segmented-labels) {
+  grid-template-columns: repeat(var(--md-segment-count), minmax(46px, 1fr));
+}
+.reader-toc-tabs :deep(.md-segmented-option) {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+}
 :global(.md-mobile-sheet-body.reader-toc-scroll:last-child) {
-  padding: 0 18px max(20px, env(safe-area-inset-bottom));
+  padding: 0 16px max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 .reader-toc-summary {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  margin: 2px 12px 18px;
+  gap: 8px;
+  margin: 0 10px 12px;
   color: var(--md-on-surface-variant);
 }
-.reader-toc-summary > svg { flex: none; margin-top: 2px; }
+.reader-toc-summary > svg { width: 16px; height: 16px; flex: none; margin-top: 2px; }
 .reader-toc-summary > div { min-width: 0; }
 .reader-toc-summary h3 {
   display: -webkit-box;
@@ -412,22 +452,46 @@ async function openBook(id: string) {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.reader-toc-summary p { margin-top: 5px; font-size: 11px; line-height: 1.6; }
-.reader-toc-card { border-radius: 26px; background: var(--md-surface); color: var(--md-on-surface); }
-.reader-toc-list { padding: 8px; }
-.reader-toc-list .md-drawer-list-item { min-height: 60px; gap: 10px; border-radius: 20px; padding: 14px 12px; }
-.reader-toc-list .md-drawer-list-item.is-virtual-item { height: 52px; min-height: 52px; padding: 0 12px; box-sizing: border-box; }
-.reader-toc-list .md-drawer-item-label { font-weight: 500; line-height: 1.65; overflow-wrap: anywhere; }
+.reader-toc-summary p { margin-top: 3px; font-size: 11px; line-height: 1.5; }
+.reader-toc-card { border-radius: 20px; background: var(--md-surface); color: var(--md-on-surface); }
+.reader-toc-list { padding: 6px; }
+.reader-toc-list .md-drawer-list-item { min-height: 44px; gap: 10px; border-radius: 14px; padding: 9px 12px; font-size: 13px; }
+.reader-toc-list .md-drawer-list-item.is-virtual-item { height: 44px; min-height: 44px; padding: 0 12px; box-sizing: border-box; }
+.reader-toc-list .md-drawer-item-label { font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
 .reader-toc-list .md-drawer-list-item.is-virtual-item .md-drawer-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reader-toc-list .md-drawer-item-index { min-width: 20px; text-align: left; }
 .reader-toc-list .is-active .md-drawer-item-label { font-weight: 600; }
-.reader-toc-current { flex: none; }
+.reader-toc-current { width: 16px; height: 16px; flex: none; }
 .reader-toc-list button:disabled { opacity: 0.5; cursor: default; }
 .reader-toc-list button:focus-visible,
 .reader-toc-pages button:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -2px; }
-.reader-toc-pages { padding: 14px; }
-.reader-toc-pages .md-toc-page { min-width: 0; }
-.reader-toc-empty { padding: 32px 16px; color: var(--md-on-surface-variant); font-size: 13px; text-align: center; }
+.reader-toc-pages { gap: 6px; padding: 10px; }
+.reader-toc-pages .md-toc-page { min-width: 0; min-height: 40px; border-radius: 10px; }
+.reader-toc-empty { padding: 28px 16px; color: var(--md-on-surface-variant); font-size: 13px; text-align: center; }
+@media (max-width: 899px) {
+  :global(#reader-toc-drawer .has-inline-tabs) {
+    min-height: 52px;
+    gap: 8px;
+    padding: 4px 14px 10px;
+  }
+  :global(#reader-toc-drawer .has-inline-tabs .md-drawer-title) { font-size: 16px; }
+  :global(#reader-toc-drawer .has-inline-tabs .md-icon-button) { width: 34px; height: 34px; }
+  :global(#reader-toc-drawer .has-inline-tabs .md-icon-button svg) { width: 17px; height: 17px; }
+  .reader-toc-tabs :deep(.md-segmented-options),
+  .reader-toc-tabs :deep(.md-segmented-labels) {
+    grid-template-columns: repeat(var(--md-segment-count), minmax(42px, 1fr));
+  }
+  .reader-toc-tabs :deep(.md-segmented-option) {
+    min-height: 30px;
+    padding: 4px 8px;
+  }
+  :global(.md-mobile-sheet-body.reader-toc-scroll:last-child) {
+    padding: 0 14px max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+  .reader-toc-summary { margin: 0 8px 10px; }
+  .reader-toc-card { border-radius: 18px; }
+  .reader-toc-list .md-drawer-list-item { border-radius: 12px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .reader-toc-list button, .reader-toc-pages button { transition: none; }
 }

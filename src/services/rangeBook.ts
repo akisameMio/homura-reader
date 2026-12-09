@@ -93,7 +93,8 @@ async function parseRangeCbz(source: RangeSource, name: string, id: string): Pro
   if (entries.length === 0) throw new Error('压缩包内未找到图片');
 
   const firstImage = await entries[0].async('blob');
-  const coverBlob = await createCoverThumbnail(firstImage) || firstImage;
+  const thumbBlob = await createCoverThumbnail(firstImage);
+  const coverBlob = thumbBlob || firstImage;
   const cover = URL.createObjectURL(coverBlob);
   try {
     return {
@@ -103,6 +104,7 @@ async function parseRangeCbz(source: RangeSource, name: string, id: string): Pro
       title: name.replace(/\.(cbz|zip)$/i, ''),
       cover,
       coverBlob,
+      ...(thumbBlob ? { coverIsThumb: true } : {}),
       pageItems: entries.map(entry => ({ zipEntry: entry, url: '' })),
       pageCount: entries.length,
       zipContent: zip

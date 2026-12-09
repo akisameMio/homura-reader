@@ -156,6 +156,13 @@ class ReferenceOptions {
 }
 
 @InvokeArg
+class InspectReferenceMobiOptions {
+  lateinit var referenceToken: String
+  var fallbackTitle: String = "MOBI"
+  var coverMaxEdge: Int = 480
+}
+
+@InvokeArg
 class HashReferenceOptions {
   lateinit var referenceToken: String
   var uri: String? = null
@@ -262,7 +269,7 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
   private val referenceLock = Any()
   private val referenceSessionLock = Any()
   private val referenceSessions = LinkedHashMap<String, ReferenceReadSession>(MAX_REFERENCE_SESSIONS + 1, 0.75f, true)
-  private val recentResolvedReferences = HashMap<String, Pair<ResolvedReference, Long>>()
+  private val recentResolvedReferences = LinkedHashMap<String, Pair<ResolvedReference, Long>>(16, 0.75f, true)
   private var referenceReaperTask: ScheduledFuture<*>? = null
   private val sessions = HashMap<String, ArchiveSession>()
   private val pdfSessions = HashMap<String, PdfSession>()
@@ -596,7 +603,7 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     val options = invoke.parseArgs(ReferenceOptions::class.java)
     runAsync(invoke) {
       try {
-        val resolved = resolveReferenceBlocking(options.referenceToken)
+        val resolved = resolveReferenceCached(options.referenceToken, forceFresh = true)
         var evicted: ReferenceReadSession? = null
         synchronized(referenceSessionLock) {
           val existing = referenceSessions[options.referenceToken]
@@ -608,14 +615,21 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
           ) {
             evicted = referenceSessions.remove(options.referenceToken)
           }
-          if (!resolved.stale && resolved.seekable) {
-            recentResolvedReferences[options.referenceToken] = resolved to System.currentTimeMillis()
-          } else {
-            recentResolvedReferences.remove(options.referenceToken)
-          }
         }
         evicted?.closeQuietly()
         referenceResultJson(resolved)
+      } catch (error: Throwable) {
+        throw nativeImportError(error)
+      }
+    }
+  }
+
+  @Command
+  fun inspectReferenceMobi(invoke: Invoke) {
+    val options = invoke.parseArgs(InspectReferenceMobiOptions::class.java)
+    runAsync(invoke) {
+      try {
+        inspectReferenceMobiBlocking(options)
       } catch (error: Throwable) {
         throw nativeImportError(error)
       }
@@ -712,11 +726,21 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
         runAsync(invoke) {
           val references = JSArray()
           if (options.persistReadAccess) {
+            val editor = referencePreferences().edit()
+            var anyPersisted = false
             uris.forEach { rawUri ->
               try {
-                references.put(persistPickedReference(rawUri))
+                references.put(persistPickedReference(rawUri, editor))
+                anyPersisted = true
               } catch (error: Throwable) {
                 references.put(referenceUnavailableJson(rawUri, error))
+              }
+            }
+            if (anyPersisted) {
+              synchronized(referenceLock) {
+                if (!editor.commit()) {
+                  throw NativeImportException("NATIVE_COMMAND_FAILED", "无法保存文件引用授权")
+                }
               }
             }
           }
@@ -819,15 +843,30 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
             if (visitedDirectories.add(id)) children.add(id to relativePath)
           } else if (isSupportedImportName(name)) {
             val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+            val hasSize = sizeColumn >= 0 && !it.isNull(sizeColumn)
+            val entrySize = if (hasSize) it.getLong(sizeColumn).coerceAtLeast(0L) else 0L
+            val hasModified = modifiedColumn >= 0 && !it.isNull(modifiedColumn)
+            val entryModified = if (hasModified) it.getLong(modifiedColumn).coerceAtLeast(0L) else 0L
+            val entryMime = (if (mimeColumn >= 0 && !it.isNull(mimeColumn)) it.getString(mimeColumn) else null)
+              ?.takeIf { raw -> raw.isNotBlank() } ?: mimeFor(name)
             files.put(JSObject().apply {
               put("uri", fileUri.toString())
               put("name", name)
               put("relativePath", relativePath)
-              if (sizeColumn >= 0 && !it.isNull(sizeColumn)) put("size", it.getLong(sizeColumn).coerceAtLeast(0))
-              if (modifiedColumn >= 0 && !it.isNull(modifiedColumn)) put("modifiedMs", it.getLong(modifiedColumn))
+              if (hasSize) put("size", entrySize)
+              if (hasModified) put("modifiedMs", entryModified)
               if (referenceGrantUri != null) {
                 try {
-                  val metadata = inspectImportUri(fileUri.toString())
+                  val metadata = if (hasSize && entrySize > 0L) {
+                    ImportUriMetadata(
+                      name = name,
+                      size = entrySize,
+                      mime = entryMime,
+                      modifiedMs = entryModified
+                    )
+                  } else {
+                    inspectImportUri(fileUri.toString())
+                  }
                   val grant = createReferenceGrant(fileUri, referenceGrantUri, metadata, referenceEditor)
                   put("referenceToken", grant.token)
                   put("referenceAvailable", true)
@@ -964,12 +1003,15 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     )
   }
 
-  private fun persistPickedReference(rawUri: String): JSObject {
+  private fun persistPickedReference(
+    rawUri: String,
+    editor: SharedPreferences.Editor? = null
+  ): JSObject {
     val uri = contentUriOrThrow(rawUri)
     val metadata = inspectImportUri(rawUri)
     return synchronized(referenceLock) {
       takePersistableReadGrant(uri)
-      referenceGrantJson(createReferenceGrant(uri, uri, metadata))
+      referenceGrantJson(createReferenceGrant(uri, uri, metadata, editor))
     }
   }
 
@@ -1200,25 +1242,7 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
       expiredSession?.closeQuietly()
     }
 
-    val cachedMeta = if (!forceFresh) {
-      synchronized(referenceSessionLock) {
-        val entry = recentResolvedReferences[token]
-        if (entry != null && now - entry.second < REFERENCE_METADATA_TTL_MS) entry.first else null
-      }
-    } else {
-      null
-    }
-
-    val resolved = cachedMeta ?: resolveReferenceBlocking(token)
-    if (cachedMeta == null) {
-      synchronized(referenceSessionLock) {
-        if (!resolved.stale && resolved.seekable) {
-          recentResolvedReferences[token] = resolved to System.currentTimeMillis()
-        } else {
-          recentResolvedReferences.remove(token)
-        }
-      }
-    }
+    val resolved = resolveReferenceCached(token, forceFresh = forceFresh)
     if (resolved.stale) throw referenceStaleError()
     if (!resolved.seekable) {
       throw NativeImportException("NATIVE_UNSUPPORTED", "文件提供方不支持有界随机读取")
@@ -1402,7 +1426,7 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     var total = 0L
     try {
       activity.contentResolver.openInputStream(uri)?.use { input ->
-        val buffer = ByteArray(64 * 1024)
+        val buffer = ByteArray(256 * 1024)
         while (true) {
           val read = input.read(buffer)
           if (read < 0) break
@@ -2419,7 +2443,7 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     try {
       session.zipFile.getInputStream(entry).use { input ->
         FileOutputStream(temporary).use { output ->
-          val buffer = ByteArray(64 * 1024)
+          val buffer = ByteArray(256 * 1024)
           var total = 0L
           while (true) {
             val read = input.read(buffer)
@@ -2464,6 +2488,32 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  private fun resolveReferenceCached(token: String, forceFresh: Boolean): ResolvedReference {
+    val now = System.currentTimeMillis()
+    if (!forceFresh) {
+      synchronized(referenceSessionLock) {
+        val entry = recentResolvedReferences[token]
+        if (entry != null && now - entry.second < REFERENCE_METADATA_TTL_MS) {
+          return entry.first
+        }
+      }
+    }
+    val resolved = resolveReferenceBlocking(token)
+    synchronized(referenceSessionLock) {
+      if (!resolved.stale && resolved.seekable) {
+        recentResolvedReferences[token] = resolved to System.currentTimeMillis()
+        if (recentResolvedReferences.size > MAX_REFERENCE_SESSIONS * 2) {
+          val oldest = recentResolvedReferences.entries.iterator()
+          oldest.next()
+          oldest.remove()
+        }
+      } else {
+        recentResolvedReferences.remove(token)
+      }
+    }
+    return resolved
+  }
+
   private fun mimeFor(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
     "jpg", "jpeg", "jfif" -> "image/jpeg"
     "png" -> "image/png"
@@ -2505,5 +2555,567 @@ class AndroidArchivePlugin(private val activity: Activity) : Plugin(activity) {
       }
     }
     return (left.length - leftIndex).compareTo(right.length - rightIndex)
+  }
+
+  private data class MobiParsedHeader(
+    val compression: Int,
+    val textLength: Long,
+    val textRecordCount: Int,
+    val recordSize: Int,
+    val charset: Charset,
+    val encodingName: String,
+    val firstImage: Int,
+    val mobiVersion: Long,
+    val extraDataFlags: Int,
+    val fdstIndex: Long,
+    val coverOffset: Long?,
+    val kf8Boundary: Long?,
+    val cdeType: String,
+    val writingMode: String,
+    val pageProgression: String,
+    val exthTitle: String,
+    val headerTitle: String
+  )
+
+  private fun readU16BE(bytes: ByteArray, offset: Int): Int =
+    ((bytes[offset].toInt() and 0xff) shl 8) or (bytes[offset + 1].toInt() and 0xff)
+
+  private fun readU32BE(bytes: ByteArray, offset: Int): Long =
+    ((bytes[offset].toLong() and 0xffL) shl 24) or
+      ((bytes[offset + 1].toLong() and 0xffL) shl 16) or
+      ((bytes[offset + 2].toLong() and 0xffL) shl 8) or
+      (bytes[offset + 3].toLong() and 0xffL)
+
+  private fun decodeMobiString(bytes: ByteArray, start: Int, end: Int, charset: Charset): String {
+    if (start < 0 || end <= start || end > bytes.size) return ""
+    return String(bytes, start, end - start, charset).trimEnd('\u0000').trim()
+  }
+
+  private fun mobiImageMime(bytes: ByteArray, len: Int = bytes.size): String? {
+    if (len >= 3 && (bytes[0].toInt() and 0xff) == 0xff && (bytes[1].toInt() and 0xff) == 0xd8 && (bytes[2].toInt() and 0xff) == 0xff) {
+      return "image/jpeg"
+    }
+    if (len >= 4 && (bytes[0].toInt() and 0xff) == 0x89 && bytes[1] == 0x50.toByte() && bytes[2] == 0x4e.toByte() && bytes[3] == 0x47.toByte()) {
+      return "image/png"
+    }
+    if (len >= 3 && bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte() && bytes[2] == 'F'.code.toByte()) {
+      return "image/gif"
+    }
+    if (len >= 2 && bytes[0] == 'B'.code.toByte() && bytes[1] == 'M'.code.toByte()) {
+      return "image/bmp"
+    }
+    if (len >= 12 &&
+      bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() && bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
+      bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() && bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte()
+    ) {
+      return "image/webp"
+    }
+    return null
+  }
+
+  private fun readReferenceSessionExact(session: ReferenceReadSession, offset: Long, length: Int): ByteArray {
+    if (length <= 0) return ByteArray(0)
+    val totalSize = session.resolved.resolvedSize
+    if (offset < 0L || length > totalSize || offset > totalSize - length) {
+      throw NativeImportException("MOBI_BAD_FILE", "MOBI 数据读取越界")
+    }
+    val chunk = readFromReferenceSession(session, offset, length)
+    if (chunk.size != length) {
+      throw NativeImportException("MOBI_BAD_FILE", "MOBI 数据读取不完整")
+    }
+    return chunk
+  }
+
+  private fun parseMobiHeaderRecord(bytes: ByteArray): MobiParsedHeader {
+    if (bytes.size < 0x70) {
+      throw NativeImportException("MOBI_BAD_FILE", "MOBI 文件头不完整")
+    }
+    val compression = readU16BE(bytes, 0)
+    val textLength = readU32BE(bytes, 4)
+    if (textLength > 128L * 1024L * 1024L) {
+      throw NativeImportException("NATIVE_LIMIT_EXCEEDED", "MOBI 解压正文超出安全上限")
+    }
+    val textRecordCount = readU16BE(bytes, 8)
+    if (textRecordCount <= 0) {
+      throw NativeImportException("MOBI_BAD_FILE", "MOBI 正文记录数为零")
+    }
+    val rawRecordSize = readU16BE(bytes, 10)
+    val recordSize = if (rawRecordSize > 0) rawRecordSize else 4096
+    val encryption = readU16BE(bytes, 12)
+    if (String(bytes, 16, 4, Charsets.US_ASCII) != "MOBI") {
+      throw NativeImportException("MOBI_BAD_FILE", "不是有效的 MOBI / AZW3 格式")
+    }
+    if (encryption != 0) {
+      throw NativeImportException("MOBI_DRM", "该电子书带有 DRM 加密，暂不支持打开")
+    }
+    if (compression != 1 && compression != 2) {
+      throw NativeImportException("MOBI_COMPRESSION", "该文件使用 Huffman 压缩，暂不支持")
+    }
+
+    val mobiLength = readU32BE(bytes, 20)
+    val textEncodingRaw = readU32BE(bytes, 28)
+    val isUtf8 = textEncodingRaw == 65001L
+    val charset = if (isUtf8) Charsets.UTF_8 else Charset.forName("windows-1252")
+    val encodingName = if (isUtf8) "utf-8" else "windows-1252"
+    val mobiVersion = readU32BE(bytes, 36)
+    val firstImage = readU32BE(bytes, 0x6c).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    val fullNameOffset = readU32BE(bytes, 0x54)
+    val fullNameLength = readU32BE(bytes, 0x58).coerceAtMost(65_536L)
+    val headerEnd = 16L + mobiLength
+    val extraDataFlags = if (headerEnd >= 0xf4L && bytes.size >= 0xf4) readU16BE(bytes, 0xf2) else 0
+    val fdstIndex = if (mobiVersion >= 8L && headerEnd >= 0xc4L && bytes.size >= 0xc4) readU32BE(bytes, 0xc0) else 0xffffffffL
+
+    var coverOffset: Long? = null
+    var kf8Boundary: Long? = null
+    var cdeType = ""
+    var writingMode = ""
+    var pageProgression = ""
+    var exthTitle = ""
+
+    if (headerEnd in 0L..(bytes.size - 12).toLong()) {
+      val base = headerEnd.toInt()
+      if (String(bytes, base, 4, Charsets.US_ASCII) == "EXTH") {
+        val exthLen = readU32BE(bytes, base + 4)
+        val exthCount = readU32BE(bytes, base + 8).coerceAtMost(10_000L).toInt()
+        val limit = (base.toLong() + exthLen).coerceAtMost(bytes.size.toLong()).toInt()
+        var pos = base + 12
+        for (i in 0 until exthCount) {
+          if (pos + 8 > limit) break
+          val id = readU32BE(bytes, pos).toInt()
+          val len = readU32BE(bytes, pos + 4)
+          if (len < 8L || pos.toLong() + len > limit.toLong()) break
+          val recordEnd = pos + len.toInt()
+          when (id) {
+            121 -> if (len >= 12L) {
+              val b = readU32BE(bytes, pos + 8)
+              if (b in 1L until 0xffffffffL) kf8Boundary = b
+            }
+            201 -> if (len >= 12L) coverOffset = readU32BE(bytes, pos + 8)
+            123 -> cdeType = decodeMobiString(bytes, pos + 8, recordEnd, Charsets.UTF_8).lowercase()
+            525 -> writingMode = decodeMobiString(bytes, pos + 8, recordEnd, Charsets.UTF_8).lowercase()
+            527 -> pageProgression = decodeMobiString(bytes, pos + 8, recordEnd, Charsets.UTF_8).lowercase()
+            503 -> exthTitle = decodeMobiString(bytes, pos + 8, recordEnd, Charsets.UTF_8)
+          }
+          pos = recordEnd
+        }
+      }
+    }
+
+    val headerTitle = if (fullNameLength > 0L && fullNameOffset > 0L && fullNameOffset + fullNameLength <= bytes.size.toLong()) {
+      decodeMobiString(bytes, fullNameOffset.toInt(), (fullNameOffset + fullNameLength).toInt(), charset)
+    } else {
+      ""
+    }
+
+    return MobiParsedHeader(
+      compression = compression,
+      textLength = textLength,
+      textRecordCount = textRecordCount,
+      recordSize = recordSize,
+      charset = charset,
+      encodingName = encodingName,
+      firstImage = firstImage,
+      mobiVersion = mobiVersion,
+      extraDataFlags = extraDataFlags,
+      fdstIndex = fdstIndex,
+      coverOffset = coverOffset,
+      kf8Boundary = kf8Boundary,
+      cdeType = cdeType,
+      writingMode = writingMode,
+      pageProgression = pageProgression,
+      exthTitle = exthTitle,
+      headerTitle = headerTitle
+    )
+  }
+
+  private fun stripMobiExtraDataEnd(rec: ByteArray, extraDataFlags: Int): Int {
+    if (extraDataFlags == 0 || rec.isEmpty()) return rec.size
+    var end = rec.size
+    var flags = extraDataFlags ushr 1
+    while (flags > 0 && end > 0) {
+      if ((flags and 1) != 0) {
+        var size = 0
+        var shift = 0
+        var pos = end
+        while (pos > 0 && shift < 28) {
+          pos--
+          val b = rec[pos].toInt() and 0xff
+          size = size or ((b and 0x7f) shl shift)
+          shift += 7
+          if ((b and 0x80) != 0) break
+        }
+        if (size <= 0 || size > end) break
+        end -= size
+      }
+      flags = flags ushr 1
+    }
+    if ((extraDataFlags and 1) != 0 && end > 0) {
+      val overlap = (rec[end - 1].toInt() and 0x03) + 1
+      if (overlap <= end) end -= overlap
+    }
+    return end
+  }
+
+  private fun decompressPalmDocChunk(src: ByteArray, srcLen: Int, limit: Int): ByteArray {
+    val out = ByteArray(limit)
+    var i = 0
+    var o = 0
+    while (i < srcLen && o < limit) {
+      val c = src[i++].toInt() and 0xff
+      if (c in 1..8) {
+        for (k in 0 until c) {
+          if (i >= srcLen || o >= limit) break
+          out[o++] = src[i++]
+        }
+      } else if (c <= 0x7f) {
+        out[o++] = c.toByte()
+      } else if (c <= 0xbf) {
+        if (i >= srcLen) break
+        val c2 = src[i++].toInt() and 0xff
+        val packed = (c shl 8) or c2
+        val distance = (packed ushr 3) and 0x07ff
+        val length = (packed and 0x07) + 3
+        if (distance == 0 || distance > o) continue
+        for (k in 0 until length) {
+          if (o >= limit) break
+          out[o] = out[o - distance]
+          o++
+        }
+      } else {
+        if (o < limit) out[o++] = 0x20.toByte()
+        if (o < limit) out[o++] = (c xor 0x80).toByte()
+      }
+    }
+    return if (o == out.size) out else out.copyOf(o)
+  }
+
+  private fun utf8TrailingIncompleteCount(bytes: ByteArray, len: Int): Int {
+    if (len <= 0) return 0
+    var back = 0
+    while (back < 3 && back < len && (bytes[len - 1 - back].toInt() and 0xc0) == 0x80) {
+      back++
+    }
+    val leadIdx = len - 1 - back
+    if (leadIdx < 0) return 0
+    val lead = bytes[leadIdx].toInt() and 0xff
+    val expectedLen = when {
+      lead < 0x80 -> 1
+      (lead and 0xe0) == 0xc0 -> 2
+      (lead and 0xf0) == 0xe0 -> 3
+      (lead and 0xf8) == 0xf0 -> 4
+      else -> 1
+    }
+    val have = back + 1
+    return if (have < expectedLen) have else 0
+  }
+
+  private fun createMobiCoverThumbnailBytes(bytes: ByteArray, rawMime: String, maxEdge: Int): Triple<ByteArray, String, Boolean> {
+    val edge = maxEdge.coerceIn(64, 2048)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val srcWidth = bounds.outWidth
+    val srcHeight = bounds.outHeight
+    if (srcWidth <= 0 || srcHeight <= 0) {
+      return Triple(bytes, rawMime, false)
+    }
+    if (srcWidth > 20_000 || srcHeight > 20_000 || srcWidth.toLong() * srcHeight.toLong() > 40_000_000L) {
+      throw NativeImportException("NATIVE_LIMIT_EXCEEDED", "封面解码像素过多")
+    }
+    if (max(srcWidth, srcHeight) <= edge) {
+      return Triple(bytes, rawMime, true)
+    }
+    var sampleSize = 1
+    while (max(srcWidth, srcHeight) / (sampleSize * 2) >= edge) sampleSize *= 2
+    val decodeOpts = BitmapFactory.Options().apply {
+      inSampleSize = sampleSize
+      inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    val decoded = try {
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    } catch (_: Throwable) {
+      null
+    } ?: return Triple(bytes, rawMime, false)
+
+    var outputBitmap = decoded
+    try {
+      val scale = min(1f, edge.toFloat() / max(decoded.width, decoded.height))
+      if (scale < 1f) {
+        outputBitmap = Bitmap.createScaledBitmap(
+          decoded,
+          max(1, (decoded.width * scale).roundToInt()),
+          max(1, (decoded.height * scale).roundToInt()),
+          true
+        )
+      }
+      val hasAlpha = outputBitmap.hasAlpha()
+      val format = if (!hasAlpha) {
+        Bitmap.CompressFormat.JPEG
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Bitmap.CompressFormat.WEBP_LOSSY
+      } else {
+        @Suppress("DEPRECATION")
+        Bitmap.CompressFormat.WEBP
+      }
+      val quality = if (hasAlpha) PAGE_WEBP_QUALITY else 84
+      val outStream = ByteArrayOutputStream()
+      if (!outputBitmap.compress(format, quality, outStream)) {
+        return Triple(bytes, rawMime, false)
+      }
+      val compressed = outStream.toByteArray()
+      if (compressed.isEmpty()) return Triple(bytes, rawMime, false)
+      val outMime = if (hasAlpha) "image/webp" else "image/jpeg"
+      return Triple(compressed, outMime, true)
+    } finally {
+      if (outputBitmap !== decoded) decoded.recycle()
+      outputBitmap.recycle()
+    }
+  }
+
+  private fun inspectReferenceMobiBlocking(options: InspectReferenceMobiOptions): JSObject {
+    val (session, _) = openReferenceSession(options.referenceToken, forceFresh = false)
+    val fileLen = session.resolved.resolvedSize
+    if (fileLen > MAX_IMPORT_FILE_BYTES) {
+      throw NativeImportException("NATIVE_LIMIT_EXCEEDED", "MOBI 文件超过 4 GiB 上限")
+    }
+    if (fileLen < 90L) {
+      throw NativeImportException("MOBI_BAD_FILE", "文件过小，不是有效的 MOBI / AZW3")
+    }
+
+    val pdbHeader = readReferenceSessionExact(session, 0L, 78)
+    val count = readU16BE(pdbHeader, 76)
+    if (count <= 0 || count > 100_000) {
+      throw NativeImportException("MOBI_BAD_FILE", "文件记录表无效")
+    }
+    val tableLen = count * 8
+    val tableEnd = 78L + tableLen.toLong()
+    if (tableEnd > fileLen) {
+      throw NativeImportException("MOBI_BAD_FILE", "文件记录表越界")
+    }
+    val table = readReferenceSessionExact(session, 78L, tableLen)
+    val starts = LongArray(count + 1)
+    for (index in 0 until count) {
+      val start = readU32BE(table, index * 8)
+      if (start < tableEnd || start >= fileLen) {
+        throw NativeImportException("MOBI_BAD_FILE", "文件记录偏移越界")
+      }
+      if (index > 0 && start < starts[index - 1]) {
+        throw NativeImportException("MOBI_BAD_FILE", "文件记录顺序损坏")
+      }
+      starts[index] = start
+    }
+    starts[count] = fileLen
+
+    val maxRec0Bytes = 4 * 1024 * 1024L
+    fun readRecordCapped(idx: Int, cap: Long): ByteArray {
+      if (idx < 0 || idx >= count) return ByteArray(0)
+      val from = starts[idx]
+      val to = starts[idx + 1]
+      if (to <= from) return ByteArray(0)
+      val want = min(to - from, cap).toInt()
+      return readReferenceSessionExact(session, from, want)
+    }
+
+    val rec0 = readRecordCapped(0, maxRec0Bytes)
+    val baseHeader = parseMobiHeaderRecord(rec0)
+    var headerRecordIndex = 0
+    var activeHeader = baseHeader
+    val firstImage = baseHeader.firstImage
+
+    val boundary = baseHeader.kf8Boundary
+    if (baseHeader.mobiVersion < 8L && boundary != null && boundary + 1L < count.toLong()) {
+      val bIdx = boundary.toInt()
+      val bRec = readRecordCapped(bIdx, 32L)
+      if (bRec.size >= 8 && String(bRec, 0, 8, Charsets.US_ASCII) == "BOUNDARY") {
+        val kf8Rec = readRecordCapped(bIdx + 1, maxRec0Bytes)
+        if (kf8Rec.size >= 20 && String(kf8Rec, 16, 4, Charsets.US_ASCII) == "MOBI") {
+          val parsedKf8 = parseMobiHeaderRecord(kf8Rec)
+          if (parsedKf8.mobiVersion >= 8L) {
+            headerRecordIndex = bIdx + 1
+            activeHeader = parsedKf8
+          }
+        }
+      }
+    }
+
+    val firstTextIndex = headerRecordIndex + 1
+    if (firstTextIndex >= count || starts[firstTextIndex + 1] <= starts[firstTextIndex]) {
+      throw NativeImportException("MOBI_BAD_FILE", "MOBI 正文为空")
+    }
+
+    val isKf8 = activeHeader.mobiVersion >= 8L
+    val cdeType = activeHeader.cdeType.ifEmpty { baseHeader.cdeType }
+    val writingMode = activeHeader.writingMode.ifEmpty { baseHeader.writingMode }
+    val pageProgression = activeHeader.pageProgression.ifEmpty { baseHeader.pageProgression }
+    val isRtl = writingMode == "rtl" || writingMode.endsWith("-rl") ||
+      pageProgression == "rtl" || pageProgression.endsWith("-rl")
+    val fallbackTitle = options.fallbackTitle.trim().ifEmpty { "MOBI" }
+    val title = activeHeader.exthTitle.trim().ifEmpty {
+      baseHeader.exthTitle.trim().ifEmpty {
+        activeHeader.headerTitle.ifEmpty {
+          baseHeader.headerTitle.ifEmpty { fallbackTitle }
+        }
+      }
+    }
+
+    fun sniffImageAt(idx: Int): Triple<Long, Long, String>? {
+      if (idx < 0 || idx >= count) return null
+      val from = starts[idx]
+      val to = starts[idx + 1]
+      if (to <= from || to - from < 4L) return null
+      val probeLen = min(to - from, 12L).toInt()
+      val magic = readReferenceSessionExact(session, from, probeLen)
+      val mime = mobiImageMime(magic, probeLen) ?: return null
+      return Triple(from, to, mime)
+    }
+
+    val coverOffset = activeHeader.coverOffset ?: baseHeader.coverOffset
+    val coverRecord = coverOffset?.let { offset ->
+      val idxLong = firstImage.toLong() + offset
+      if (idxLong in 0L until count.toLong()) sniffImageAt(idxLong.toInt()) else null
+    } ?: sniffImageAt(firstImage)
+
+    var coverBase64: String? = null
+    var coverMime: String? = null
+    var coverIsThumb = false
+    if (coverRecord != null && coverRecord.second > coverRecord.first) {
+      val covLen = coverRecord.second - coverRecord.first
+      if (covLen <= 20L * 1024L * 1024L) {
+        val rawCover = readReferenceSessionExact(session, coverRecord.first, covLen.toInt())
+        val (thumbBytes, finalMime, isThumb) = createMobiCoverThumbnailBytes(rawCover, coverRecord.third, options.coverMaxEdge)
+        coverBase64 = Base64.encodeToString(thumbBytes, Base64.NO_WRAP)
+        coverMime = finalMime
+        coverIsThumb = isThumb
+      }
+    }
+
+    var bookType = "novel"
+    var pageCount = 1
+    var imageCount = 0
+    if (cdeType == "comic") {
+      bookType = "manga"
+      val lastImage = min(count, firstImage + 20_000)
+      if (firstImage in 0 until lastImage) {
+        for (idx in firstImage until lastImage) {
+          if (sniffImageAt(idx) != null) imageCount++
+        }
+      }
+      pageCount = max(1, imageCount)
+    } else if (firstImage >= 0 && count - firstImage >= 6) {
+      var scanLimit = activeHeader.textLength
+      if (isKf8 && activeHeader.fdstIndex != 0xffffffffL) {
+        val fdstIdx = headerRecordIndex + activeHeader.fdstIndex.toInt()
+        val fdstRec = readRecordCapped(fdstIdx, 64L)
+        if (fdstRec.size >= 20 && String(fdstRec, 0, 4, Charsets.US_ASCII) == "FDST") {
+          if (readU32BE(fdstRec, 8) >= 1L) {
+            val flow0End = readU32BE(fdstRec, 16)
+            if (flow0End > 0L) scanLimit = min(scanLimit, flow0End)
+          }
+        }
+      }
+
+      var inTag = false
+      val tagBuf = StringBuilder()
+      var skipUntil: String? = null
+      var visibleChars = 0
+      var imgRefs = 0
+      var pendingUtf8 = ByteArray(0)
+      var produced = 0L
+      val maxTextRec = min(activeHeader.textRecordCount, count - firstTextIndex)
+
+      fun handleTag(rawTag: String) {
+        val tag = rawTag.trim().lowercase()
+        val closing = skipUntil
+        if (closing != null) {
+          if (tag.startsWith("/")) {
+            val name = tag.substring(1).trimStart().split(Regex("""\s+"""), 2).firstOrNull().orEmpty()
+            if (name == closing) skipUntil = null
+          }
+          return
+        }
+        val clean = tag.removeSuffix("/").trim()
+        val name = clean.split(Regex("""\s+"""), 2).firstOrNull().orEmpty()
+        when (name) {
+          "head", "style", "script", "guide" -> skipUntil = name
+          "img", "image" -> {
+            if (tag.contains("recindex") || tag.contains("mediarecindex") || tag.contains("kindle:embed:")) {
+              imgRefs++
+            }
+          }
+        }
+      }
+
+      for (offset in 0 until maxTextRec) {
+        if (produced >= scanLimit || visibleChars >= 2000) break
+        val rawRec = readRecordCapped(firstTextIndex + offset, maxRec0Bytes)
+        if (rawRec.isEmpty()) break
+        val strippedEnd = stripMobiExtraDataEnd(rawRec, activeHeader.extraDataFlags)
+        val want = min(activeHeader.recordSize.toLong(), scanLimit - produced).toInt()
+        if (want <= 0) break
+        val decompressed = if (activeHeader.compression == 1) {
+          val take = min(strippedEnd, want)
+          rawRec.copyOf(take)
+        } else {
+          decompressPalmDocChunk(rawRec, strippedEnd, want)
+        }
+        produced += decompressed.size.toLong()
+
+        val text: String
+        if (activeHeader.charset == Charsets.UTF_8) {
+          val combined = if (pendingUtf8.isNotEmpty()) pendingUtf8 + decompressed else decompressed
+          val carry = utf8TrailingIncompleteCount(combined, combined.size)
+          pendingUtf8 = if (carry > 0) combined.copyOfRange(combined.size - carry, combined.size) else ByteArray(0)
+          text = String(combined, 0, combined.size - carry, Charsets.UTF_8)
+        } else {
+          text = String(decompressed, activeHeader.charset)
+        }
+
+        for (i in 0 until text.length) {
+          val ch = text[i]
+          if (inTag) {
+            if (ch == '>') {
+              inTag = false
+              handleTag(tagBuf.toString())
+              tagBuf.setLength(0)
+              if (visibleChars >= 2000) break
+            } else if (tagBuf.length < 512) {
+              tagBuf.append(ch)
+            }
+            continue
+          }
+          if (ch == '<') {
+            inTag = true
+            tagBuf.setLength(0)
+            continue
+          }
+          if (skipUntil == null && !ch.isWhitespace()) {
+            visibleChars++
+            if (visibleChars >= 2000) break
+          }
+        }
+      }
+
+      if (visibleChars < 2000 && imgRefs >= 6) {
+        bookType = "manga"
+        pageCount = max(1, imgRefs)
+        imageCount = imgRefs
+      }
+    }
+
+    return JSObject().apply {
+      put("title", title)
+      put("isKf8", isKf8)
+      put("bookType", bookType)
+      put("pageCount", pageCount)
+      put("cdeType", cdeType)
+      put("writingMode", writingMode)
+      put("pageProgression", pageProgression)
+      put("readingDirection", if (isRtl) "rtl" else "ltr")
+      put("compression", activeHeader.compression)
+      put("encoding", activeHeader.encodingName)
+      put("imageCount", imageCount)
+      if (coverBase64 != null) put("coverBase64", coverBase64)
+      if (coverMime != null) put("coverMime", coverMime)
+      put("coverIsThumb", coverIsThumb)
+    }
   }
 }
