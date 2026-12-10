@@ -55,6 +55,43 @@ test('目录仅发只读 PROPFIND，带 Depth 1；Range 读取锁定版本且不
   assert.equal(calls.length, 3);
 });
 
+test('连通性探测保留目录 HTTP 状态与响应错误，不透传服务端内容', async () => {
+  for (const [status, code, message] of [
+    [301, 'REDIRECT', /重定向/],
+    [401, 'AUTH', /认证失败/],
+    [403, 'AUTH', /拒绝访问/],
+    [404, 'HTTP', /目录不存在/],
+    [405, 'UNSUPPORTED', /PROPFIND/],
+    [200, 'INVALID_DATA', /未返回 WebDAV 目录/]
+  ]) {
+    globalThis.fetch = async () => new Response('upstream private detail', { status });
+    await assert.rejects(new WebDavBooksClient(config).list(), error =>
+      error.status === status && error.code === code && message.test(error.message) && !error.message.includes('private'));
+  }
+
+  globalThis.fetch = async () => new Response('<html/>', { status: 207 });
+  await assert.rejects(new WebDavBooksClient(config).list(), { code: 'INVALID_DATA' });
+
+  const denied = '<multistatus xmlns="DAV:"><response><href>/dav/</href><status>HTTP/1.1 403 Forbidden</status></response></multistatus>';
+  globalThis.fetch = async () => new Response(denied, { status: 207 });
+  await assert.rejects(new WebDavBooksClient(config).list(), { code: 'AUTH', status: 403 });
+});
+
+test('连通性探测仅展示已知原生错误，未知错误不透传', async () => {
+  for (const [nativeError, message] of [
+    ['WEBDAV_TIMEOUT', /超时/],
+    ['WEBDAV_DNS', /解析.*主机名/],
+    ['WEBDAV_CONNECTION_REFUSED', /拒绝连接/],
+    ['WEBDAV_CERTIFICATE', /证书校验失败/],
+    ['WEBDAV_RESPONSE_READ', /响应读取中断/],
+    ['upstream private detail', /检查网络和服务地址/]
+  ]) {
+    globalThis.window = { __TAURI__: { core: { invoke: async () => { throw nativeError; } } } };
+    await assert.rejects(new WebDavBooksClient(config).list(), error =>
+      message.test(error.message) && !error.message.includes('private'));
+  }
+});
+
 test('Range 探针兼容大小写 Content-Range 与未知总长回退目录大小', async () => {
   globalThis.fetch = async (_url, options) => {
     const match = options.headers.Range.match(/bytes=(\d+)-(\d+)/);

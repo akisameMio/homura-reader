@@ -180,6 +180,10 @@ onBeforeUnmount(() => {
   color: var(--md-reader-green-ink);
 }
 
+.window-controls-win.is-reader-paper[data-reader-mode="blue"] {
+  color: var(--md-reader-blue-ink);
+}
+
 .window-controls-win.is-image-preview {
   background: color-mix(in oklab, var(--md-surface-high) 76%, transparent);
   border-bottom-left-radius: 12px;

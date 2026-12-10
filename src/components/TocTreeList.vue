@@ -2,7 +2,11 @@
   <div
     ref="rootEl"
     class="toc-tree"
-    :class="{ 'is-virtualized': virtualized, 'is-compact-density': density === 'detail' }"
+    :class="{
+      'is-virtualized': virtualized,
+      'is-compact-density': density === 'detail',
+      'has-connected-root': connectedRoot
+    }"
     role="tree"
     :aria-label="label"
   >
@@ -27,7 +31,7 @@
               'is-branch-node': row.hasChildren,
               'is-expanded': row.expanded,
               'is-virtual-item': virtualized,
-              'is-first-root': startIndex + localIdx === 0 && row.depth === 0
+              'is-first-root': !connectedRoot && startIndex + localIdx === 0 && row.depth === 0
             }"
         role="treeitem"
         :aria-level="row.depth + 1"
@@ -74,7 +78,7 @@
               class="toc-rail-slot is-branch"
               :class="{
                 'is-last': row.isLastChild,
-                'is-first-root': startIndex + localIdx === 0 && row.depth === 0
+                'is-first-root': !connectedRoot && startIndex + localIdx === 0 && row.depth === 0
               }"
             ></span>
             <span
@@ -135,6 +139,7 @@ const props = withDefaults(defineProps<{
   showTrailingArrow?: boolean;
   density?: 'drawer' | 'detail';
   maxVisualDepth?: number;
+  connectedRoot?: boolean;
 }>(), {
   virtualized: false,
   startIndex: 0,
@@ -144,7 +149,8 @@ const props = withDefaults(defineProps<{
   disabled: false,
   showTrailingArrow: false,
   density: 'drawer',
-  maxVisualDepth: 4
+  maxVisualDepth: 4,
+  connectedRoot: false
 });
 
 const emit = defineEmits<{
@@ -689,6 +695,18 @@ defineExpose({ el: rootEl });
   height: calc(50% - 6px + var(--toc-rail-width) / 2);
 }
 
+/* 当上方存在书名根节点卡时，首行主干线从 0px 无缝衔接根节点延伸线 */
+.toc-tree.has-connected-root .toc-rail-slot.is-branch.is-first-root::before {
+  top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.toc-tree.has-connected-root .toc-rail-slot.is-branch.is-first-root::after {
+  top: 0;
+  height: calc(50% + var(--toc-rail-width) / 2);
+}
+
 /* 节点锚点槽：宽度等于轨道步长，保证其圆点中心与下一级轨道中心 100% 垂直对齐 */
 .toc-node-anchor {
   position: relative;
@@ -914,9 +932,17 @@ defineExpose({ el: rootEl });
     --toc-rail-step: 18px;
     --toc-rail-radius: 9px;
   }
+  .toc-tree-row:not(.is-virtual-item) {
+    min-height: 40px;
+  }
   .toc-node-btn {
-    border-radius: 12px;
-    padding: 8px 9px;
+    margin: 1.5px 0;
+    padding: 6px 9px;
+    border-radius: 11px;
+    font-size: 12.5px;
+  }
+  .toc-node-label {
+    line-height: 1.4;
   }
 }
 

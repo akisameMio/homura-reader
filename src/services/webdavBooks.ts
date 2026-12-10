@@ -6,7 +6,7 @@
    ========================================================================== */
 
 import { canUseNativeBridge, invokeNativeCommand, NativeBridgeError, NativeErrorCode } from './nativeRuntime.ts';
-import { WebDavClient, WebDavError, normalizeWebDavUrl, type WebDavConfig } from './webdav.ts';
+import { WebDavClient, WebDavError, needsWebDavHttpApproval, normalizeWebDavUrl, webDavNativeMessage, type WebDavConfig } from './webdav.ts';
 import { remoteRangeCache } from './remoteRangeCache.ts';
 
 export interface DavEntry {
@@ -25,6 +25,16 @@ export interface RangeSource {
 }
 const MAX_RESPONSE = 8 * 1024 * 1024;
 const PROPFIND = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/></d:prop></d:propfind>';
+
+function directoryStatusError(status: number) {
+  if (status === 401) return new WebDavError('AUTH', 'WebDAV 认证失败，请检查账号和密码', status);
+  if (status === 403) return new WebDavError('AUTH', 'WebDAV 服务器拒绝访问此目录', status);
+  if (status === 404) return new WebDavError('HTTP', 'WebDAV 目录不存在，请检查地址', status);
+  if (status === 405 || status === 501) return new WebDavError('UNSUPPORTED', '服务器不支持 PROPFIND，请检查 WebDAV 服务地址', status);
+  if (status >= 300 && status < 400) return new WebDavError('REDIRECT', 'WebDAV 地址发生重定向，请填写最终文件夹地址', status);
+  if (status >= 200 && status < 300) return new WebDavError('INVALID_DATA', '服务器未返回 WebDAV 目录响应', status);
+  return new WebDavError('HTTP', 'WebDAV 请求失败，请检查服务器设置后重试', status);
+}
 
 function invalid(reason?: string, detail?: Record<string, unknown>) {
   if (reason) console.warn('[HOMURA][webdav-books] 响应校验失败', reason, detail || {});
@@ -45,7 +55,7 @@ function parseContentRange(raw: string | null | undefined) {
 
 // 对解码后的段逐一验证，防止编码分隔符、反斜杠和目录穿越绕过根目录限制。
 export function scopedDavUrl(root: string, href: string, base = root): string {
-  const normalizedRoot = normalizeWebDavUrl(root);
+  const normalizedRoot = normalizeWebDavUrl(root, true);
   let url: URL;
   try { url = new URL(href, base); } catch { throw invalid(); }
   const rootUrl = new URL(normalizedRoot);
@@ -76,7 +86,11 @@ export function parseDavDirectory(xml: string, root: string, directory: string):
     let href: string;
     try { href = scopedDavUrl(root, raw, current); } catch { continue; }
     const url = new URL(href);
-    if (url.pathname.replace(/\/$/, '') === currentUrl.pathname.replace(/\/$/, '')) continue;
+    if (url.pathname.replace(/\/$/, '') === currentUrl.pathname.replace(/\/$/, '')) {
+      const denied = /^HTTP\/\S+ ([45]\d\d)(?:\s|$)/.exec(text(response, 'status'));
+      if (denied) throw directoryStatusError(Number(denied[1]));
+      continue;
+    }
     const suffix = url.pathname.slice(currentUrl.pathname.length).replace(/\/$/, '');
     if (!url.pathname.startsWith(currentUrl.pathname) || !suffix || suffix.includes('/')) continue;
     const props = children(response, 'propstat').filter(stat => /^HTTP\/\S+ 2\d\d(?:\s|$)/.test(text(stat, 'status'))).flatMap(stat => children(stat, 'prop'));
@@ -239,9 +253,9 @@ export class WebDavBooksClient {
   private controller = new AbortController();
 
   constructor(config: WebDavConfig) {
-    // 复用同步客户端的账号、密码和 HTTPS 校验。
+    // 复用同步客户端的地址和凭据校验，连接授权由原生命令核对。
     new WebDavClient(config);
-    this.root = normalizeWebDavUrl(config.url);
+    this.root = normalizeWebDavUrl(config.url, canUseNativeBridge());
     this.origin = new URL(this.root).origin;
     this.config = { ...config, url: this.root };
   }
@@ -254,6 +268,7 @@ export class WebDavBooksClient {
     for (let attempt = 0; ; attempt++) {
       const release = await acquireOriginSlot(this.origin, this.controller.signal);
       let result: ReadResponse;
+      let timedOut = false;
       try {
         if (canUseNativeBridge()) {
           const response = await invokeNativeCommand(null, 'webdav_read', {
@@ -263,10 +278,11 @@ export class WebDavBooksClient {
           const binary = atob(response.body);
           result = { ...response, body: Uint8Array.from(binary, char => char.charCodeAt(0)) };
         } else {
+          if (needsWebDavHttpApproval(this.root)) throw new WebDavError('INVALID_CONFIG', '局域网 HTTP 仅在原生应用中可用');
           const controller = new AbortController();
           const abort = () => controller.abort();
           this.controller.signal.addEventListener('abort', abort, { once: true });
-          const timer = setTimeout(abort, 30_000);
+          const timer = setTimeout(() => { timedOut = true; abort(); }, 30_000);
           try {
             const headers: Record<string, string> = {};
             if (this.config.username || this.config.password) {
@@ -315,10 +331,13 @@ export class WebDavBooksClient {
       } catch (error) {
         release();
         if (error instanceof WebDavError) throw error;
-        if (error instanceof NativeBridgeError && error.code === NativeErrorCode.LIMIT_EXCEEDED) {
-          throw new WebDavError('LIMIT_EXCEEDED', '单次远程读取超过 8 MiB 上限');
-        }
         if (this.controller.signal.aborted) throw new WebDavError('CANCELLED', '远程读取已取消');
+        if (error instanceof NativeBridgeError) {
+          if (error.code === NativeErrorCode.LIMIT_EXCEEDED) throw new WebDavError('LIMIT_EXCEEDED', '单次远程读取超过 8 MiB 上限');
+          const message = webDavNativeMessage(error) ?? '无法连接 WebDAV 服务器，请检查网络和服务地址';
+          throw new WebDavError('NETWORK', message);
+        }
+        if (timedOut) throw new WebDavError('NETWORK', 'WebDAV 连接或响应超时');
         throw new WebDavError('NETWORK', '无法读取 WebDAV，请检查网络、地址和跨域配置');
       }
       if (result.status === 429 || result.status === 503) {
@@ -332,10 +351,12 @@ export class WebDavBooksClient {
           await sleepAbortable(delayMs, this.controller.signal);
           continue;
         }
-        throw new WebDavError('RATE_LIMITED', '服务器请求过于频繁，请稍后再试');
+        const message = result.status === 503 ? 'WebDAV 服务暂不可用，请稍后重试' : '服务器请求过于频繁，请稍后再试';
+        throw new WebDavError('RATE_LIMITED', message, result.status);
       }
       release();
       if (this.controller.signal.aborted) throw new WebDavError('CANCELLED', '远程读取已取消');
+      if (method === 'PROPFIND') return result;
       if (result.status === 401 || result.status === 403) throw new WebDavError('AUTH', 'WebDAV 认证失败或没有访问权限');
       if (result.status === 412) throw new WebDavError('CHANGED', '远端书籍已变化，请重新打开');
       if (range && result.status === 200) throw new WebDavError('UNSUPPORTED', '服务器不支持按需读取（HTTP Range）');
@@ -348,8 +369,14 @@ export class WebDavBooksClient {
     const url = scopedDavUrl(this.root, directory);
     if (!url.endsWith('/')) throw invalid('list_url_not_dir');
     const response = await this.request(url, 'PROPFIND');
-    if (response.status !== 207) throw invalid('list_status_not_207', { status: response.status });
-    return parseDavDirectory(new TextDecoder('utf-8', { fatal: true }).decode(response.body), this.root, url);
+    if (response.status !== 207) throw directoryStatusError(response.status);
+    let xml: string;
+    try {
+      xml = new TextDecoder('utf-8', { fatal: true }).decode(response.body);
+    } catch {
+      throw invalid('list_invalid_utf8');
+    }
+    return parseDavDirectory(xml, this.root, url);
   }
 
   async open(entry: DavEntry, options: { cacheBookId?: string } = {}): Promise<RangeSource> {

@@ -6,9 +6,13 @@
         <MdIcon name="local_library" />
         <div class="connection-copy">
           <strong>{{ sync.config.url ? (sync.config.username || 'WebDAV') : t('暂无信息') }}</strong>
-          <button v-if="sync.config.url" type="button" class="connection-status-btn" :disabled="checkingConnection || editorBusy" :title="t('点击重新检测')" @click="recheckConnection">
-            {{ t('连通性') }}：<span class="connection-dot" :class="{ 'is-connected': connected === true, 'is-failed': connected === false }"></span>{{ t(checkingConnection ? '正在检测…' : connected === true ? '已连接' : connected === false ? '连接失败' : '未检测') }}
-          </button>
+          <div v-if="sync.config.url">
+            <button type="button" class="connection-status-btn" :disabled="checkingConnection || editorBusy" :title="t('点击重新检测')"
+              :aria-describedby="connectionErrorLabel ? 'webdav-connection-error' : undefined" @click="recheckConnection">
+              {{ t('连通性') }}：<span class="connection-dot" :class="{ 'is-connected': connectionResult === true, 'is-failed': !!connectionErrorLabel }"></span>{{ t(checkingConnection ? '正在检测…' : connectionResult === true ? '已连接' : connectionErrorLabel ? '连接失败' : '未检测') }}
+            </button>
+            <div id="webdav-connection-error" class="connection-error" role="status">{{ connectionErrorLabel }}</div>
+          </div>
           <span v-else>{{ t('请绑定 WebDAV') }}</span>
         </div>
         <button type="button" class="md-tonal-button" aria-haspopup="dialog" aria-controls="webdav-config-sheet"
@@ -85,6 +89,26 @@
                 ><MdIcon :name="passwordVisible ? 'visibility_off' : 'visibility'" /></MdIconButton>
               </div>
             </div>
+          </div>
+          <div v-if="showHttpApproval" class="sync-card sync-trust">
+            <MdSwitch v-model="allowHttp" :disabled="editorBusy" aria-describedby="webdav-http-summary" @update:model-value="edit">
+              {{ t('允许此连接使用局域网 HTTP') }}
+            </MdSwitch>
+            <p id="webdav-http-summary" class="sync-trust-warning">{{ t('账号、密码和内容将在局域网内明文传输。') }}</p>
+          </div>
+          <div v-else-if="showCertificate" class="sync-card sync-trust sync-certificate">
+            <div class="sync-certificate-copy">
+              <b>{{ t('自定义证书') }}</b>
+              <span v-if="certificate || hasSavedCertificate">{{ certificate?.name || t('已导入') }}</span>
+            </div>
+            <input ref="certificateInput" type="file" hidden @change="selectCertificate" />
+            <button type="button" class="md-tonal-button" :disabled="editorBusy" @click="certificateInput?.click()">
+              {{ t(certificate || hasSavedCertificate ? '更换证书' : '导入证书') }}
+            </button>
+            <MdIconButton v-if="certificate || hasSavedCertificate" :disabled="editorBusy"
+              :title="t('移除证书')" :aria-label="t('移除证书')" @click="removeCertificate">
+              <MdIcon name="close" />
+            </MdIconButton>
           </div>
         </section>
       </form>
@@ -204,7 +228,7 @@
       </div>
     </section>
 
-    <WebDavBrowser v-if="sync.config.url" :url="sync.config.url" :username="sync.config.username"
+    <WebDavBrowser v-if="sync.config.url" :trust="sync.trust" :url="sync.config.url" :username="sync.config.username"
       :password="sync.password" :disabled="dirty || editorBusy" />
 
     <p v-if="displayError && !editorOpen && (!sync.config.url || !sync.enabled)" class="sync-feedback is-error sync-standalone-error" role="alert">{{ t(displayError) }}</p>
@@ -237,7 +261,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, shallowRef, watch } from 'vue';
 import { useReaderStore } from '../stores/reader.ts';
 import { useSyncStore } from '../stores/sync.ts';
 import { useShelfStore } from '../stores/shelf.ts';
@@ -249,7 +273,9 @@ import MdRange from './MdRange.vue';
 import MdSwitch from './MdSwitch.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import WebDavBrowser from './WebDavBrowser.vue';
+import { needsWebDavHttpApproval, normalizeWebDavUrl, WebDavError } from '../services/webdav.ts';
 import { WebDavBooksClient } from '../services/webdavBooks.ts';
+import { bytesToBase64, canUseNativeBridge } from '../services/nativeRuntime.ts';
 
 const REMOTE_CACHE_STOPS = [64, 128, 256, 512, 1024, 2048, 4096] as const;
 const REMOTE_CACHE_PRESETS = [128, 256, 512, 1024, 2048] as const;
@@ -259,12 +285,30 @@ const shelf = useShelfStore();
 const reader = useReaderStore();
 const editorOpen = ref(false);
 const editingExistingConnection = ref(false);
-const connected = ref<boolean | null>(null);
+const connectionResult = shallowRef<true | WebDavError | null>(null);
 const checkingConnection = ref(false);
 let connectionCheckId = 0;
 let connectionClient: WebDavBooksClient | null = null;
 const { t, locale } = useI18n();
+const connectionErrorLabel = computed(() => {
+  const error = connectionResult.value;
+  if (!error || error === true) return '';
+  const message = t(error.message);
+  return error.status === undefined ? message : t('{0}（HTTP {1}）', { 0: message, 1: error.status });
+});
 const draft = reactive({ url: '', username: '', password: '', enabled: false, autoSync: false, syncRemoteBooks: false });
+const nativeConnection = canUseNativeBridge();
+const allowHttp = ref(false);
+const certificate = shallowRef<File | null>();
+const certificateInput = shallowRef<HTMLInputElement | null>(null);
+const draftUrl = computed(() => {
+  try { return normalizeWebDavUrl(draft.url, true); } catch { return ''; }
+});
+const showHttpApproval = computed(() => nativeConnection && needsWebDavHttpApproval(draftUrl.value));
+const showCertificate = computed(() => nativeConnection && draftUrl.value.startsWith('https:'));
+const hasSavedCertificate = computed(() => certificate.value === undefined && sync.trust.hasCertificate
+  && draftUrl.value === sync.config.url && draft.username === sync.config.username);
+const INVALID_CERTIFICATE = '证书无效，请选择 PEM 或 DER 格式的证书文件（最大 16 KiB）';
 const passwordVisible = ref(false);
 const edited = ref(false);
 const saving = ref(false);
@@ -367,7 +411,7 @@ const preferencesBusy = computed(() => editorBusy.value || syncBusy.value || edi
 const displayError = computed(() => localError.value || sync.error);
 const dirty = computed(() => draft.url !== sync.config.url || draft.username !== sync.config.username
   || draft.password !== sync.password || draft.enabled !== sync.enabled || draft.autoSync !== sync.autoSync
-  || draft.syncRemoteBooks !== sync.syncRemoteBooks);
+  || draft.syncRemoteBooks !== sync.syncRemoteBooks || allowHttp.value !== sync.trust.allowHttp || certificate.value !== undefined);
 const statusLabel = computed(() => {
   if (syncBusy.value) return t('正在同步…');
   if (displayError.value) return t('同步需要处理');
@@ -379,9 +423,17 @@ const lastSyncLabel = computed(() => sync.lastSyncAt
 
 function hydrate() {
   Object.assign(draft, sync.config, { password: sync.password, enabled: sync.enabled, autoSync: sync.autoSync, syncRemoteBooks: sync.syncRemoteBooks });
+  allowHttp.value = sync.trust.allowHttp;
+  certificate.value = undefined;
 }
 
-watch(() => [sync.config.url, sync.config.username, sync.password, sync.enabled, sync.autoSync, sync.syncRemoteBooks], () => {
+watch(() => [draftUrl.value, draft.username], () => {
+  const sameConnection = draftUrl.value === sync.config.url && draft.username === sync.config.username;
+  allowHttp.value = sameConnection && sync.trust.allowHttp;
+  certificate.value = undefined;
+}, { flush: 'sync' });
+
+watch(() => [sync.config.url, sync.config.username, sync.password, sync.enabled, sync.autoSync, sync.syncRemoteBooks, sync.trust], () => {
   if (!edited.value && !editorOpen.value) hydrate();
 }, { immediate: true });
 
@@ -437,11 +489,11 @@ function cancelConnectionCheck() {
   connectionClient?.close();
   connectionClient = null;
   checkingConnection.value = false;
+  connectionResult.value = null;
 }
-watch(() => [sync.config.url, sync.config.username, sync.password], (_config, _previous, onCleanup) => {
+watch(() => [sync.config.url, sync.config.username, sync.password, sync.trust], (_config, _previous, onCleanup) => {
   remoteNotice.value = '';
   cancelConnectionCheck();
-  connected.value = null;
   onCleanup(cancelConnectionCheck);
   if (sync.config.url) {
     void checkConnection();
@@ -454,6 +506,25 @@ watch(() => reader.currentBook?.remote, (remote, wasRemote) => {
 function edit() {
   edited.value = true;
   localError.value = '';
+}
+
+function selectCertificate(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  edit();
+  if (!file.size || file.size > 16 * 1024) {
+    localError.value = INVALID_CERTIFICATE;
+    return;
+  }
+  certificate.value = file;
+}
+
+function removeCertificate() {
+  certificate.value = sync.trust.hasCertificate && draftUrl.value === sync.config.url && draft.username === sync.config.username
+    ? null : undefined;
+  edit();
 }
 
 function revealField(event: FocusEvent) {
@@ -478,7 +549,9 @@ async function save() {
   edited.value = true;
   localError.value = '';
   try {
-    await sync.saveConfig({ ...draft });
+    const certificateData = certificate.value ? bytesToBase64(await certificate.value.arrayBuffer()) : certificate.value;
+    if (certificate.value && !certificateData) throw new Error(INVALID_CERTIFICATE);
+    await sync.saveConfig({ ...draft }, { allowHttp: allowHttp.value, certificate: certificateData });
     if (!sync.error) editorOpen.value = false;
   } catch (error) {
     localError.value = sync.error ? '' : error instanceof Error ? error.message : '同步操作失败，请重试。';
@@ -497,10 +570,10 @@ async function checkConnection() {
     connectionClient = client;
     await client.list();
     if (id !== connectionCheckId) return;
-    connected.value = true;
-  } catch {
+    connectionResult.value = true;
+  } catch (error) {
     if (id !== connectionCheckId) return;
-    connected.value = false;
+    connectionResult.value = error instanceof WebDavError ? error : new WebDavError('NETWORK', 'WebDAV 连接检测失败，请重试');
   } finally {
     client?.close();
     if (id === connectionCheckId) {
@@ -554,6 +627,7 @@ async function disconnect() {
 .connection-copy { display: grid; gap: 8px; flex: 1; min-width: 0; }
 .connection-copy strong { font-size: 17px; overflow-wrap: anywhere; }
 .connection-copy > span { font-size: 13px; color: var(--md-on-surface-variant); }
+.connection-error { color: var(--md-error); font-size: 13px; overflow-wrap: anywhere; }
 .connection-status-btn { display: inline-flex; align-items: center; justify-self: start; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--md-on-surface-variant); font: inherit; font-size: 13px; cursor: pointer; }
 .connection-status-btn:hover:not(:disabled) { color: var(--md-on-surface); }
 .connection-status-btn:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 2px; }
@@ -662,6 +736,11 @@ async function disconnect() {
 .sync-group > h2 { display: flex; align-items: center; gap: 8px; margin: 0 16px 12px; color: var(--md-on-surface-variant); font-size: 13px; font-weight: 600; }
 .sync-card { min-width: 0; border-radius: 28px; background: var(--md-surface); color: var(--md-on-surface); }
 .sync-fields { overflow: hidden; padding: 0; border-radius: 24px; }
+.sync-trust { margin-top: 12px; }
+.sync-trust-warning { margin: 0; padding: 0 18px 12px; color: var(--md-on-surface-variant); font-size: 12px; }
+.sync-certificate { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 14px 8px 18px; }
+.sync-certificate-copy { display: grid; flex: 1; min-width: 0; font-size: 13px; }
+.sync-certificate-copy span { overflow-wrap: anywhere; color: var(--md-on-surface-variant); }
 .sync-field {
   position: relative;
   display: grid;

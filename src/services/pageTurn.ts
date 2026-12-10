@@ -5,13 +5,13 @@
    动画与指针状态均由普通对象持有；取消时恢复两槽，调用方决定最终落页。
    ========================================================================== */
 
-import { COVER_SLIDE, COVER_SLIDE_OVERSCAN, clampTurnProgress, curlGeometry, slideGeometry, turnPhase, type TurnSide } from './pageTurnGeometry.ts';
+import { COVER_SLIDE, COVER_SLIDE_OVERSCAN, PUSH_SLIDE_GAP, clampTurnProgress, curlGeometry, pushGeometry, slideGeometry, turnPhase, type TurnSide } from './pageTurnGeometry.ts';
 import type { PageSnapshotTexture } from './pageSnapshot.ts';
 import { acquireWebGLCurlRenderer, type WebGLCurlRenderer } from './pageTurnWebGL.ts';
 import { prefersReducedMotion } from './spring.ts';
 import type { ReaderFolio } from './readerLayout.ts';
 
-export type PaperTurnStyle = 'slide' | 'curl';
+export type PaperTurnStyle = 'slide' | 'push' | 'curl';
 export interface PageTurnController {
   move(dx: number, dy: number): void;
   finish(commit: boolean, velocity?: number): Promise<boolean>;
@@ -327,7 +327,151 @@ function createCoverSlide(options: PageTurnOptions): PageTurnController {
   };
 }
 
+function createPushSlide(options: PageTurnOptions): PageTurnController {
+  const { stage, outgoing, incoming, forward, side } = options;
+  const config = options.compact || options.lowPower ? COVER_SLIDE.mobile : COVER_SLIDE.desktop;
+  const width = Math.max(1, stage.clientWidth);
+  const travel = width + PUSH_SLIDE_GAP;
+  const motion = forward ? -side : side;
+  const originalStyles = [outgoing.style.cssText, incoming.style.cssText];
+  const removePageNumbers = placePageNumbers(options);
+  Object.assign(outgoing.style, { opacity: '1', zIndex: '20', borderRadius: '0', willChange: 'transform' });
+  Object.assign(incoming.style, { opacity: '1', zIndex: '21', borderRadius: '0', willChange: 'transform' });
+
+  let destroyed = false;
+  let progress = 0;
+  let raf = 0;
+  let activeAnims: Animation[] = [];
+  let resolveAnimation: ((completed: boolean) => void) | null = null;
+
+  function draw() {
+    const frame = pushGeometry(width, progress, forward, side);
+    outgoing.style.transform = `translate3d(${frame.outgoingX}px,0,0)`;
+    incoming.style.transform = `translate3d(${frame.incomingX}px,0,0)`;
+  }
+
+  function cancelAnimation() {
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    if (activeAnims.length) {
+      const running = activeAnims;
+      activeAnims = [];
+      for (const anim of running) {
+        anim.onfinish = null;
+        anim.oncancel = null;
+        try { anim.cancel(); } catch {}
+      }
+    }
+    resolveAnimation?.(false);
+    resolveAnimation = null;
+  }
+
+  draw();
+  return {
+    move(dx) {
+      if (destroyed) return;
+      cancelAnimation();
+      progress = clampTurnProgress((dx * motion) / travel);
+      draw();
+    },
+    finish(commit, velocity = 0) {
+      if (destroyed) return Promise.resolve(false);
+      cancelAnimation();
+      const start = progress;
+      const target = commit ? 1 : 0;
+      const distance = Math.abs(target - start) * travel;
+      if (!distance || prefersReducedMotion()) {
+        progress = target;
+        draw();
+        return Promise.resolve(true);
+      }
+
+      const baseDuration = (commit ? config.duration : 260) * Math.sqrt(distance / travel);
+      const speed = motion * velocity * (commit ? 1 : -1);
+      const duration = Math.max(95, baseDuration / (1 + Math.max(0, speed) * 0.15));
+      const slope = Math.max(1.8, Math.min(2.55, speed > 0 ? speed * duration / distance : 2.1));
+
+      if (typeof outgoing.animate === 'function' && typeof incoming.animate === 'function') {
+        const easing = `cubic-bezier(0.3333, ${(slope / 3).toFixed(4)}, 0.6667, 1)`;
+        const startFrame = pushGeometry(width, start, forward, side);
+        const endFrame = pushGeometry(width, target, forward, side);
+        const primary = outgoing.animate(
+          [
+            { transform: `translate3d(${startFrame.outgoingX}px,0,0)` },
+            { transform: `translate3d(${endFrame.outgoingX}px,0,0)` }
+          ],
+          { duration, easing, fill: 'forwards' }
+        );
+        const secondary = incoming.animate(
+          [
+            { transform: `translate3d(${startFrame.incomingX}px,0,0)` },
+            { transform: `translate3d(${endFrame.incomingX}px,0,0)` }
+          ],
+          { duration, easing, fill: 'forwards' }
+        );
+        activeAnims = [primary, secondary];
+
+        return new Promise<boolean>(resolve => {
+          resolveAnimation = resolve;
+          const onFinish = () => {
+            if (resolveAnimation !== resolve) return;
+            const running = activeAnims;
+            activeAnims = [];
+            resolveAnimation = null;
+            progress = target;
+            draw();
+            for (const anim of running) {
+              anim.onfinish = null;
+              anim.oncancel = null;
+              try { anim.cancel(); } catch {}
+            }
+            resolve(true);
+          };
+          const onCancel = () => {
+            if (resolveAnimation !== resolve) return;
+            cancelAnimation();
+          };
+          primary.onfinish = onFinish;
+          primary.oncancel = onCancel;
+        });
+      }
+
+      let startedAt = performance.now();
+      let firstTick = true;
+      return new Promise<boolean>(resolve => {
+        resolveAnimation = resolve;
+        const tick = (now: number) => {
+          if (firstTick) {
+            firstTick = false;
+            if (now <= startedAt) startedAt = now - 8;
+          }
+          const t = clampTurnProgress((now - startedAt) / duration);
+          const eased = t * (slope + t * (3 - 2 * slope + t * (slope - 2)));
+          progress = start + (target - start) * eased;
+          draw();
+          if (t < 1) raf = requestAnimationFrame(tick);
+          else {
+            raf = 0;
+            resolveAnimation = null;
+            resolve(true);
+          }
+        };
+        raf = requestAnimationFrame(tick);
+      });
+    },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      cancelAnimation();
+      removePageNumbers();
+      outgoing.style.cssText = originalStyles[0];
+      incoming.style.cssText = originalStyles[1];
+    }
+  };
+}
+
 export function createPageTurn(options: PageTurnOptions): PageTurnController {
+  if (options.style === 'push') return createPushSlide(options);
   if (options.style === 'slide' || !options.snapshot) return createCoverSlide(options);
 
   const { stage, outgoing, incoming, forward, side, snapshot } = options;

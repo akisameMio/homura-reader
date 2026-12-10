@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
@@ -11,6 +12,8 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
@@ -20,14 +23,36 @@ import java.io.File
 
 private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 private const val FILE_PROVIDER_SUFFIX = ".fileprovider"
+private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 
 @InvokeArg
 class InstallOptions {
   lateinit var path: String
 }
 
-@TauriPlugin
+@TauriPlugin(permissions = [Permission(strings = [LOCAL_NETWORK_PERMISSION], alias = "localNetwork")])
 class AndroidInstallerPlugin(private val activity: Activity) : Plugin(activity) {
+  private fun hasLocalNetworkPermission(): Boolean =
+    Build.VERSION.SDK_INT < 37 || activity.applicationInfo.targetSdkVersion < 37 ||
+      activity.checkSelfPermission(LOCAL_NETWORK_PERMISSION) == PackageManager.PERMISSION_GRANTED
+
+  @Command
+  fun checkLocalNetwork(invoke: Invoke) {
+    invoke.resolve(JSObject().put("granted", hasLocalNetworkPermission()))
+  }
+
+  @Command
+  fun requestLocalNetwork(invoke: Invoke) {
+    if (hasLocalNetworkPermission()) {
+      checkLocalNetwork(invoke)
+    } else {
+      requestPermissionForAlias("localNetwork", invoke, "onLocalNetworkPermission")
+    }
+  }
+
+  @PermissionCallback
+  fun onLocalNetworkPermission(invoke: Invoke) = checkLocalNetwork(invoke)
+
   @Command
   fun getSystemProxy(invoke: Invoke) {
     // 返回 null 表示没有可用的直连代理，调用方会回退到系统网络栈。

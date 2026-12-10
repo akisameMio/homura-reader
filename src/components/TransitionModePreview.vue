@@ -5,8 +5,50 @@
     aria-hidden="true"
   >
     <div class="transition-viewport">
-      <!-- 滑动：水平连续双页推入 -->
+      <!-- 滑动：上页覆盖滑出，露出底下静止的下一页 -->
       <div v-if="mode === 'slide'" class="stage-slide">
+        <div class="cover-stack">
+          <div class="mini-page cover-under">
+            <template v-if="manga">
+              <div class="manga-grid is-alt">
+                <span class="manga-panel is-accent"></span>
+                <span class="manga-panel"></span>
+                <span class="manga-panel is-wide"></span>
+              </div>
+            </template>
+            <template v-else>
+              <span class="page-kicker is-muted"></span>
+              <span class="page-line"></span>
+              <span class="page-line is-medium"></span>
+              <span class="page-line is-short"></span>
+              <span class="page-folio"><i></i></span>
+            </template>
+            <span class="cover-dimmer"></span>
+          </div>
+          <div class="mini-page cover-top is-primary">
+            <template v-if="manga">
+              <div class="manga-grid">
+                <span class="manga-panel is-wide"></span>
+                <span class="manga-panel"></span>
+                <span class="manga-panel is-accent"></span>
+              </div>
+            </template>
+            <template v-else>
+              <span class="page-kicker"></span>
+              <span class="page-line is-indent"></span>
+              <span class="page-line"></span>
+              <span class="page-line is-short"></span>
+              <span class="page-folio"><i></i></span>
+            </template>
+          </div>
+        </div>
+        <div class="viewport-rail is-horizontal">
+          <span class="rail-thumb"></span>
+        </div>
+      </div>
+
+      <!-- 平移：双页并排同步横移推入 -->
+      <div v-else-if="mode === 'push'" class="stage-push">
         <div class="slide-track">
           <div class="mini-page is-primary">
             <template v-if="manga">
@@ -170,6 +212,9 @@ defineProps({
 
 <style scoped>
 .transition-preview {
+  --preview-cover-shift: -124px;
+  --preview-push-shift: -128px;
+  --preview-rail-y: 74px;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -184,17 +229,6 @@ defineProps({
   border: 1px solid color-mix(in oklab, var(--md-outline-variant) 68%, transparent);
   border-radius: 14px;
   background: var(--md-surface-low);
-}
-
-@media (max-width: 899px) {
-  .transition-preview {
-    padding: 12px 14px 4px;
-  }
-
-  .transition-viewport {
-    height: 104px;
-    border-radius: 12px;
-  }
 }
 
 /* 通用微缩书页与排版骨架 */
@@ -328,8 +362,49 @@ defineProps({
   animation: preview-rail-y 3.8s linear;
 }
 
-/* 1. 滑动模式（自适应居中 + 邻页探头） */
+/* 1. 滑动模式（覆盖滑出露出底页） */
 .stage-slide {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding-bottom: 9px;
+}
+
+.cover-stack {
+  position: relative;
+  width: 112px;
+  height: 80px;
+}
+
+.cover-under,
+.cover-top {
+  position: absolute;
+  inset: 0;
+}
+
+.cover-under {
+  overflow: hidden;
+}
+
+.cover-dimmer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--md-shadow-color-soft) 14%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  animation: preview-cover-dimmer 2.8s var(--md-ease-emphasized);
+}
+
+.cover-top {
+  z-index: 1;
+  animation: preview-cover-top 2.8s var(--md-ease-emphasized);
+}
+
+/* 1b. 平移模式（双页并排同步横移 + 留白间距） */
+.stage-push {
   position: relative;
   display: flex;
   align-items: center;
@@ -348,7 +423,7 @@ defineProps({
   animation: preview-slide-track 2.8s var(--md-ease-emphasized);
 }
 
-.stage-slide .mini-page {
+.stage-push .mini-page {
   width: 112px;
   height: 80px;
   flex: none;
@@ -505,9 +580,21 @@ defineProps({
 }
 
 /* Keyframes */
+@keyframes preview-cover-top {
+  0%, 18% { transform: translateX(0); }
+  45%, 68% { transform: translateX(var(--preview-cover-shift)); }
+  92%, 100% { transform: translateX(0); }
+}
+
+@keyframes preview-cover-dimmer {
+  0%, 18% { opacity: 1; }
+  45%, 68% { opacity: 0; }
+  92%, 100% { opacity: 1; }
+}
+
 @keyframes preview-slide-track {
   0%, 18% { transform: translateX(0); }
-  45%, 68% { transform: translateX(-128px); }
+  45%, 68% { transform: translateX(var(--preview-push-shift)); }
   92%, 100% { transform: translateX(0); }
 }
 
@@ -548,10 +635,58 @@ defineProps({
 
 @keyframes preview-rail-y {
   0% { transform: translateY(0); }
-  100% { transform: translateY(74px); }
+  100% { transform: translateY(var(--preview-rail-y)); }
+}
+
+@media (max-width: 899px) {
+  .transition-preview {
+    --preview-cover-shift: -108px;
+    --preview-push-shift: -108px;
+    --preview-rail-y: 88px;
+    padding: 12px 14px 4px;
+  }
+
+  .transition-viewport {
+    height: 148px;
+    border-radius: 14px;
+  }
+
+  .mini-page {
+    gap: 7.5px;
+    padding: 12px 11px 10px;
+    border-radius: 10px;
+  }
+
+  .stage-slide,
+  .stage-push {
+    padding-bottom: 16px;
+  }
+
+  .viewport-rail.is-horizontal {
+    bottom: 10px;
+  }
+
+  .cover-stack,
+  .stage-push .mini-page {
+    width: 92px;
+    height: 104px;
+  }
+
+  .slide-track {
+    gap: 16px;
+    margin-left: -46px;
+  }
+
+  .curl-book,
+  .fade-layer {
+    width: 94px;
+    height: 108px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .cover-top,
+  .cover-dimmer,
   .slide-track,
   .viewport-rail:is(.is-horizontal, .is-vertical) .rail-thumb,
   .curl-leaf,
@@ -560,6 +695,14 @@ defineProps({
   .fade-layer:is(.is-a, .is-b),
   .scroll-strip {
     animation: none;
+  }
+
+  .cover-top {
+    transform: translateX(-34px);
+  }
+
+  .cover-dimmer {
+    opacity: 0.45;
   }
 
   .slide-track {

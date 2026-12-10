@@ -515,7 +515,15 @@ function onFontMenuKeydown(event: KeyboardEvent) {
     padding: 10px 14px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
   }
   .reader-font-default, .reader-font-list, .reader-font-empty { border-radius: 18px; }
+  .reader-font-item,
+  .reader-font-option { min-height: 44px; }
+  .reader-font-option { padding: 8px 14px; }
+  .reader-font-name { font-size: 14px; }
+  .reader-font-follow { min-height: 44px; padding: 2px 14px; }
   .reader-font-group-title { margin: 14px 10px 6px; }
+  .reader-font-search { min-height: 38px; padding-left: 12px; }
+  .reader-font-search input { min-height: 38px; font-size: 12.5px; }
+  .reader-font-clear { width: 36px; height: 36px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .reader-font-pin { transition: none; }

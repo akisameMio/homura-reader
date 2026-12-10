@@ -46,6 +46,9 @@
     .md-icon-button.is-favorite {
       color: var(--md-favorite);
     }
+    .md-reader-topbar .md-icon-button.is-bookmarked {
+      color: var(--md-primary);
+    }
     .md-icon-button:disabled {
       opacity: 0.38;
       cursor: default;
@@ -833,6 +836,10 @@
         height: 100%;
         border-radius: 28px 0 0 28px;
       }
+      .md-drawer.is-side-left {
+        inset: 0 auto 0 0;
+        border-radius: 0 28px 28px 0;
+      }
     }
 
     .md-drawer-header {
@@ -869,7 +876,7 @@
         min-height: 72px;
         padding: 16px 16px 12px 24px;
       }
-      html[data-window-controls="right"] .md-drawer-header {
+      html[data-window-controls="right"] .md-drawer:not(.is-side-left) .md-drawer-header {
         padding-top: calc(16px + var(--homura-window-titlebar-inset));
       }
     }

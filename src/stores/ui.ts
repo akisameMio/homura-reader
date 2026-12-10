@@ -20,14 +20,16 @@ export const useUiStore = defineStore('ui', () => {
   const fontMenuOpen = ref(false);
   const fontMenuFromSettings = ref(false);
   const fontMenuTab = ref<'cjk' | 'latin'>('cjk');
+  const readerBookDetailOpen = ref(false);
   const imagePreview = shallowRef<ReaderImagePreviewTarget | null>(null);
   const imagePreviewClosing = ref(false);
   // 拖动阅读滑条等连续操作期间钉住工具栏，避免 2.2 秒自动隐藏打断手指
   const chromePinned = ref(false);
-  const readerDrawerOpen = computed(() => settingsOpen.value || tocOpen.value || fontMenuOpen.value || !!imagePreview.value);
+  const readerDrawerOpen = computed(() => settingsOpen.value || tocOpen.value || fontMenuOpen.value || readerBookDetailOpen.value || !!imagePreview.value);
   const fullscreen = ref(false);
   let hideTimer: ReturnType<typeof setTimeout> | null = null;
   let fullscreenBusy = false;
+  let closeReaderBookDetailHandler: (() => void) | null = null;
 
   function clearHideTimer() {
     if (hideTimer) {
@@ -152,11 +154,41 @@ export const useUiStore = defineStore('ui', () => {
     imagePreviewClosing.value = false;
   }
 
+  function openReaderBookDetail() {
+    settingsOpen.value = false;
+    tocOpen.value = false;
+    fontMenuOpen.value = false;
+    fontMenuFromSettings.value = false;
+    readerBookDetailOpen.value = true;
+    clearHideTimer();
+    readerChromeVisible.value = true;
+  }
+
+  function closeReaderBookDetail() {
+    if (closeReaderBookDetailHandler) {
+      closeReaderBookDetailHandler();
+      return;
+    }
+    readerBookDetailOpen.value = false;
+    showChrome();
+  }
+
+  function markReaderBookDetailClosed() {
+    if (!readerBookDetailOpen.value) return;
+    readerBookDetailOpen.value = false;
+    showChrome();
+  }
+
+  function setCloseReaderBookDetailHandler(handler: (() => void) | null) {
+    closeReaderBookDetailHandler = handler;
+  }
+
   // 打开/关闭书籍时复位，避免抽屉状态残留到下一本
   function resetReaderUi() {
     clearImagePreview();
     fontMenuOpen.value = false;
     fontMenuFromSettings.value = false;
+    readerBookDetailOpen.value = false;
     chromePinned.value = false;
     clearHideTimer();
     settingsOpen.value = false;
@@ -210,6 +242,11 @@ export const useUiStore = defineStore('ui', () => {
     returnToSettingsFromFontMenu,
     closeFontMenu,
     toggleFontMenu,
+    readerBookDetailOpen,
+    openReaderBookDetail,
+    closeReaderBookDetail,
+    markReaderBookDetailClosed,
+    setCloseReaderBookDetailHandler,
     imagePreview,
     imagePreviewClosing,
     openImagePreview,

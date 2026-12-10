@@ -187,3 +187,25 @@ test('Tauri 原生环境下密码仅写入原生凭据接口，不落盘到 loca
   await store.clearConfig();
   assert.ok(nativeCalls.some(call => call.command === 'sync_webdav_clear_credentials'));
 }));
+
+test('局域网 HTTP 必须明确授权，切换地址后重新确认，偏好更新保留授权', () => fixture(async ({ store }) => {
+  const writes = [];
+  window.__TAURI__ = { core: { invoke: async (command, args) => {
+    assert.equal(command, 'sync_webdav_save_credentials');
+    writes.push(args);
+    return { allowHttp: args.allowHttp, hasCertificate: false };
+  } } };
+  const local = { ...config('http://nas.local:5000/dav/', 'alice'), password: 'test-only' };
+  await assert.rejects(store.saveConfig(local), /允许此连接使用局域网 HTTP/);
+  assert.equal(writes.length, 0);
+
+  await store.saveConfig(local, { allowHttp: true });
+  await store.saveConfig(local);
+  assert.deepEqual(writes.map(args => args.allowHttp), [true, true]);
+  assert.equal(store.trust.allowHttp, true);
+  assert.equal(JSON.parse(localStorage.getItem(CONFIG_KEY)).allowHttp, undefined);
+
+  await assert.rejects(store.saveConfig({ ...local, url: 'http://nas.local:5000/other/' }), /允许此连接使用局域网 HTTP/);
+  await store.saveConfig(local, { allowHttp: false });
+  assert.equal(store.trust.allowHttp, false);
+}));

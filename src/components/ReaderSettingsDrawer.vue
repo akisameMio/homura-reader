@@ -744,6 +744,12 @@ function selectTab(tab: SettingsTab) {
     margin-bottom: 12px;
     border-radius: 18px;
   }
+  .reader-settings-preview {
+    padding-block: 12px;
+  }
+  .reader-settings-font {
+    padding: 12px 14px;
+  }
   .reader-settings-group-label {
     margin: 14px 10px 6px;
   }
@@ -752,6 +758,35 @@ function selectTab(tab: SettingsTab) {
   }
   .reader-settings-segment-row :deep(.md-segmented-option) {
     padding: 4px 8px;
+  }
+  .reader-settings-segment-row.is-centered :deep(.md-segmented-option) {
+    padding-inline: 2px;
+    font-size: 11.5px;
+  }
+  .reader-settings-cover {
+    padding: 18px 14px 16px;
+  }
+  .reader-cover-preview {
+    width: 120px;
+    margin-bottom: 14px;
+  }
+  .reader-cover-placeholder {
+    gap: 14px;
+    padding: 14px;
+  }
+  .reader-cover-placeholder span {
+    font-size: 17px;
+    line-height: 1.5;
+  }
+  .reader-settings-upload {
+    min-height: 40px;
+    margin-top: 14px;
+    font-size: 13px;
+  }
+  .reader-settings-restore-cover {
+    min-height: 36px;
+    margin-top: 4px;
+    font-size: 12.5px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

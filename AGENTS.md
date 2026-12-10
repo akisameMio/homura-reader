@@ -9,7 +9,7 @@ HOMURA 是一个**本地优先**的 ACGN 阅读器：漫画、轻小说、图集
 
 - 当前版本 `2.3.9`
 - 技术栈：Vue 3 + Pinia + Vite 6 + Tauri 2（Rust）
-- **TypeScript**：`src/services/`（104 个）、`src/stores/`（9 个）、`src/composables/`（17 个）三层的逻辑代码已全部迁移为 `.ts`；`components/`（62 个 `.vue`）的 `<script setup>` 除 `App.vue` 外均已升级为 `lang="ts"`（保留原有运行时 `defineProps({...})` / `defineEmits([...])` 写法，未改写成泛型语法）；入口 `src/main.ts` 亦已迁移。`tsconfig.json` 开 `allowJs: true` 允许 JS/TS 混存，`strict: true`，且 `noImplicitAny` / `noUnusedLocals` / `noUnusedParameters` 均已开启。`npm run typecheck`（`vue-tsc --noEmit`）已清零 0 报错，可作为门槛使用。没有 ESLint；**有单元测试**（`node:test` + jsdom），没有 E2E
+- **TypeScript**：`src/services/`（105 个）、`src/stores/`（9 个）、`src/composables/`（17 个）三层的逻辑代码已全部迁移为 `.ts`；`components/`（62 个 `.vue`）的 `<script setup>` 除 `App.vue` 外均已升级为 `lang="ts"`（保留原有运行时 `defineProps({...})` / `defineEmits([...])` 写法，未改写成泛型语法）；入口 `src/main.ts` 亦已迁移。`tsconfig.json` 开 `allowJs: true` 允许 JS/TS 混存，`strict: true`，且 `noImplicitAny` / `noUnusedLocals` / `noUnusedParameters` 均已开启。`npm run typecheck`（`vue-tsc --noEmit`）已清零 0 报错，可作为门槛使用。没有 ESLint；**有单元测试**（`node:test` + jsdom），没有 E2E
 - 新增 / 迁移文件时，指向已迁移 `.ts` 文件（services / stores / composables）的 import 必须写 `.ts` 后缀（Node `--experimental-strip-types` 不会把 `./x.js` 解析到 `x.ts`，只有 Vite / tsc 会）
 - 数据存本机 IndexedDB（`homura_shelf`，v4，5 个 store：`books` / `sources` / `progress` / `collections` / `metadata`）；WebDAV 同步的工作状态单独存 `homura_sync`；高频冷打开的自动阅读存档与活动样本单独存 `homura_smart_storage`；Tauri 环境额外把书目 / 书库 / 进度镜像到 `$APPDATA/homura-metadata/homura.sqlite3`；原文件按平台写 `$APPDATA/homura-native-sources`、OPFS（`homura-sources`）或 IndexedDB Blob（或开启「原位置入库」保留原生文件引用）；主题与设置偏好写 localStorage
 
@@ -33,7 +33,7 @@ CBZ / ZIP 与 EPUB 共用原生 ZIP 通道：漫画压缩包只把图片条目�
 | 命令 | 作用 |
 | --- | --- |
 | `npm install` | 安装前端依赖；Tauri 命令找不到时先跑这个 |
-| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，当前 101 个测试文件、804 条用例全绿（含 1 条需本机 loopback HTTP 的 `webdav.test.mjs` 用例），约 7 秒。`--experimental-strip-types` 让 Node 直接加载测试所引用的 `.ts` service |
+| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，当前 102 个测试文件、814 条用例全绿（含 1 条需本机 loopback HTTP 的 `webdav.test.mjs` 用例），约 7 秒。`--experimental-strip-types` 让 Node 直接加载测试所引用的 `.ts` service |
 | `npm run typecheck` | `vue-tsc --noEmit`，类型检查 |
 | `npm run dev:vite` | 只起 Vite 开发服务器，固定端口 **5173**（strictPort），带 HMR |
 | `npm run build:vite` | `check:dark-glow` + 构建前端到 `dist/`（最常用的快速验证） |
@@ -79,14 +79,14 @@ src/
       theme-picker.css     主题色板
       content.css          阅读内容排版（小说正文 / 章节 / Markdown）
   stores/                  9 个 setup store：theme / shelf / reader / ui / settings / importProgress / updates / sync / runtimeLogs
-  services/                104 个：解析、存储、平台、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
+  services/                105 个：解析、存储、平台、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
   composables/             17 个：useImporter / useViewport / useShortcuts / useSheetDrag / useSheetSpring / useShelfDialogs / useI18n /
                            useScrollBounce / useDuplicateImport / useReaderBackDismiss / useAndroidBackExit /
                            useSettingsTransition / useVolumeKeys / usePanelResizeTransition / useSpringExpand /
                            useReaderChromeContrast / useVisibleBookCover
   locales/                 界面文案目录：messages / en / ja（中文原文作 key）
   components/              62 个 SFC（视图与交互）
-tests/                     101 个 .test.mjs（node:test + assert/strict + jsdom）
+tests/                     102 个 .test.mjs（node:test + assert/strict + jsdom）
 scripts/                   6 个：check-dark-glow / free-dev-port / generate-icons / release-notes /
                            sync-android-icons / patch-android-manifest
 references/                6 份规范：homura / md3-component-guide / tokens / desktop-island / bottom-sheet-spec / sync-protocol
@@ -104,10 +104,10 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 .github/workflows/         三平台 + Android 自动打包
 ```
 
-`src/services/` 的关键分工（104 个文件，别只看名字猜）：
+`src/services/` 的关键分工（105 个文件，别只看名字猜）：
 
 - **解析与排版**：`parsers.ts`（总入口与调度）、`epubParser.ts`、`epubType.ts`（漫画/小说判定）、`epubColumns.ts`（Shadow DOM + Multi-column 多栏精排）、`epubCss.ts`、`epubLinks.ts`、`cbzParser.ts`（CBZ / ZIP 漫画）、`pdf.ts`、`pdfOutline.ts`、`mobi.ts`、`chmParser.ts`（CHM 章节与多级目录）、`markdown.ts`、`pagination.ts`（小说智能分页、章节/图片页构建）、`readerLayout.ts`（页宽 / 行高 / 页边距 / 章节刻度度量）、`systemFonts.ts`、`textEncoding.ts`
-- **翻页与阅读交互**：`pageTurn.ts`、`pageTurnGeometry.ts`、`pageTurnWebGL.ts`（WebGL 卷页）、`pageSnapshot.ts`（纸面快照）、`readerTransition.ts`、`readerGestures.ts`、`readerImagePreview.ts`
+- **翻页与阅读交互**：`pageTurn.ts`、`pageTurnGeometry.ts`、`pageTurnWebGL.ts`（WebGL 卷页）、`pageSnapshot.ts`（纸面快照）、`readerTransition.ts`、`readerGestures.ts`、`readerImagePreview.ts`、`bookmarks.ts`（本地书签与正文摘录）
 - **存储与原位置入库**：`storage.ts`（IndexedDB 完整存档 + SQLite 镜像）、`bookStorage.ts`、`bookMetadata.ts`、`managedBook.ts`、`smartStorage.ts` / `smartStorageRuntime.ts` / `smartStorageSettings.ts`（智能阅读存档）、`nativeMetadata.ts`、`nativeStorage.ts`、`nativeReference.ts`（原位置文件引用）、`opfs.ts`、`restore.ts`、`progress.ts`、`mutationQueue.ts`（串行写队列）、`storageStats.ts`
 - **原生桥**：`nativeRuntime.ts`（错误码与能力探测）、`nativeArchive.ts`（桌面 EPUB 会话）、`nativeImport.ts`、`coverThumb.ts`、`androidSystemBars.ts`、`androidToast.ts`、`updateDownload.ts`
 - **书库/书架**：`collections.ts`（书库层级、归属与目录建库规划）、`collectionReading.ts`（书库内连读顺序）、`bookTitles.ts`（书名/作者拼音排序与搜索）、`shelfSections.ts`（小说/漫画/其他分段）、`bookCover.ts`
@@ -231,7 +231,7 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 19. **应用内更新只认官方仓库**：`updates.ts` 的 `REPOSITORY_URL` 与 `external.ts` 的白名单都锁死 `github.com/Leon-Ning-san/HomuraReader`；下载只校验字节数与 `expected_size` 一致，没有签名/哈希校验，不要对外宣称更强保证。
 20. **Android 预见式返回**：`useReaderBackDismiss` 直接写 `--homura-back-*` CSS 变量驱动动画，**不能**改成响应式状态，否则返回手势会掉帧。native 模式（API 34+）必须同时保留 `app.onBackButtonPress` 的 JS 兜底监听：框架在 `Checker` 校验不过时只打日志、静默丢弃原生回调，插件却照样 resolve，一旦撤掉 JS 监听，阅读器期间就没有任何返回消费者，返回会落到 Tauri `AppPlugin` 的 `activity.onBackPressed()` 直接 finish 并退回桌面。原生回调是 top 时 JS 收不到事件，两条通道不会重复触发，不要「优化」成单通道。
 21. **CSP 严格白名单**：`tauri.conf.json` 的 `app.security.csp` 已启用，`script-src` 不含 `'unsafe-inline'`，注入的 `<script>` 与 `on*` 事件处理器会被浏览器直接拦掉；`'unsafe-eval'` 是 vendor Tailwind 运行时与 pdf.js wasm 必需的，别删。漫画页走 asset 协议，`img-src` / `media-src` 必须保留 `asset:` 与 `http://asset.localhost`（Windows / Android 用 `http://asset.localhost`，macOS / Linux / iOS 用 `asset://localhost`），删掉会整本漫画白屏。新增站外请求域名要同步登记进 `connect-src`；启动引导只能放 `public/homura-boot.js`。
-22. **WebDAV 同步边界**：同步默认关闭，只发送阅读进度、收藏、书库与内容指纹，不上传原文件、正文、封面或本机路径；`localStorage` 禁止明文保存密码，原生端由 Rust 命令保存到应用私有凭据文件并在重启时自动恢复，纯 Web 端仅留存当前会话内存，移除连接时一并清除，不写入 `homura_sync` 或远端同步文档。元数据同步只读写固定文件 `homura-sync-v1.json`；远程书籍另用只读 PROPFIND 与有界 Range GET 浏览和在线阅读，不落盘原文件，生产地址必须 HTTPS（仅 loopback 允许 HTTP），已有文件必须提供强 ETag，创建 / 更新分别使用 `If-None-Match: *` 与 `If-Match`，禁止退化成无条件覆盖。同步应用必须走 `HomuraStore.applySyncMetadata` 的快照核对，保留每台设备的排版设置与 SQLite dirty 重建顺序。
+22. **WebDAV 同步边界**：同步默认关闭，只发送阅读进度、收藏、书库与内容指纹，不上传原文件、正文、封面或本机路径；`localStorage` 禁止明文保存密码，原生端由 Rust 命令保存到应用私有凭据文件并在重启时自动恢复，纯 Web 端仅留存当前会话内存，移除连接时一并清除，不写入 `homura_sync` 或远端同步文档。元数据同步只读写固定文件 `homura-sync-v1.json`；远程书籍另用只读 PROPFIND 与有界 Range GET 浏览和在线阅读，不落盘原文件，HTTPS 默认使用系统或内置根证书。桌面与 Android 可按连接导入证书，或显式允许到私有地址的局域网 HTTP；回环 HTTP 仍可用于本机测试，已有文件必须提供强 ETag，创建 / 更新分别使用 `If-None-Match: *` 与 `If-Match`，禁止退化成无条件覆盖。同步应用必须走 `HomuraStore.applySyncMetadata` 的快照核对，保留每台设备的排版设置与 SQLite dirty 重建顺序。
 
 ## 7. 常见坑
 

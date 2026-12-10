@@ -5,21 +5,28 @@ HOMURA · WebDAV 元数据同步与原文件指纹
 只允许读取应用私有原文件目录，按块处理，不把整本书搬进 WebView。
 ========================================================================== */
 
-use reqwest::{header, Client, Method, Url};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use reqwest::{header, Certificate, Client, Method, Url};
+use rustls::pki_types::{pem::PemObject, CertificateDer};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 #[cfg(target_os = "android")]
 use webpki_root_certs::TLS_SERVER_ROOT_CERTS;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CERTIFICATE_BYTES: usize = 16 * 1024;
+const MAX_CREDENTIAL_BYTES: usize = 64 * 1024;
 const MAX_SOURCE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const CREDENTIALS_FILE: &str = "homura-webdav-credentials.json";
 const CREDENTIALS_TEMP_FILE: &str = ".homura-webdav-credentials.json.tmp";
+static CREDENTIALS_WRITE: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +34,26 @@ pub struct StoredWebDavCredentials {
     pub url: String,
     pub username: String,
     pub password: String,
+    #[serde(default)]
+    allow_http: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    certificate: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebDavTrust {
+    allow_http: bool,
+    has_certificate: bool,
+}
+
+impl From<&StoredWebDavCredentials> for WebDavTrust {
+    fn from(creds: &StoredWebDavCredentials) -> Self {
+        Self {
+            allow_http: creds.allow_http,
+            has_certificate: creds.certificate.is_some(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -36,20 +63,107 @@ pub struct DavResponse {
     body: String,
 }
 
-fn endpoint(raw: &str) -> Result<Url, String> {
+pub(crate) fn parse_webdav_url(raw: &str) -> Result<Url, String> {
     let url = Url::parse(raw).map_err(|_| "WebDAV 地址无效".to_string())?;
-    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     if raw.len() > 4096
-        || !(url.scheme() == "https" || url.scheme() == "http" && loopback)
+        || !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
         || url.fragment().is_some()
-        || !url.path().ends_with("/homura-sync-v1.json")
     {
-        return Err("WebDAV 地址须使用 HTTPS 且指向固定同步文档".into());
+        return Err("WebDAV 地址无效".into());
     }
     Ok(url)
+}
+
+fn endpoint(raw: &str) -> Result<Url, String> {
+    let url = parse_webdav_url(raw)?;
+    if !url.path().ends_with("/homura-sync-v1.json") {
+        return Err("WebDAV 地址须指向固定同步文档".into());
+    }
+    Ok(url)
+}
+
+fn is_loopback(url: &Url) -> bool {
+    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+}
+
+fn host_ip(host: &str) -> Option<IpAddr> {
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<IpAddr>()
+        .ok()
+        .map(|ip| ip.to_canonical())
+}
+
+fn is_private(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => ip.is_private(),
+        IpAddr::V6(ip) => ip.segments()[0] & 0xfe00 == 0xfc00,
+    }
+}
+
+fn is_lan_host(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    host_ip(host).map_or_else(
+        || host.ends_with(".local") || !host.contains('.'),
+        is_private,
+    )
+}
+
+fn scoped_trust<'a>(
+    creds: Option<&'a StoredWebDavCredentials>,
+    root: &Url,
+    username: &str,
+) -> Result<Option<&'a StoredWebDavCredentials>, String> {
+    let trust = creds.filter(|saved| saved.url == root.as_str() && saved.username == username);
+    if root.scheme() == "http" && !is_loopback(root) && !trust.is_some_and(|saved| saved.allow_http)
+    {
+        return Err("WEBDAV_HTTP_NOT_ALLOWED".into());
+    }
+    Ok(trust)
+}
+
+async fn local_permission(app: Option<&AppHandle>, request: bool) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if let Some(app) = app {
+        let plugin =
+            app.try_state::<tauri_plugin_android_installer::AndroidInstaller<tauri::Wry>>();
+        if let Some(plugin) = plugin {
+            if plugin.local_network_permission(request).await {
+                return Ok(());
+            }
+        }
+        return Err("WEBDAV_LOCAL_NETWORK_PERMISSION".into());
+    }
+    let _ = (app, request);
+    Ok(())
+}
+
+async fn resolve_private(url: &Url) -> Result<Option<Vec<SocketAddr>>, String> {
+    let host = url.host_str().ok_or("WebDAV 地址无效")?;
+    if let Some(ip) = host_ip(host) {
+        return if is_private(ip) {
+            Ok(None)
+        } else {
+            Err("WEBDAV_HTTP_PRIVATE_ONLY".into())
+        };
+    }
+    let port = url.port_or_known_default().ok_or("WebDAV 地址无效")?;
+    let addrs: Vec<_> = tokio::time::timeout(
+        Duration::from_secs(15),
+        tokio::net::lookup_host((host, port)),
+    )
+    .await
+    .map_err(|_| "WEBDAV_TIMEOUT")?
+    .map_err(|_| "WEBDAV_DNS")?
+    .collect();
+    if addrs.is_empty() || !addrs.iter().all(|addr| is_private(addr.ip())) {
+        return Err("WEBDAV_HTTP_PRIVATE_ONLY".into());
+    }
+    Ok(Some(addrs))
 }
 
 fn strong_etag(value: &str) -> bool {
@@ -62,15 +176,19 @@ fn strong_etag(value: &str) -> bool {
             .all(|byte| *byte == 0x21 || (0x23..=0x7e).contains(byte) || *byte >= 0x80)
 }
 
-pub(crate) fn http_client(
+fn http_builder(
     proxy: Option<&crate::android_proxy::ResolvedProxy>,
-) -> Result<Client, String> {
+    direct: bool,
+) -> Result<reqwest::ClientBuilder, String> {
     let builder = Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("HOMURA/", env!("CARGO_PKG_VERSION")));
-    let builder = match proxy {
+    if direct {
+        return Ok(builder.no_proxy());
+    }
+    Ok(match proxy {
         Some(proxy) => builder.proxy(
             proxy
                 .to_reqwest_proxy()
@@ -81,7 +199,23 @@ pub(crate) fn http_client(
             let builder = builder.no_proxy();
             builder
         }
-    };
+    })
+}
+
+fn build_http_client(
+    builder: reqwest::ClientBuilder,
+    certificate: Option<&str>,
+) -> Result<Client, String> {
+    if let Some(certificate) = certificate {
+        let der = STANDARD
+            .decode(certificate)
+            .map_err(|_| "WEBDAV_INVALID_CERTIFICATE")?;
+        let certificate = Certificate::from_der(&der).map_err(|_| "WEBDAV_INVALID_CERTIFICATE")?;
+        return builder
+            .tls_certs_only([certificate])
+            .build()
+            .map_err(|_| "WEBDAV_INVALID_CERTIFICATE".into());
+    }
     // 与更新下载器一样，Android 使用随包根证书，避免未初始化 JNI 校验器。
     #[cfg(target_os = "android")]
     let builder = builder.tls_certs_only(
@@ -96,6 +230,40 @@ pub(crate) fn http_client(
         .map_err(|_| "WebDAV 网络初始化失败".to_string())
 }
 
+pub(crate) async fn connection_client(
+    app: Option<&AppHandle>,
+    root: &Url,
+    username: &str,
+    proxy: Option<&crate::android_proxy::ResolvedProxy>,
+) -> Result<Client, String> {
+    let creds = if let Some(app) = app {
+        let data = app
+            .path()
+            .app_data_dir()
+            .map_err(|_| "WEBDAV_REQUEST_FAILED")?;
+        tauri::async_runtime::spawn_blocking(move || read_credentials(&data))
+            .await
+            .map_err(|_| "WEBDAV_REQUEST_FAILED")??
+    } else {
+        None
+    };
+    let trust = scoped_trust(creds.as_ref(), root, username)?;
+    let private_http = root.scheme() == "http" && !is_loopback(root);
+    let certificate = trust.and_then(|saved| saved.certificate.as_deref());
+    let local = !is_loopback(root) && (private_http || is_lan_host(root));
+    if !is_loopback(root) && (local || certificate.is_some()) {
+        local_permission(app, false).await?;
+    }
+    let mut builder = http_builder(proxy, local || is_loopback(root))?;
+    if private_http {
+        if let Some(addrs) = resolve_private(root).await? {
+            // 使用已验证的地址连接，避免在发出明文请求时重新解析域名。
+            builder = builder.resolve_to_addrs(root.host_str().unwrap_or_default(), &addrs);
+        }
+    }
+    build_http_client(builder, certificate)
+}
+
 async fn request(
     raw_url: String,
     username: String,
@@ -104,6 +272,7 @@ async fn request(
     body: Option<String>,
     etag: Option<String>,
     proxy: Option<&crate::android_proxy::ResolvedProxy>,
+    app: Option<&AppHandle>,
 ) -> Result<DavResponse, String> {
     let url = endpoint(&raw_url)?;
     if username.len() > 2048
@@ -121,7 +290,8 @@ async fn request(
         "OPTIONS" if body.is_none() => Method::OPTIONS,
         _ => return Err("WebDAV 请求方法无效".into()),
     };
-    let client = http_client(proxy)?;
+    let root = url.join("./").map_err(|_| "WebDAV 地址无效")?;
+    let client = connection_client(app, &root, &username, proxy).await?;
     let mut request = client
         .request(method.clone(), url)
         .header(header::ACCEPT, "application/json");
@@ -178,7 +348,17 @@ pub async fn sync_webdav_request(
     etag: Option<String>,
 ) -> Result<DavResponse, String> {
     let proxy = crate::android_proxy::resolve_android_system_proxy(&app).await;
-    request(url, username, password, method, body, etag, proxy.as_ref()).await
+    request(
+        url,
+        username,
+        password,
+        method,
+        body,
+        etag,
+        proxy.as_ref(),
+        Some(&app),
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -334,18 +514,36 @@ fn validate_credentials_input(creds: &StoredWebDavCredentials) -> Result<(), Str
         return Err("WebDAV 凭据参数无效或超限".into());
     }
     if !creds.url.is_empty() {
-        let parsed = Url::parse(&creds.url).map_err(|_| "WebDAV 地址无效".to_string())?;
-        let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        if !(parsed.scheme() == "https" || (parsed.scheme() == "http" && loopback))
-            || !parsed.username().is_empty()
-            || parsed.password().is_some()
-            || parsed.query().is_some()
-            || parsed.fragment().is_some()
+        let url = parse_webdav_url(&creds.url)?;
+        if url.scheme() == "http"
+            && !is_loopback(&url)
+            && url
+                .host_str()
+                .and_then(host_ip)
+                .is_some_and(|ip| !is_private(ip))
         {
-            return Err("WebDAV 地址无效".into());
+            return Err("WEBDAV_HTTP_PRIVATE_ONLY".into());
         }
     }
     Ok(())
+}
+
+fn import_certificate(encoded: &str) -> Result<String, String> {
+    if encoded.len() > MAX_CERTIFICATE_BYTES.div_ceil(3) * 4 {
+        return Err("WEBDAV_INVALID_CERTIFICATE".into());
+    }
+    let bytes = STANDARD
+        .decode(encoded)
+        .map_err(|_| "WEBDAV_INVALID_CERTIFICATE")?;
+    if bytes.len() > MAX_CERTIFICATE_BYTES {
+        return Err("WEBDAV_INVALID_CERTIFICATE".into());
+    }
+    let certificate =
+        CertificateDer::from_pem_slice(&bytes).unwrap_or_else(|_| CertificateDer::from(bytes));
+    rustls::RootCertStore::empty()
+        .add(certificate.clone())
+        .map_err(|_| "WEBDAV_INVALID_CERTIFICATE")?;
+    Ok(STANDARD.encode(certificate.as_ref()))
 }
 
 fn write_credentials_atomic(root: &Path, creds: &StoredWebDavCredentials) -> Result<(), String> {
@@ -354,6 +552,9 @@ fn write_credentials_atomic(root: &Path, creds: &StoredWebDavCredentials) -> Res
     let target = root.join(CREDENTIALS_FILE);
     let temp = root.join(CREDENTIALS_TEMP_FILE);
     let payload = serde_json::to_vec(creds).map_err(|_| "凭据序列化失败".to_string())?;
+    if payload.len() > MAX_CREDENTIAL_BYTES {
+        return Err("WebDAV 凭据参数无效或超限".into());
+    }
     {
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create(true).truncate(true);
@@ -369,9 +570,6 @@ fn write_credentials_atomic(root: &Path, creds: &StoredWebDavCredentials) -> Res
             .map_err(|_| "写入原生凭据失败".to_string())?;
         let _ = file.sync_all();
     }
-    if target.exists() {
-        let _ = std::fs::remove_file(&target);
-    }
     std::fs::rename(&temp, &target).map_err(|_| {
         let _ = std::fs::remove_file(&temp);
         "保存原生凭据失败".to_string()
@@ -384,7 +582,7 @@ fn read_credentials(root: &Path) -> Result<Option<StoredWebDavCredentials>, Stri
         return Ok(None);
     }
     let bytes = std::fs::read(&target).map_err(|_| "读取原生凭据失败".to_string())?;
-    if bytes.len() > 64 * 1024 {
+    if bytes.len() > MAX_CREDENTIAL_BYTES {
         return Err("原生凭据文件超出上限".into());
     }
     let creds: StoredWebDavCredentials =
@@ -409,32 +607,81 @@ pub async fn sync_webdav_save_credentials(
     url: String,
     username: String,
     password: String,
-) -> Result<(), String> {
+    allow_http: Option<bool>,
+    certificate: Option<String>,
+    clear_certificate: Option<bool>,
+) -> Result<WebDavTrust, String> {
     let root = app
         .path()
         .app_data_dir()
         .map_err(|_| "NATIVE_UNAVAILABLE: AppData 不可用".to_string())?;
-    let creds = StoredWebDavCredentials {
-        url,
+    let parsed = if url.is_empty() {
+        None
+    } else {
+        Some(parse_webdav_url(&url)?)
+    };
+    let mut creds = StoredWebDavCredentials {
+        url: parsed.as_ref().map_or_else(String::new, |url| {
+            if url.path().ends_with('/') {
+                url.to_string()
+            } else {
+                format!("{url}/")
+            }
+        }),
         username,
         password,
+        allow_http: parsed
+            .as_ref()
+            .is_some_and(|url| url.scheme() == "http" && !is_loopback(url))
+            && allow_http.unwrap_or(false),
+        certificate: None,
     };
-    tauri::async_runtime::spawn_blocking(move || write_credentials_atomic(&root, &creds))
-        .await
-        .map_err(|_| "NATIVE_COMMAND_FAILED: 凭据保存任务未完成".to_string())?
+    validate_credentials_input(&creds)?;
+    let https = parsed.as_ref().is_some_and(|url| url.scheme() == "https");
+    if https {
+        creds.certificate = certificate.as_deref().map(import_certificate).transpose()?;
+    }
+    if parsed.as_ref().is_some_and(|url| {
+        !is_loopback(url)
+            && (creds.allow_http || https && (creds.certificate.is_some() || is_lan_host(url)))
+    }) {
+        local_permission(Some(&app), true).await?;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = CREDENTIALS_WRITE
+            .lock()
+            .map_err(|_| "WEBDAV_REQUEST_FAILED")?;
+        if https && creds.certificate.is_none() && !clear_certificate.unwrap_or(false) {
+            creds.certificate = read_credentials(&root)
+                .ok()
+                .flatten()
+                .filter(|saved| saved.url == creds.url && saved.username == creds.username)
+                .and_then(|saved| saved.certificate);
+        }
+        write_credentials_atomic(&root, &creds)?;
+        Ok(WebDavTrust::from(&creds))
+    })
+    .await
+    .map_err(|_| "NATIVE_COMMAND_FAILED: 凭据保存任务未完成".to_string())?
 }
 
 #[tauri::command]
 pub async fn sync_webdav_load_credentials(
     app: AppHandle,
-) -> Result<Option<StoredWebDavCredentials>, String> {
+) -> Result<Option<serde_json::Value>, String> {
     let root = app
         .path()
         .app_data_dir()
         .map_err(|_| "NATIVE_UNAVAILABLE: AppData 不可用".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || read_credentials(&root))
+    let creds = tauri::async_runtime::spawn_blocking(move || read_credentials(&root))
         .await
-        .map_err(|_| "NATIVE_COMMAND_FAILED: 凭据读取任务未完成".to_string())?
+        .map_err(|_| "NATIVE_COMMAND_FAILED: 凭据读取任务未完成".to_string())??;
+    Ok(creds.map(|creds| {
+        serde_json::json!({
+            "url": creds.url, "username": creds.username, "password": creds.password,
+            "allowHttp": creds.allow_http, "hasCertificate": creds.certificate.is_some()
+        })
+    }))
 }
 
 #[tauri::command]
@@ -443,9 +690,14 @@ pub async fn sync_webdav_clear_credentials(app: AppHandle) -> Result<(), String>
         .path()
         .app_data_dir()
         .map_err(|_| "NATIVE_UNAVAILABLE: AppData 不可用".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || clear_credentials(&root))
-        .await
-        .map_err(|_| "NATIVE_COMMAND_FAILED: 凭据清理任务未完成".to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = CREDENTIALS_WRITE
+            .lock()
+            .map_err(|_| "WEBDAV_REQUEST_FAILED")?;
+        clear_credentials(&root)
+    })
+    .await
+    .map_err(|_| "NATIVE_COMMAND_FAILED: 凭据清理任务未完成".to_string())?
 }
 
 #[cfg(test)]
@@ -458,7 +710,6 @@ mod tests {
     fn endpoint_and_etag_reject_unsafe_values() {
         assert!(endpoint("https://dav.example/files/homura-sync-v1.json").is_ok());
         for url in [
-            "http://dav.example/homura-sync-v1.json",
             "https://user:pass@dav.example/homura-sync-v1.json",
             "https://dav.example/other.json",
             "https://dav.example/homura-sync-v1.json?q=1",
@@ -468,6 +719,65 @@ mod tests {
         assert!(strong_etag("\"v1\""));
         assert!(!strong_etag("W/\"v1\""));
         assert!(!strong_etag("\"v1\"\r\nx: 1"));
+    }
+
+    #[test]
+    fn local_http_requires_approval_for_the_exact_root_and_account() {
+        let root = Url::parse("http://192.168.1.10:5000/reader/").unwrap();
+        let mut creds: StoredWebDavCredentials = serde_json::from_value(serde_json::json!({
+            "url": root.as_str(), "username": "reader", "password": ""
+        }))
+        .unwrap();
+        assert!(scoped_trust(Some(&creds), &root, "reader").is_err());
+        creds.allow_http = true;
+        assert!(scoped_trust(Some(&creds), &root, "reader")
+            .unwrap()
+            .is_some());
+        assert!(scoped_trust(Some(&creds), &root, "other").is_err());
+        for other in [
+            "http://192.168.1.10:5000/other/",
+            "http://192.168.1.10:5001/reader/",
+        ] {
+            assert!(scoped_trust(Some(&creds), &Url::parse(other).unwrap(), "reader").is_err());
+        }
+        let https = Url::parse("https://192.168.1.10:5000/reader/").unwrap();
+        assert!(scoped_trust(Some(&creds), &https, "reader")
+            .unwrap()
+            .is_none());
+        assert!(scoped_trust(
+            None,
+            &Url::parse("http://127.0.0.1:5000/reader/").unwrap(),
+            ""
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn local_http_rejects_public_and_link_local_literals_and_invalid_certificates() {
+        tauri::async_runtime::block_on(async {
+            for host in ["192.168.1.10", "[fd00::1]", "[::ffff:10.0.0.1]"] {
+                assert!(
+                    resolve_private(&Url::parse(&format!("http://{host}/")).unwrap())
+                        .await
+                        .is_ok()
+                );
+            }
+            for host in [
+                "8.8.8.8",
+                "169.254.169.254",
+                "[2001:4860::1]",
+                "[::ffff:8.8.8.8]",
+            ] {
+                assert_eq!(
+                    resolve_private(&Url::parse(&format!("http://{host}/")).unwrap())
+                        .await
+                        .unwrap_err(),
+                    "WEBDAV_HTTP_PRIVATE_ONLY"
+                );
+            }
+        });
+        assert!(import_certificate(&STANDARD.encode(b"not a certificate")).is_err());
+        assert!(import_certificate(&STANDARD.encode(vec![0; MAX_CERTIFICATE_BYTES + 1])).is_err());
     }
 
     #[test]
@@ -503,6 +813,7 @@ mod tests {
                 Some("{}".into()),
                 etag,
                 None,
+                None,
             ))
             .unwrap();
             assert_eq!(result.status, 204);
@@ -515,7 +826,8 @@ mod tests {
             "PUT".into(),
             Some("x".repeat(MAX_BYTES + 1)),
             None,
-            None
+            None,
+            None,
         ))
         .is_err());
     }
@@ -592,7 +904,7 @@ mod tests {
                 loop { let mut line = String::new(); reader.read_line(&mut line).unwrap(); if line == "\r\n" { break; } }
                 stream.write_all(raw.as_bytes()).unwrap();
             });
-            let result = tauri::async_runtime::block_on(request(url, "".into(), "".into(), "GET".into(), None, None, None));
+            let result = tauri::async_runtime::block_on(request(url, "".into(), "".into(), "GET".into(), None, None, None, None));
             match result {
                 Ok(response) => assert_eq!(response.status, 302),
                 Err(error) => assert!(error.starts_with("NATIVE_LIMIT_EXCEEDED")),
@@ -650,6 +962,7 @@ mod tests {
             None,
             None,
             Some(&proxy),
+            None,
         ));
         assert!(proxied.is_err());
         stop_proxy.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -712,6 +1025,7 @@ mod tests {
             None,
             None,
             Some(&dead_proxy),
+            None,
         ));
         stop_origin.store(true, std::sync::atomic::Ordering::Relaxed);
         let direct = direct.unwrap();

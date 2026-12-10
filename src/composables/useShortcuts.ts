@@ -30,6 +30,7 @@ export function useShortcuts(
     if (target && ['INPUT', 'TEXTAREA'].includes(target.tagName)) return;
 
     if (!reader.currentBook) return;
+    if (ui.readerBookDetailOpen) return;
     if (ui.imagePreview) {
       if (e.key === 'Escape') {
         e.preventDefault();

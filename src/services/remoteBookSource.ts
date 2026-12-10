@@ -23,7 +23,7 @@ export function setRemoteBookCredentialsProvider(provider: () => WebDavConfig | 
 
 export function makeRemoteBookSource(config: WebDavConfig, entry: DavEntry): RemoteBookSource {
   new WebDavClient(config);
-  const root = normalizeWebDavUrl(config.url);
+  const root = normalizeWebDavUrl(config.url, true);
   const href = scopedDavUrl(root, entry.href);
   if (entry.directory || !/\.(epub|cbz|zip|pdf|txt|md)$/i.test(entry.name) || href.endsWith('/')
     || !entry.name || /[\\/\u0000-\u001f]/.test(entry.name)) throw new Error('云端书籍引用无效');
@@ -51,7 +51,7 @@ export async function remoteBookId(source: Pick<RemoteBookSource, 'root' | 'user
 export async function resolveRemoteBookConfig(source: RemoteBookSource): Promise<WebDavConfig> {
   if (!credentialsProvider) throw new Error('请在 WebDAV 设置中连接此云端书籍的服务器');
   const config = await credentialsProvider();
-  if (normalizeWebDavUrl(config.url) !== source.root || config.username !== source.username) {
+  if (normalizeWebDavUrl(config.url, true) !== source.root || config.username !== source.username) {
     throw new Error('请在 WebDAV 设置中连接此云端书籍的服务器');
   }
   return { url: source.root, username: source.username, password: config.password };

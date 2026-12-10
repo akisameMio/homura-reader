@@ -18,9 +18,10 @@ const MAX_OVERSHOOT = 2;
 
 interface SheetSpringOptions {
   isCompact: { value: boolean };
+  side?: { value: 'left' | 'right' };
 }
 
-export function useSheetSpring({ isCompact }: SheetSpringOptions) {
+export function useSheetSpring({ isCompact, side }: SheetSpringOptions) {
   let panelEl: HTMLElement | null = null;
   let cancelSpring: (() => void) | null = null;
   let enterDone: (() => void) | null = null;
@@ -31,9 +32,19 @@ export function useSheetSpring({ isCompact }: SheetSpringOptions) {
     return isCompact.value ? 'y' : 'x';
   }
 
+  function horizontalSign() {
+    return side?.value === 'left' ? -1 : 1;
+  }
+
+  function offscreenTransform(direction: 'x' | 'y') {
+    return direction === 'x'
+      ? `translate3d(${horizontalSign() * 100}%, 0, 0)`
+      : 'translate3d(0, 100%, 0)';
+  }
+
   function applyTransform(node: HTMLElement, direction: 'x' | 'y', value: number) {
     node.style.transform = direction === 'x'
-      ? `translate3d(${value.toFixed(2)}px, 0, 0)`
+      ? `translate3d(${(value * horizontalSign()).toFixed(2)}px, 0, 0)`
       : `translate3d(0, ${value.toFixed(2)}px, 0)`;
   }
 
@@ -61,8 +72,8 @@ export function useSheetSpring({ isCompact }: SheetSpringOptions) {
     currentPos = 0;
     panelEl.style.transition = 'none';
     panelEl.style.willChange = 'transform';
-    // beforeEnter 阶段还未插入 DOM，先用 100% 兜底，enter 里再按实际尺寸重算
-    panelEl.style.transform = axis() === 'x' ? 'translate3d(100%, 0, 0)' : 'translate3d(0, 100%, 0)';
+    // beforeEnter 阶段还未插入 DOM，先用 100% / -100% 兜底，enter 里再按实际尺寸重算
+    panelEl.style.transform = offscreenTransform(axis());
   }
 
   function onEnter(_el: Element, done: () => void) {
@@ -106,10 +117,13 @@ export function useSheetSpring({ isCompact }: SheetSpringOptions) {
     panelEl.style.transition = 'none';
     panelEl.style.willChange = 'transform';
     const rect = panelEl.getBoundingClientRect();
-    const draggedOut = panelEl.style.transform === 'translate3d(100%, 0, 0)'
+    const isLeft = side?.value === 'left';
+    const draggedOut = panelEl.style.transform === offscreenTransform('x')
       || panelEl.style.transform === 'translate3d(0, 100%, 0)';
     // 拖拽关闭已经把卡片推出屏幕时不再播第二遍离场
-    skipLeave = draggedOut || (isCompact.value ? rect.top >= window.innerHeight - 2 : rect.left >= window.innerWidth - 2);
+    skipLeave = draggedOut || (isCompact.value
+      ? rect.top >= window.innerHeight - 2
+      : (isLeft ? rect.right <= 2 : rect.left >= window.innerWidth - 2));
   }
 
   function onLeave(_el: Element, done: () => void) {
@@ -120,7 +134,7 @@ export function useSheetSpring({ isCompact }: SheetSpringOptions) {
     const direction = axis();
     const distance = (direction === 'x' ? panelEl.offsetWidth : panelEl.offsetHeight) || 0;
     if (skipLeave || prefersReducedMotion() || !distance) {
-      panelEl.style.transform = direction === 'x' ? 'translate3d(100%, 0, 0)' : 'translate3d(0, 100%, 0)';
+      panelEl.style.transform = offscreenTransform(direction);
       done();
       return;
     }

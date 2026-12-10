@@ -4,7 +4,7 @@
     class="reader-dismiss-layer reader-surface fixed inset-0 bg-[var(--md-reader-paper)] z-50 flex flex-col transition-colors duration-200"
     :style="reader.currentBook ? undefined : { display: 'none' }"
     :data-reader-mode="theme.readerSurfaceMode"
-    :inert="opening"
+    :inert="opening || ui.readerBookDetailOpen"
   >
     <div
       v-if="isCompact && !!reader.currentBook && !nativePredictiveBackSupported"
@@ -93,6 +93,7 @@
         <ReaderTopBar
           v-if="readerChromeVisible"
           @back="dismissWithPredictiveBack"
+          @open-detail="emit('open-detail', $event)"
         />
       </Transition>
 
@@ -160,6 +161,7 @@ const props = defineProps({ opening: Boolean, nativePredictiveBackSupported: Boo
 const emit = defineEmits<{
   'first-frame': [book: Book, ready: boolean, cover: HTMLImageElement | null];
   'cancel-opening': [];
+  'open-detail': [trigger: HTMLElement | null];
 }>();
 
 function onFirstFrame(book: Book, ready: boolean, cover: HTMLImageElement | null = null) {
@@ -178,7 +180,7 @@ const { isCompact } = useViewport();
 const viewportRef = shallowRef<HTMLElement | null>(null);
 const { setContrastPage, updateChromeContrast } = useReaderChromeContrast(viewportRef, isOpening);
 const readerChromeVisible = computed(() => Boolean(reader.currentBook) && !props.opening && ui.readerChromeVisible);
-const coverSlide = () => theme.transitionStyle === 'slide' && reader.layoutConfig.direction !== 'vertical';
+const coverSlide = () => (theme.transitionStyle === 'slide' || theme.transitionStyle === 'push') && reader.layoutConfig.direction !== 'vertical';
 const leftArrowInverted = computed(() => reader.isNavigationInverted());
 const leftArrowDim = computed(() => leftArrowInverted.value ? reader.atLastPage : reader.atFirstPage);
 const rightArrowDim = computed(() => leftArrowInverted.value ? reader.atFirstPage : reader.atLastPage);
@@ -196,7 +198,7 @@ const {
 // 桌面：鼠标贴近上边缘唤出顶栏；顶栏可见时，移动鼠标会重新计时
 function onMouseMove(e: PointerEvent) {
   if (e.pointerType !== 'mouse' || e.buttons) return;
-  if (!reader.currentBook || props.opening || ui.imagePreview || !ui.readerChromeEngaged) return;
+  if (!reader.currentBook || props.opening || ui.imagePreview || ui.readerBookDetailOpen || !ui.readerChromeEngaged) return;
   const nearEdge = e.clientY <= 88;
   if (nearEdge || ui.readerChromeVisible) ui.showChrome();
 }

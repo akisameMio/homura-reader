@@ -1,5 +1,5 @@
 <template>
-  <!-- 阅读器顶栏：通栏书眉，左导航胶囊 / 中书眉与章节 / 右排版与收藏胶囊 -->
+  <!-- 阅读器顶栏：通栏书眉，左导航胶囊 / 中书眉与章节 / 右排版与书签胶囊 -->
   <header class="md-reader-topbar" :aria-label="t('阅读器工具栏')">
     <div class="md-reader-topbar-side">
       <div class="md-reader-topbar-group">
@@ -34,34 +34,18 @@
 
     <div class="md-reader-topbar-side is-end">
       <div class="md-reader-topbar-group">
-        <!-- 可重排的正文用 Aa 开字体浮层；漫画 / PDF 没有字体可换，用齿轮开显示设置 -->
+        <!-- 打开当前书本详情页，所有格式通用 -->
         <MdIconButton
-          v-if="isReflowable"
           type="button"
-          class="md-reader-type-button md-icon-button"
-          :class="{ 'is-active': ui.fontMenuOpen }"
-          :title="t('字体')"
-          :aria-label="t('字体')"
+          class="md-icon-button"
+          :class="{ 'is-active': ui.readerBookDetailOpen }"
+          :title="t('书本详情')"
+          :aria-label="t('书本详情')"
           aria-haspopup="dialog"
-          aria-controls="reader-font-menu"
-          :aria-expanded="ui.fontMenuOpen"
-          @click="ui.toggleFontMenu()"
+          :aria-expanded="ui.readerBookDetailOpen"
+          @click="emit('open-detail', $event.currentTarget as HTMLElement | null)"
         >
-          <svg
-            class="md-reader-type-glyph"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.85"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M2.7 18.2 7.35 5.8h.6l4.65 12.4" />
-            <path d="M4.55 13.75h6.8" />
-            <circle cx="17.15" cy="14.25" r="3.35" />
-            <path d="M20.5 10.9v7.3" />
-          </svg>
+          <MdIcon name="info" />
         </MdIconButton>
         <MdIconButton
           type="button"
@@ -79,14 +63,13 @@
         <MdIconButton
           type="button"
           class="md-icon-button"
-          :class="{ 'is-favorite': isFavorite }"
-          :title="isFavorite ? t('取消收藏') : t('收藏本书')"
-          :aria-label="isFavorite ? t('取消收藏') : t('收藏本书')"
-          :aria-pressed="isFavorite"
-          :disabled="favoriteBusy || (!!reader.currentBook?.remote && !reader.currentBook?.remoteShelf)"
-          @click="toggleFavorite"
+          :class="{ 'is-bookmarked': reader.isCurrentBookmarked }"
+          :title="reader.isCurrentBookmarked ? t('移除书签') : t('添加书签')"
+          :aria-label="reader.isCurrentBookmarked ? t('移除书签') : t('添加书签')"
+          :aria-pressed="reader.isCurrentBookmarked"
+          @click="reader.toggleCurrentBookmark()"
         >
-          <MdIcon name="star" :filled="isFavorite" />
+          <MdIcon name="bookmark" :filled="reader.isCurrentBookmarked" />
         </MdIconButton>
         <!-- 全屏切换：默认仅 Windows 桌面显示，移动端窗口本身即全屏，不占位 -->
         <MdIconButton
@@ -103,24 +86,12 @@
         </MdIconButton>
       </div>
     </div>
-
-    <Transition
-      enter-active-class="md-fade-enter-active"
-      enter-from-class="opacity-0"
-      enter-to-class="opacity-100"
-      leave-active-class="md-fade-leave-active"
-      leave-from-class="opacity-100"
-      leave-to-class="opacity-0"
-    >
-      <p v-if="favoriteError" role="alert" class="md-reader-alert">{{ favoriteError }}</p>
-    </Transition>
   </header>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, watch } from 'vue';
 import { useReaderStore } from '../stores/reader.ts';
-import { useShelfStore } from '../stores/shelf.ts';
 import { useSettingsStore } from '../stores/settings.ts';
 import { useUiStore } from '../stores/ui.ts';
 import MdIcon from './MdIcon.vue';
@@ -130,14 +101,13 @@ import { useI18n } from '../composables/useI18n.ts';
 const { t } = useI18n();
 
 const reader = useReaderStore();
-const shelf = useShelfStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
-const emit = defineEmits(['back']);
+const emit = defineEmits<{
+  back: [];
+  'open-detail': [trigger: HTMLElement | null];
+}>();
 
-const favoriteBusy = ref(false);
-const favoriteError = ref('');
-const isFavorite = computed(() => !!((shelf.library).find(book => book.id === reader.currentBook?.id))?.favorite);
 // 漫画与 PDF 的页面是位图，没有字体 / 行距可调
 const isReflowable = computed(() => reader.currentBook?.type !== 'manga');
 const bookTitle = computed(() => reader.currentBook?.title || '');
@@ -155,22 +125,6 @@ const currentChapterTitle = computed(() => {
   return '';
 });
 watch(() => reader.currentBook?.id, () => {
-  favoriteError.value = '';
   ui.closeFontMenu();
 });
-
-async function toggleFavorite() {
-  const id = reader.currentBook?.id;
-  if (!id || favoriteBusy.value) return;
-  favoriteBusy.value = true;
-  favoriteError.value = '';
-  try {
-    await shelf.toggleFavorite(id);
-  } catch (err) {
-    if (reader.currentBook?.id === id) favoriteError.value = (err as Error).message || t('收藏保存失败，请重试');
-    console.warn('[HOMURA] 收藏保存失败', err);
-  } finally {
-    favoriteBusy.value = false;
-  }
-}
 </script>

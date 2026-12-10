@@ -2,6 +2,7 @@
   <MobileBottomSheet
     ref="sheet"
     reader
+    side="left"
     tall
     inline-tabs
     :open="tocOpen"
@@ -16,7 +17,6 @@
   >
     <template #status>
       <MdSegmentedControl
-        v-if="reader.currentCollection"
         class="reader-toc-tabs"
         data-sheet-no-drag
         :model-value="activeTab"
@@ -48,22 +48,35 @@
       v-show="activeTab === 'book'"
       id="reader-toc-panel-book"
       class="md-drawer-tab-panel"
-      :role="reader.currentCollection ? 'tabpanel' : undefined"
-      :aria-labelledby="reader.currentCollection ? 'reader-toc-tab-book' : 'reader-toc-title'"
+      role="tabpanel"
+      aria-labelledby="reader-toc-tab-book"
     >
-      <div class="reader-toc-summary">
-        <MdIcon :name="hasTreeToc ? 'toc' : 'auto_stories'" :size="18" />
-        <div><h3 :title="reader.currentBook?.title">{{ reader.currentBook?.title }}</h3><p>{{ tocSubtitle }}</p></div>
-      </div>
-
       <nav
         v-if="!isManga || pdfOutline.length || chmOutline.length"
         ref="bookListRef"
         class="reader-toc-card reader-toc-list"
         :aria-label="tocAriaLabel"
       >
+        <div class="reader-toc-root-wrap" :class="{ 'has-tree-stem': tocVisibleRows.length > 0 }">
+          <div class="reader-toc-summary is-book-root">
+            <M3Shape
+              class="reader-toc-summary-badge"
+              name="cookie-7"
+              :size="40"
+              :icon="hasTreeToc ? 'auto_stories' : 'collections_bookmark'"
+              :icon-size="18"
+              tone="primary"
+            />
+            <div class="reader-toc-summary-copy">
+              <h3 :title="reader.currentBook?.title">{{ reader.currentBook?.title }}</h3>
+              <p>{{ tocSubtitle }}</p>
+            </div>
+          </div>
+        </div>
         <TocTreeList
           v-if="tocVisibleRows.length > 0"
+          ref="tocTreeRef"
+          :connected-root="true"
           :visible-rows="visibleTocRows"
           :total-count="tocVisibleRows.length"
           :label="tocAriaLabel"
@@ -87,24 +100,111 @@
         tabindex="-1"
         @keydown="onMangaGridKeydown"
       >
-        <div v-if="mangaRange.topSpacer" :style="{ height: `${mangaRange.topSpacer}px` }" aria-hidden="true"></div>
-        <div class="md-toc-grid" :style="largeMangaGrid ? { gridTemplateColumns: `repeat(${mangaColumns}, minmax(0, 1fr))` } : undefined">
-          <button
-            v-for="page in mangaRange.end - mangaRange.start"
-            :key="mangaRange.start + page"
-            type="button"
-            class="md-toc-page"
-            :class="{ 'is-active': mangaRange.start + page - 1 === reader.currentIndex }"
-            :data-page-number="mangaRange.start + page"
-            :aria-label="t('跳转到第 {0} 页', { 0: mangaRange.start + page })"
-            :aria-current="mangaRange.start + page - 1 === reader.currentIndex ? 'page' : undefined"
-            :tabindex="largeMangaGrid ? (mangaRange.start + page - 1 === mangaTabIndex ? 0 : -1) : undefined"
-            @focus="mangaFocusIndex = mangaRange.start + page - 1"
-            @click="jumpTo(mangaRange.start + page - 1)"
-          >{{ mangaRange.start + page }}</button>
+        <div class="reader-toc-summary is-book-root is-grid-header">
+          <M3Shape
+            class="reader-toc-summary-badge"
+            name="cookie-7"
+            :size="40"
+            icon="auto_stories"
+            :icon-size="18"
+            tone="primary"
+          />
+          <div class="reader-toc-summary-copy">
+            <h3 :title="reader.currentBook?.title">{{ reader.currentBook?.title }}</h3>
+            <p>{{ tocSubtitle }}</p>
+          </div>
         </div>
-        <div v-if="mangaRange.bottomSpacer" :style="{ height: `${mangaRange.bottomSpacer}px` }" aria-hidden="true"></div>
+        <div class="reader-toc-pages-inner">
+          <div v-if="mangaRange.topSpacer" :style="{ height: `${mangaRange.topSpacer}px` }" aria-hidden="true"></div>
+          <div class="md-toc-grid" :style="largeMangaGrid ? { gridTemplateColumns: `repeat(${mangaColumns}, minmax(0, 1fr))` } : undefined">
+            <button
+              v-for="page in mangaRange.end - mangaRange.start"
+              :key="mangaRange.start + page"
+              type="button"
+              class="md-toc-page"
+              :class="{ 'is-active': mangaRange.start + page - 1 === reader.currentIndex }"
+              :data-page-number="mangaRange.start + page"
+              :aria-label="t('跳转到第 {0} 页', { 0: mangaRange.start + page })"
+              :aria-current="mangaRange.start + page - 1 === reader.currentIndex ? 'page' : undefined"
+              :tabindex="largeMangaGrid ? (mangaRange.start + page - 1 === mangaTabIndex ? 0 : -1) : undefined"
+              @focus="mangaFocusIndex = mangaRange.start + page - 1"
+              @click="jumpTo(mangaRange.start + page - 1)"
+            >{{ mangaRange.start + page }}</button>
+          </div>
+          <div v-if="mangaRange.bottomSpacer" :style="{ height: `${mangaRange.bottomSpacer}px` }" aria-hidden="true"></div>
+        </div>
       </nav>
+    </section>
+
+    <section
+      v-show="activeTab === 'bookmarks'"
+      id="reader-toc-panel-bookmarks"
+      class="md-drawer-tab-panel"
+      role="tabpanel"
+      aria-labelledby="reader-toc-tab-bookmarks"
+    >
+      <div class="reader-toc-card reader-toc-bookmarks">
+        <div class="reader-bookmark-search" data-sheet-no-drag>
+          <MdIcon name="search" :size="18" class="reader-bookmark-search-icon" />
+          <input
+            v-model="bookmarkQuery"
+            class="reader-bookmark-search-input"
+            type="search"
+            :placeholder="t('搜索书签')"
+            :aria-label="t('搜索书签')"
+          />
+          <button
+            v-if="bookmarkQuery"
+            type="button"
+            class="reader-bookmark-search-clear"
+            :aria-label="t('清空搜索')"
+            @click="bookmarkQuery = ''"
+          >
+            <MdIcon name="close" :size="16" />
+          </button>
+        </div>
+
+        <ul v-if="filteredBookmarks.length" class="reader-bookmark-list" :aria-label="t('书签')">
+          <li v-for="item in filteredBookmarks" :key="item.id" class="reader-bookmark-item">
+            <div class="reader-bookmark-meta">
+              <span class="reader-bookmark-chapter" :title="item.chapterTitle">{{ item.chapterTitle }}</span>
+              <span class="reader-bookmark-info">
+                <span class="reader-bookmark-page">{{ t('第 {0} 页', { 0: item.pageNumber }) }}</span>
+                <span aria-hidden="true">·</span>
+                <time class="reader-bookmark-time">{{ formatBookmarkTime(item.createdAt, t) }}</time>
+              </span>
+            </div>
+            <p v-if="item.excerpt" class="reader-bookmark-excerpt">{{ item.excerpt }}</p>
+            <div class="reader-bookmark-actions">
+              <button
+                type="button"
+                class="reader-bookmark-btn is-delete"
+                @click="removeBookmarkItem(item.id)"
+              >{{ t('删除') }}</button>
+              <button
+                type="button"
+                class="reader-bookmark-btn is-jump"
+                @click="jumpToBookmarkItem(item)"
+              >
+                <span>{{ t('跳转') }}</span>
+                <MdIcon name="chevron_right" :size="16" />
+              </button>
+            </div>
+          </li>
+        </ul>
+
+        <div v-else class="reader-bookmark-empty">
+          <M3Shape
+            name="cookie-7"
+            :size="48"
+            icon="bookmark"
+            :icon-size="22"
+            tone="primary"
+          />
+          <p class="reader-bookmark-empty-title">{{ bookmarks.length ? t('没有找到匹配的书签') : t('还没有书签') }}</p>
+          <p v-if="!bookmarks.length" class="reader-bookmark-empty-hint">{{ t('点击阅读页右上角的书签图标即可添加') }}</p>
+        </div>
+      </div>
     </section>
 
     <section
@@ -115,11 +215,21 @@
       role="tabpanel"
       aria-labelledby="reader-toc-tab-collection"
     >
-      <div class="reader-toc-summary">
-        <MdIcon name="collections_bookmark" :size="18" />
-        <div><h3 :title="reader.currentCollection.title">{{ reader.currentCollection.title }}</h3><p>{{ t('{0} 本 · 按书库顺序阅读', { 0: reader.collectionBooks.length }) }}</p></div>
-      </div>
       <nav class="reader-toc-card reader-toc-list" :aria-label="t('本书库书本顺序')">
+        <div class="reader-toc-summary is-collection-root is-list-header">
+          <M3Shape
+            class="reader-toc-summary-badge"
+            name="clover-4"
+            :size="40"
+            icon="collections_bookmark"
+            :icon-size="18"
+            tone="secondary"
+          />
+          <div class="reader-toc-summary-copy">
+            <h3 :title="reader.currentCollection.title">{{ reader.currentCollection.title }}</h3>
+            <p>{{ t('{0} 本 · 按书库顺序阅读', { 0: reader.collectionBooks.length }) }}</p>
+          </div>
+        </div>
         <ol>
           <li v-for="(book, index) in reader.collectionBooks" :key="book.id">
             <button
@@ -150,6 +260,7 @@ import { useUiStore } from '../stores/ui.ts';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdIcon from './MdIcon.vue';
+import M3Shape from './M3Shape.vue';
 import TocTreeList from './TocTreeList.vue';
 import {
   buildTocTree,
@@ -159,6 +270,7 @@ import {
   type TocFlatInputItem,
   type TocVisibleRow
 } from '../services/tocTree.ts';
+import { formatBookmarkTime, type BookBookmark } from '../services/bookmarks.ts';
 import type { ChmOutlineEntry, EpubOutlineEntry, PdfOutlineEntry, ReaderPage } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
 
@@ -184,6 +296,7 @@ const ui = useUiStore();
 const tocOpen = computed(() => ui.tocOpen);
 const sheet = useTemplateRef<InstanceType<typeof MobileBottomSheet>>('sheet');
 const bookListRef = shallowRef<HTMLElement | null>(null);
+const tocTreeRef = shallowRef<{ el: HTMLElement | null } | null>(null);
 const virtualScrollTop = ref(0);
 const virtualViewportHeight = ref(600);
 const activeTab = ref('book');
@@ -192,13 +305,29 @@ const mangaColumns = ref(5);
 const mangaGridTop = ref(0);
 const mangaFocusIndex = ref(-1);
 const jumpPageNumber = ref<string | number>('');
+const bookmarkQuery = ref('');
 const collapsedIds = shallowRef<Set<string>>(new Set());
 let initializedTreeKey = '';
 
-const tabs = [
+const tabs = computed(() => [
   { value: 'book', label: '目录' },
-  { value: 'collection', label: '书库' }
-];
+  { value: 'bookmarks', label: '书签' },
+  ...(reader.currentCollection ? [{ value: 'collection', label: '书库' }] : [])
+]);
+
+const bookmarks = computed<BookBookmark[]>(() => (
+  Array.isArray(reader.currentBookmarks) ? reader.currentBookmarks : []
+));
+
+const filteredBookmarks = computed(() => {
+  const query = bookmarkQuery.value.trim().toLowerCase();
+  if (!query) return bookmarks.value;
+  return bookmarks.value.filter(item => (
+    item.chapterTitle.toLowerCase().includes(query)
+    || item.excerpt.toLowerCase().includes(query)
+    || String(item.pageNumber).includes(query)
+  ));
+});
 
 const isManga = computed(() => reader.currentBook?.type === 'manga' || reader.currentBook?.format === 'pdf');
 
@@ -253,7 +382,11 @@ function syncMangaGridMetrics(body: HTMLElement, grid: HTMLElement) {
   if (width <= 0) return;
   const maxColumns = window.innerWidth < 900 ? 5 : 6;
   mangaColumns.value = Math.min(maxColumns, Math.max(1, Math.floor((width + MANGA_CELL_GAP) / MANGA_ROW_STRIDE)));
-  mangaGridTop.value = Math.max(0, body.scrollTop + grid.getBoundingClientRect().top - body.getBoundingClientRect().top + MANGA_GRID_PADDING);
+  const inner = grid.querySelector<HTMLElement>('.reader-toc-pages-inner');
+  const anchorTop = inner
+    ? inner.getBoundingClientRect().top
+    : grid.getBoundingClientRect().top + MANGA_GRID_PADDING;
+  mangaGridTop.value = Math.max(0, body.scrollTop + anchorTop - body.getBoundingClientRect().top);
 }
 
 function tocViewportHeight(body: HTMLElement) {
@@ -464,12 +597,18 @@ const isVirtualized = computed(() => tocVisibleRows.value.length > VIRTUAL_THRES
 
 const activeVirtualIndex = computed(() => tocVisibleRows.value.findIndex(row => row.kind === 'node' && row.isActive));
 
+function getBookTreeOffset() {
+  const treeEl = tocTreeRef.value?.el;
+  if (treeEl) return Math.max(0, treeEl.offsetTop);
+  return bookListRef.value ? Math.max(0, bookListRef.value.offsetTop + 8) : 0;
+}
+
 const virtualRange = computed(() => {
   const total = tocVisibleRows.value.length;
   if (total <= VIRTUAL_THRESHOLD) {
     return { start: 0, end: total, topSpacer: 0, bottomSpacer: 0 };
   }
-  const listOffset = bookListRef.value ? Math.max(0, bookListRef.value.offsetTop + 8) : 0;
+  const listOffset = getBookTreeOffset();
   const viewportH = virtualViewportHeight.value > 0 ? virtualViewportHeight.value : 600;
   const relTop = Math.max(0, virtualScrollTop.value - listOffset);
   const start = Math.max(0, Math.floor(relTop / VIRTUAL_ITEM_HEIGHT) - VIRTUAL_OVERSCAN);
@@ -543,7 +682,7 @@ async function scrollCurrentIntoView() {
   if (activeTab.value === 'book' && isVirtualized.value) {
     const activeIdx = activeVirtualIndex.value;
     if (activeIdx < 0) return;
-    const listOffset = bookListRef.value ? Math.max(0, bookListRef.value.offsetTop + 8) : 0;
+    const listOffset = getBookTreeOffset();
     const viewportH = tocViewportHeight(body);
     const targetTop = listOffset + activeIdx * VIRTUAL_ITEM_HEIGHT - (viewportH - VIRTUAL_ITEM_HEIGHT) / 2;
     body.scrollTop = Math.max(0, targetTop);
@@ -564,6 +703,7 @@ watch(tocOpen, open => {
     activeTab.value = 'book';
     mangaFocusIndex.value = -1;
     jumpPageNumber.value = '';
+    bookmarkQuery.value = '';
     ensureTreeInitialized();
     if (reader.currentBook?.format === 'pdf') {
       void reader.ensurePdfOutlineLoaded?.();
@@ -593,7 +733,7 @@ watch(activeTab, async () => {
 });
 
 watch(() => reader.currentCollection?.id, id => {
-  if (!id) activeTab.value = 'book';
+  if (!id && activeTab.value === 'collection') activeTab.value = 'book';
 });
 
 function jumpTo(index: number) {
@@ -624,6 +764,19 @@ function onSelectTocRow(row: TocVisibleRow<TocPayload>) {
 async function openBook(id: string) {
   if (id === reader.currentBook?.id || await reader.openCollectionBook(id)) ui.closeToc();
 }
+
+async function jumpToBookmarkItem(bookmark: BookBookmark) {
+  if (typeof reader.jumpToBookmark === 'function') {
+    await reader.jumpToBookmark(bookmark);
+  } else {
+    reader.jumpToPage(bookmark.pageIndex);
+  }
+  ui.closeToc();
+}
+
+function removeBookmarkItem(id: string) {
+  reader.removeBookmark?.(id);
+}
 </script>
 
 <style scoped>
@@ -648,6 +801,15 @@ async function openBook(id: string) {
 }
 :global(#reader-toc-drawer .has-inline-tabs .md-icon-button svg) { width: 18px; height: 18px; }
 :global(#reader-toc-drawer .md-drawer-heading) { flex-basis: auto; }
+@media (min-width: 900px) {
+  :global(#reader-toc-drawer.is-side-left .has-inline-tabs) {
+    padding: 14px 16px 14px 20px;
+    transition: padding-inline-start 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  :global(html[data-window-controls="left"]:not(.native-fullscreen) #reader-toc-drawer.is-side-left .has-inline-tabs) {
+    padding: 14px 16px 14px 84px;
+  }
+}
 .reader-toc-tabs { max-width: 100%; margin-inline-start: auto; border-radius: 999px; }
 .reader-toc-tabs :deep(.md-segmented-options),
 .reader-toc-tabs :deep(.md-segmented-labels) {
@@ -662,26 +824,83 @@ async function openBook(id: string) {
 :global(.md-mobile-sheet-body.reader-toc-scroll:last-child) {
   padding: 0 16px max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
-.reader-toc-summary {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 0 10px 12px;
-  color: var(--md-on-surface-variant);
+.reader-toc-root-wrap {
+  position: relative;
+  --toc-rail-step: 20px;
+  --toc-rail-width: 1.5px;
+  --toc-rail-color: color-mix(in oklab, var(--md-outline-variant) 78%, transparent);
 }
-.reader-toc-summary > svg { width: 16px; height: 16px; flex: none; margin-top: 2px; }
-.reader-toc-summary > div { min-width: 0; }
+.reader-toc-root-wrap.has-tree-stem {
+  padding-bottom: 10px;
+}
+.reader-toc-root-wrap.has-tree-stem::after {
+  content: '';
+  position: absolute;
+  left: calc(2px + var(--toc-rail-step) / 2 - var(--toc-rail-width) / 2);
+  bottom: 0;
+  width: var(--toc-rail-width);
+  height: 14px;
+  background: var(--toc-rail-color);
+  pointer-events: none;
+  z-index: 0;
+}
+.reader-toc-summary {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: color-mix(in oklab, var(--md-surface-low) 76%, var(--md-primary-container) 24%);
+  color: var(--md-on-surface-variant);
+  overflow: hidden;
+}
+.reader-toc-summary.is-collection-root {
+  background: color-mix(in oklab, var(--md-surface-low) 76%, var(--md-secondary-container) 24%);
+}
+.reader-toc-summary.is-grid-header {
+  margin-bottom: 10px;
+}
+.reader-toc-summary.is-list-header {
+  margin-bottom: 8px;
+}
+[data-mode="dark"] .reader-toc-summary {
+  background: color-mix(in oklab, var(--md-surface-container) 82%, var(--md-primary-container) 18%);
+}
+[data-mode="dark"] .reader-toc-summary.is-collection-root {
+  background: color-mix(in oklab, var(--md-surface-container) 82%, var(--md-secondary-container) 18%);
+}
+.reader-toc-summary-badge {
+  position: relative;
+  z-index: 1;
+  flex: none;
+}
+.reader-toc-summary-copy {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  flex: 1;
+}
 .reader-toc-summary h3 {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   color: var(--md-on-surface);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.38;
   overflow-wrap: anywhere;
 }
-.reader-toc-summary p { margin-top: 3px; font-size: 11px; line-height: 1.5; }
+.reader-toc-summary p {
+  margin-top: 3px;
+  color: var(--md-on-surface-variant);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
 .reader-toc-card { border-radius: 20px; background: var(--md-surface); color: var(--md-on-surface); }
 .reader-toc-list { padding: 6px; }
 .reader-toc-list .md-drawer-list-item { min-height: 44px; gap: 10px; border-radius: 14px; padding: 9px 12px; font-size: 13px; }
@@ -701,6 +920,154 @@ async function openBook(id: string) {
 .reader-toc-jump input { width: 76px; height: 44px; padding: 0 8px; border-radius: 12px; }
 .reader-toc-jump button { display: grid; place-items: center; width: 44px; min-height: 44px; }
 .reader-toc-empty { padding: 28px 16px; color: var(--md-on-surface-variant); font-size: 13px; text-align: center; }
+.reader-toc-bookmarks { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.reader-bookmark-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: var(--md-surface-high);
+  color: var(--md-on-surface-variant);
+  transition: background-color 180ms ease, box-shadow 180ms ease;
+}
+.reader-bookmark-search:focus-within {
+  background: color-mix(in oklab, var(--md-surface-high) 70%, var(--md-primary-container) 30%);
+  box-shadow: inset 0 0 0 1.5px var(--md-primary);
+}
+.reader-bookmark-search-icon { flex: none; opacity: 0.78; }
+.reader-bookmark-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--md-on-surface);
+  font-size: 13.5px;
+  line-height: 1.4;
+  outline: none;
+}
+.reader-bookmark-search-input::placeholder { color: var(--md-on-surface-variant); opacity: 0.8; }
+.reader-bookmark-search-clear {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  color: var(--md-on-surface-variant);
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.reader-bookmark-search-clear:hover {
+  background: color-mix(in oklab, var(--md-on-surface) 10%, transparent);
+  color: var(--md-on-surface);
+}
+.reader-bookmark-list { display: flex; flex-direction: column; gap: 8px; }
+.reader-bookmark-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--md-surface-low);
+  transition: background-color 160ms ease;
+}
+[data-mode="dark"] .reader-bookmark-item {
+  background: var(--md-surface-container);
+}
+.reader-bookmark-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.reader-bookmark-chapter {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--md-on-surface);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.reader-bookmark-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: var(--md-on-surface-variant);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.reader-bookmark-excerpt {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--md-on-surface-variant);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.reader-bookmark-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+.reader-bookmark-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+.reader-bookmark-btn.is-delete {
+  color: var(--md-on-surface-variant);
+}
+.reader-bookmark-btn.is-delete:hover {
+  background: color-mix(in oklab, var(--md-error) 12%, transparent);
+  color: var(--md-error);
+}
+.reader-bookmark-btn.is-jump {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+.reader-bookmark-btn.is-jump:hover {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+.reader-bookmark-btn:focus-visible,
+.reader-bookmark-search-clear:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+.reader-bookmark-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 16px;
+  text-align: center;
+}
+.reader-bookmark-empty-title {
+  color: var(--md-on-surface);
+  font-size: 14px;
+  font-weight: 600;
+}
+.reader-bookmark-empty-hint {
+  color: var(--md-on-surface-variant);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
 @media (max-width: 899px) {
   :global(#reader-toc-drawer .has-inline-tabs) {
     min-height: 52px;
@@ -721,11 +1088,26 @@ async function openBook(id: string) {
   :global(.md-mobile-sheet-body.reader-toc-scroll:last-child) {
     padding: 0 14px max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
   }
-  .reader-toc-summary { margin: 0 8px 10px; }
+  .reader-toc-root-wrap { --toc-rail-step: 18px; }
+  .reader-toc-summary { gap: 9px; padding: 9px 11px; border-radius: 14px; }
+  .reader-toc-summary h3 { font-size: 13px; }
+  .reader-toc-summary p { font-size: 11px; }
   .reader-toc-card { border-radius: 18px; }
   .reader-toc-list .md-drawer-list-item { border-radius: 12px; }
+  .reader-toc-bookmarks { padding: 10px; gap: 8px; }
+  .reader-bookmark-search { min-height: 38px; padding: 0 10px; border-radius: 12px; }
+  .reader-bookmark-search-input { font-size: 13px; }
+  .reader-bookmark-list { gap: 7px; }
+  .reader-bookmark-item { padding: 10px 12px; gap: 5px; border-radius: 14px; }
+  .reader-bookmark-chapter { font-size: 12.5px; }
+  .reader-bookmark-info { font-size: 11px; }
+  .reader-bookmark-excerpt { font-size: 12px; line-height: 1.45; }
+  .reader-bookmark-btn { min-height: 28px; padding: 0 10px; font-size: 11.5px; }
+  .reader-bookmark-empty { padding: 28px 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .reader-toc-list button, .reader-toc-pages button { transition: none; }
+  :global(#reader-toc-drawer.is-side-left .has-inline-tabs),
+  .reader-toc-list button,
+  .reader-toc-pages button { transition: none; }
 }
 </style>

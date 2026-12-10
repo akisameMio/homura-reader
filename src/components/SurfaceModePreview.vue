@@ -125,6 +125,7 @@ function sheetClass(option: PreviewOption) {
   if (!isReader.value && option.value === 'auto') return 'is-auto-split';
   if (isReader.value && option.value === 'parchment') return 'is-preview-parchment';
   if (isReader.value && option.value === 'green') return 'is-preview-green';
+  if (isReader.value && option.value === 'blue') return 'is-preview-blue';
   return '';
 }
 
@@ -207,6 +208,10 @@ function selectMode(mode: string, event: MouseEvent) {
 
 .surface-mode-sheet.is-preview-green {
   background: var(--md-reader-green-paper);
+}
+
+.surface-mode-sheet.is-preview-blue {
+  background: var(--md-reader-blue-paper);
 }
 
 .surface-mode-palette {
@@ -398,8 +403,8 @@ function selectMode(mode: string, event: MouseEvent) {
 
 /* 阅读纸面卡片模式（同心圆几何 + 真实微缩书页切片 + 克制选中态） */
 .surface-mode-preview.is-cards {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   max-width: none;
 }
 
@@ -460,6 +465,11 @@ function selectMode(mode: string, event: MouseEvent) {
 .is-cards .is-preview-green {
   border-color: color-mix(in oklab, var(--md-reader-green-rule) 78%, transparent);
   color: var(--md-reader-green-ink);
+}
+
+.is-cards .is-preview-blue {
+  border-color: color-mix(in oklab, var(--md-reader-blue-rule) 78%, transparent);
+  color: var(--md-reader-blue-ink);
 }
 
 .surface-mode-sample-top {
@@ -621,36 +631,79 @@ function selectMode(mode: string, event: MouseEvent) {
 
 @media (max-width: 899px) {
   .surface-mode-preview.is-cards {
-    gap: 8px;
+    gap: 6px;
   }
 
   .is-cards .surface-mode-option {
-    padding: 8px;
-    border-radius: 18px;
+    padding: 7px;
+    border-radius: 16px;
   }
 
   .is-cards .surface-mode-card {
-    height: 62px;
-    border-radius: 11px;
+    height: 52px;
+    border-radius: 10px;
   }
 
   .is-cards .surface-mode-sheet {
-    padding: 9px 10px;
+    padding: 7px 8px;
+    gap: 4px;
+  }
+
+  .is-cards .surface-mode-sample-glyph {
+    font-size: 13px;
+  }
+
+  .is-cards .surface-mode-sample-folio {
+    font-size: 8px;
   }
 
   .is-cards .surface-mode-meta {
-    margin-top: 7px;
+    margin-top: 6px;
+    padding-inline: 2px;
+  }
+
+  .is-cards .surface-mode-meta-head {
+    min-height: 16px;
+    gap: 4px;
+  }
+
+  .is-cards .surface-mode-note {
+    font-size: 12px;
+  }
+
+  .is-cards .surface-mode-description {
+    font-size: 10.5px;
+    line-height: 1.35;
+  }
+
+  .is-cards .surface-mode-check {
+    width: 15px;
+    height: 15px;
+  }
+
+  .is-cards .surface-mode-check svg {
+    width: 9px;
+    height: 9px;
   }
 
   .is-cards .surface-mode-option.is-follow {
-    min-height: 62px;
-    padding: 8px 10px 8px 8px;
+    min-height: 56px;
+    padding: 7px 10px 7px 7px;
     gap: 10px;
   }
 
   .is-cards .is-follow .surface-mode-card {
-    width: 62px;
-    height: 46px;
+    width: 56px;
+    height: 42px;
+  }
+
+  .is-cards .is-follow .surface-mode-sheet {
+    padding: 7px 8px;
+    gap: 4px;
+  }
+
+  .is-cards .is-follow .surface-mode-sample-glyph {
+    font-size: 12px;
   }
 }
 </style>

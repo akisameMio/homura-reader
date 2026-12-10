@@ -82,7 +82,7 @@ const props = defineProps({
   message: { type: String, default: '无法加载这本书，请重试。' }
 });
 
-const emit = defineEmits(['retry', 'cancel', 'relink', 'revealed', 'error-revealed']);
+const emit = defineEmits(['retry', 'cancel', 'relink', 'expanding', 'revealed', 'error-revealed']);
 const status = computed(() => props.rendering ? '正在准备首屏…' : '正在解析内容…');
 const shown = ref(false);
 const errorMounted = ref(false);
@@ -203,6 +203,7 @@ function clearLoadingContent() {
         flight?.cancel();
         flight = null;
         motion.value = 'expand';
+        emit('expanding');
       },
       onFinish: finishReveal
     });
@@ -238,6 +239,7 @@ async function startErrorReveal() {
         flight?.cancel();
         flight = null;
         motion.value = 'expand';
+        emit('expanding');
       },
       onFinish: finishErrorReveal
     });

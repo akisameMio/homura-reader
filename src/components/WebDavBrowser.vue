@@ -56,7 +56,7 @@ import MdIcon from './MdIcon.vue';
 
 const props = defineProps({
   url: { type: String, required: true }, username: { type: String, default: '' },
-  password: { type: String, default: '' }, disabled: { type: Boolean, default: false }
+  password: { type: String, default: '' }, disabled: { type: Boolean, default: false }, trust: Object
 });
 const emit = defineEmits(['busy']);
 const { t } = useI18n();
@@ -81,7 +81,7 @@ const isShelved = (entry: DavEntry) => shelfIds.value.has(entryIds.value.get(ent
 let client: WebDavBooksClient | null = null;
 let generation = 0;
 let unmounted = false;
-const root = computed(() => { try { return normalizeWebDavUrl(props.url); } catch { return ''; } });
+const root = computed(() => { try { return normalizeWebDavUrl(props.url, true); } catch { return ''; } });
 const atRoot = computed(() => directory.value === root.value);
 const pathLabel = computed(() => {
   try { return decodeURIComponent(new URL(directory.value).pathname); } catch { return ''; }
@@ -93,7 +93,7 @@ function cancel() {
   setBusy(false); openingName.value = ''; adding.value = false; addingHref.value = '';
 }
 function reset() { cancel(); page.value = 1; entries.value = []; directory.value = ''; loaded.value = false; error.value = ''; }
-watch(() => [props.url, props.username, props.password], reset);
+watch(() => [props.url, props.username, props.password, props.trust], reset);
 onBeforeUnmount(() => {
   unmounted = true;
   // 允许已点击的「添加到书架」在切回书架后继续落盘，避免页面切换误杀入架任务。

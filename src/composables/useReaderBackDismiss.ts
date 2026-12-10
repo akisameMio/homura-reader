@@ -113,10 +113,12 @@ interface UiLike {
   settingsOpen: boolean;
   tocOpen: boolean;
   fontMenuOpen?: boolean;
+  readerBookDetailOpen?: boolean;
   imagePreview?: unknown;
   closeSettings: () => void;
   closeToc: () => void;
   closeFontMenu?: () => void;
+  closeReaderBookDetail?: () => void;
   closeImagePreview?: () => void;
 }
 interface BackGesture {
@@ -310,7 +312,8 @@ export function useReaderBackDismiss(
   }
 
   function closeOpenDrawer() {
-    if (ui.imagePreview) ui.closeImagePreview?.();
+    if (ui.readerBookDetailOpen) ui.closeReaderBookDetail?.();
+    else if (ui.imagePreview) ui.closeImagePreview?.();
     else if (ui.fontMenuOpen) ui.closeFontMenu?.();
     else if (ui.settingsOpen) ui.closeSettings();
     else if (ui.tocOpen) ui.closeToc();

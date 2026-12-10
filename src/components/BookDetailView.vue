@@ -4,8 +4,13 @@
       v-if="book"
       ref="layerEl"
       class="book-detail-layer"
-      :class="{ 'is-preparing': preparing, 'is-settled': settled }"
-      :inert="blocked || returning || !!pendingShelfDialog"
+      :class="{
+        'is-preparing': preparing,
+        'is-settled': settled,
+        'is-over-reader': readerOverlay,
+        'is-reader-leaving': readerOverlayLeaving
+      }"
+      :inert="blocked || returning || readerOverlayLeaving || !!pendingShelfDialog"
       aria-labelledby="book-detail-title"
     >
       <div ref="clipEl" class="book-detail-clip">
@@ -32,9 +37,15 @@
             </div>
 
             <header class="book-detail-header">
-              <button ref="backEl" class="book-detail-back" type="button" :aria-label="t('返回书架')" @click="dismissBack">
+              <button
+                ref="backEl"
+                class="book-detail-back"
+                type="button"
+                :aria-label="t(readerOverlay ? '返回书籍' : '返回书架')"
+                @click="dismissBack"
+              >
                 <MdIcon name="arrow_back" :size="20" />
-                <span>{{ t('返回书架') }}</span>
+                <span>{{ t(readerOverlay ? '返回书籍' : '返回书架') }}</span>
               </button>
             </header>
 
@@ -393,7 +404,7 @@
             </section>
           </div>
         </div>
-        <DesktopScrollbar :target="pageEl" :disabled="!settled || returning" />
+        <DesktopScrollbar :target="pageEl" :disabled="!settled || returning || readerOverlayLeaving" />
       </div>
     </section>
   </Teleport>
@@ -606,6 +617,8 @@ const props = defineProps({
 });
 const emit = defineEmits<{
   'detail-change': [open: boolean];
+  'close-reader-detail': [];
+  'deleted-book': [id: string];
   read: [id: string, cover: HTMLElement | null, options?: { targetSourcePath?: string; targetFragment?: string }];
 }>();
 const { t, locale } = useI18n();
@@ -915,6 +928,8 @@ const editTitleEl = shallowRef<HTMLInputElement | null>(null);
 const preparing = ref(false);
 const settled = ref(false);
 const returning = ref(false);
+const readerOverlay = ref(false);
+const readerOverlayLeaving = ref(false);
 const busy = ref(false);
 const favoriteBusy = ref(false);
 const actionError = ref('');
@@ -924,6 +939,9 @@ const editTitle = ref('');
 const editAuthor = ref('');
 let origin: HTMLElement | null = null;
 let trigger: HTMLElement | null = null;
+let readerOverlayWasOpen = false;
+let readerOverlayTrigger: HTMLElement | null = null;
+let readerOverlayTimer: number | undefined;
 let motion: ReturnType<typeof createSettingsTransition> = null;
 let coverFlight: ReturnType<typeof playSharedCoverFlight> = null;
 let releaseFlightCover: (() => void) | undefined;
@@ -1115,6 +1133,81 @@ function open(id: string, cover: HTMLElement | null, focusTarget: HTMLElement | 
   enter(item, true);
 }
 
+function openFromReader(id: string, focusTarget: HTMLElement | null) {
+  const item = shelf.library.find(candidate => candidate.id === id);
+  if (!item) return false;
+  window.clearTimeout(readerOverlayTimer);
+  readerOverlayTimer = undefined;
+  readerOverlayLeaving.value = false;
+  readerOverlayTrigger = focusTarget;
+  moreMenuOpen.value = false;
+  editingInfo.value = false;
+  actionError.value = '';
+  stopCoverFlight();
+  motion?.destroy();
+  motion = null;
+  preparing.value = false;
+  returning.value = false;
+  if (!readerOverlay.value) {
+    readerOverlayWasOpen = !!entry.value;
+  }
+  if (entry.value?.id !== item.id) {
+    clearHeldCover();
+    entry.value = item;
+  }
+  settled.value = true;
+  readerOverlay.value = true;
+  requestBookCover(item);
+  void nextTick(() => {
+    if (!readerOverlay.value || readerOverlayLeaving.value) return;
+    pageEl.value?.scrollTo({ top: 0, behavior: 'auto' });
+    backEl.value?.focus({ preventScroll: true });
+  });
+  return true;
+}
+
+function finishReaderOverlayClose() {
+  window.clearTimeout(readerOverlayTimer);
+  readerOverlayTimer = undefined;
+  const restoreFocus = readerOverlayTrigger;
+  const wasOpen = readerOverlayWasOpen;
+  readerOverlay.value = false;
+  readerOverlayLeaving.value = false;
+  readerOverlayWasOpen = false;
+  readerOverlayTrigger = null;
+  moreMenuOpen.value = false;
+  editingInfo.value = false;
+  if (!wasOpen) {
+    entry.value = null;
+    clearHeldCover();
+    source.value = null;
+    origin = null;
+  }
+  emit('close-reader-detail');
+  if (restoreFocus?.isConnected) {
+    void nextTick(() => restoreFocus.focus({ preventScroll: true }));
+  }
+}
+
+function closeFromReader(immediate = false) {
+  if (!readerOverlay.value) return false;
+  if (readerOverlayLeaving.value) {
+    if (immediate) finishReaderOverlayClose();
+    return true;
+  }
+  moreMenuOpen.value = false;
+  editingInfo.value = false;
+  const reduceMotion = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (immediate || reduceMotion) {
+    finishReaderOverlayClose();
+    return true;
+  }
+  readerOverlayLeaving.value = true;
+  readerOverlayTimer = window.setTimeout(finishReaderOverlayClose, 185);
+  return true;
+}
+
 function switchToBook(item: BookMetadata) {
   if (!entry.value || item.id === book.value?.id || busy.value || returning.value) return;
   stopCoverFlight();
@@ -1125,10 +1218,12 @@ function switchToBook(item: BookMetadata) {
   origin = null;
   entry.value = item;
   requestBookCover(item);
-  try {
-    window.history.replaceState({ ...window.history.state, homuraBookDetail: item.id }, '');
-  } catch (error) {
-    console.warn('[HOMURA] 更新书本详情历史失败', error);
+  if (!readerOverlay.value || readerOverlayWasOpen) {
+    try {
+      window.history.replaceState({ ...window.history.state, homuraBookDetail: item.id }, '');
+    } catch (error) {
+      console.warn('[HOMURA] 更新书本详情历史失败', error);
+    }
   }
   pageEl.value?.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -1157,6 +1252,10 @@ function dismissBack() {
   if (editingInfo.value) {
     editingInfo.value = false;
     return true;
+  }
+  if (readerOverlay.value) {
+    if (busy.value || pendingShelfDialog.value) return true;
+    return closeFromReader();
   }
   if (props.blocked || busy.value || returning.value || backRequested || pendingShelfDialog.value) return true;
   if (readHistoryId() === entry.value.id) {
@@ -1248,6 +1347,12 @@ function onKeydown(event: KeyboardEvent) {
   if (editingInfo.value) {
     editingInfo.value = false;
     event.preventDefault();
+    return;
+  }
+  if (readerOverlay.value) {
+    if (!busy.value && !readerOverlayLeaving.value && !pendingShelfDialog.value && closeFromReader()) {
+      event.preventDefault();
+    }
     return;
   }
   if (!canUsePredictiveBack()) return;
@@ -1361,7 +1466,7 @@ function resetProgress() {
 }
 
 async function deleteBook() {
-  let deleted = false;
+  let deletedId: string | null = null;
   await perform(async item => {
     const confirmed = await askShelfDialog({
       kind: 'confirm', intent: 'delete', removesFiles: !item.remote, title: t('删除书本'),
@@ -1372,12 +1477,25 @@ async function deleteBook() {
     holdCover();
     try {
       await shelf.removeBook(item.id);
-      deleted = true;
+      deletedId = item.id;
     } finally {
-      if (!deleted) clearHeldCover();
+      if (!deletedId) clearHeldCover();
     }
   });
-  if (deleted) dismissBack();
+  if (!deletedId) return;
+  emit('deleted-book', deletedId);
+  if (readerOverlay.value) {
+    readerOverlayWasOpen = false;
+    closeFromReader(true);
+    if (readHistoryId() === deletedId) {
+      const state = { ...window.history.state };
+      delete state.homuraBookDetail;
+      try { window.history.replaceState(state, ''); } catch {}
+    }
+    emit('detail-change', false);
+    return;
+  }
+  dismissBack();
 }
 
 function manageStorage() {
@@ -1448,6 +1566,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.clearTimeout(backTimer);
   window.clearTimeout(synopsisTimer);
+  window.clearTimeout(readerOverlayTimer);
   document.documentElement.classList.remove('book-detail-scroll-locked');
   window.removeEventListener('popstate', restoreFromHistory);
   window.removeEventListener('keydown', onKeydown);
@@ -1456,12 +1575,40 @@ onBeforeUnmount(() => {
   motion?.destroy();
   clearHeldCover();
 });
-defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiveBack });
+defineExpose({ open, openFromReader, closeFromReader, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiveBack });
 </script>
 
 <style scoped>
 :global(html.book-detail-scroll-locked) { overflow-y: hidden; scrollbar-gutter: auto; }
 .book-detail-layer { position: fixed; inset: 0; z-index: 44; isolation: isolate; }
+.book-detail-layer.is-over-reader {
+  z-index: 54;
+  animation: book-detail-reader-enter 260ms var(--md-ease-emphasized) both;
+}
+.book-detail-layer.is-over-reader.is-reader-leaving {
+  pointer-events: none;
+  animation: book-detail-reader-leave 180ms var(--md-ease-accelerate) both;
+}
+@keyframes book-detail-reader-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+@keyframes book-detail-reader-leave {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.985);
+  }
+}
 .book-detail-layer.is-preparing { visibility: hidden; }
 .book-detail-clip, .book-detail-surface, .book-detail-page { position: absolute; inset: 0; }
 .book-detail-surface { background: var(--md-surface-low); pointer-events: none; }
@@ -2738,6 +2885,10 @@ html[data-platform="android"] .book-detail-cover {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .book-detail-layer.is-over-reader,
+  .book-detail-layer.is-over-reader.is-reader-leaving {
+    animation: none;
+  }
   .book-detail-back,
   .book-detail-cover,
   .book-detail-cover-edit,

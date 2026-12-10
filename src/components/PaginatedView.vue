@@ -238,7 +238,8 @@ function revealFromSkeleton(slot: number) {
     el.classList.remove('is-cover-revealing', 'is-cover-loading-double');
   }, 230);
 }
-const coverEnabled = () => theme.transitionStyle === 'slide' && !prefersReducedMotion();
+const isSlideLike = (style: string) => style === 'slide' || style === 'push';
+const coverEnabled = () => isSlideLike(theme.transitionStyle) && !prefersReducedMotion();
 const mobileCover = () => isCompact.value || isAndroid;
 interface GesturePreview {
   targetIndex: number;
@@ -663,7 +664,7 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
     let controller: PageTurnController | null = null;
     let pendingPreviewReady: Promise<boolean> | null = null;
     if (preview) {
-      if (style === 'slide' && preview.controller) {
+      if (isSlideLike(style) && preview.controller) {
         // 覆盖滑动已建立跟手控制器：松手立即接管收尾动画，不因图片仍在解码而原地卡顿。
         controller = preview.controller;
         preview.commitToken = myToken;
@@ -747,7 +748,7 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
       if (!drag.active) scheduleIdlePreload();
       return;
     }
-    const shouldCreateTurn = !controller && isDirectionalTurn(transitionDir) && (style === 'slide' || style === 'curl') && !prefersReducedMotion();
+    const shouldCreateTurn = !controller && isDirectionalTurn(transitionDir) && (isSlideLike(style) || style === 'curl') && !prefersReducedMotion();
     const pageNumbers = shouldCreateTurn ? paperTurnPageNumbers(prevSlot, nextSlot) : undefined;
     const baseSide: TurnSide = reader.layoutConfig.direction === 'rtl' ? -1 : 1;
     let snapshot: PageSnapshotTexture | null = null;
@@ -789,7 +790,7 @@ async function renderReaderViewport(transitionDir: string, targetIndex: number) 
       activePaperTurn = controller;
     }
     if (controller) {
-      settlingCover = style === 'slide' && !pendingPreviewReady;
+      settlingCover = isSlideLike(style) && !pendingPreviewReady;
       const finished = controller.finish(true, preview?.velocity);
       if (settlingCover && queuedTurns.length) flushQueuedTurn();
       const [completed, previewReady] = pendingPreviewReady
@@ -874,11 +875,11 @@ function slideDragOffset(dx: number) {
 
 function prepareGestureTurn() {
   const style = drag.style;
-  if (style !== 'slide' && style !== 'curl') return false;
+  if (!isSlideLike(style) && style !== 'curl') return false;
   const forward = (style === 'curl' || drag.dx === 0) && gesturePreview
     ? gesturePreview.forward
     : (drag.dx < 0) !== reader.isNavigationInverted();
-  const visualDx = (style === 'slide' || style === 'curl') ? slideDragOffset(drag.dx) : drag.dx;
+  const visualDx = (isSlideLike(style) || style === 'curl') ? slideDragOffset(drag.dx) : drag.dx;
   if (gesturePreview?.forward === forward) {
     gesturePreview.dx = visualDx;
     gesturePreview.dy = drag.dy;
@@ -947,11 +948,11 @@ function prepareGestureTurn() {
     controller.move(preview.dx, preview.dy);
   };
   const alreadyReady = isSlotReadyForPair(nextSlot, pair);
-  if (style === 'slide') {
+  if (isSlideLike(style)) {
     createController(!alreadyReady);
   }
   if (alreadyReady) {
-    if (style !== 'slide') {
+    if (!isSlideLike(style)) {
       const pageNumbers = paperTurnPageNumbers(outgoingSlot, nextSlot);
       const cached = snapshotCache.get(snapshotKey(topIndex));
       if (cached) {
@@ -1015,10 +1016,10 @@ function prepareGestureTurn() {
     if (!valid()) return false;
     clearGestureLoadingTimer();
     if (!ready) {
-      if (style === 'slide') stageEls[nextSlot]?.classList.remove('is-cover-pending', 'is-cover-loading', 'is-cover-loading-double');
+      if (isSlideLike(style)) stageEls[nextSlot]?.classList.remove('is-cover-pending', 'is-cover-loading', 'is-cover-loading-double');
       return false;
     }
-    if (style === 'slide') {
+    if (isSlideLike(style)) {
       const targetStage = stageEls[nextSlot];
       targetStage?.classList.remove('is-cover-pending');
       if (targetStage?.classList.contains('is-cover-loading') && !prefersReducedMotion()) {
@@ -1342,7 +1343,7 @@ function onPointerDown(e: PointerEvent) {
 }
 
 function samplePointer(event: PointerEvent) {
-  if (drag.style !== 'curl' && (drag.style !== 'slide' || !drag.mobile)) return;
+  if (drag.style !== 'curl' && (!isSlideLike(drag.style) || !drag.mobile)) return;
   const coalesced = event.getCoalescedEvents?.() ?? [];
   for (const point of coalesced.length ? coalesced : [event]) {
     if (point.clientX !== pointerSamples[pointerSamples.length - 1]?.x) {
@@ -1378,7 +1379,7 @@ function onPointerMove(e: PointerEvent) {
   const absX = Math.abs(drag.dx);
   const absY = Math.abs(drag.dy);
   drag.maxDistance = Math.max(drag.maxDistance, absX, absY);
-  if (drag.style === 'slide') {
+  if (isSlideLike(drag.style)) {
     if (!drag.axis && absX >= 7 && absX > absY) {
       drag.axis = 'x';
       drag.slop = 7;
@@ -1429,7 +1430,7 @@ function onPointerUp(e: PointerEvent) {
   const bounds = drag.bounds!;
   let result = classifyReaderGesture({ dx, dy, duration: dt, maxDistance: drag.maxDistance, width: bounds.width, x: e.clientX - bounds.left });
   const velocity = pointerVelocity(e);
-  if (drag.style === 'slide' && drag.axis === 'x') {
+  if (isSlideLike(drag.style) && drag.axis === 'x') {
     if (drag.mobile) {
       result = shouldCommitCoverSlide(dx, velocity, bounds.width)
         ? { type: 'swipe', zone: dx > 0 ? 'left' : 'right' }

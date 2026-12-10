@@ -9,12 +9,33 @@ import { canUseNativeBridge, invokeNativeCommand, NativeBridgeError, NativeError
 
 export interface WebDavConfig { url: string; username: string; password: string; }
 
+const NATIVE_REQUEST_ERRORS = new Map([
+  ['WEBDAV_TIMEOUT', 'WebDAV 连接或响应超时'],
+  ['WEBDAV_DNS', '无法解析 WebDAV 主机名'],
+  ['WEBDAV_CONNECTION_REFUSED', 'WebDAV 服务器拒绝连接，请检查端口和服务状态'],
+  ['WEBDAV_CERTIFICATE', 'WebDAV 服务器证书校验失败'],
+  ['WEBDAV_TLS', '无法建立 WebDAV HTTPS 连接，请检查服务器的 TLS 配置'],
+  ['WEBDAV_CONNECT', '无法连接 WebDAV 服务器，请检查网络和服务地址'],
+  ['WEBDAV_REQUEST_FAILED', 'WebDAV 请求失败，请检查服务器设置后重试'],
+  ['WEBDAV_RESPONSE_READ', 'WebDAV 响应读取中断，请重试'],
+  ['WEBDAV_HTTP_NOT_ALLOWED', '请先允许此连接使用局域网 HTTP'],
+  ['WEBDAV_HTTP_PRIVATE_ONLY', 'HTTP 仅允许连接到局域网私有地址'],
+  ['WEBDAV_INVALID_CERTIFICATE', '证书无效，请选择 PEM 或 DER 格式的证书文件（最大 16 KiB）'],
+  ['WEBDAV_LOCAL_NETWORK_PERMISSION', '请在系统设置中允许 HOMURA 访问局域网']
+]);
+
+export function webDavNativeMessage(error: unknown) {
+  return error instanceof NativeBridgeError ? NATIVE_REQUEST_ERRORS.get(error.message) : undefined;
+}
+
 export class WebDavError extends Error {
   code: string;
-  constructor(code: string, message: string) {
+  readonly status?: number;
+  constructor(code: string, message: string, status?: number) {
     super(message);
     this.name = 'WebDavError';
     this.code = code;
+    this.status = status;
   }
 }
 
@@ -28,13 +49,20 @@ function strongEtag(value: string | null): value is string {
   return value !== null && value.length <= 1024 && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(value);
 }
 
-export function normalizeWebDavUrl(value: string): string {
+function needsHttpApproval(url: URL) {
+  return url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+}
+
+export function needsWebDavHttpApproval(value: string): boolean {
+  try { return needsHttpApproval(new URL(value)); } catch { return false; }
+}
+
+export function normalizeWebDavUrl(value: string, allowLocalHttp = false): string {
   let url: URL;
   try { url = new URL(value.trim()); } catch {
     throw new WebDavError('INVALID_CONFIG', '请输入完整的 WebDAV 文件夹地址');
   }
-  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if (url.href.length > 4096 || (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))
+  if (url.href.length > 4096 || !['https:', 'http:'].includes(url.protocol) || (!allowLocalHttp && needsHttpApproval(url))
     || url.username || url.password || url.search || url.hash) {
     throw new WebDavError('INVALID_CONFIG', 'WebDAV 地址须使用 HTTPS，且不包含账号、查询参数或片段');
   }
@@ -87,7 +115,7 @@ export class WebDavClient {
   private endpoint: string;
 
   constructor(config: WebDavConfig) {
-    const url = normalizeWebDavUrl(config.url);
+    const url = normalizeWebDavUrl(config.url, canUseNativeBridge());
     if (config.username.length > 512 || config.password.length > 8192
       || /[:\r\n\0]/.test(config.username) || /[\r\n\0]/.test(config.password)) {
       throw new WebDavError('INVALID_CONFIG', 'WebDAV 账号或密码格式无效');
@@ -107,6 +135,7 @@ export class WebDavClient {
           method, body, etag
         }) as DavResponse;
       }
+      if (needsWebDavHttpApproval(this.config.url)) throw new WebDavError('INVALID_CONFIG', '局域网 HTTP 仅在原生应用中可用');
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
       try {
@@ -127,6 +156,8 @@ export class WebDavClient {
       if (error instanceof NativeBridgeError && error.code === NativeErrorCode.LIMIT_EXCEEDED) {
         throw new WebDavError('LIMIT_EXCEEDED', '远端同步文档超过 8 MiB 上限');
       }
+      const message = webDavNativeMessage(error);
+      if (message) throw new WebDavError('NETWORK', message);
       throw new WebDavError('NETWORK', '无法连接 WebDAV，请检查网络、地址和浏览器跨域配置');
     }
   }

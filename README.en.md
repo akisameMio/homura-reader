@@ -125,8 +125,8 @@ Before committing, run `npm test` (unit tests), `npm run typecheck`, and `npm ru
 ## Status & Limitations
 
 - Version `2.3.9`; both desktop (macOS / Windows / Linux) and Android (arm64 / armv7) are buildable, and the core reading flow is complete and usable.
-- Tags and bookmarks are not implemented yet; DRM, Huffman-compressed MOBI / AZW3 and encrypted PDFs are unsupported, and PDFs cannot reflow.
-- WebDAV requires an existing HTTPS folder, strong ETags and conditional writes; native builds store passwords in a private local credentials file while web builds keep them in session memory only, and passwords are cleared when the connection is removed (never written to `localStorage`). The full sync flow on real NAS servers and Android devices remains untested.
+- Bookmarks can be added from the reader and are stored on this device. Tags are not implemented yet; DRM, Huffman-compressed MOBI / AZW3 and encrypted PDFs are unsupported, and PDFs cannot reflow.
+- WebDAV sync requires an existing folder, strong ETags and conditional writes. Desktop and Android can import a self-signed certificate or explicitly allow local HTTP for the current connection; native builds store passwords in a private local credentials file while web builds keep them in session memory only, and passwords are cleared when the connection is removed (never written to `localStorage`). The full sync flow on real NAS servers and Android devices remains untested.
 - Unit tests plus type checking, but no E2E and no ESLint — key flows still need manual regression.
 - The macOS installer is unsigned, so first launch needs manual approval.
 - Licensed under the **MIT License** — see [`LICENSE`](LICENSE).

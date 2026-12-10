@@ -6,7 +6,8 @@
       :class="[reader ? 'md-reader-sheet-layer' : 'md-mobile-sheet-dialog', {
         'is-keyboard-anchored': keyboardAnchored && compact,
         'is-keyboard-open': keyboardOpen && compact,
-        'is-desktop-side': desktopSide && !compact
+        'is-desktop-side': desktopSide && !compact,
+        'is-side-left': side === 'left' && !compact
       }]"
       :aria-labelledby="reader ? undefined : titleId"
       :aria-describedby="reader ? undefined : descriptionId || undefined"
@@ -44,7 +45,7 @@
           v-if="visible"
           :id="panelId || undefined"
           ref="sheetRef"
-          :class="reader && !compact ? ['md-drawer', 'md-reader-sheet'] : ['md-mobile-sheet', { 'md-reader-sheet': reader, 'is-auto-height': autoHeight, 'is-tall-detent': tall }]"
+          :class="reader && !compact ? ['md-drawer', 'md-reader-sheet', { 'is-side-left': side === 'left' }] : ['md-mobile-sheet', { 'md-reader-sheet': reader, 'is-auto-height': autoHeight, 'is-tall-detent': tall }]"
           :role="reader ? 'dialog' : undefined"
           :aria-modal="reader ? 'true' : undefined"
           :aria-labelledby="reader ? titleId : undefined"
@@ -121,6 +122,7 @@ const props = defineProps({
   draggable: { type: Boolean, default: true },
   busy: { type: Boolean, default: false },
   desktopSide: { type: Boolean, default: false },
+  side: { type: String as PropType<'left' | 'right'>, default: 'right' },
   reader: { type: Boolean, default: false },
   inlineTabs: { type: Boolean, default: false },
   keyboardAnchored: { type: Boolean, default: false },
@@ -143,7 +145,8 @@ const scrollbarTarget = computed(() => props.scrollTarget === undefined ? bodyRe
 const dragEnabled = computed(() => props.draggable && !props.busy);
 const handleVisible = computed(() => compact.value && dragEnabled.value);
 const isOpen = computed(() => props.open);
-const spring = useSheetSpring({ isCompact: compact });
+const sheetSide = computed(() => props.side);
+const spring = useSheetSpring({ isCompact: compact, side: sheetSide });
 function clearScrimMotion(element?: Element) {
   const scrim = element instanceof HTMLElement ? element : scrimRef.value;
   if (!scrim) return;
@@ -171,6 +174,7 @@ const { sheetRef, onDragStart, onDragMove, onDragEnd, onDragCancel, resetMotion 
   isCompact: compact,
   canDrag: dragEnabled,
   isOpen,
+  side: sheetSide,
   onClose: requestClose,
   onDragBegin: () => {
     cancelResize();

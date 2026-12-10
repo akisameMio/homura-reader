@@ -15,7 +15,7 @@ import { HomuraStore, subscribeMetadataChanges } from '../services/storage.ts';
 import { setRemoteBookCredentialsProvider } from '../services/remoteBookSource.ts';
 import { retryFailedRemoteCovers, setRemoteCoverLoader } from '../services/bookCover.ts';
 import { WebDavBooksClient } from '../services/webdavBooks.ts';
-import { WebDavClient, normalizeWebDavUrl } from '../services/webdav.ts';
+import { WebDavClient, needsWebDavHttpApproval, normalizeWebDavUrl, webDavNativeMessage } from '../services/webdav.ts';
 import { canUseNativeBridge, invokeNativeCommand } from '../services/nativeRuntime.ts';
 import { runShelfMutation } from '../services/mutationQueue.ts';
 import { remoteRangeCache } from '../services/remoteRangeCache.ts';
@@ -38,11 +38,24 @@ interface LegacySavedConfig extends Partial<SavedConfig> {
   password?: unknown;
 }
 
+interface WebDavTrust {
+  allowHttp: boolean;
+  hasCertificate: boolean;
+}
+
+interface WebDavTrustChanges {
+  allowHttp?: boolean;
+  certificate?: string | null;
+}
+
+const DEFAULT_TRUST: WebDavTrust = { allowHttp: false, hasCertificate: false };
+
 export const useSyncStore = defineStore('sync', () => {
   const shelf = useShelfStore();
   const reader = useReaderStore();
   const config = ref({ url: '', username: '' });
   const password = ref('');
+  const trust = shallowRef(DEFAULT_TRUST);
   const enabled = ref(false);
   const autoSync = ref(true);
   const syncRemoteBooks = ref(false);
@@ -99,7 +112,7 @@ export const useSyncStore = defineStore('sync', () => {
   }
 
   function message(error: unknown) {
-    const text = error instanceof Error ? error.message : '';
+    const text = webDavNativeMessage(error) ?? (error instanceof Error ? error.message : '');
     if (/^WebDAV 请求失败（HTTP \d+）$/.test(text)) return 'WebDAV 请求失败，请检查服务器状态与访问权限';
     return text && !text.startsWith('SYNC_') ? text : '同步失败，请稍后重试';
   }
@@ -202,14 +215,15 @@ export const useSyncStore = defineStore('sync', () => {
         localStorage.setItem(CONFIG_KEY, JSON.stringify(stripped));
         return;
       }
-      const stored = await invokeNativeCommand(null, 'sync_webdav_load_credentials') as {
+      const stored = await invokeNativeCommand(null, 'sync_webdav_load_credentials') as ({
         url: string;
         username: string;
         password: string;
-      } | null;
+      } & Partial<WebDavTrust>) | null;
       if (generation !== current || !stored) return;
-      if (normalizeWebDavUrl(stored.url) === config.value.url && stored.username === config.value.username) {
+      if (normalizeWebDavUrl(stored.url, true) === config.value.url && stored.username === config.value.username) {
         password.value = stored.password;
+        trust.value = { allowHttp: stored.allowHttp === true, hasCertificate: stored.hasCertificate === true };
         sessionReady = true;
       }
     } catch {
@@ -221,6 +235,7 @@ export const useSyncStore = defineStore('sync', () => {
     resetTimers();
     config.value = { url: '', username: '' };
     password.value = '';
+    trust.value = DEFAULT_TRUST;
     enabled.value = false;
     autoSync.value = true;
     syncRemoteBooks.value = false;
@@ -235,7 +250,7 @@ export const useSyncStore = defineStore('sync', () => {
       if (raw) {
         const saved = JSON.parse(raw) as LegacySavedConfig;
         if (typeof saved.url === 'string' && saved.url) {
-          config.value = { url: normalizeWebDavUrl(saved.url), username: typeof saved.username === 'string' ? saved.username : '' };
+          config.value = { url: normalizeWebDavUrl(saved.url, canUseNativeBridge()), username: typeof saved.username === 'string' ? saved.username : '' };
           enabled.value = saved.enabled === true;
           autoSync.value = saved.autoSync !== false;
           syncRemoteBooks.value = saved.syncRemoteBooks === true;
@@ -326,22 +341,31 @@ export const useSyncStore = defineStore('sync', () => {
     }
   }
 
-  async function saveConfig(next: SavedConfig & { password: string }) {
+  async function saveConfig(next: SavedConfig & { password: string }, trustChanges: WebDavTrustChanges = {}) {
     await initialize();
     if (status.value === 'syncing' || status.value === 'testing') throw new Error('请等待当前同步完成');
     error.value = '';
     try {
-      const url = next.url.trim() ? normalizeWebDavUrl(next.url) : '';
+      const native = canUseNativeBridge();
+      const url = next.url.trim() ? normalizeWebDavUrl(next.url, native) : '';
       if (next.enabled && !url) throw new Error('请输入完整的 WebDAV 文件夹地址');
       if (url) new WebDavClient({ url, username: next.username, password: next.password });
       const nextSyncRemoteBooks = next.syncRemoteBooks !== undefined ? next.syncRemoteBooks : syncRemoteBooks.value;
-      if (canUseNativeBridge()) {
+      let nextTrust = DEFAULT_TRUST;
+      if (native) {
+        const sameConnection = url === config.value.url && next.username === config.value.username;
+        const allowHttp = trustChanges.allowHttp ?? (sameConnection && trust.value.allowHttp);
+        if (needsWebDavHttpApproval(url) && !allowHttp && !sameConnection) throw new Error('请先允许此连接使用局域网 HTTP');
         // 原生端不在 localStorage 明文持久化密码，改由 Rust 侧私有凭据文件保存
-        await invokeNativeCommand(null, 'sync_webdav_save_credentials', {
+        const stored = await invokeNativeCommand(null, 'sync_webdav_save_credentials', {
           url,
           username: next.username,
-          password: next.password
-        });
+          password: next.password,
+          allowHttp,
+          certificate: trustChanges.certificate ?? null,
+          clearCertificate: trustChanges.certificate === null
+        }) as WebDavTrust | undefined;
+        nextTrust = stored ?? DEFAULT_TRUST;
       }
       // 无论原生还是纯 Web 环境，localStorage 仅保存非敏感连接元数据，绝不明文持久化密码；
       // 纯 Web 环境密码仅保留在当前会话内存中。
@@ -350,6 +374,7 @@ export const useSyncStore = defineStore('sync', () => {
       resetTimers();
       config.value = { url, username: next.username };
       password.value = next.password;
+      trust.value = nextTrust;
       enabled.value = next.enabled;
       autoSync.value = next.autoSync;
       syncRemoteBooks.value = nextSyncRemoteBooks;
@@ -424,16 +449,17 @@ export const useSyncStore = defineStore('sync', () => {
     await initialize();
     if (status.value === 'syncing' || status.value === 'testing') throw new Error('请等待当前同步完成');
     try {
-      localStorage.removeItem(CONFIG_KEY);
       if (canUseNativeBridge()) {
-        await invokeNativeCommand(null, 'sync_webdav_clear_credentials').catch(() => {});
+        await invokeNativeCommand(null, 'sync_webdav_clear_credentials');
       }
+      localStorage.removeItem(CONFIG_KEY);
       resetTimers();
       generation++;
       cancelRemoteScan();
       engine.value = null;
       config.value = { url: '', username: '' };
       password.value = '';
+      trust.value = DEFAULT_TRUST;
       enabled.value = false;
       syncRemoteBooks.value = false;
       sessionReady = false;
@@ -463,7 +489,7 @@ export const useSyncStore = defineStore('sync', () => {
   }
 
   return {
-    config, password, enabled, autoSync, syncRemoteBooks, remoteCacheBudgetMb, status, error,
+    config, password, trust, enabled, autoSync, syncRemoteBooks, remoteCacheBudgetMb, status, error,
     remoteSyncStatus, remoteSyncError, lastSyncAt,
     pendingCount, matchedCount, unmatchedCount, remoteOnlyCount,
     initialize, saveConfig, testConnection, syncNow, syncRemoteLibrary, clearConfig,

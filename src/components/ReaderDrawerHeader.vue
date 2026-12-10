@@ -78,7 +78,13 @@ defineEmits(['close', 'back', 'drag-start', 'drag-move', 'drag-end', 'drag-cance
   }
 }
 @media (min-width: 900px) {
-  html[data-window-controls="right"] .md-drawer-header.is-prominent {
+  .is-side-left .md-drawer-header.is-prominent .md-icon-button {
+    order: 2;
+  }
+  .is-side-left .md-drawer-header.is-prominent > :not(.md-drawer-heading):not(.md-icon-button) {
+    order: 1;
+  }
+  html[data-window-controls="right"] .md-drawer:not(.is-side-left) .md-drawer-header.is-prominent {
     padding-top: calc(22px + var(--homura-window-titlebar-inset));
   }
 }

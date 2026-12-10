@@ -21,12 +21,16 @@ export const MOBILE_NAV_STYLE_OPTIONS = Object.freeze([
   { value: 'docked' as MobileNavStyle, label: '标准底栏' }
 ]);
 const SURFACE_MODE_ORDER = ['light', 'dark', 'auto'];
-const READER_SURFACE_MODE_ORDER = ['parchment', 'green', 'settings'];
+const READER_SURFACE_MODE_ORDER = ['parchment', 'green', 'blue', 'settings'];
 const LEGACY_SURFACE_MODES: Record<string, string> = { warm: 'light' };
 type SurfaceMode = 'light' | 'dark' | 'auto';
 type EffectiveSurfaceMode = 'light' | 'dark';
-type ReaderSurfaceMode = 'parchment' | 'green' | 'settings';
-const READER_PAPER_TOKENS = { parchment: '--md-parchment-paper', green: '--md-reader-green-paper' };
+type ReaderSurfaceMode = 'parchment' | 'green' | 'blue' | 'settings';
+const READER_PAPER_TOKENS = {
+  parchment: '--md-parchment-paper',
+  green: '--md-reader-green-paper',
+  blue: '--md-reader-blue-paper'
+};
 export const THEME_OPTIONS = Object.freeze([
   { name: 'green', title: '森系绿', tones: ['#BEF0A7', '#A3D48D', '#6F9D5C'] },
   { name: 'mint', title: '薄荷青', tones: ['#98F4D7', '#7BD7BC', '#42A087'] },
@@ -47,15 +51,17 @@ export const SURFACE_MODE_OPTIONS = Object.freeze([
 export const READER_SURFACE_MODE_OPTIONS = Object.freeze([
   { value: 'parchment', label: '羊皮纸', note: '暖调低蓝', title: '羊皮纸阅读模式', icon: 'auto_stories', theme: 'amber' },
   { value: 'green', label: '护眼绿', note: '柔绿降噪', title: '护眼绿阅读模式', icon: 'light_mode', theme: 'green' },
+  { value: 'blue', label: '冰川蓝', note: '清透微凉', title: '冰川蓝阅读模式', icon: 'light_mode', theme: 'blue' },
   { value: 'settings', label: '跟随设置外观', note: '沿用全局表面', title: '跟随设置外观', icon: 'update' }
 ]);
 const SURFACE_REVEAL_DURATION = 720;
 // 滚动由每本书的排版方向持有；这里保留上一次分页效果，切回时继续使用。
-const TRANSITION_ORDER = ['slide', 'curl', 'fade'];
+const TRANSITION_ORDER = ['slide', 'curl', 'fade', 'push'];
 export const TRANSITION_OPTIONS = Object.freeze([
   { value: 'slide', label: '滑动', icon: 'chevron_right' },
   { value: 'curl', label: '卷页', icon: 'auto_stories' },
   { value: 'fade', label: '淡入', icon: 'radio_button_unchecked' },
+  { value: 'push', label: '平移', icon: 'swap_horiz' },
   { value: 'scroll', label: '条漫', icon: 'expand_more' }
 ]);
 export const TRANSITION_LABELS = Object.fromEntries(

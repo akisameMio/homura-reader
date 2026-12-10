@@ -9,7 +9,7 @@ import { transform } from 'esbuild';
 
 const { window } = new JSDOM('<div id="app"></div>');
 Object.assign(globalThis, {
-  window, document: window.document, Element: window.Element,
+  window, document: window.document, Document: window.Document, Element: window.Element,
   HTMLElement: window.HTMLElement, SVGElement: window.SVGElement, Node: window.Node,
   getComputedStyle: window.getComputedStyle.bind(window),
   requestAnimationFrame: callback => setTimeout(callback, 0), cancelAnimationFrame: clearTimeout
@@ -51,6 +51,10 @@ const sheet = await compile('MobileBottomSheet', [
     [`'../${file}'`, `'${new URL(`../src/${file}`, import.meta.url).href}'`]
   ))
 ]);
+const m3Shape = await compile('M3Shape', [
+  iconStub,
+  ["'../services/m3Shapes.ts'", `'${new URL('../src/services/m3Shapes.ts', import.meta.url).href}'`]
+]);
 const tocTree = await compile('TocTreeList', [
   iconStub,
   ["'../services/tocTree.ts'", `'${new URL('../src/services/tocTree.ts', import.meta.url).href}'`],
@@ -60,10 +64,12 @@ const drawer = await compile('ReaderTocDrawer', [
   iconStub,
   ["'./MobileBottomSheet.vue'", `'${sheet}'`],
   ["'./MdSegmentedControl.vue'", `'${segmented}'`],
+  ["'./M3Shape.vue'", `'${m3Shape}'`],
   ["'./TocTreeList.vue'", `'${tocTree}'`],
   ["import { useReaderStore } from '../stores/reader.ts';", 'const useReaderStore = () => globalThis.tocTestReader;'],
   ["'../stores/ui.ts'", `'${new URL('../src/stores/ui.ts', import.meta.url).href}'`],
-  ["'../services/tocTree.ts'", `'${new URL('../src/services/tocTree.ts', import.meta.url).href}'`]
+  ["'../services/tocTree.ts'", `'${new URL('../src/services/tocTree.ts', import.meta.url).href}'`],
+  ["'../services/bookmarks.ts'", `'${new URL('../src/services/bookmarks.ts', import.meta.url).href}'`]
 ]);
 const { default: ReaderTocDrawer } = await import(drawer);
 
@@ -86,8 +92,14 @@ async function mount({ collection = true, manga = false, pdf = false, outline = 
       { chapterIndex: 1, title: '第二章' }
     ],
     currentIndex,
+    currentBookmarks: [],
     openingBook: false,
     jumpToPage(index) { calls.push(['jump', index]); },
+    async jumpToBookmark(bookmark) { calls.push(['jumpBookmark', bookmark.id, bookmark.pageIndex]); },
+    removeBookmark(id) {
+      calls.push(['removeBookmark', id]);
+      reader.currentBookmarks = reader.currentBookmarks.filter(item => item.id !== id);
+    },
     async openCollectionBook(id) { calls.push(['open', id]); return openResult; }
   });
   globalThis.tocTestReader = reader;
@@ -118,6 +130,10 @@ test('章节与书库共用同一个抽屉，键盘切换更新面板并聚焦�
     assert.equal(document.querySelector('#reader-toc-panel-book [aria-current]').title, '第一章');
     tab('book').focus();
     tab('book').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await nextTick();
+    assert.equal(tab('bookmarks').getAttribute('aria-selected'), 'true');
+    assert.equal(document.activeElement, tab('bookmarks'));
+    tab('bookmarks').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     await nextTick();
     assert.equal(tab('collection').getAttribute('aria-selected'), 'true');
     assert.equal(document.querySelector('[role="dialog"]'), sheet);
@@ -166,7 +182,9 @@ test('脱离书库时回到章节目录，无书库时不显示无效分类', as
     await nextTick();
     context.reader.currentCollection = null;
     await nextTick();
-    assert.equal(document.querySelector('[role="tablist"]'), null);
+    assert.equal(tab('collection'), null);
+    assert.ok(tab('bookmarks'));
+    assert.equal(tab('book').getAttribute('aria-selected'), 'true');
     assert.equal(document.querySelector('#reader-toc-panel-book').style.display, '');
     document.querySelector('[role="dialog"]').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     assert.equal(context.ui.tocOpen, false);
@@ -333,5 +351,63 @@ test('手机目录使用共享底部面板，遮罩关闭后恢复阅读器焦�
     await nextTick();
     assert.equal(context.ui.tocOpen, false);
     assert.equal(document.activeElement, context.trigger);
+  } finally { context.cleanup(); }
+});
+
+test('书签页支持搜索筛选、跳转与删除', async () => {
+  const context = await mount({ collection: false });
+  try {
+    const now = Date.now();
+    context.reader.currentBookmarks = [
+      {
+        id: 'bm-1',
+        bookId: 'a',
+        chapterIndex: 0,
+        chapterRatio: 0.5,
+        pageIndex: 1,
+        pageNumber: 2,
+        chapterTitle: '十七话 游园会 其贰',
+        excerpt: '猫来。就像玩传话游戏一样，最后事情传到了趾高气昂的侍女耳里。',
+        createdAt: now
+      },
+      {
+        id: 'bm-2',
+        bookId: 'a',
+        chapterIndex: 1,
+        chapterRatio: 0,
+        pageIndex: 2,
+        pageNumber: 3,
+        chapterTitle: '十八话 归途',
+        excerpt: '夜风吹过长廊。',
+        createdAt: now - 86_400_000
+      }
+    ];
+    await nextTick();
+    tab('bookmarks').click();
+    await nextTick();
+    assert.equal(document.querySelectorAll('.reader-bookmark-item').length, 2);
+    assert.match(document.querySelector('.reader-bookmark-item').textContent, /十七话 游园会 其贰/);
+    assert.match(document.querySelector('.reader-bookmark-item').textContent, /今天/);
+
+    const searchInput = document.querySelector('.reader-bookmark-search-input');
+    searchInput.value = '归途';
+    searchInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await nextTick();
+    assert.equal(document.querySelectorAll('.reader-bookmark-item').length, 1);
+    assert.match(document.querySelector('.reader-bookmark-item').textContent, /十八话 归途/);
+
+    document.querySelector('.reader-bookmark-btn.is-delete').click();
+    await nextTick();
+    assert.deepEqual(context.calls, [['removeBookmark', 'bm-2']]);
+
+    document.querySelector('.reader-bookmark-search-clear').click();
+    await nextTick();
+    assert.equal(document.querySelectorAll('.reader-bookmark-item').length, 1);
+
+    document.querySelector('.reader-bookmark-btn.is-jump').click();
+    await nextTick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(context.calls, [['removeBookmark', 'bm-2'], ['jumpBookmark', 'bm-1', 1]]);
+    assert.equal(context.ui.tocOpen, false);
   } finally { context.cleanup(); }
 });

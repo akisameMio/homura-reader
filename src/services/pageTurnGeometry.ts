@@ -29,6 +29,7 @@ export const COVER_SLIDE = {
   mobile: { duration: 360, shade: 0.085, parallax: 0.025, scale: 1 }
 } as const;
 export const COVER_SLIDE_OVERSCAN = 40;
+export const PUSH_SLIDE_GAP = 16;
 
 export function slideGeometry(width: number, progress: number, forward: boolean, side: TurnSide, config: typeof COVER_SLIDE[keyof typeof COVER_SLIDE]) {
   const phase = turnPhase(progress, forward);
@@ -41,6 +42,16 @@ export function slideGeometry(width: number, progress: number, forward: boolean,
     bottomScale: 1 - (1 - config.scale) * remaining,
     edge: Math.min(clampTurnProgress(distance / 8), clampTurnProgress(remaining * width / 8), clampTurnProgress((1 - phase) / 0.25), clampTurnProgress((1 - progress) / 0.25)),
     shade: config.shade * clampTurnProgress(1 - progress / 0.73) * (forward ? 1 : clampTurnProgress(remaining / 0.14))
+  };
+}
+
+export function pushGeometry(width: number, progress: number, forward: boolean, side: TurnSide) {
+  const travel = width + PUSH_SLIDE_GAP;
+  const dir = forward ? -side : side;
+  const p = clampTurnProgress(progress);
+  return {
+    outgoingX: dir * p * travel,
+    incomingX: -dir * (1 - p) * travel
   };
 }
 

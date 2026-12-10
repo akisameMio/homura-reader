@@ -1647,6 +1647,7 @@ dependencies = [
  "objc2-web-kit",
  "reqwest",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",

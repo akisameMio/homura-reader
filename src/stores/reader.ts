@@ -47,6 +47,14 @@ import { canStoreManagedNovel } from '../services/managedBook.ts';
 import { hasEpubShadowContent } from '../services/epubColumns.ts';
 import { IMAGE_ENHANCE_ENABLED, isValidImageEnhanceMode, type ImageEnhanceMode } from '../services/anime4kShaders.ts';
 import { clearImageEnhanceCache } from '../services/imageUpscaler.ts';
+import {
+  listBookBookmarks,
+  saveBookBookmarks,
+  extractBookmarkExcerpt,
+  resolveBookmarkPageIndex,
+  findMatchingBookmarksForRange,
+  type BookBookmark
+} from '../services/bookmarks.ts';
 import type { Book, PdfOutlineEntry, ReaderPage } from '../types.ts';
 
 /** 长篇小说增量分页任务对象（内部仅 reader store 使用） */
@@ -211,6 +219,7 @@ export const useReaderStore = defineStore('reader', () => {
     pageNumber: number;
     expiresAt: number;
   } | null>(null);
+  const currentBookmarks = shallowRef<BookBookmark[]>([]);
   const activePages = shallowRef<ReaderPage[]>([]);
   const preservedSpread = shallowRef<{ index: number; start: number } | null>(null);
   const renderToken = ref(0);
@@ -363,6 +372,14 @@ export const useReaderStore = defineStore('reader', () => {
     const from = spreadBounds(target.index, total, effectiveDouble.value, layoutConfig.coverOffset).start;
     const now = pagedBounds.value.start;
     return from !== now;
+  });
+
+  const isCurrentBookmarked = computed(() => {
+    if (!currentBook.value || !activePages.value.length) return false;
+    const isVertical = layoutConfig.direction === 'vertical';
+    const start = isVertical ? currentIndex.value : pagedBounds.value.start;
+    const end = isVertical ? currentIndex.value : pagedBounds.value.end;
+    return findMatchingBookmarksForRange(currentBookmarks.value, activePages.value, start, end).length > 0;
   });
 
   // ---- 纯派生逻辑（原 reader.js 的查询函数） ----
@@ -1024,6 +1041,7 @@ export const useReaderStore = defineStore('reader', () => {
       const previousSession = activeSession;
       activeSession = session;
       currentBook.value = book;
+      currentBookmarks.value = hydrateBookBookmarks(book);
       if (previousSession) retireSession(previousSession);
       if (!remoteBook) shelf.updateReadMetadata(book);
       previousLocation.value = null;
@@ -1107,6 +1125,7 @@ export const useReaderStore = defineStore('reader', () => {
     readingCollectionId.value = null;
     collectionOrderIds.value = [];
     previousLocation.value = null;
+    currentBookmarks.value = [];
     resetRenderWork();
     if (IMAGE_ENHANCE_ENABLED) clearImageEnhanceCache();
     activeNovelPaginationKey = '';
@@ -1471,6 +1490,22 @@ export const useReaderStore = defineStore('reader', () => {
     }
   }
 
+  function flushCurrentProgress() {
+    if (!currentBook.value) return Promise.resolve();
+    return flushProgress(progressSnapshot(), shelf);
+  }
+
+  async function jumpToSourcePath(targetSourcePath: string, targetFragment?: string) {
+    const book = currentBook.value;
+    if (!book || openingBook.value || !targetSourcePath || !book.chapters?.length) return false;
+    const path = targetSourcePath.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+    const fragment = targetFragment ? `#${encodeURIComponent(targetFragment)}` : '';
+    const resolved = resolveEpubLink(`/${path}${fragment}`, {}, book.chapters);
+    if (!resolved) return false;
+    await jumpToOutlineEntry(resolved.chapterIndex, resolved.fragment || targetFragment || undefined);
+    return true;
+  }
+
   // 回到跳读前的那一屏：优先按锚点还原，排版变化后也不会漂到别的章节
   function returnToPreviousLocation() {
     const target = previousLocation.value;
@@ -1503,6 +1538,112 @@ export const useReaderStore = defineStore('reader', () => {
     currentIndex.value = index;
     requestRender(slideDir);
     touchProgress();
+  }
+
+  function hydrateBookBookmarks(book: Book): BookBookmark[] {
+    const list = listBookBookmarks(book.id);
+    if (!list.length || book.type === 'manga' || !book.chapters?.length) return list;
+    let changed = false;
+    const updated = list.map(item => {
+      const needsExcerpt = !item.excerpt || item.excerpt.trim() === item.chapterTitle.trim();
+      if (!needsExcerpt || !Number.isInteger(item.chapterIndex) || item.chapterIndex < 0) return item;
+      const chapter = book.chapters?.[item.chapterIndex];
+      if (!chapter || chapter.chmLazy) return item;
+      const nextExcerpt = extractBookmarkExcerpt(null, {
+        chapter,
+        chapterRatio: item.chapterRatio,
+        chapterTitle: item.chapterTitle
+      });
+      if (!nextExcerpt || nextExcerpt === item.excerpt) return item;
+      changed = true;
+      return { ...item, excerpt: nextExcerpt };
+    });
+    return changed ? saveBookBookmarks(book.id, updated) : list;
+  }
+
+  function toggleCurrentBookmark() {
+    const book = currentBook.value;
+    const pages = activePages.value;
+    if (!book || !pages.length) return false;
+    const isVertical = layoutConfig.direction === 'vertical';
+    const start = isVertical ? currentIndex.value : pagedBounds.value.start;
+    const end = isVertical ? currentIndex.value : pagedBounds.value.end;
+    const existing = findMatchingBookmarksForRange(currentBookmarks.value, pages, start, end);
+    if (existing.length) {
+      const removeIds = new Set(existing.map(item => item.id));
+      currentBookmarks.value = saveBookBookmarks(
+        book.id,
+        currentBookmarks.value.filter(item => !removeIds.has(item.id))
+      );
+      logRuntimeOperation('移除书签', `${book.title} · 第 ${currentIndex.value + 1} 页`);
+      return false;
+    }
+    const idx = Math.max(0, Math.min(pages.length - 1, currentIndex.value));
+    const page = pages[idx];
+    const anchor = novelAnchorFromPages(pages, idx);
+    const chapterIndex = anchor?.chapterIndex
+      ?? (typeof page?.chapterIndex === 'number' ? page.chapterIndex : -1);
+    const chapter = chapterIndex >= 0 ? book.chapters?.[chapterIndex] : undefined;
+    const chapterTitle = String(
+      page?.chapterTitle
+      || chapter?.title
+      || page?.title
+      || (chapterIndex >= 0 ? t('第 {0} 章', { 0: chapterIndex + 1 }) : book.title)
+    ).trim();
+    const pageNumber = Number(page?.pageNumber) || idx + 1;
+    const excerpt = extractBookmarkExcerpt(page, {
+      chapter,
+      chapterRatio: anchor?.ratio ?? 0,
+      chapterTitle,
+      fallbackLabel: book.type === 'manga' ? t('第 {0} 页', { 0: pageNumber }) : ''
+    });
+    const created: BookBookmark = {
+      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      bookId: book.id,
+      chapterIndex,
+      chapterRatio: anchor?.ratio ?? 0,
+      pageIndex: idx,
+      pageNumber,
+      chapterTitle,
+      excerpt,
+      createdAt: Date.now()
+    };
+    currentBookmarks.value = saveBookBookmarks(book.id, [created, ...currentBookmarks.value]);
+    logRuntimeOperation('添加书签', `${book.title} · ${chapterTitle}`);
+    return true;
+  }
+
+  function removeBookmark(id: string) {
+    const book = currentBook.value;
+    if (!book) return;
+    currentBookmarks.value = saveBookBookmarks(
+      book.id,
+      currentBookmarks.value.filter(item => item.id !== id)
+    );
+  }
+
+  async function jumpToBookmark(bookmark: BookBookmark) {
+    const book = currentBook.value;
+    if (!book || openingBook.value) return;
+    if (
+      book.format === 'chm'
+      && Number.isInteger(bookmark.chapterIndex)
+      && bookmark.chapterIndex >= 0
+      && book.chapters?.[bookmark.chapterIndex]?.chmLazy
+    ) {
+      await ensureChmChapterReady(bookmark.chapterIndex, { render: false });
+      if (currentBook.value !== book || openingBook.value) return;
+    }
+    if (
+      layoutConfig.direction !== 'vertical'
+      && novelPaginationJob
+      && Number.isInteger(bookmark.chapterIndex)
+      && bookmark.chapterIndex >= 0
+    ) {
+      resolveChapterLinkPageIndex(bookmark.chapterIndex, '', { fallbackToChapterStart: true });
+    }
+    const targetIndex = resolveBookmarkPageIndex(bookmark, activePages.value);
+    jumpToPage(targetIndex);
   }
 
   function onSliderInput(val: string | number, fragment?: string) {
@@ -1613,9 +1754,16 @@ export const useReaderStore = defineStore('reader', () => {
     canReturnToPreviousLocation,
     jumpToPage,
     jumpToOutlineEntry,
+    jumpToSourcePath,
+    flushCurrentProgress,
     ensureChmChapterReady,
     jumpToWebtoonRatio,
     followEpubLink,
-    returnToPreviousLocation
+    returnToPreviousLocation,
+    currentBookmarks,
+    isCurrentBookmarked,
+    toggleCurrentBookmark,
+    removeBookmark,
+    jumpToBookmark
   };
 });

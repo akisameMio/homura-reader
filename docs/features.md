@@ -11,9 +11,9 @@
 | 发布版本 | `2.3.9`，`package.json`、`Cargo.toml`、`tauri.conf.json` 三处版本一致 |
 | 桌面平台 | macOS / Windows / Linux |
 | 移动平台 | Android arm64-v8a / armeabi-v7a APK |
-| 核心链路 | 导入、原位置入库与智能存档、本地存档、恢复、书本详情、分页/滚动阅读、目录跳转、进度记忆、多级书库、收藏、自定义封面、导入进度与失败重试、应用内更新、运行日志查看与导出均可用 |
-| 尚未完成 | 标签功能尚未实现；书签功能尚未实现 |
-| 质量保障 | 有 `node:test` + jsdom 单元测试（804 条）与 `vue-tsc` 类型检查；没有 ESLint 或 E2E，关键阅读流程仍需手动回归 |
+| 核心链路 | 导入、原位置入库与智能存档、本地存档、恢复、书本详情、分页/滚动阅读、目录跳转、书签、进度记忆、多级书库、收藏、自定义封面、导入进度与失败重试、应用内更新、运行日志查看与导出均可用 |
+| 尚未完成 | 标签功能尚未实现 |
+| 质量保障 | 有 `node:test` + jsdom 单元测试（814 条）与 `vue-tsc` 类型检查；没有 ESLint 或 E2E，关键阅读流程仍需手动回归 |
 | 许可 | MIT，完整条款见 [`LICENSE`](../LICENSE) |
 
 ## 功能概览
@@ -61,20 +61,21 @@
 - 阅读设置分「外观 / 排版 / 封面」三个页签，分类胶囊放在抽屉标题右侧；滚动区固定使用细滚动条。
 - 漫画滚动阅读提供完整单张、适中宽幅、超宽满屏三档尺寸。
 - 小说分页阅读支持竖排文字：在「翻页布局」下开启后，文字从上往下、各列从右往左排列；单双页、字号和行距仍可调整，横竖排切换与重开按书恢复。
-- 翻页方式可选圆角覆盖式滑动、WebGL 纸面快照卷页、淡入和条漫；上一页沿同一纸面轨迹逆向还原。条漫与长卷阅读提供竖向进度条、章节刻度预览与触屏长按吸附（Android 附带振动反馈），切回分页时恢复之前的左右方向。
+- 翻页方式可选圆角覆盖式滑动、WebGL 纸面快照卷页、淡入、平移和条漫；上一页沿同一纸面轨迹逆向还原。条漫与长卷阅读提供竖向进度条、章节刻度预览与触屏长按吸附（Android 附带振动反馈），切回分页时恢复之前的左右方向。
 - 分页与条漫阅读中的插图及漫画页面支持轻点/双指缩放预览与下滑关闭；漫画阅读器顶栏与分页箭头会根据画面亮度自动调整对比度。
 - 全屏按钮默认只在 Windows 的阅读器与主页顶栏显示；其他系统可在「设置 → 调试」中开启「显示全屏按钮」。
 - Windows 窗口可在顶部空白处拖动，右上角提供最小化、最大化和关闭按钮。全屏时收起窗口控制区。
 - 阅读工具栏在无操作 2.2 秒后自动隐藏；设置抽屉或目录抽屉打开时不会自动隐藏。手机端抽屉可从顶部拖拽条或卡片留白处上拖到状态栏下方，下拉先回默认档、继续下拉才关闭；桌面侧栏抽屉支持向右拖动收回。
 - 阅读书库内作品时，翻页和滚动到首尾会停留在当前书本。目录抽屉的「书库」页签按进入阅读器时的顺序列出书库内的作品，高亮当前书本，可在此手动切换。
 - 鼠标和触屏均支持横向跟手翻页。短点在松手时生效，画布左右各 20%（每侧最多 180px）对应左右方向键，中间区域切换工具栏。长按达到 300ms 或移动达到 8px 后不再视为点击，滑动不足翻页距离会回弹。
-- 目录支持可折叠的 PDF、CHM 和 EPUB 多级目录，以及漫画页码和普通小说章节跳转。大量漫画页码按窗口渲染，可输入页码直达；Android 本地 PDF 优先使用系统渲染器，其他场景由 pdf.js 按需渲染。PDF 首屏显示后再解析内置书签，本地书签目录会缓存；没有内置书签时显示页码网格。目录展开状态不会持久化，目前也无法添加自定义书签。
+- 目录支持可折叠的 PDF、CHM 和 EPUB 多级目录，以及漫画页码和普通小说章节跳转。大量漫画页码按窗口渲染，可输入页码直达；Android 本地 PDF 优先使用系统渲染器，其他场景由 pdf.js 按需渲染。PDF 首屏显示后再解析内置书签，本地书签目录会缓存；没有内置书签时显示页码网格。目录展开状态不会持久化。
+- 阅读器顶栏可添加和移除当前页书签。在目录抽屉的「书签」页签可搜索、跳转和删除书签。书签保存在本机，不参与 WebDAV 同步。
 
 ### 主题与表面
 
 10 套主题色：森系绿、薄荷青、海盐青、深海蓝、鸢尾紫、兰花紫（默认）、樱雾粉、落日赤陶、琥珀金、橄榄青。
 
-全局外观支持白昼、夜间（含纯黑偏好）与跟随系统设置；阅读器另提供独立的纸面模式：羊皮纸、护眼绿或跟随设置外观。切换背景时会同步更新原生窗口标题栏和窗口底色。
+全局外观支持白昼、夜间（含纯黑偏好）与跟随系统设置；阅读器另提供独立的纸面模式：羊皮纸、护眼绿、冰川蓝或跟随设置外观。切换背景时会同步更新原生窗口标题栏和窗口底色。
 
 设置首页按卡片展示偏好，独立滚动二级页提供外观、阅读、翻页与导入的实时预览及字号 / 转存预算快捷选项。外观页可独立开启纯黑偏好（仅在夜间生效）并切换手机底栏样式（悬浮胶囊 / 标准底栏）；跟随系统时自动应用，启动与原生窗口底色同步恢复。
 
@@ -108,9 +109,9 @@ Android 端可在「设置 → 阅读」里打开「用音量键翻页」：音�
 - 应用内更新会从 GitHub Releases 读取最新版本，下载安装包后交给系统安装；下载只校验字节数是否完整，没有签名/哈希校验，请以官方仓库发布为准。
 - `localStorage` 保存主题偏好、表面模式、阅读纸面模式、翻页过渡样式、手机底栏样式、阅读器默认排版、桌面侧栏折叠状态、智能存储偏好、封面缩略图迁移版本与 SQLite 镜像 dirty 标记等（绝不明文保存 WebDAV 密码）。
 - 运行日志默认关闭。在设置中开启捕获后，最近 300 条记录保存在本机。日志页可搜索、筛选、折叠重复记录并复制诊断报告。
-- 每本书会记住阅读方向、单双页、首页单排、跟随原书排版、字号、字体、西文字体、行距、页边距和条漫尺寸；目录状态不会持久化，书签功能尚未实现。
+- 每本书会记住阅读方向、单双页、首页单排、跟随原书排版、字号、字体、西文字体、行距、页边距和条漫尺寸；目录状态不会持久化。
 - 应用不上传原文件、书籍内容或封面。主动启用 WebDAV 后，进度、收藏、书库名称与归属及内容指纹会发送到你指定的服务器；各设备需自行导入相同原文件，排版设置仍保留在本机。
-- WebDAV 需已存在的 HTTPS 目录、强 ETag 与条件写入支持；原生端密码保存在应用私有凭据文件中，纯 Web 端密码仅存于当前会话内存，移除连接时一并清除。真实 NAS 与 Android 完整同步链路仍未实测，服务器要求与协议见 [`references/sync-protocol.md`](../references/sync-protocol.md)。
+- WebDAV 同步需要已存在的目录、强 ETag 与条件写入支持。桌面与 Android 可为当前连接导入自签证书，或显式允许局域网 HTTP；原生端密码保存在应用私有凭据文件中，纯 Web 端密码仅存于当前会话内存，移除连接时一并清除。真实 NAS 与 Android 完整同步链路仍未实测，服务器要求与协议见 [`references/sync-protocol.md`](../references/sync-protocol.md)。
 - 清除应用本地数据会一起清掉书架记录；元数据同步不备份原文件，重要文件请保留原始副本。
 - Google Fonts 需要联网，完全断网时会回退到系统字体；Tailwind 运行时已随应用分发，PDF 资源也随包构建。
 
@@ -131,7 +132,7 @@ homura-reader/
 │   │   └── styles/             # tokens / base / library / overlays / controls /
 │   │                           # canvas / legacy / theme-picker / content / mobile-sheets
 │   ├── stores/                 # 9 个 setup store：theme / shelf / reader / ui / settings / importProgress / updates / sync / runtimeLogs
-│   ├── services/               # 104 个：解析、存储、平台适配、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
+│   ├── services/               # 105 个：解析、存储、平台适配、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
 │   │   ├── parsers.ts / epubParser.ts / epubType.ts / epubColumns.ts / epubCss.ts / epubLinks.ts
 │   │   ├── pagination.ts / readerLayout.ts / systemFonts.ts / pageTurn.ts / pageTurnWebGL.ts / pageSnapshot.ts / readerImagePreview.ts
 │   │   ├── pdf.ts / pdfOutline.ts / mobi.ts / markdown.ts / textEncoding.ts
@@ -149,7 +150,7 @@ homura-reader/
 │   │                           # useReaderChromeContrast / useVisibleBookCover
 │   └── components/             # 62 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
 │                               # ReaderModal、PaginatedView、WebtoonView、ReaderImagePreview、DesktopIsland、SettingsView 等
-├── tests/                      # 101 个 .test.mjs（node:test + jsdom）
+├── tests/                      # 102 个 .test.mjs（node:test + jsdom）
 ├── scripts/                    # check-dark-glow / free-dev-port / generate-icons / release-notes /
 │                               # sync-android-icons / patch-android-manifest
 ├── references/                 # MD3 组件写法、token、双端浮层规范、桌面灵动胶囊、bottom sheet、WebDAV 同步协议
@@ -172,7 +173,7 @@ npm run build      # tauri build，Tauri 会先构建前端再打包安装包
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，804 条用例，覆盖解析、书名/作者排序与拼音搜索、同名识别、书库归属、目录分组、阅读手势、翻页几何、抽屉拖动、多语言、WebDAV 同步与阅读模式恢复 |
+| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，814 条用例，覆盖解析、书名/作者排序与拼音搜索、同名识别、书库归属、目录分组、阅读手势、翻页几何、抽屉拖动、多语言、WebDAV 同步与阅读模式恢复 |
 | `npm run typecheck` | `vue-tsc --noEmit`，类型检查（当前 0 报错） |
 | `npm run dev:vite` | 只启动 Vite 开发服务器，端口固定为 `5173`，支持 HMR |
 | `npm run build:vite` | `check:dark-glow` + 构建前端到 `dist/`，是最快的构建验证 |
@@ -209,7 +210,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev pat
 开发和代码约束以仓库根目录的 [`AGENTS.md`](../AGENTS.md) 为准。提交前至少运行：
 
 ```bash
-npm test          # 单元测试（804 条）
+npm test          # 单元测试（814 条）
 npm run typecheck # vue-tsc 类型检查
 npm run build:vite
 ```
@@ -233,7 +234,7 @@ CI 只在推送 `v*` 标签或手动触发 `workflow_dispatch` 时运行，不�
 
 - 不支持 DRM 加密书籍、Huffman 压缩的 MOBI / AZW3 和加密 PDF；CHM 仅支持原生桌面与 Android 环境。Android 导入 CHM 时需关闭「原位置入库」，CHM 暂不支持远程 WebDAV 阅读。
 - PDF 按固定版式渲染，不能改字号或重排；流式 EPUB 已支持多栏精排与原书样式保留，但固定版式 EPUB 与部分复杂 CSS / 嵌入式脚本特性仍受限。
-- 目录可以跳转，但目录状态不保存；书签功能尚未实现。
+- 自定义书签仅保存在添加它的设备上。
 - 书架搜索支持书名、作者与拼音匹配，但标签筛选尚未实现。
 - macOS 安装包尚未签名/公证，首次启动需要手动放行。
-- 项目提供书名与作者检索、同名识别、书库归属、目录分组、手势判定、翻页几何、抽屉双档拖动、多语言词典、WebDAV 同步和阅读模式恢复等单元测试（`npm test`，804 条），配合 `npm run typecheck` 做类型检查；但没有 E2E、覆盖不到完整阅读流程，也没有 ESLint，改动后仍需执行构建并手动回归关键阅读流程。
+- 项目提供书名与作者检索、同名识别、书库归属、目录分组、手势判定、翻页几何、抽屉双档拖动、多语言词典、WebDAV 同步和阅读模式恢复等单元测试（`npm test`，814 条），配合 `npm run typecheck` 做类型检查；但没有 E2E、覆盖不到完整阅读流程，也没有 ESLint，改动后仍需执行构建并手动回归关键阅读流程。

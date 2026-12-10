@@ -75,14 +75,18 @@ interface PendingGesture {
   scrollParent: HTMLElement | null;
 }
 
-export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, onDragBegin, onDragProgress }: {
+export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, side, onClose, onDragBegin, onDragProgress }: {
   isCompact: { value: boolean };
   canDrag?: { value: boolean };
   isOpen: { value: boolean };
+  side?: { value: 'left' | 'right' };
   onClose: () => void;
   onDragBegin?: () => void;
   onDragProgress?: (progress: number | null) => void;
 }) {
+  function horizontalSign() {
+    return side?.value === 'left' ? -1 : 1;
+  }
   const sheetRef = shallowRef<HTMLElement | null>(null);
   let drag: DragState | null = null;
   let dragFrame: number | null = null;
@@ -181,7 +185,8 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     if (options.axis === 'y' && maxHeight > (baseHeight || startHeight) + 1) {
       el.classList.add('is-sheet-expanded');
     }
-    const initialPos = options.axis === 'x' ? options.startX + options.offset : options.startY + options.offset;
+    const sign = horizontalSign();
+    const initialPos = options.axis === 'x' ? (options.startX + options.offset * sign) * sign : options.startY + options.offset;
     drag = {
       axis: options.axis,
       source: options.source,
@@ -213,7 +218,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
       } catch (e) {}
     }
     queueDrag(
-      options.axis === 'x' ? options.startX + options.offset : options.startX,
+      options.axis === 'x' ? options.startX + options.offset * sign : options.startX,
       options.axis === 'y' ? options.startY + options.offset : options.startY
     );
   }
@@ -266,7 +271,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
   function queueDrag(clientX: number, clientY: number) {
     dragClientX = clientX;
     dragClientY = clientY;
-    if (drag) recordVelocity(drag, drag.axis === 'x' ? clientX : clientY);
+    if (drag) recordVelocity(drag, drag.axis === 'x' ? clientX * horizontalSign() : clientY);
     if (dragFrame !== null) return;
     dragFrame = requestAnimationFrame(() => {
       dragFrame = null;
@@ -278,10 +283,11 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     const el = sheetRef.value;
     if (!drag || !el) return;
     if (drag.axis === 'x') {
-      const dx = Math.max(0, clientX - drag.startX);
-      drag.offset = dx;
-      el.style.transform = `translate3d(${dx}px, 0, 0)`;
-      onDragProgress?.(Math.min(1, dx / Math.max(1, drag.width)));
+      const sign = horizontalSign();
+      const dist = Math.max(0, (clientX - drag.startX) * sign);
+      drag.offset = dist;
+      el.style.transform = `translate3d(${dist * sign}px, 0, 0)`;
+      onDragProgress?.(Math.min(1, dist / Math.max(1, drag.width)));
       return;
     }
     const dy = clientY - drag.startY;
@@ -301,13 +307,14 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
   }
 
   function animateSideSettle(el: HTMLElement, fromOffset: number, width: number, velocityPxPerMs: number, shouldClose: boolean) {
+    const sign = horizontalSign();
     const finish = () => {
       cancelSideSpring = null;
       el.style.userSelect = '';
       if (shouldClose) {
         closeAfterDrag = true;
         el.style.transition = 'none';
-        el.style.transform = 'translate3d(100%, 0, 0)';
+        el.style.transform = `translate3d(${sign * 100}%, 0, 0)`;
         onDragProgress?.(1);
         onClose();
         return;
@@ -329,7 +336,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     axis.vel = Math.max(-2400, Math.min(2400, velocityPxPerMs * 1000));
     const apply = () => {
       const pos = Math.max(0, axis.pos);
-      el.style.transform = `translate3d(${pos.toFixed(2)}px, 0, 0)`;
+      el.style.transform = `translate3d(${(pos * sign).toFixed(2)}px, 0, 0)`;
       onDragProgress?.(Math.min(1, pos / Math.max(1, width)));
     };
     el.style.transition = 'none';
@@ -559,13 +566,20 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     if (Math.abs(dx) < DRAG_INTENT_PX && Math.abs(dy) < DRAG_INTENT_PX) return;
 
     if (pending.axis === 'x') {
-      if (dx <= 0 || Math.abs(dy) >= Math.abs(dx)) {
+      const sign = horizontalSign();
+      const signedDx = dx * sign;
+      if (signedDx <= 0 || Math.abs(dy) >= Math.abs(dx)) {
         pendingTouch = null;
         return;
       }
-      if (pending.scrollParent && pending.scrollParent.scrollLeft > 0) {
-        pendingTouch = null;
-        return;
+      if (pending.scrollParent) {
+        const atEdge = sign === 1
+          ? pending.scrollParent.scrollLeft <= 0
+          : pending.scrollParent.scrollLeft + pending.scrollParent.clientWidth >= pending.scrollParent.scrollWidth - 1;
+        if (!atEdge) {
+          pendingTouch = null;
+          return;
+        }
       }
       if (!event.cancelable) {
         pendingTouch = null;
@@ -579,7 +593,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
         startX: pending.startX,
         startY: pending.startY,
         startedAt: pending.startedAt,
-        offset: dx,
+        offset: signedDx,
         touchId: touch.identifier
       });
       return;
@@ -666,13 +680,20 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
     if (Math.abs(dx) < DRAG_INTENT_PX && Math.abs(dy) < DRAG_INTENT_PX) return;
 
     if (pending.axis === 'x') {
-      if (dx <= 0 || Math.abs(dy) >= Math.abs(dx)) {
+      const sign = horizontalSign();
+      const signedDx = dx * sign;
+      if (signedDx <= 0 || Math.abs(dy) >= Math.abs(dx)) {
         pendingMouse = null;
         return;
       }
-      if (pending.scrollParent && pending.scrollParent.scrollLeft > 0) {
-        pendingMouse = null;
-        return;
+      if (pending.scrollParent) {
+        const atEdge = sign === 1
+          ? pending.scrollParent.scrollLeft <= 0
+          : pending.scrollParent.scrollLeft + pending.scrollParent.clientWidth >= pending.scrollParent.scrollWidth - 1;
+        if (!atEdge) {
+          pendingMouse = null;
+          return;
+        }
       }
       pendingMouse = null;
       const el = sheetRef.value;
@@ -689,7 +710,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, onClose, 
         startX: pending.startX,
         startY: pending.startY,
         startedAt: pending.startedAt,
-        offset: dx,
+        offset: signedDx,
         pointerId: event.pointerId,
         captureTarget: el
       });

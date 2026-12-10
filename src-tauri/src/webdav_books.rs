@@ -7,6 +7,7 @@ HOMURA · WebDAV 远程阅读
 use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{header, Method, Url};
 use serde::Serialize;
+use std::{error::Error, io};
 use tauri::AppHandle;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -23,22 +24,10 @@ pub struct ReadResponse {
     retry_after: Option<String>,
 }
 
-fn scoped_url(root: &str, raw: &str) -> Result<Url, String> {
-    let root = Url::parse(root).map_err(|_| "WebDAV 地址无效")?;
-    let url = Url::parse(raw).map_err(|_| "WebDAV 地址无效")?;
-    let loopback = matches!(root.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if raw.len() > 4096
-        || root.as_str().len() > 4096
-        || !(root.scheme() == "https" || root.scheme() == "http" && loopback)
-        || !root.username().is_empty()
-        || root.password().is_some()
-        || root.query().is_some()
-        || root.fragment().is_some()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !root.path().ends_with('/')
+fn scoped_url(root: &str, raw: &str) -> Result<(Url, Url), String> {
+    let root = crate::sync_webdav::parse_webdav_url(root)?;
+    let url = crate::sync_webdav::parse_webdav_url(raw)?;
+    if !root.path().ends_with('/')
         || url.origin() != root.origin()
         || !url.path().starts_with(root.path())
     {
@@ -69,7 +58,7 @@ fn scoped_url(root: &str, raw: &str) -> Result<Url, String> {
             return Err("NATIVE_SECURITY_LIMIT: WebDAV 路径无效".into());
         }
     }
-    Ok(url)
+    Ok((root, url))
 }
 
 fn range_size(value: &str) -> Option<usize> {
@@ -98,6 +87,41 @@ fn valid_http_date_header(value: &str) -> bool {
         && value.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
 }
 
+fn request_error(error: reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        return "WEBDAV_TIMEOUT";
+    }
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let io_error = cause.downcast_ref::<io::Error>();
+        if let Some(tls_error) = cause.downcast_ref::<rustls::Error>() {
+            return match tls_error {
+                rustls::Error::InvalidCertificate(_) | rustls::Error::NoCertificatesPresented => {
+                    "WEBDAV_CERTIFICATE"
+                }
+                _ => "WEBDAV_TLS",
+            };
+        }
+        if io_error.is_some_and(|inner| inner.kind() == io::ErrorKind::ConnectionRefused) {
+            return "WEBDAV_CONNECTION_REFUSED";
+        }
+        // hyper-util 的 DNS 错误类型未导出，只匹配固定类别，不透传错误详情。
+        if error.is_connect() && cause.to_string() == "dns error" {
+            return "WEBDAV_DNS";
+        }
+        // reqwest 的 TLS 错误可能有多层 io::Error，source() 会跳过其内部错误。
+        source = io_error
+            .and_then(io::Error::get_ref)
+            .map(|inner| inner as &dyn Error)
+            .or_else(|| cause.source());
+    }
+    if error.is_connect() {
+        "WEBDAV_CONNECT"
+    } else {
+        "WEBDAV_REQUEST_FAILED"
+    }
+}
+
 async fn read_with_proxy(
     root: String,
     url: String,
@@ -108,8 +132,9 @@ async fn read_with_proxy(
     validator: Option<String>,
     modified: Option<String>,
     proxy: Option<&crate::android_proxy::ResolvedProxy>,
+    app: Option<&AppHandle>,
 ) -> Result<ReadResponse, String> {
-    let url = scoped_url(&root, &url)?;
+    let (root, url) = scoped_url(&root, &url)?;
     if username.len() > 2048
         || password.len() > 32768
         || username.contains([':', '\r', '\n', '\0'])
@@ -129,7 +154,7 @@ async fn read_with_proxy(
             .ok_or("WebDAV Range 无效")?,
         _ => return Err("WebDAV 读取方法无效".into()),
     };
-    let client = crate::sync_webdav::http_client(proxy)?;
+    let client = crate::sync_webdav::connection_client(app, &root, &username, proxy).await?;
     let mut request = client
         .request(
             Method::from_bytes(method.as_bytes()).map_err(|_| "WebDAV 方法无效")?,
@@ -153,7 +178,7 @@ async fn read_with_proxy(
     } else if let Some(modified) = modified {
         request = request.header(header::IF_UNMODIFIED_SINCE, modified);
     }
-    let mut response = request.send().await.map_err(|_| "WebDAV 网络请求失败")?;
+    let mut response = request.send().await.map_err(request_error)?;
     let status = response.status().as_u16();
     let field = |name| {
         response
@@ -175,7 +200,13 @@ async fn read_with_proxy(
         {
             return Err("NATIVE_LIMIT_EXCEEDED: 远端响应超限".into());
         }
-        while let Some(chunk) = response.chunk().await.map_err(|_| "WebDAV 响应读取失败")? {
+        while let Some(chunk) = response.chunk().await.map_err(|error| {
+            if error.is_timeout() {
+                "WEBDAV_TIMEOUT"
+            } else {
+                "WEBDAV_RESPONSE_READ"
+            }
+        })? {
             if bytes.len() + chunk.len() > limit {
                 return Err("NATIVE_LIMIT_EXCEEDED: 远端响应超限".into());
             }
@@ -215,6 +246,7 @@ pub async fn webdav_read(
         validator,
         modified,
         proxy.as_ref(),
+        Some(&app),
     )
     .await
 }
@@ -222,6 +254,33 @@ pub async fn webdav_read(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classifies_connection_timeout_and_refusal() {
+        use std::{net::TcpListener, time::Duration};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/books/", listener.local_addr().unwrap());
+        tauri::async_runtime::block_on(async {
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_millis(200))
+                .build()
+                .unwrap();
+            let fetch_directory = || {
+                client
+                    .request(Method::from_bytes(b"PROPFIND").unwrap(), &url)
+                    .send()
+            };
+            let timeout = fetch_directory().await.unwrap_err();
+            assert_eq!(request_error(timeout), "WEBDAV_TIMEOUT");
+
+            drop(listener);
+            let refused = fetch_directory().await.unwrap_err();
+            assert_eq!(request_error(refused), "WEBDAV_CONNECTION_REFUSED");
+        });
+    }
+
     #[test]
     fn scope_and_range_are_bounded() {
         let root = "https://dav.example/books/";
@@ -279,7 +338,7 @@ mod tests {
                 stream.write_all(raw.as_bytes()).unwrap();
             });
             let range = (method == "GET").then(|| "bytes=0-0".into());
-            let result = tauri::async_runtime::block_on(read_with_proxy(root.clone(), root, "user".into(), "pass".into(), method.into(), range, Some("\"v1\"".into()), None, None)).unwrap();
+            let result = tauri::async_runtime::block_on(read_with_proxy(root.clone(), root, "user".into(), "pass".into(), method.into(), range, Some("\"v1\"".into()), None, None, None)).unwrap();
             assert_eq!(result.status, expected);
             if expected == 200 || expected == 302 { assert!(result.body.is_empty()); }
             if expected == 206 { assert_eq!(STANDARD.decode(result.body).unwrap(), b"x"); assert_eq!(result.content_range.as_deref(), Some("bytes 0-0/100")); }
@@ -341,6 +400,7 @@ mod tests {
             None,
             None,
             Some(&proxy),
+            None,
         ));
         assert!(result.is_err());
         stop_proxy.store(true, std::sync::atomic::Ordering::Relaxed);

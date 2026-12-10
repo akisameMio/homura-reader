@@ -271,6 +271,10 @@
       --md-reader-green-ink: #1E2A18;
       --md-reader-green-ink-soft: #56664B;
       --md-reader-green-rule: #C4D4B7;
+      --md-reader-blue-paper: #E3EEF6;
+      --md-reader-blue-ink: #1C2733;
+      --md-reader-blue-ink-soft: #4F6070;
+      --md-reader-blue-rule: #BACCD9;
     }
 
     [data-mode="light"] {
@@ -361,6 +365,15 @@
       --md-reader-ink-soft: var(--md-reader-green-ink-soft);
       --md-reader-ink-faint: color-mix(in oklab, var(--md-reader-green-ink) 42%, var(--md-reader-green-paper));
       --md-reader-rule: var(--md-reader-green-rule);
+      --manga-filter: none;
+    }
+    .reader-surface[data-reader-mode="blue"] {
+      --md-reader-paper: var(--md-reader-blue-paper);
+      --md-reader-cover-tint: rgb(30 48 66);
+      --md-reader-ink: var(--md-reader-blue-ink);
+      --md-reader-ink-soft: var(--md-reader-blue-ink-soft);
+      --md-reader-ink-faint: color-mix(in oklab, var(--md-reader-blue-ink) 42%, var(--md-reader-blue-paper));
+      --md-reader-rule: var(--md-reader-blue-rule);
       --manga-filter: none;
     }
 

@@ -20,6 +20,19 @@ pub struct AndroidInstaller<R: Runtime>(tauri::plugin::PluginHandle<R>);
 
 #[cfg(target_os = "android")]
 impl<R: Runtime> AndroidInstaller<R> {
+    pub async fn local_network_permission(&self, request: bool) -> bool {
+        #[derive(serde::Deserialize)]
+        struct Permission {
+            granted: bool,
+        }
+
+        let command = if request { "requestLocalNetwork" } else { "checkLocalNetwork" };
+        self.0
+            .run_mobile_plugin_async::<Permission>(command, ())
+            .await
+            .is_ok_and(|result| result.granted)
+    }
+
     pub fn system_proxy(&self) -> Result<Option<SystemProxy>, String> {
         self.0
             .run_mobile_plugin::<Option<SystemProxy>>("getSystemProxy", ())
