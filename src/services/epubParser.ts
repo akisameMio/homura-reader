@@ -10,7 +10,8 @@ import type { Book } from '../types.ts';
 import { openRemoteZip } from './remoteZip.ts';
 import { sanitizeEpubHtml, sanitizeShadowEpubHtml } from './sanitize.ts';
 import { sanitizeEpubCss } from './epubCss.ts';
-import { splitOversizedShadowChapters } from './shadowSplit.ts';
+import { remapOutlineAfterSplit, splitOversizedShadowChapters } from './shadowSplit.ts';
+import { mapEpubOutlineToChapters, readEpubOutlineFromPackage } from './epubOutline.ts';
 import { canUseComputeWorker, isWorkerInfraError, runComputeTask } from './computeWorkerClient.ts';
 import { shouldReadEpubAsManga, TEXT_CHAPTER_MIN_LENGTH } from './epubType.ts';
 import { isAndroid } from './platform.ts';
@@ -953,9 +954,22 @@ async function parseEpubFull(archive: EpubArchive, pkg: EpubPackage, id: string)
   const epubFixedLayout = [...elementsByLocalName(pkg.opfDoc, 'meta'), ...elementsByLocalName(pkg.opfDoc, 'itemref')].some(node =>
     (node.getAttribute('property') === 'rendition:layout' && node.textContent?.trim() === 'pre-paginated')
       || (node.getAttribute('properties') || '').split(/\s+/).includes('rendition:layout-pre-paginated'));
-  const finalChapters = epubFixedLayout
-    ? chapters
-    : splitOversizedShadowChapters(chapters, sanitizeEpubHtml).chapters;
+  let rawOutline = [] as Awaited<ReturnType<typeof readEpubOutlineFromPackage>>;
+  try {
+    rawOutline = await readEpubOutlineFromPackage(archive, pkg.opfDoc, pkg.opfPath, pkg.manifest);
+  } catch (err) {
+    console.warn('[HOMURA] EPUB 多级目录解析失败，回退章节列表', err);
+  }
+  const mappedOutline = mapEpubOutlineToChapters(rawOutline, chapters);
+  const splitResult = epubFixedLayout
+    ? { chapters, indexRanges: chapters.map((_, i) => ({ start: i, end: i + 1 })), changed: false }
+    : splitOversizedShadowChapters(chapters, sanitizeEpubHtml);
+  const finalChapters = splitResult.chapters;
+  const finalOutline = mappedOutline.length
+    ? (splitResult.changed
+      ? remapOutlineAfterSplit(mappedOutline, splitResult.indexRanges, finalChapters)
+      : mappedOutline)
+    : null;
   return {
     id,
     type: 'epub',
@@ -965,6 +979,7 @@ async function parseEpubFull(archive: EpubArchive, pkg: EpubPackage, id: string)
     author: pkg.bookAuthor,
     ...coverFields,
     chapters: finalChapters,
+    ...(finalOutline?.length ? { epubOutline: finalOutline } : {}),
     epubStyleSheets,
     pageCount: finalChapters.length,
     ...archive.bookFields()

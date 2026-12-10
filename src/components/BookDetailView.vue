@@ -27,10 +27,8 @@
                 <img :src="coverUrl" class="book-detail-wash" alt="" />
                 <div class="book-detail-wash-scrim"></div>
               </template>
-              <!-- 无封面时使用 M3 Expressive 有机花瓣几何装饰 -->
-              <svg v-else class="book-detail-expressive-shape" viewBox="0 0 200 200" focusable="false">
-                <path d="M100 6C116 6 125 22 140 28C155 34 173 27 183 39C193 51 186 68 190 84C194 100 194 100 190 116C186 132 193 149 183 161C173 173 155 166 140 172C125 178 116 194 100 194C84 194 75 178 60 172C45 166 27 173 17 161C7 149 14 132 10 116C6 100 6 100 10 84C14 68 7 51 17 39C27 27 45 34 60 28C75 22 84 6 100 6Z" />
-              </svg>
+              <!-- 无封面时使用 M3 Expressive 形状库几何装饰 -->
+              <M3Shape v-else name="cookie-9" tone="inherit" class="book-detail-expressive-shape" />
             </div>
 
             <header class="book-detail-header">
@@ -238,27 +236,21 @@
 
                 <dl class="book-detail-metrics">
                   <div v-if="currentPage !== null" class="book-detail-metric-chip">
-                    <span class="book-detail-metric-badge" aria-hidden="true">
-                      <MdIcon name="auto_stories" :size="18" />
-                    </span>
+                    <M3Shape name="cookie-4" tone="secondary" icon="auto_stories" :icon-size="18" class="book-detail-metric-badge" />
                     <div class="book-detail-metric-text">
                       <dt>{{ t('当前页') }}</dt>
                       <dd>{{ t('第 {0} 页', { 0: currentPage }) }}</dd>
                     </div>
                   </div>
                   <div v-if="totalPages !== null" class="book-detail-metric-chip">
-                    <span class="book-detail-metric-badge" aria-hidden="true">
-                      <MdIcon name="article" :size="18" />
-                    </span>
+                    <M3Shape name="clover-4" tone="secondary" icon="article" :icon-size="18" class="book-detail-metric-badge" />
                     <div class="book-detail-metric-text">
                       <dt>{{ t('总页数') }}</dt>
                       <dd>{{ t('{0} 页', { 0: totalPages }) }}</dd>
                     </div>
                   </div>
                   <div class="book-detail-metric-chip">
-                    <span class="book-detail-metric-badge is-tertiary" aria-hidden="true">
-                      <MdIcon name="history" :size="18" />
-                    </span>
+                    <M3Shape name="sunny" tone="tertiary" icon="history" :icon-size="18" class="book-detail-metric-badge" />
                     <div class="book-detail-metric-text">
                       <dt>{{ t('阅读时长') }}</dt>
                       <dd>{{ readingDuration }}</dd>
@@ -268,9 +260,7 @@
               </template>
 
               <div v-else class="book-detail-unread">
-                <span class="book-detail-unread-badge" aria-hidden="true">
-                  <MdIcon name="auto_stories" :size="20" />
-                </span>
+                <M3Shape name="cookie-4" tone="secondary" icon="auto_stories" :icon-size="20" class="book-detail-unread-badge" />
                 <div class="book-detail-unread-text">
                   <strong>{{ t('尚未开始阅读') }}</strong>
                   <span v-if="totalPages !== null">{{ t('{0} 页', { 0: totalPages }) }}</span>
@@ -306,23 +296,39 @@
                 <h2 id="book-synopsis-title">{{ t('作品简介') }}</h2>
               </div>
               <div class="book-detail-synopsis-card">
-                <p
-                  class="book-detail-synopsis-text"
-                  :class="{ 'is-clamped': synopsisCollapsible && !synopsisExpanded }"
-                >{{ epubPreview.synopsis }}</p>
+                <div
+                  ref="synopsisBodyEl"
+                  class="book-detail-synopsis-body"
+                  :class="{ 'is-collapsed': synopsisCollapsible && !synopsisExpanded }"
+                  @transitionend="onSynopsisTransitionEnd"
+                >
+                  <p ref="synopsisTextEl" class="book-detail-synopsis-text">{{ epubPreview.synopsis }}</p>
+                </div>
                 <button
                   v-if="synopsisCollapsible"
                   class="book-detail-expand-btn"
                   type="button"
-                  @click="synopsisExpanded = !synopsisExpanded"
+                  :aria-expanded="synopsisExpanded"
+                  @click="toggleSynopsis"
                 >
-                  <span>{{ t(synopsisExpanded ? '收起' : '展开全部') }}</span>
+                  <span class="book-detail-expand-label">
+                    <span
+                      class="book-detail-expand-label-text is-expand"
+                      :class="{ 'is-active': !synopsisExpanded }"
+                      :aria-hidden="synopsisExpanded"
+                    >{{ t('展开全部') }}</span>
+                    <span
+                      class="book-detail-expand-label-text is-collapse"
+                      :class="{ 'is-active': synopsisExpanded }"
+                      :aria-hidden="!synopsisExpanded"
+                    >{{ t('收起') }}</span>
+                  </span>
                   <MdIcon name="expand_more" :size="18" class="book-detail-expand-icon" :class="{ 'is-rotated': synopsisExpanded }" />
                 </button>
               </div>
             </section>
 
-            <!-- EPUB 章节目录预览（点击直接跳转阅读） -->
+            <!-- EPUB 章节目录预览（树状结构，点击直接跳转阅读） -->
             <section
               v-if="epubPreview?.toc.length"
               class="book-detail-section book-detail-toc-section"
@@ -333,21 +339,18 @@
                 <span class="book-detail-count-pill">{{ t('{0} 章', { 0: epubPreview.toc.length }) }}</span>
               </div>
               <div class="book-detail-toc-card">
-                <ol class="book-detail-toc-list">
-                  <li v-for="(item, index) in epubPreview.toc" :key="`${item.sourcePath}-${item.fragment || index}`">
-                    <button
-                      class="book-detail-toc-row"
-                      type="button"
-                      :disabled="busy"
-                      :style="{ paddingInlineStart: `${14 + item.depth * 18}px` }"
-                      @click="readChapter(item)"
-                    >
-                      <span class="book-detail-toc-index" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
-                      <span class="book-detail-toc-title">{{ item.title }}</span>
-                      <MdIcon name="chevron_right" :size="18" class="book-detail-toc-arrow" />
-                    </button>
-                  </li>
-                </ol>
+                <div class="book-detail-toc-list">
+                  <TocTreeList
+                    :visible-rows="detailTocRows"
+                    :total-count="detailTocRows.length"
+                    :label="t('章节目录')"
+                    :disabled="busy"
+                    density="detail"
+                    show-trailing-arrow
+                    @select="onDetailTocSelect"
+                    @toggle="toggleDetailTocNode"
+                  />
+                </div>
               </div>
             </section>
 
@@ -504,11 +507,13 @@
     </template>
   </MobileBottomSheet>
 
-  <!-- 桌面端：编辑书目信息走灵动胶囊风系统弹窗 -->
+  <!-- 桌面端：编辑书目信息走 Material 3 Expressive 系统弹窗 -->
   <SystemDialog
     v-else
     :open="editingInfo"
     :title="t('编辑书目信息')"
+    icon="edit"
+    shape="cookie-7"
     :cancel-label="t('取消')"
     :close-disabled="busy"
     :primary-action="{ label: t('保存'), icon: 'check', variant: 'primary', disabled: busy || !editTitle.trim() }"
@@ -580,10 +585,18 @@ import {
   type EpubTocPreviewItem
 } from '../services/epubDetailPreview.ts';
 import type { Book, BookMetadata, BookSource } from '../types.ts';
+import {
+  buildTocTree,
+  computeDefaultCollapsedIds,
+  flattenVisibleTocRows,
+  type TocVisibleRow
+} from '../services/tocTree.ts';
+import M3Shape from './M3Shape.vue';
 import MdIcon from './MdIcon.vue';
 import DesktopScrollbar from './DesktopScrollbar.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import SystemDialog from './SystemDialog.vue';
+import TocTreeList from './TocTreeList.vue';
 
 const props = defineProps({
   column: Object as PropType<HTMLElement | null>,
@@ -717,17 +730,109 @@ watch(book, (item, _, onCleanup) => {
   });
 });
 
+const SYNOPSIS_COLLAPSED_LINES = 4;
 const epubPreview = shallowRef<EpubDetailPreview | null>(null);
+const synopsisBodyEl = shallowRef<HTMLElement | null>(null);
+const synopsisTextEl = shallowRef<HTMLElement | null>(null);
 const synopsisExpanded = ref(false);
+const synopsisMeasured = ref(false);
+const synopsisOverflows = ref(false);
+let synopsisTimer: number | undefined;
+
 const synopsisCollapsible = computed(() => {
+  if (synopsisMeasured.value) return synopsisOverflows.value;
   const text = epubPreview.value?.synopsis || '';
   return text.length > 180 || text.includes('\n\n');
 });
 
+function getSynopsisCollapsedHeight(textEl: HTMLElement) {
+  const lineHeight = parseFloat(getComputedStyle(textEl).lineHeight) || 24.5;
+  return Math.round(lineHeight * SYNOPSIS_COLLAPSED_LINES);
+}
+
+function finishSynopsisAnimation() {
+  window.clearTimeout(synopsisTimer);
+  synopsisTimer = undefined;
+  const body = synopsisBodyEl.value;
+  if (body) {
+    body.style.height = '';
+    body.style.transition = '';
+  }
+}
+
+function measureSynopsisOverflow() {
+  const text = synopsisTextEl.value;
+  if (!text) {
+    synopsisMeasured.value = false;
+    synopsisOverflows.value = false;
+    return;
+  }
+  const collapsedHeight = getSynopsisCollapsedHeight(text);
+  synopsisOverflows.value = text.scrollHeight > collapsedHeight + 2;
+  synopsisMeasured.value = true;
+}
+
+function toggleSynopsis() {
+  const nextExpanded = !synopsisExpanded.value;
+  const body = synopsisBodyEl.value;
+  const text = synopsisTextEl.value;
+  const reduceMotion = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  if (!body || !text || reduceMotion) {
+    finishSynopsisAnimation();
+    synopsisExpanded.value = nextExpanded;
+    return;
+  }
+
+  const startHeight = body.getBoundingClientRect().height;
+  const collapsedHeight = getSynopsisCollapsedHeight(text);
+  const fullHeight = Math.ceil(text.scrollHeight);
+  const endHeight = nextExpanded ? fullHeight : Math.min(collapsedHeight, fullHeight);
+
+  if (Math.abs(endHeight - startHeight) < 1) {
+    finishSynopsisAnimation();
+    synopsisExpanded.value = nextExpanded;
+    return;
+  }
+
+  window.clearTimeout(synopsisTimer);
+  body.style.transition = 'none';
+  body.style.height = `${startHeight}px`;
+  void body.offsetHeight;
+
+  synopsisExpanded.value = nextExpanded;
+  const delta = Math.abs(endHeight - startHeight);
+  const duration = Math.round(Math.min(420, Math.max(260, 220 + delta * 0.45)));
+  body.style.transition = `height ${duration}ms var(--md-ease-emphasized)`;
+  body.style.height = `${endHeight}px`;
+  synopsisTimer = window.setTimeout(finishSynopsisAnimation, duration + 80);
+}
+
+function onSynopsisTransitionEnd(event: TransitionEvent) {
+  if (event.target !== synopsisBodyEl.value || event.propertyName !== 'height') return;
+  finishSynopsisAnimation();
+}
+
+watch([synopsisTextEl, () => epubPreview.value?.synopsis], ([text], _, onCleanup) => {
+  if (!text) {
+    synopsisMeasured.value = false;
+    synopsisOverflows.value = false;
+    return;
+  }
+  measureSynopsisOverflow();
+  if (typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(() => measureSynopsisOverflow());
+  observer.observe(text);
+  onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
+
 watch([book, source], ([item, currentSource], _, onCleanup) => {
   let active = true;
   onCleanup(() => { active = false; });
+  finishSynopsisAnimation();
   synopsisExpanded.value = false;
+  synopsisMeasured.value = false;
   if (!item || format.value !== 'epub' || item.remote) {
     epubPreview.value = null;
     return;
@@ -745,6 +850,37 @@ watch([book, source], ([item, currentSource], _, onCleanup) => {
     if (active) epubPreview.value = null;
   });
 }, { immediate: true });
+
+const detailTocRoots = computed(() => {
+  const toc = epubPreview.value?.toc;
+  if (!toc?.length) return [];
+  return buildTocTree(toc.map((item, index) => ({
+    id: `detail-toc-${index}`,
+    title: item.title,
+    depth: item.depth,
+    disabled: !item.sourcePath,
+    indexLabel: String(index + 1).padStart(2, '0'),
+    payload: item
+  })));
+});
+
+const detailTocCollapsedIds = shallowRef<Set<string>>(new Set());
+watch(detailTocRoots, roots => {
+  detailTocCollapsedIds.value = computeDefaultCollapsedIds(roots, { expandActivePath: false });
+}, { immediate: true });
+
+const detailTocRows = computed(() => flattenVisibleTocRows(detailTocRoots.value, detailTocCollapsedIds.value));
+
+function toggleDetailTocNode(nodeId: string) {
+  const next = new Set(detailTocCollapsedIds.value);
+  if (next.has(nodeId)) next.delete(nodeId);
+  else next.add(nodeId);
+  detailTocCollapsedIds.value = next;
+}
+
+function onDetailTocSelect(row: TocVisibleRow<EpubTocPreviewItem>) {
+  readChapter(row.payload);
+}
 const fileFormat = computed(() => format.value === 'markdown' ? 'MD'
   : format.value === 'images' ? t('图片文件夹')
     : format.value?.toUpperCase() || '');
@@ -858,6 +994,8 @@ function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | n
       source: cardCover,
       target: detailCover,
       layer,
+      overlaySource: cardCover,
+      overlayDirection: 'out',
       fromRect,
       toRect,
       duration: 380,
@@ -886,6 +1024,8 @@ function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | n
     target: cardCover,
     layer,
     cloneElement: detailCover,
+    overlaySource: cardCover,
+    overlayDirection: 'in',
     fromRect,
     toRect,
     duration: 280,
@@ -1281,7 +1421,7 @@ function readBook() {
 
 function readChapter(item: EpubTocPreviewItem) {
   moreMenuOpen.value = false;
-  if (book.value && !busy.value) {
+  if (book.value && !busy.value && item.sourcePath) {
     emit('read', book.value.id, heroCoverEl.value, {
       targetSourcePath: item.sourcePath,
       targetFragment: item.fragment
@@ -1307,6 +1447,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   window.clearTimeout(backTimer);
+  window.clearTimeout(synopsisTimer);
   document.documentElement.classList.remove('book-detail-scroll-locked');
   window.removeEventListener('popstate', restoreFromHistory);
   window.removeEventListener('keydown', onKeydown);
@@ -1409,7 +1550,7 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   right: max(-64px, calc(50% - 520px));
   width: 280px;
   height: 280px;
-  fill: var(--md-secondary-container);
+  color: var(--md-secondary-container);
   opacity: 0.36;
   transform: rotate(14deg);
   pointer-events: none;
@@ -2008,19 +2149,8 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
 }
 
 .book-detail-metric-badge {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 38px;
-  height: 38px;
-  border-radius: 13px;
-  background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
-}
-
-.book-detail-metric-badge.is-tertiary {
-  background: var(--md-tertiary-container);
-  color: var(--md-on-tertiary-container);
+  width: 42px;
+  height: 42px;
 }
 
 .book-detail-metric-text {
@@ -2052,14 +2182,8 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
 }
 
 .book-detail-unread-badge {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 14px;
-  background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
+  width: 44px;
+  height: 44px;
 }
 
 .book-detail-unread-text {
@@ -2144,6 +2268,35 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   border: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
 }
 
+.book-detail-synopsis-body {
+  position: relative;
+  overflow: hidden;
+}
+
+.book-detail-synopsis-body.is-collapsed {
+  height: calc(14px * 1.75 * 4);
+}
+
+.book-detail-synopsis-body::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 36px;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--md-surface) 0%, transparent),
+    color-mix(in oklab, var(--md-surface) 88%, transparent) 68%,
+    var(--md-surface)
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms var(--md-ease-decelerate);
+}
+
+.book-detail-synopsis-body.is-collapsed::after {
+  opacity: 1;
+}
+
 .book-detail-synopsis-text {
   margin: 0;
   max-width: 65ch;
@@ -2152,13 +2305,6 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   color: var(--md-on-surface);
   white-space: pre-line;
   overflow-wrap: anywhere;
-}
-
-.book-detail-synopsis-text.is-clamped {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  overflow: hidden;
 }
 
 .book-detail-expand-btn {
@@ -2188,6 +2334,40 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
 .book-detail-expand-btn:active {
   border-radius: 10px;
   transform: scale(0.96);
+}
+
+.book-detail-expand-label {
+  display: inline-grid;
+  place-items: center;
+  overflow: hidden;
+  padding-block: 2px;
+  margin-block: -2px;
+}
+
+.book-detail-expand-label-text {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 110ms var(--md-ease-accelerate),
+    transform 180ms var(--md-ease-accelerate);
+}
+
+.book-detail-expand-label-text.is-expand {
+  transform: translateY(-55%);
+}
+
+.book-detail-expand-label-text.is-collapse {
+  transform: translateY(55%);
+}
+
+.book-detail-expand-label-text.is-active {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 200ms var(--md-ease-decelerate) 50ms,
+    transform 260ms var(--md-ease-emphasized) 30ms;
 }
 
 .book-detail-expand-icon {
@@ -2486,9 +2666,8 @@ html[data-platform="android"] .book-detail-cover {
   }
 
   .book-detail-metric-badge {
-    width: 34px;
-    height: 34px;
-    border-radius: 11px;
+    width: 36px;
+    height: 36px;
   }
 
   .book-detail-metric-text {
@@ -2534,9 +2713,8 @@ html[data-platform="android"] .book-detail-cover {
   }
 
   .book-detail-metric-badge {
-    width: 30px;
-    height: 30px;
-    border-radius: 10px;
+    width: 32px;
+    height: 32px;
   }
 
   .book-detail-metric-text dt {
@@ -2570,7 +2748,10 @@ html[data-platform="android"] .book-detail-cover {
   .book-detail-menu-item,
   .book-detail-m3-progress-active,
   .book-detail-m3-progress-track,
+  .book-detail-synopsis-body,
+  .book-detail-synopsis-body::after,
   .book-detail-expand-btn,
+  .book-detail-expand-label-text,
   .book-detail-expand-icon,
   .book-detail-toc-row,
   .book-detail-toc-arrow,

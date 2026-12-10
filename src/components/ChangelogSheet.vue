@@ -1,16 +1,14 @@
 <template>
-  <MobileBottomSheet
-    desktop-side
+  <component
+    :is="isCompact ? MobileBottomSheet : SystemDialog"
     :open="open"
-    title-id="changelog-title"
     :title="t('更新日志')"
     :close-label="t('关闭更新日志')"
-    :aria-busy="display.status === 'loading' || undefined"
-    body-class="changelog-scroll"
-    footer-class="changelog-foot"
+    v-bind="shellProps"
     @close="$emit('close')"
     @cancel="$emit('close')"
     @closed="clearDisplay"
+    @primary="openReleasesPage"
   >
     <template #status>
       <span class="changelog-status"><MdIcon :name="statusIcon" :size="14" />{{ statusLabel }}</span>
@@ -68,7 +66,11 @@
       </div>
     </div>
 
-    <template #footer>
+    <template v-if="!isCompact" #footer-start>
+      <p v-if="linkError" class="changelog-link-error is-dialog" role="alert">{{ linkError }}</p>
+    </template>
+
+    <template v-if="isCompact" #footer>
       <p v-if="linkError" class="changelog-link-error" role="alert">{{ linkError }}</p>
       <div class="changelog-actions">
         <button
@@ -82,14 +84,16 @@
         </button>
       </div>
     </template>
-  </MobileBottomSheet>
+  </component>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch, type PropType } from 'vue';
 import { openGitHubUrl } from '../services/external.ts';
+import { useViewport } from '../composables/useViewport.ts';
 import MdIcon from './MdIcon.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
+import SystemDialog from './SystemDialog.vue';
 import {
   getUpdateErrorMessage,
   RELEASES_PAGE_URL
@@ -97,6 +101,7 @@ import {
 import { useI18n } from '../composables/useI18n.ts';
 
 const { t } = useI18n();
+const { isCompact } = useViewport();
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -119,6 +124,26 @@ watch([() => props.open, live], ([open, current]) => {
 function clearDisplay() {
   if (!props.open) snapshot.value = null;
 }
+
+const shellProps = computed(() => (isCompact.value
+  ? {
+      titleId: 'changelog-title',
+      'aria-busy': display.value.status === 'loading' || undefined,
+      bodyClass: 'changelog-scroll',
+      footerClass: 'changelog-foot'
+    }
+  : {
+      width: 520,
+      icon: 'history',
+      shape: 'cookie-9' as const,
+      busy: display.value.status === 'loading',
+      cancelLabel: t('关闭'),
+      primaryAction: {
+        label: t('全部发布'),
+        icon: 'open_in_new',
+        variant: 'primary'
+      }
+    }));
 
 const errorMessage = computed(() => getUpdateErrorMessage(display.value.error));
 const statusLabel = computed(() => {
@@ -182,6 +207,10 @@ watch(() => props.open, open => {
   padding: 18px;
   border-radius: 26px;
   background: var(--md-surface);
+}
+
+.changelog-entry:last-child {
+  margin-bottom: 0;
 }
 
 .changelog-entry.is-current {
@@ -388,6 +417,11 @@ watch(() => props.open, open => {
   color: var(--md-error);
   font-size: 10.5px;
   text-align: center;
+}
+
+.changelog-link-error.is-dialog {
+  margin: 0;
+  text-align: left;
 }
 
 @keyframes changelog-pulse {

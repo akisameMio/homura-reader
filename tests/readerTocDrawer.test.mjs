@@ -51,12 +51,19 @@ const sheet = await compile('MobileBottomSheet', [
     [`'../${file}'`, `'${new URL(`../src/${file}`, import.meta.url).href}'`]
   ))
 ]);
+const tocTree = await compile('TocTreeList', [
+  iconStub,
+  ["'../services/tocTree.ts'", `'${new URL('../src/services/tocTree.ts', import.meta.url).href}'`],
+  ["'../services/spring.ts'", `'${new URL('../src/services/spring.ts', import.meta.url).href}'`]
+]);
 const drawer = await compile('ReaderTocDrawer', [
   iconStub,
   ["'./MobileBottomSheet.vue'", `'${sheet}'`],
   ["'./MdSegmentedControl.vue'", `'${segmented}'`],
+  ["'./TocTreeList.vue'", `'${tocTree}'`],
   ["import { useReaderStore } from '../stores/reader.ts';", 'const useReaderStore = () => globalThis.tocTestReader;'],
-  ["'../stores/ui.ts'", `'${new URL('../src/stores/ui.ts', import.meta.url).href}'`]
+  ["'../stores/ui.ts'", `'${new URL('../src/stores/ui.ts', import.meta.url).href}'`],
+  ["'../services/tocTree.ts'", `'${new URL('../src/services/tocTree.ts', import.meta.url).href}'`]
 ]);
 const { default: ReaderTocDrawer } = await import(drawer);
 
@@ -126,12 +133,12 @@ test('章节与书库共用同一个抽屉，键盘切换更新面板并聚焦�
   } finally { context.cleanup(); }
 });
 
-test('章节跳转使用聚合后的首个页号，关闭抽屉而不退出阅读器', async () => {
+test('章节跳转使用聚合后的首个页号，保持目录抽屉展开而不退出阅读器', async () => {
   const context = await mount();
   try {
     document.querySelectorAll('#reader-toc-panel-book button')[1].click();
     assert.deepEqual(context.calls, [['jump', 2]]);
-    assert.equal(context.ui.tocOpen, false);
+    assert.equal(context.ui.tocOpen, true);
     assert.equal(context.reader.currentBook.id, 'a');
   } finally { context.cleanup(); }
 });
@@ -203,15 +210,27 @@ test('PDF 有书签目录时按书签显示并跳转到对应页', async () => {
     ]
   });
   try {
-    const buttons = [...document.querySelectorAll('#reader-toc-panel-book button')];
+    const buttons = [...document.querySelectorAll('#reader-toc-panel-book .toc-node-btn')];
     assert.equal(buttons.length, 3);
     assert.equal(document.querySelectorAll('.md-toc-page').length, 0);
     assert.equal(document.querySelector('.reader-toc-summary p').textContent, '3 条目录 · 3 页');
     assert.equal(buttons[1].getAttribute('aria-current'), 'page');
-    assert.equal(buttons[1].style.getPropertyValue('padding-inline-start'), '28px');
+    assert.equal(buttons[1].closest('[role="treeitem"]').getAttribute('aria-level'), '2');
+    // 点击统一开关按钮折叠「第一章」后应隐藏「第一节」，并由「收起 1 节」切回「展开 1 节」
+    const toggleBtn = document.querySelector('#reader-toc-panel-book .toc-expand-btn');
+    assert.match(toggleBtn.textContent, /收起 1 节/);
+    toggleBtn.click();
+    await nextTick();
+    assert.equal(document.querySelectorAll('#reader-toc-panel-book .toc-node-btn').length, 2);
+    assert.match(document.querySelector('#reader-toc-panel-book .toc-expand-btn').textContent, /展开 1 节/);
+    // 再次点击同一个按钮展开
+    document.querySelector('#reader-toc-panel-book .toc-expand-btn').click();
+    await nextTick();
+    assert.equal(document.querySelectorAll('#reader-toc-panel-book .toc-node-btn').length, 3);
+    assert.match(document.querySelector('#reader-toc-panel-book .toc-expand-btn').textContent, /收起 1 节/);
     buttons[2].click();
     assert.deepEqual(context.calls, [['jump', 2]]);
-    assert.equal(context.ui.tocOpen, false);
+    assert.equal(context.ui.tocOpen, true);
   } finally { context.cleanup(); }
 });
 

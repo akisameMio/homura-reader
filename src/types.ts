@@ -43,6 +43,15 @@ export interface ChmOutlineEntry {
   fragment?: string;
 }
 
+/** EPUB 多级目录条目：chapterIndex 为 0-based 章节下标，depth 从 0 开始 */
+export interface EpubOutlineEntry {
+  title: string;
+  depth: number;
+  chapterIndex: number | null;
+  sourcePath?: string;
+  fragment?: string;
+}
+
 /** PDF 页项：交给 PDF 渲染管道按页懒渲染 */
 export interface PdfPageItem {
   render?: (options?: { priority?: 'high' | 'low' }) => Promise<unknown>;
@@ -103,6 +112,7 @@ export interface Book extends BookMetadata {
   loadOutline?: ((signal?: AbortSignal) => Promise<PdfOutlineEntry[]>) | null;
   chmOutline?: ChmOutlineEntry[] | null;
   chmLoadChapters?: ((indices: number[]) => Promise<number[]>) | null;
+  epubOutline?: EpubOutlineEntry[] | null;
   chapters?: ChapterItem[] | null;
   epubStyleSheets?: Record<string, string>;
   pdfDoc?: unknown;

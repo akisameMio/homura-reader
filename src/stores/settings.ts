@@ -167,10 +167,10 @@ function readRuntimeLogLevel(): RuntimeLogLevel {
 
 function readRuntimeLogCapture() {
   try {
-    // 默认开启，只有用户明确关闭过才返回 false。
-    return localStorage.getItem(RUNTIME_LOG_CAPTURE_KEY) !== '0';
+    // 默认关闭，只有用户明确开启过才返回 true。
+    return localStorage.getItem(RUNTIME_LOG_CAPTURE_KEY) === '1';
   } catch (err) {
-    return true;
+    return false;
   }
 }
 

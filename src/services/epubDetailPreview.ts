@@ -8,6 +8,7 @@
 
 import type { BookSource } from '../types.ts';
 import { createNativeEpubArchive, type EpubArchive } from './epubParser.ts';
+import { readEpubOutlineFromPackage } from './epubOutline.ts';
 import { canUseNativeArchive, closeNativeArchive, shouldFallbackNativeArchive } from './nativeArchive.ts';
 import { openNativeReferenceSource } from './nativeReference.ts';
 import { canUseNativeStorage, openNativeStorageRangeSource } from './nativeStorage.ts';
@@ -20,7 +21,7 @@ import { stripHtmlTags } from './utils.ts';
 
 export interface EpubTocPreviewItem {
   title: string;
-  sourcePath: string;
+  sourcePath?: string;
   fragment?: string;
   depth: number;
 }
@@ -134,94 +135,7 @@ function resolveArchiveHref(archive: EpubArchive, basePath: string, rawHref: str
   return { sourcePath: resolved, fragment };
 }
 
-function findDirectAnchor(li: Element): Element | null {
-  for (const child of Array.from(li.children)) {
-    const tag = child.tagName.toLowerCase();
-    if (tag === 'ol' || tag === 'ul') continue;
-    if (tag === 'a' && child.getAttribute('href')) return child;
-    const nested = child.querySelector('a[href]');
-    if (nested) return nested;
-  }
-  return null;
-}
 
-function parseNavToc(archive: EpubArchive, navPath: string, navText: string): EpubTocPreviewItem[] {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(stripUtf8Bom(navText), 'text/html');
-  const navs = Array.from(doc.querySelectorAll('nav'));
-  const tocNav = navs.find(nav => {
-    const epubType = (nav.getAttribute('epub:type') || nav.getAttribute('type') || '').toLowerCase();
-    const role = (nav.getAttribute('role') || '').toLowerCase();
-    const id = (nav.getAttribute('id') || '').toLowerCase();
-    return epubType.split(/\s+/).includes('toc') || role === 'doc-toc' || id === 'toc';
-  }) || navs[0];
-  if (!tocNav) return [];
-
-  const items: EpubTocPreviewItem[] = [];
-  const walkList = (listEl: Element, depth: number) => {
-    for (const child of Array.from(listEl.children)) {
-      if (child.tagName.toLowerCase() !== 'li') continue;
-      const anchor = findDirectAnchor(child);
-      if (anchor) {
-        const title = (anchor.textContent || '').replace(/\s+/g, ' ').trim();
-        const href = anchor.getAttribute('href') || '';
-        const target = resolveArchiveHref(archive, navPath, href);
-        if (title && target) {
-          items.push({
-            title,
-            sourcePath: target.sourcePath,
-            fragment: target.fragment,
-            depth: Math.min(depth, 3)
-          });
-        }
-      }
-      const subList = Array.from(child.children).find(el => {
-        const tag = el.tagName.toLowerCase();
-        return tag === 'ol' || tag === 'ul';
-      });
-      if (subList) walkList(subList, depth + 1);
-    }
-  };
-
-  const rootList = tocNav.querySelector('ol, ul');
-  if (rootList) walkList(rootList, 0);
-  return items;
-}
-
-function parseNcxToc(archive: EpubArchive, ncxPath: string, ncxText: string): EpubTocPreviewItem[] {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(stripUtf8Bom(ncxText).replace(/^\s+/, ''), 'text/xml');
-  if (doc.querySelector('parsererror')) return [];
-  const navMap = elementsByLocalName(doc, 'navMap')[0];
-  if (!navMap) return [];
-
-  const items: EpubTocPreviewItem[] = [];
-  const walkPoints = (parent: Element, depth: number) => {
-    for (const child of Array.from(parent.children)) {
-      if ((child.localName || child.tagName).toLowerCase() !== 'navpoint') continue;
-      const labelEl = elementsByLocalName(child, 'navLabel')[0];
-      const textEl = elementsByLocalName(labelEl, 'text')[0];
-      const contentEl = Array.from(child.children).find(
-        el => (el.localName || el.tagName).toLowerCase() === 'content'
-      );
-      const title = (textEl?.textContent || '').replace(/\s+/g, ' ').trim();
-      const src = contentEl?.getAttribute('src') || '';
-      const target = resolveArchiveHref(archive, ncxPath, src);
-      if (title && target) {
-        items.push({
-          title,
-          sourcePath: target.sourcePath,
-          fragment: target.fragment,
-          depth: Math.min(depth, 3)
-        });
-      }
-      walkPoints(child, depth + 1);
-    }
-  };
-
-  walkPoints(navMap, 0);
-  return items;
-}
 
 async function extractSpineFallbackToc(
   archive: EpubArchive,
@@ -295,34 +209,8 @@ async function extractPreviewFromArchive(archive: EpubArchive): Promise<EpubDeta
     });
   }
 
-  let toc: EpubTocPreviewItem[] = [];
-
-  // 1. 优先解析 EPUB 3 Navigation Document
-  const navEntry = Array.from(manifestItems.values()).find(
-    item => item.properties.split(/\s+/).includes('nav')
-  );
-  if (navEntry) {
-    const resolved = resolveArchiveHref(archive, opfPath, navEntry.href);
-    if (resolved) {
-      const [navText] = await archive.readTexts([resolved.sourcePath]);
-      if (navText) toc = parseNavToc(archive, resolved.sourcePath, navText);
-    }
-  }
-
-  // 2. 回退解析 EPUB 2 NCX
-  if (toc.length === 0) {
-    const spineEl = elementsByLocalName(opfDoc, 'spine')[0];
-    const tocId = spineEl?.getAttribute('toc');
-    const ncxEntry = (tocId ? manifestItems.get(tocId) : undefined)
-      || Array.from(manifestItems.values()).find(item => item.mediaType === 'application/x-dtbncx+xml');
-    if (ncxEntry) {
-      const resolved = resolveArchiveHref(archive, opfPath, ncxEntry.href);
-      if (resolved) {
-        const [ncxText] = await archive.readTexts([resolved.sourcePath]);
-        if (ncxText) toc = parseNcxToc(archive, resolved.sourcePath, ncxText);
-      }
-    }
-  }
+  // 1 & 2. 统一解析 EPUB 3 Navigation Document 或 EPUB 2 NCX 多级目录
+  let toc: EpubTocPreviewItem[] = await readEpubOutlineFromPackage(archive, opfDoc, opfPath, manifestItems);
 
   // 3. 兜底抽样 spine 章节标题（兼容缺少 nav / ncx 的 EPUB）
   if (toc.length === 0) {
@@ -335,6 +223,15 @@ async function extractPreviewFromArchive(archive: EpubArchive): Promise<EpubDeta
 function extractPreviewFromManagedArchive(rawArchive: unknown): EpubDetailPreview | null {
   try {
     const payload = deserializeManagedNovelSource(rawArchive);
+    if (payload.epubOutline?.length) {
+      const toc: EpubTocPreviewItem[] = payload.epubOutline.map(entry => ({
+        title: entry.title,
+        depth: entry.depth,
+        ...(entry.sourcePath ? { sourcePath: entry.sourcePath } : {}),
+        ...(entry.fragment ? { fragment: entry.fragment } : {})
+      }));
+      return { synopsis: '', toc };
+    }
     const seen = new Set<string>();
     const toc: EpubTocPreviewItem[] = [];
     for (const chapter of payload.chapters || []) {

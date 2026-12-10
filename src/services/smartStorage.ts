@@ -6,7 +6,7 @@
    这里只定义有界的数据与策略原语，不持有阅读器状态或原文件副本。
    ========================================================================== */
 
-import type { ChmOutlineEntry } from '../types.ts';
+import type { ChmOutlineEntry, EpubOutlineEntry } from '../types.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MIB = 1024 * 1024;
@@ -59,6 +59,7 @@ export interface ManagedNovelSourceInput {
   title?: string;
   chapters: ManagedNovelChapter[];
   chmOutline?: ChmOutlineEntry[];
+  epubOutline?: EpubOutlineEntry[];
   epubStyleSheets?: Record<string, string>;
   assets?: ManagedNovelAsset[];
   createdAt?: number;
@@ -73,6 +74,7 @@ export interface ManagedNovelSourcePayloadV1 {
   title: string | null;
   chapters: ManagedNovelChapter[];
   chmOutline?: ChmOutlineEntry[];
+  epubOutline?: EpubOutlineEntry[];
   epubStyleSheets?: Record<string, string>;
   assets: ManagedNovelAsset[];
   bytes: number;
@@ -285,6 +287,26 @@ function normalizedChmOutline(value: ChmOutlineEntry[] | undefined, chapterCount
   });
 }
 
+function normalizedEpubOutline(value: EpubOutlineEntry[] | undefined, chapterCount: number) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new Error('EPUB 目录格式无效');
+  return value.map(({ title, depth, chapterIndex, sourcePath, fragment }) => {
+    if (typeof title !== 'string' || !Number.isInteger(depth) || depth < 0
+      || (chapterIndex !== null && (!Number.isInteger(chapterIndex) || chapterIndex < 0 || chapterIndex >= chapterCount))
+      || (sourcePath !== undefined && typeof sourcePath !== 'string')
+      || (fragment !== undefined && typeof fragment !== 'string')) {
+      throw new Error('EPUB 目录条目无效');
+    }
+    return {
+      title,
+      depth,
+      chapterIndex,
+      ...(sourcePath !== undefined ? { sourcePath } : {}),
+      ...(fragment !== undefined ? { fragment } : {})
+    };
+  });
+}
+
 function normalizedAsset(asset: ManagedNovelAsset): ManagedNovelAsset {
   if (!asset || typeof asset !== 'object') throw new Error('资源格式无效');
   return {
@@ -309,13 +331,15 @@ export function serializeManagedNovelSource(input: ManagedNovelSourceInput, now 
   if (!Array.isArray(input.chapters) || input.chapters.length === 0) throw new Error('小说至少需要一个章节');
   const chapters = input.chapters.map(normalizedChapter);
   const chmOutline = input.format === 'chm' ? normalizedChmOutline(input.chmOutline, chapters.length) : undefined;
+  const epubOutline = input.format === 'epub' ? normalizedEpubOutline(input.epubOutline, chapters.length) : undefined;
   const epubStyleSheets = normalizedStyleSheets(input.epubStyleSheets);
   const assets = (input.assets || []).map(normalizedAsset);
   const createdAt = input.createdAt ?? now;
   if (!validDuration(createdAt)) throw new Error('创建时间无效');
   const serializedChapters = JSON.stringify(chapters);
   const styleBytes = epubStyleSheets ? utf8Bytes(JSON.stringify(epubStyleSheets)) : 0;
-  const outlineBytes = chmOutline ? utf8Bytes(JSON.stringify(chmOutline)) : 0;
+  const outlineBytes = (chmOutline ? utf8Bytes(JSON.stringify(chmOutline)) : 0)
+    + (epubOutline ? utf8Bytes(JSON.stringify(epubOutline)) : 0);
   const assetBytes = assets.reduce((sum, asset) => sum + asset.bytes.byteLength
     + utf8Bytes(JSON.stringify({ path: asset.path, mediaType: asset.mediaType })), 0);
   return {
@@ -327,6 +351,7 @@ export function serializeManagedNovelSource(input: ManagedNovelSourceInput, now 
     title: typeof input.title === 'string' && input.title.trim() ? input.title : null,
     chapters,
     ...(chmOutline ? { chmOutline } : {}),
+    ...(epubOutline ? { epubOutline } : {}),
     ...(epubStyleSheets ? { epubStyleSheets } : {}),
     assets,
     bytes: utf8Bytes(serializedChapters) + styleBytes + outlineBytes + assetBytes,
@@ -347,6 +372,7 @@ function assertManagedNovelSource(value: unknown): ManagedNovelSourcePayloadV1 {
   if (!validDuration(archive.bytes) || !validDuration(archive.createdAt)) throw new Error('小说存档元数据无效');
   const epubStyleSheets = normalizedStyleSheets(archive.epubStyleSheets);
   const chmOutline = archive.format === 'chm' ? normalizedChmOutline(archive.chmOutline, archive.chapters.length) : undefined;
+  const epubOutline = archive.format === 'epub' ? normalizedEpubOutline(archive.epubOutline, archive.chapters.length) : undefined;
   return {
     kind: 'homura-managed-novel',
     schemaVersion: 1,
@@ -356,6 +382,7 @@ function assertManagedNovelSource(value: unknown): ManagedNovelSourcePayloadV1 {
     title: typeof archive.title === 'string' && archive.title.trim() ? archive.title : null,
     chapters: archive.chapters.map(normalizedChapter),
     ...(chmOutline ? { chmOutline } : {}),
+    ...(epubOutline ? { epubOutline } : {}),
     ...(epubStyleSheets ? { epubStyleSheets } : {}),
     assets: archive.assets.map(normalizedAsset),
     bytes: archive.bytes,

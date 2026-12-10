@@ -29,6 +29,7 @@ let compiled = compileScript(descriptor, { id: 'continue-progress-test', inlineT
 compiled = compiled.replace(/from ['"]vue['"]/g, `from '${pathToFileURL(require.resolve('vue')).href}'`);
 compiled = compiled.replace(/from '(\.\.\/[^']+\.ts)'/g, (_, path) => `from '${new URL('../src/components/' + path, import.meta.url).href}'`);
 compiled = compiled.replace(/import MdIcon from '.\/MdIcon.vue';/, 'const MdIcon = { render: () => null };');
+compiled = compiled.replace(/import M3Shape from '.\/M3Shape.vue';/, 'const M3Shape = { render: () => null };');
 const { code } = await transform(compiled, { loader: 'ts', format: 'esm', target: 'esnext' });
 const { default: ContinueReading } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 

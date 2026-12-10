@@ -52,53 +52,41 @@
       :aria-labelledby="reader.currentCollection ? 'reader-toc-tab-book' : 'reader-toc-title'"
     >
       <div class="reader-toc-summary">
-        <MdIcon :name="pdfOutline.length || chmOutline.length || !isManga ? 'toc' : 'auto_stories'" :size="18" />
+        <MdIcon :name="hasTreeToc ? 'toc' : 'auto_stories'" :size="18" />
         <div><h3 :title="reader.currentBook?.title">{{ reader.currentBook?.title }}</h3><p>{{ tocSubtitle }}</p></div>
       </div>
-      <nav v-if="pdfOutline.length" ref="bookListRef" class="reader-toc-card reader-toc-list" :aria-label="t('PDF 书签目录')">
-        <div v-if="isVirtualized && virtualRange.topSpacer > 0" :style="{ height: `${virtualRange.topSpacer}px` }" aria-hidden="true"></div>
-        <button
-          v-for="(entry, idx) in visiblePdfEntries"
-          :key="virtualRange.start + idx"
-          type="button"
-          @click="jumpTo((entry.page || 1) - 1)"
-          class="md-drawer-list-item"
-          :class="{ 'is-active': (virtualRange.start + idx) === currentPdfEntryIndex, 'is-virtual-item': isVirtualized }"
-          :style="{ paddingInlineStart: `${12 + entry.depth * 16}px` }"
-          :title="entry.title"
-          :aria-current="(virtualRange.start + idx) === currentPdfEntryIndex ? 'page' : undefined"
-          :aria-setsize="isVirtualized ? pdfOutline.length : undefined"
-          :aria-posinset="isVirtualized ? virtualRange.start + idx + 1 : undefined"
-        >
-          <span class="md-drawer-item-label">{{ entry.title }}</span>
-          <MdIcon v-if="(virtualRange.start + idx) === currentPdfEntryIndex" class="reader-toc-current" name="auto_stories" :size="18" />
-        </button>
-        <div v-if="isVirtualized && virtualRange.bottomSpacer > 0" :style="{ height: `${virtualRange.bottomSpacer}px` }" aria-hidden="true"></div>
+
+      <nav
+        v-if="!isManga || pdfOutline.length || chmOutline.length"
+        ref="bookListRef"
+        class="reader-toc-card reader-toc-list"
+        :aria-label="tocAriaLabel"
+      >
+        <TocTreeList
+          v-if="tocVisibleRows.length > 0"
+          :visible-rows="visibleTocRows"
+          :total-count="tocVisibleRows.length"
+          :label="tocAriaLabel"
+          :current-marker="pdfOutline.length ? 'page' : 'true'"
+          :virtualized="isVirtualized"
+          :start-index="virtualRange.start"
+          :top-spacer="virtualRange.topSpacer"
+          :bottom-spacer="virtualRange.bottomSpacer"
+          @select="onSelectTocRow"
+          @toggle="toggleTreeNode"
+        />
+        <p v-else class="reader-toc-empty">{{ t('暂无章节信息') }}</p>
       </nav>
 
-      <nav v-else-if="chmOutline.length" ref="bookListRef" class="reader-toc-card reader-toc-list" :aria-label="t('CHM 目录')">
-        <div v-if="isVirtualized && virtualRange.topSpacer > 0" :style="{ height: `${virtualRange.topSpacer}px` }" aria-hidden="true"></div>
-        <button
-          v-for="(entry, idx) in visibleChmEntries"
-          :key="virtualRange.start + idx"
-          type="button"
-          :disabled="entry.chapterIndex == null"
-          @click="jumpToOutline(entry)"
-          class="md-drawer-list-item"
-          :class="{ 'is-active': (virtualRange.start + idx) === currentChmEntryIndex, 'is-virtual-item': isVirtualized }"
-          :style="{ paddingInlineStart: `${12 + Math.min(entry.depth, 5) * 14}px` }"
-          :title="entry.title"
-          :aria-current="(virtualRange.start + idx) === currentChmEntryIndex ? 'true' : undefined"
-          :aria-setsize="isVirtualized ? chmOutline.length : undefined"
-          :aria-posinset="isVirtualized ? virtualRange.start + idx + 1 : undefined"
-        >
-          <span class="md-drawer-item-label">{{ entry.title }}</span>
-          <MdIcon v-if="(virtualRange.start + idx) === currentChmEntryIndex" class="reader-toc-current" name="auto_stories" :size="18" />
-        </button>
-        <div v-if="isVirtualized && virtualRange.bottomSpacer > 0" :style="{ height: `${virtualRange.bottomSpacer}px` }" aria-hidden="true"></div>
-      </nav>
-
-      <nav v-else-if="isManga" ref="mangaGrid" class="reader-toc-card reader-toc-pages" :class="{ 'is-virtual': largeMangaGrid }" :aria-label="t('漫画页码')" tabindex="-1" @keydown="onMangaGridKeydown">
+      <nav
+        v-else
+        ref="mangaGrid"
+        class="reader-toc-card reader-toc-pages"
+        :class="{ 'is-virtual': largeMangaGrid }"
+        :aria-label="t('漫画页码')"
+        tabindex="-1"
+        @keydown="onMangaGridKeydown"
+      >
         <div v-if="mangaRange.topSpacer" :style="{ height: `${mangaRange.topSpacer}px` }" aria-hidden="true"></div>
         <div class="md-toc-grid" :style="largeMangaGrid ? { gridTemplateColumns: `repeat(${mangaColumns}, minmax(0, 1fr))` } : undefined">
           <button
@@ -116,25 +104,6 @@
           >{{ mangaRange.start + page }}</button>
         </div>
         <div v-if="mangaRange.bottomSpacer" :style="{ height: `${mangaRange.bottomSpacer}px` }" aria-hidden="true"></div>
-      </nav>
-
-      <nav v-else ref="bookListRef" class="reader-toc-card reader-toc-list" :aria-label="t('章节目录')">
-        <div v-if="isVirtualized && virtualRange.topSpacer > 0" :style="{ height: `${virtualRange.topSpacer}px` }" aria-hidden="true"></div>
-        <button
-          v-for="group in visibleGroups"
-          :key="group.key"
-          type="button"
-          @click="jumpTo(group.index)"
-          class="md-drawer-list-item"
-          :class="{ 'is-active': isCurrentChapter(group), 'is-virtual-item': isVirtualized }"
-          :title="group.title"
-          :aria-current="isCurrentChapter(group) ? 'true' : undefined"
-        >
-          <span class="md-drawer-item-label">{{ group.title }}</span>
-          <MdIcon v-if="isCurrentChapter(group)" class="reader-toc-current" name="auto_stories" :size="18" />
-        </button>
-        <div v-if="isVirtualized && virtualRange.bottomSpacer > 0" :style="{ height: `${virtualRange.bottomSpacer}px` }" aria-hidden="true"></div>
-        <p v-if="groups.length === 0" class="reader-toc-empty">{{ t('暂无章节信息') }}</p>
       </nav>
     </section>
 
@@ -181,8 +150,23 @@ import { useUiStore } from '../stores/ui.ts';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdIcon from './MdIcon.vue';
-import type { ChmOutlineEntry, ReaderPage } from '../types.ts';
+import TocTreeList from './TocTreeList.vue';
+import {
+  buildTocTree,
+  collectActiveAncestorIds,
+  computeDefaultCollapsedIds,
+  flattenVisibleTocRows,
+  type TocFlatInputItem,
+  type TocVisibleRow
+} from '../services/tocTree.ts';
+import type { ChmOutlineEntry, EpubOutlineEntry, PdfOutlineEntry, ReaderPage } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
+
+type TocPayload =
+  | { kind: 'pdf'; entry: PdfOutlineEntry }
+  | { kind: 'chm'; entry: ChmOutlineEntry }
+  | { kind: 'epub'; entry: EpubOutlineEntry }
+  | { kind: 'group'; index: number };
 
 const { t } = useI18n();
 
@@ -208,6 +192,9 @@ const mangaColumns = ref(5);
 const mangaGridTop = ref(0);
 const mangaFocusIndex = ref(-1);
 const jumpPageNumber = ref<string | number>('');
+const collapsedIds = shallowRef<Set<string>>(new Set());
+let initializedTreeKey = '';
+
 const tabs = [
   { value: 'book', label: '目录' },
   { value: 'collection', label: '书库' }
@@ -226,6 +213,14 @@ const chmOutline = computed(() => {
   const list = reader.currentBook?.chmOutline;
   return Array.isArray(list) && list.length ? list : [];
 });
+
+const epubOutline = computed(() => {
+  if (reader.currentBook?.format !== 'epub' || isManga.value) return [];
+  const list = reader.currentBook?.epubOutline;
+  return Array.isArray(list) && list.length ? list : [];
+});
+
+const hasTreeToc = computed(() => !isManga.value || pdfOutline.value.length > 0 || chmOutline.value.length > 0);
 
 const mangaPageCount = computed(() => reader.activePages.length);
 const largeMangaGrid = computed(() => isManga.value && !pdfOutline.value.length && !chmOutline.value.length
@@ -321,23 +316,34 @@ const currentPdfEntryIndex = computed(() => {
   return current;
 });
 
-const currentChmEntryIndex = computed(() => {
-  if (!chmOutline.value.length) return -1;
-  const currentChapter = reader.activePages[reader.currentIndex]?.chapterIndex;
+function resolveOutlineActiveIndex(entries: Array<{ chapterIndex: number | null; fragment?: string }>) {
+  if (!entries.length) return -1;
+  const currentPage = reader.activePages[reader.currentIndex];
+  const currentChapter = currentPage?.chapterIndex;
   if (typeof currentChapter !== 'number') return -1;
-  const exact = chmOutline.value.findIndex(entry => entry.chapterIndex === currentChapter);
+  const anchors = Array.isArray(currentPage?.anchorIds) ? currentPage.anchorIds : [];
+  if (anchors.length > 0) {
+    const anchorMatch = entries.findIndex(
+      entry => entry.chapterIndex === currentChapter && !!entry.fragment && anchors.includes(entry.fragment)
+    );
+    if (anchorMatch >= 0) return anchorMatch;
+  }
+  const exact = entries.findIndex(entry => entry.chapterIndex === currentChapter);
   if (exact >= 0) return exact;
   let fallback = -1;
-  for (let i = 0; i < chmOutline.value.length; i++) {
-    const idx = chmOutline.value[i].chapterIndex;
+  for (let i = 0; i < entries.length; i++) {
+    const idx = entries[i].chapterIndex;
     if (idx != null && idx <= currentChapter) fallback = i;
   }
   return fallback;
-});
+}
+
+const currentChmEntryIndex = computed(() => resolveOutlineActiveIndex(chmOutline.value));
+const currentEpubEntryIndex = computed(() => resolveOutlineActiveIndex(epubOutline.value));
 
 // 小说分页后同一章节可能跨多页，这里按 chapterIndex 聚合成目录条目（隐藏超长章内部自动分段）
 const groups = computed(() => {
-  if (!reader.currentBook || isManga.value || chmOutline.value.length) return [];
+  if (!reader.currentBook || isManga.value || chmOutline.value.length || epubOutline.value.length) return [];
   const bookChapters = reader.currentBook.chapters || [];
   const list: Array<{ key: number; title: string; index: number; end: number }> = [];
   let currentGroup: { key: number; title: string; index: number; end: number } | null = null;
@@ -365,24 +371,101 @@ const groups = computed(() => {
   return list;
 });
 
-const activeBookListCount = computed(() => {
-  if (pdfOutline.value.length) return pdfOutline.value.length;
-  if (chmOutline.value.length) return chmOutline.value.length;
-  if (!isManga.value) return groups.value.length;
-  return 0;
+function isCurrentChapter(group: { index: number; end: number }) {
+  return reader.currentIndex >= group.index && reader.currentIndex <= group.end;
+}
+
+const tocAriaLabel = computed(() => {
+  if (pdfOutline.value.length) return t('PDF 书签目录');
+  if (chmOutline.value.length) return t('CHM 目录');
+  return t('章节目录');
 });
 
-const isVirtualized = computed(() => activeBookListCount.value > VIRTUAL_THRESHOLD);
-
-const activeVirtualIndex = computed(() => {
-  if (pdfOutline.value.length) return currentPdfEntryIndex.value;
-  if (chmOutline.value.length) return currentChmEntryIndex.value;
-  if (!isManga.value) return groups.value.findIndex(isCurrentChapter);
-  return -1;
+const tocTreeItems = computed<TocFlatInputItem<TocPayload>[]>(() => {
+  if (pdfOutline.value.length) {
+    return pdfOutline.value.map((entry, idx) => ({
+      id: `pdf-${idx}`,
+      title: entry.title,
+      depth: entry.depth,
+      isActive: idx === currentPdfEntryIndex.value,
+      payload: { kind: 'pdf', entry }
+    }));
+  }
+  if (chmOutline.value.length) {
+    return chmOutline.value.map((entry, idx) => ({
+      id: `chm-${idx}`,
+      title: entry.title,
+      depth: entry.depth,
+      disabled: entry.chapterIndex == null,
+      isActive: idx === currentChmEntryIndex.value,
+      payload: { kind: 'chm', entry }
+    }));
+  }
+  if (epubOutline.value.length) {
+    return epubOutline.value.map((entry, idx) => ({
+      id: `epub-${idx}`,
+      title: entry.title,
+      depth: entry.depth,
+      disabled: entry.chapterIndex == null,
+      isActive: idx === currentEpubEntryIndex.value,
+      payload: { kind: 'epub', entry }
+    }));
+  }
+  if (!isManga.value) {
+    return groups.value.map(group => ({
+      id: `group-${group.key}`,
+      title: group.title,
+      depth: 0,
+      isActive: isCurrentChapter(group),
+      payload: { kind: 'group', index: group.index }
+    }));
+  }
+  return [];
 });
+
+const tocTreeRoots = computed(() => buildTocTree(tocTreeItems.value));
+
+const tocTreeSourceKey = computed(() => {
+  const id = reader.currentBook?.id || '';
+  if (pdfOutline.value.length) return `${id}:pdf:${pdfOutline.value.length}`;
+  if (chmOutline.value.length) return `${id}:chm:${chmOutline.value.length}`;
+  if (epubOutline.value.length) return `${id}:epub:${epubOutline.value.length}`;
+  return `${id}:group:${groups.value.length}`;
+});
+
+function ensureTreeInitialized(forceReset = false) {
+  const key = tocTreeSourceKey.value;
+  if (forceReset || initializedTreeKey !== key) {
+    initializedTreeKey = key;
+    collapsedIds.value = computeDefaultCollapsedIds(tocTreeRoots.value, { expandActivePath: true });
+    return;
+  }
+  // 再次打开目录时，确保当前阅读章节的所有祖先分支都处于展开状态
+  const activeAncestors = collectActiveAncestorIds(tocTreeRoots.value);
+  if (activeAncestors.size === 0) return;
+  let changed = false;
+  const next = new Set(collapsedIds.value);
+  for (const ancestorId of activeAncestors) {
+    if (next.delete(ancestorId)) changed = true;
+  }
+  if (changed) collapsedIds.value = next;
+}
+
+function toggleTreeNode(nodeId: string) {
+  const next = new Set(collapsedIds.value);
+  if (next.has(nodeId)) next.delete(nodeId);
+  else next.add(nodeId);
+  collapsedIds.value = next;
+}
+
+const tocVisibleRows = computed(() => flattenVisibleTocRows(tocTreeRoots.value, collapsedIds.value));
+
+const isVirtualized = computed(() => tocVisibleRows.value.length > VIRTUAL_THRESHOLD);
+
+const activeVirtualIndex = computed(() => tocVisibleRows.value.findIndex(row => row.kind === 'node' && row.isActive));
 
 const virtualRange = computed(() => {
-  const total = activeBookListCount.value;
+  const total = tocVisibleRows.value.length;
   if (total <= VIRTUAL_THRESHOLD) {
     return { start: 0, end: total, topSpacer: 0, bottomSpacer: 0 };
   }
@@ -400,29 +483,20 @@ const virtualRange = computed(() => {
   };
 });
 
-const visiblePdfEntries = computed(() => (
-  isVirtualized.value ? pdfOutline.value.slice(virtualRange.value.start, virtualRange.value.end) : pdfOutline.value
-));
-
-const visibleChmEntries = computed(() => (
-  isVirtualized.value ? chmOutline.value.slice(virtualRange.value.start, virtualRange.value.end) : chmOutline.value
-));
-
-const visibleGroups = computed(() => (
-  isVirtualized.value ? groups.value.slice(virtualRange.value.start, virtualRange.value.end) : groups.value
+const visibleTocRows = computed(() => (
+  isVirtualized.value
+    ? tocVisibleRows.value.slice(virtualRange.value.start, virtualRange.value.end)
+    : tocVisibleRows.value
 ));
 
 const tocSubtitle = computed(() => {
   const pages = reader.activePages.length;
   if (pdfOutline.value.length) return t('{0} 条目录 · {1} 页', { 0: pdfOutline.value.length, 1: pages });
   if (chmOutline.value.length) return t('{0} 条目录 · {1} 页', { 0: chmOutline.value.length, 1: pages });
+  if (epubOutline.value.length) return t('{0} 条目录 · {1} 页', { 0: epubOutline.value.length, 1: pages });
   if (isManga.value) return t('{0} 页', { 0: pages });
   return t('{0} 章 · {1} 页', { 0: groups.value.length, 1: pages });
 });
-
-function isCurrentChapter(group: { index: number; end: number }) {
-  return reader.currentIndex >= group.index && reader.currentIndex <= group.end;
-}
 
 watch([() => sheet.value?.body, mangaGrid], ([body, grid], _prev, onCleanup) => {
   if (!body) return;
@@ -490,16 +564,20 @@ watch(tocOpen, open => {
     activeTab.value = 'book';
     mangaFocusIndex.value = -1;
     jumpPageNumber.value = '';
+    ensureTreeInitialized();
     if (reader.currentBook?.format === 'pdf') {
       void reader.ensurePdfOutlineLoaded?.();
     }
   }
 });
 
-watch(() => pdfOutline.value.length, async (next, prev) => {
-  if (tocOpen.value && activeTab.value === 'book' && next > 0 && prev === 0) {
-    await nextTick();
-    scrollCurrentIntoView();
+watch(tocTreeSourceKey, async (next, prev) => {
+  if (next !== prev) {
+    ensureTreeInitialized(true);
+    if (tocOpen.value && activeTab.value === 'book') {
+      await nextTick();
+      scrollCurrentIntoView();
+    }
   }
 });
 
@@ -523,14 +601,24 @@ function jumpTo(index: number) {
   ui.closeToc();
 }
 
-function jumpToOutline(entry: ChmOutlineEntry) {
+function jumpToOutline(entry: ChmOutlineEntry | EpubOutlineEntry) {
   if (entry.chapterIndex == null) return;
   if (typeof reader.jumpToOutlineEntry === 'function') {
     void reader.jumpToOutlineEntry(entry.chapterIndex, entry.fragment);
   } else {
     reader.jumpToPage(entry.chapterIndex, entry.fragment);
   }
-  ui.closeToc();
+}
+
+function onSelectTocRow(row: TocVisibleRow<TocPayload>) {
+  const payload = row.payload;
+  if (payload.kind === 'pdf') {
+    reader.jumpToPage((payload.entry.page || 1) - 1);
+  } else if (payload.kind === 'chm' || payload.kind === 'epub') {
+    jumpToOutline(payload.entry);
+  } else if (payload.kind === 'group') {
+    reader.jumpToPage(payload.index);
+  }
 }
 
 async function openBook(id: string) {
@@ -597,9 +685,7 @@ async function openBook(id: string) {
 .reader-toc-card { border-radius: 20px; background: var(--md-surface); color: var(--md-on-surface); }
 .reader-toc-list { padding: 6px; }
 .reader-toc-list .md-drawer-list-item { min-height: 44px; gap: 10px; border-radius: 14px; padding: 9px 12px; font-size: 13px; }
-.reader-toc-list .md-drawer-list-item.is-virtual-item { height: 44px; min-height: 44px; padding: 0 12px; box-sizing: border-box; }
 .reader-toc-list .md-drawer-item-label { font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
-.reader-toc-list .md-drawer-list-item.is-virtual-item .md-drawer-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reader-toc-list .md-drawer-item-index { min-width: 20px; text-align: left; }
 .reader-toc-list .is-active .md-drawer-item-label { font-weight: 600; }
 .reader-toc-current { width: 16px; height: 16px; flex: none; }

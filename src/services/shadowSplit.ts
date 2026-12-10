@@ -246,12 +246,12 @@ export function splitOversizedShadowChapters<
   };
 }
 
-/** 拆分 CHM 超长章节后同步重映射 chmOutline 的 chapterIndex（含 #fragment 精确定位）。 */
-export function remapChmOutlineAfterSplit(
-  outline: ChmOutlineEntry[] | null | undefined,
+/** 拆分超长章节后同步重映射目录条目（CHM / EPUB）的 chapterIndex（含 #fragment 精确定位）。 */
+export function remapOutlineAfterSplit<T extends { chapterIndex: number | null; fragment?: string }>(
+  outline: T[] | null | undefined,
   indexRanges: Array<{ start: number; end: number }>,
   chapters: Array<{ htmlContent?: string; shadowHtml?: string }>
-): ChmOutlineEntry[] | null {
+): T[] | null {
   if (!Array.isArray(outline) || outline.length === 0) return null;
   return outline.map((entry) => {
     if (typeof entry.chapterIndex !== 'number') return entry;
@@ -269,4 +269,13 @@ export function remapChmOutlineAfterSplit(
     }
     return targetIndex === entry.chapterIndex ? entry : { ...entry, chapterIndex: targetIndex };
   });
+}
+
+/** 拆分 CHM 超长章节后同步重映射 chmOutline 的 chapterIndex（含 #fragment 精确定位）。 */
+export function remapChmOutlineAfterSplit(
+  outline: ChmOutlineEntry[] | null | undefined,
+  indexRanges: Array<{ start: number; end: number }>,
+  chapters: Array<{ htmlContent?: string; shadowHtml?: string }>
+): ChmOutlineEntry[] | null {
+  return remapOutlineAfterSplit(outline, indexRanges, chapters);
 }

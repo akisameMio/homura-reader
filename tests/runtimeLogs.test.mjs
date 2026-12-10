@@ -100,6 +100,49 @@ test('日志搜索覆盖消息、来源与堆栈，导出文本保留时间与�
       exporter.runtimeLogExportFileName(new Date(2026, 10, 15, 23, 49, 37)),
       'homura-logs-20261115-234937.txt'
     );
+
+    const collapsed = logs.collapseAdjacentRuntimeLogs([
+      { ...entry, id: 'c3', at: new Date(2026, 10, 15, 23, 49, 40).getTime() },
+      { ...entry, id: 'c2', at: new Date(2026, 10, 15, 23, 49, 37).getTime() },
+      { ...entry, id: 'c1', at: new Date(2026, 10, 14, 23, 49, 37).getTime() }
+    ]);
+    assert.equal(collapsed.length, 2);
+    assert.equal(collapsed[0].count, 2);
+    assert.equal(collapsed[0].entry.id, 'c3');
+    assert.equal(collapsed[0].oldestAt, new Date(2026, 10, 15, 23, 49, 37).getTime());
+    assert.equal(collapsed[1].count, 1);
+
+    assert.deepEqual(
+      logs.splitHighlightSegments('SQLITE_BUSY in sqlite_busy', 'sqlite'),
+      [
+        { text: 'SQLITE', match: true },
+        { text: '_BUSY in ', match: false },
+        { text: 'sqlite', match: true },
+        { text: '_busy', match: false }
+      ]
+    );
+    assert.deepEqual(logs.splitHighlightSegments('İ prólogo [a]', '[A]'), [
+      { text: 'İ prólogo ', match: false },
+      { text: '[a]', match: true }
+    ]);
+
+    const report = exporter.formatDiagnosticReport({
+      appVersion: '2.3.9',
+      platform: 'macOS',
+      viewport: '1280×800 @2x',
+      captureEnabled: true,
+      logLevel: 'error',
+      totalCount: 5,
+      warningCount: 1,
+      errorCount: 1,
+      entries: [{ ...entry, detail: '````\nDiagnostic payload' }],
+      generatedAt: new Date(2026, 10, 15, 23, 50, 0)
+    });
+    assert.ok(report.includes('### HOMURA Diagnostic Report'));
+    assert.ok(report.includes('- Version: v2.3.9'));
+    assert.ok(report.includes('SQLITE_BUSY'));
+    assert.ok(report.includes('\n`````text\n'));
+    assert.ok(report.endsWith('\n`````'));
   } finally {
     if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
     else delete globalThis.window;

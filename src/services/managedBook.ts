@@ -9,7 +9,7 @@ import {
 import { readArchiveBlobByPath } from './archiveAccess.ts';
 import { sanitizeEpubHtml, sanitizeShadowEpubHtml } from './sanitize.ts';
 import { normalizeChmHtml } from './chmParser.ts';
-import { remapChmOutlineAfterSplit, splitOversizedShadowChapters } from './shadowSplit.ts';
+import { remapChmOutlineAfterSplit, remapOutlineAfterSplit, splitOversizedShadowChapters } from './shadowSplit.ts';
 import { sanitizeEpubCss } from './epubCss.ts';
 import { escapeHtml } from './utils.ts';
 
@@ -89,6 +89,7 @@ export async function buildManagedNovel(book: Book, fingerprint: string | undefi
     title: book.title,
     chapters,
     ...(book.chmOutline?.length ? { chmOutline: book.chmOutline } : {}),
+    ...(book.epubOutline?.length ? { epubOutline: book.epubOutline } : {}),
     ...(book.epubStyleSheets && Object.keys(book.epubStyleSheets).length > 0 ? { epubStyleSheets: book.epubStyleSheets } : {}),
     assets: [...assets.values()]
   });
@@ -99,6 +100,7 @@ export function applyManagedNovel(book: Book, value: unknown): ManagedNovelSourc
   book.type = archive.format === 'epub' ? 'epub' : 'novel';
   book.format = archive.format;
   book.chmOutline = archive.chmOutline ?? null;
+  book.epubOutline = archive.epubOutline ?? null;
   const restoredChapters = archive.chapters.map(chapter => {
     let htmlContent: string;
     if (chapter.contentKind === 'text') {
@@ -130,6 +132,9 @@ export function applyManagedNovel(book: Book, value: unknown): ManagedNovelSourc
     book.chapters = split.chapters;
     if (archive.format === 'chm' && split.changed && book.chmOutline) {
       book.chmOutline = remapChmOutlineAfterSplit(book.chmOutline, split.indexRanges, split.chapters);
+    }
+    if (archive.format === 'epub' && split.changed && book.epubOutline) {
+      book.epubOutline = remapOutlineAfterSplit(book.epubOutline, split.indexRanges, split.chapters);
     }
   } else {
     book.chapters = restoredChapters;

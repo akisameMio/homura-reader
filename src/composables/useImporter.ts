@@ -1337,6 +1337,7 @@ export function useImporter() {
     (book as { pageItems?: unknown }).pageItems = null;
     (book as { chmOutline?: unknown }).chmOutline = null;
     (book as { chmLoadChapters?: unknown }).chmLoadChapters = null;
+    (book as { epubOutline?: unknown }).epubOutline = null;
     (book as { resourceUrls?: unknown }).resourceUrls = null;
     book.zipContent = null;
     book.pdfDoc = null;

@@ -4,7 +4,7 @@
       v-if="collection"
       ref="layerEl"
       class="collection-detail-layer"
-      :class="{ 'is-preparing': preparing, 'is-settled': settled }"
+      :class="{ 'is-preparing': preparing, 'is-settled': settled, 'is-returning': returning }"
       :inert="blocked || returning || !!pendingShelfDialog"
       aria-labelledby="collection-detail-title"
     >
@@ -18,9 +18,7 @@
                 <img :src="leadCoverUrl" class="collection-detail-wash" alt="" />
                 <div class="collection-detail-wash-scrim"></div>
               </template>
-              <svg v-else class="collection-detail-expressive-shape" viewBox="0 0 200 200" focusable="false">
-                <path d="M100 6C116 6 125 22 140 28C155 34 173 27 183 39C193 51 186 68 190 84C194 100 194 100 190 116C186 132 193 149 183 161C173 173 155 166 140 172C125 178 116 194 100 194C84 194 75 178 60 172C45 166 27 173 17 161C7 149 14 132 10 116C6 100 6 100 10 84C14 68 7 51 17 39C27 27 45 34 60 28C75 22 84 6 100 6Z" />
-              </svg>
+              <M3Shape v-else name="cookie-9" tone="inherit" class="collection-detail-expressive-shape" />
             </div>
 
             <header class="collection-detail-header">
@@ -312,27 +310,21 @@
 
               <dl class="collection-detail-metrics">
                 <div class="collection-detail-metric-chip">
-                  <span class="collection-detail-metric-badge" aria-hidden="true">
-                    <MdIcon name="check_circle" :size="18" />
-                  </span>
+                  <M3Shape name="cookie-7" icon="check_circle" :icon-size="18" tone="secondary" class="collection-detail-metric-badge" />
                   <div class="collection-detail-metric-text">
                     <dt>{{ t('已读完') }}</dt>
                     <dd>{{ t('{0} / {1} 册', { 0: finishedBookCount, 1: branchBooks.length }) }}</dd>
                   </div>
                 </div>
                 <div class="collection-detail-metric-chip">
-                  <span class="collection-detail-metric-badge is-tertiary" aria-hidden="true">
-                    <MdIcon name="history" :size="18" />
-                  </span>
+                  <M3Shape name="sunny" icon="history" :icon-size="18" tone="tertiary" class="collection-detail-metric-badge" />
                   <div class="collection-detail-metric-text">
                     <dt>{{ t('累计时长') }}</dt>
                     <dd>{{ totalReadingDuration }}</dd>
                   </div>
                 </div>
                 <div class="collection-detail-metric-chip">
-                  <span class="collection-detail-metric-badge" aria-hidden="true">
-                    <MdIcon name="auto_stories" :size="18" />
-                  </span>
+                  <M3Shape name="cookie-4" icon="auto_stories" :icon-size="18" tone="secondary" class="collection-detail-metric-badge" />
                   <div class="collection-detail-metric-text">
                     <dt>{{ t('上次阅读') }}</dt>
                     <dd>{{ lastReadLabel || t('尚未开始') }}</dd>
@@ -378,6 +370,11 @@
                 </div>
 
                 <div class="collection-detail-view-switch" role="group" :aria-label="t('切换视图')">
+                  <span
+                    class="collection-detail-view-thumb"
+                    :class="{ 'is-list': viewMode === 'list' }"
+                    aria-hidden="true"
+                  ></span>
                   <button
                     type="button"
                     class="collection-detail-view-btn"
@@ -404,21 +401,25 @@
               </div>
 
               <div v-if="renderedBooks.length" ref="booksStageEl" class="collection-detail-books-stage">
-                <div v-if="viewMode === 'grid'" class="collection-detail-grid md-shelf-grid">
-                  <BookCard
-                    v-for="item in renderedBooks"
-                    :key="item.id"
-                    :book="item"
-                    :progress="shelf.progressInfoFor(item.id) ?? undefined"
-                    :selecting="selecting"
-                    :selected="selectedIds.includes(item.id)"
-                    @open="onBookCardOpen"
-                    @drag="onBookDrag"
-                  />
-                  <div v-if="renderedBooks.length < displayBooks.length" ref="loadMoreSentinel" class="col-span-full h-8" aria-hidden="true"></div>
-                </div>
+                <Transition
+                  :name="viewMode === 'list' ? 'collection-view-to-list' : 'collection-view-to-grid'"
+                  @after-enter="onBooksViewSettled"
+                  @enter-cancelled="onBooksViewSettled"
+                >
+                  <div v-if="viewMode === 'grid'" key="grid" class="collection-detail-grid md-shelf-grid">
+                    <BookCard
+                      v-for="item in renderedBooks"
+                      :key="item.id"
+                      :book="item"
+                      :progress="shelf.progressInfoFor(item.id) ?? undefined"
+                      :selecting="selecting"
+                      :selected="selectedIds.includes(item.id)"
+                      @open="onBookCardOpen"
+                      @drag="onBookDrag"
+                    />
+                  </div>
 
-                <div v-else class="collection-detail-list-card">
+                  <div v-else key="list" class="collection-detail-list-card">
                   <ol class="collection-detail-list" :class="{ 'is-selecting': selecting }">
                     <li
                       v-for="(item, index) in renderedBooks"
@@ -472,8 +473,9 @@
                       </button>
                     </li>
                   </ol>
-                  <div v-if="renderedBooks.length < displayBooks.length" ref="loadMoreSentinel" class="h-8" aria-hidden="true"></div>
-                </div>
+                  </div>
+                </Transition>
+                <div v-if="renderedBooks.length < displayBooks.length" ref="loadMoreSentinel" class="h-8" aria-hidden="true"></div>
               </div>
 
               <p v-else class="collection-detail-empty">
@@ -546,6 +548,7 @@ import type { Book, Collection } from '../types.ts';
 import BookCard from './BookCard.vue';
 import CollectionCard from './CollectionCard.vue';
 import DesktopScrollbar from './DesktopScrollbar.vue';
+import M3Shape from './M3Shape.vue';
 import MdIcon from './MdIcon.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import ShelfBatchBar from './ShelfBatchBar.vue';
@@ -581,6 +584,7 @@ function readSavedViewMode(): 'grid' | 'list' {
 const viewMode = ref<'grid' | 'list'>(readSavedViewMode());
 let viewSwitchToken = 0;
 let viewSwitchFrame = 0;
+let viewSwitchTimer: number | undefined;
 
 function restoreScrollTop(scroller: HTMLElement, savedTop: number) {
   const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
@@ -590,6 +594,12 @@ function restoreScrollTop(scroller: HTMLElement, savedTop: number) {
   }
 }
 
+function onBooksViewSettled() {
+  window.clearTimeout(viewSwitchTimer);
+  viewSwitchTimer = undefined;
+  if (booksStageEl.value) booksStageEl.value.style.minHeight = '';
+}
+
 function setViewMode(mode: 'grid' | 'list') {
   if (viewMode.value === mode) return;
   const scroller = pageEl.value;
@@ -597,18 +607,26 @@ function setViewMode(mode: 'grid' | 'list') {
   const savedTop = scroller?.scrollTop ?? 0;
   const prevHeight = stage?.offsetHeight ?? 0;
   const token = ++viewSwitchToken;
+  const reduceMotion = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (viewSwitchFrame) {
     window.cancelAnimationFrame(viewSwitchFrame);
     viewSwitchFrame = 0;
   }
+  window.clearTimeout(viewSwitchTimer);
   if (stage && prevHeight > 0) {
     stage.style.minHeight = `${prevHeight}px`;
   }
   viewMode.value = mode;
   try { localStorage.setItem(VIEW_MODE_KEY, mode); } catch {}
+  if (!reduceMotion) {
+    viewSwitchTimer = window.setTimeout(() => {
+      if (token === viewSwitchToken) onBooksViewSettled();
+    }, 380);
+  }
   void nextTick(() => {
     if (token !== viewSwitchToken) return;
-    if (stage) stage.style.minHeight = '';
+    if (reduceMotion && stage) stage.style.minHeight = '';
     if (!scroller || !scroller.isConnected || savedTop <= 0) return;
     restoreScrollTop(scroller, savedTop);
     viewSwitchFrame = window.requestAnimationFrame(() => {
@@ -960,6 +978,8 @@ function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | n
       source: cardCover,
       target: detailCover,
       layer,
+      overlaySource: cardCover,
+      overlayDirection: 'out',
       fromRect,
       toRect,
       duration: 380,
@@ -990,6 +1010,8 @@ function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | n
     target: cardCover,
     layer,
     cloneElement: detailCover,
+    overlaySource: cardCover,
+    overlayDirection: 'in',
     fromRect,
     toRect,
     duration: 280,
@@ -1624,6 +1646,8 @@ onBeforeUnmount(() => {
     window.cancelAnimationFrame(viewSwitchFrame);
     viewSwitchFrame = 0;
   }
+  window.clearTimeout(viewSwitchTimer);
+  viewSwitchTimer = undefined;
   document.documentElement.classList.remove('collection-detail-scroll-locked');
   window.removeEventListener('popstate', restoreFromHistory);
   window.removeEventListener('keydown', onKeydown);
@@ -1731,7 +1755,7 @@ html[data-platform="android"] .collection-detail-wash {
   right: max(-64px, calc(50% - 560px));
   width: 280px;
   height: 280px;
-  fill: var(--md-secondary-container);
+  color: var(--md-secondary-container);
   opacity: 0.36;
   transform: rotate(14deg);
   pointer-events: none;
@@ -1955,8 +1979,12 @@ html[data-platform="android"] .collection-detail-wash {
   border-radius: 16px;
   background: var(--md-surface-high);
   opacity: 0;
+  transform: translate(0, 0) rotate(0deg) scale(0.94);
+  will-change: transform, opacity;
   pointer-events: none;
-  transition: opacity 280ms var(--md-ease-decelerate), transform 340ms var(--md-ease-expressive);
+  transition:
+    opacity 160ms var(--md-ease-accelerate),
+    transform 180ms var(--md-ease-accelerate);
 }
 .collection-detail-cover-ghost img {
   width: 100%;
@@ -1964,18 +1992,22 @@ html[data-platform="android"] .collection-detail-wash {
   object-fit: cover;
   filter: saturate(0.88);
 }
-.collection-detail-cover-ghost.is-back-1 {
-  transform: translate(8px, 4px) rotate(3.2deg) scale(0.95);
-}
 .collection-detail-cover-ghost.is-back-2 {
   z-index: -2;
-  transform: translate(16px, 8px) rotate(6.4deg) scale(0.9);
 }
-.collection-detail-layer.is-settled .collection-detail-cover-ghost.is-back-1 {
+.collection-detail-layer.is-settled:not(.is-returning) .collection-detail-cover-ghost.is-back-1 {
   opacity: 0.72;
+  transform: translate(8px, 4px) rotate(3.2deg) scale(0.95);
+  transition:
+    opacity 260ms var(--md-ease-decelerate),
+    transform 420ms var(--md-ease-expressive);
 }
-.collection-detail-layer.is-settled .collection-detail-cover-ghost.is-back-2 {
+.collection-detail-layer.is-settled:not(.is-returning) .collection-detail-cover-ghost.is-back-2 {
   opacity: 0.42;
+  transform: translate(16px, 8px) rotate(6.4deg) scale(0.9);
+  transition:
+    opacity 280ms var(--md-ease-decelerate) 55ms,
+    transform 460ms var(--md-ease-expressive) 55ms;
 }
 
 .collection-detail-cover {
@@ -2389,19 +2421,9 @@ html[data-platform="android"] .collection-detail-cover {
 }
 
 .collection-detail-metric-badge {
-  display: grid;
-  place-items: center;
   flex: none;
-  width: 38px;
-  height: 38px;
-  border-radius: 13px;
-  background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
-}
-
-.collection-detail-metric-badge.is-tertiary {
-  background: var(--md-tertiary-container);
-  color: var(--md-on-tertiary-container);
+  width: 42px;
+  height: 42px;
 }
 
 .collection-detail-metric-text {
@@ -2429,6 +2451,7 @@ html[data-platform="android"] .collection-detail-cover {
 }
 
 .collection-detail-view-switch {
+  position: relative;
   display: inline-flex;
   align-items: center;
   padding: 3px;
@@ -2436,7 +2459,25 @@ html[data-platform="android"] .collection-detail-cover {
   background: var(--md-surface-container);
 }
 
+.collection-detail-view-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 34px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--md-surface);
+  box-shadow: 0 1px 4px -1px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent);
+  pointer-events: none;
+  transition: transform 280ms var(--md-ease-expressive);
+}
+.collection-detail-view-thumb.is-list {
+  transform: translateX(34px);
+}
+
 .collection-detail-view-btn {
+  position: relative;
+  z-index: 1;
   display: grid;
   place-items: center;
   width: 34px;
@@ -2444,17 +2485,63 @@ html[data-platform="android"] .collection-detail-cover {
   border-radius: 999px;
   color: var(--md-on-surface-variant);
   transition:
-    background-color 160ms var(--md-ease-decelerate),
-    color 160ms var(--md-ease-decelerate),
+    color 180ms var(--md-ease-decelerate),
     transform 200ms var(--md-ease-expressive);
 }
 .collection-detail-view-btn.is-active {
-  background: var(--md-surface);
   color: var(--md-primary);
-  box-shadow: 0 1px 4px -1px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent);
 }
 .collection-detail-view-btn:active {
   transform: scale(0.94);
+}
+
+.collection-detail-books-stage {
+  position: relative;
+}
+
+.collection-view-to-list-enter-active,
+.collection-view-to-grid-enter-active {
+  position: relative;
+  z-index: 1;
+  transform-origin: center top;
+  will-change: opacity, transform;
+  transition:
+    opacity 240ms var(--md-ease-decelerate) 40ms,
+    transform 300ms var(--md-ease-emphasized) 20ms;
+}
+
+.collection-view-to-list-leave-active,
+.collection-view-to-grid-leave-active {
+  position: absolute;
+  inset: 0 0 auto;
+  width: 100%;
+  z-index: 0;
+  pointer-events: none;
+  transform-origin: center top;
+  will-change: opacity, transform;
+  transition:
+    opacity 150ms var(--md-ease-accelerate),
+    transform 170ms var(--md-ease-accelerate);
+}
+
+/* 网格 -> 清单：网格轻缩退场，清单自下微浮入场 */
+.collection-view-to-list-leave-to {
+  opacity: 0;
+  transform: scale(0.98);
+}
+.collection-view-to-list-enter-from {
+  opacity: 0;
+  transform: translateY(10px) scale(0.992);
+}
+
+/* 清单 -> 网格：清单下沉淡出，网格轻展入场 */
+.collection-view-to-grid-leave-to {
+  opacity: 0;
+  transform: translateY(8px) scale(0.99);
+}
+.collection-view-to-grid-enter-from {
+  opacity: 0;
+  transform: scale(0.978);
 }
 
 /* 覆盖 md-shelf-grid 在书库详情页的内边距，与上文内容左对齐 */
@@ -2753,9 +2840,8 @@ html[data-platform="android"] .collection-detail-cover {
   }
 
   .collection-detail-metric-badge {
-    width: 34px;
-    height: 34px;
-    border-radius: 11px;
+    width: 36px;
+    height: 36px;
   }
 
   .collection-detail-metric-text {
@@ -2912,9 +2998,8 @@ html[data-platform="android"] .collection-detail-cover {
   }
 
   .collection-detail-metric-badge {
-    width: 30px;
-    height: 30px;
-    border-radius: 10px;
+    width: 32px;
+    height: 32px;
   }
 
   .collection-detail-metric-text dt {
@@ -2947,6 +3032,12 @@ html[data-platform="android"] .collection-detail-cover {
   .collection-detail-menu-item,
   .collection-detail-m3-progress-active,
   .collection-detail-m3-progress-track,
+  .collection-detail-view-thumb,
+  .collection-detail-view-btn,
+  .collection-view-to-list-enter-active,
+  .collection-view-to-list-leave-active,
+  .collection-view-to-grid-enter-active,
+  .collection-view-to-grid-leave-active,
   .collection-detail-menu-enter-active,
   .collection-detail-menu-leave-active {
     transition: none;

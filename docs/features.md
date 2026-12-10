@@ -13,7 +13,7 @@
 | 移动平台 | Android arm64-v8a / armeabi-v7a APK |
 | 核心链路 | 导入、原位置入库与智能存档、本地存档、恢复、书本详情、分页/滚动阅读、目录跳转、进度记忆、多级书库、收藏、自定义封面、导入进度与失败重试、应用内更新、运行日志查看与导出均可用 |
 | 尚未完成 | 标签功能尚未实现；书签功能尚未实现 |
-| 质量保障 | 有 `node:test` + jsdom 单元测试（797 条）与 `vue-tsc` 类型检查；没有 ESLint 或 E2E，关键阅读流程仍需手动回归 |
+| 质量保障 | 有 `node:test` + jsdom 单元测试（804 条）与 `vue-tsc` 类型检查；没有 ESLint 或 E2E，关键阅读流程仍需手动回归 |
 | 许可 | MIT，完整条款见 [`LICENSE`](../LICENSE) |
 
 ## 功能概览
@@ -40,7 +40,7 @@
 - 主页在同一个网格中紧接排列「继续阅读 → 书库 → 小说 → 漫画 → 其他」，不显示分类标题、不按类别强制换行；同类书本沿用所选排序，PDF 放在「其他」。继续阅读也可直接返回书库内上次阅读的作品。
 - 阅读器顶栏的星星可收藏 / 取消收藏本书，独立书本也支持收藏。导航中的「收藏」平铺展示所有已收藏书本（包含库内书本），支持排序、搜索和格式筛选，不显示继续阅读卡或书库；导入书籍的收藏重启后保留，示例书收藏随本次示例保留。
 - 打开书库可查看分卷、子书库与阅读进度，并在网格与清单之间切换。
-- 书本详情支持编辑书名和作者、重置单本阅读记录。EPUB 详情会显示可读取的简介和目录，点击章节可直接开始阅读。
+- 书本详情支持编辑书名和作者、重置单本阅读记录。EPUB 详情会显示可读取的简介和可折叠多级目录，点击章节可直接跳转阅读。
 - 卡片本身只负责打开与拖拽，也可从书本详情页（查看总页数、当前页、阅读时长）执行收藏、移库、管理存储与删除；批量删除 / 取消收藏走「选择」模式：收藏页的删除仅取消收藏，保留原书、书库归属和阅读进度；书架中的删除会移除书本。继续阅读卡片会在原有左侧窄栏中裁切展示封面，并向右渐变融入背景，不改变卡片尺寸；无封面时保留文字书脊。
 - 在「设置 → 导入偏好」开启「原位置入库」后，原生导入仅保存原文件引用而不复制文件进应用目录；同时支持开启「智能存储」，按可配置容量预算（64–4096 MB）自动转存高频冷打开的小说正文以加速打开。
 - 点击桌面左上角的 HOMURA 主图标可返回主页，同时退出当前书库、多选和筛选，恢复默认书名排序。
@@ -68,7 +68,7 @@
 - 阅读工具栏在无操作 2.2 秒后自动隐藏；设置抽屉或目录抽屉打开时不会自动隐藏。手机端抽屉可从顶部拖拽条或卡片留白处上拖到状态栏下方，下拉先回默认档、继续下拉才关闭；桌面侧栏抽屉支持向右拖动收回。
 - 阅读书库内作品时，翻页和滚动到首尾会停留在当前书本。目录抽屉的「书库」页签按进入阅读器时的顺序列出书库内的作品，高亮当前书本，可在此手动切换。
 - 鼠标和触屏均支持横向跟手翻页。短点在松手时生效，画布左右各 20%（每侧最多 180px）对应左右方向键，中间区域切换工具栏。长按达到 300ms 或移动达到 8px 后不再视为点击，滑动不足翻页距离会回弹。
-- 目录支持 PDF 书签、CHM 多级目录、漫画页码与小说/EPUB 章节跳转。大量漫画页码按窗口渲染，可输入页码直达；Android 本地 PDF 优先使用系统渲染器，其他场景由 pdf.js 按需渲染。PDF 首屏显示后再解析内置书签，本地书签目录会缓存；没有内置书签时显示页码网格。目录展开状态不会持久化，目前也无法添加自定义书签。
+- 目录支持可折叠的 PDF、CHM 和 EPUB 多级目录，以及漫画页码和普通小说章节跳转。大量漫画页码按窗口渲染，可输入页码直达；Android 本地 PDF 优先使用系统渲染器，其他场景由 pdf.js 按需渲染。PDF 首屏显示后再解析内置书签，本地书签目录会缓存；没有内置书签时显示页码网格。目录展开状态不会持久化，目前也无法添加自定义书签。
 
 ### 主题与表面
 
@@ -107,6 +107,7 @@ Android 端可在「设置 → 阅读」里打开「用音量键翻页」：音�
 - 阅读进度写入做了 350 ms 防抖，并在关闭阅读器、页面卸载或切到后台时补写。
 - 应用内更新会从 GitHub Releases 读取最新版本，下载安装包后交给系统安装；下载只校验字节数是否完整，没有签名/哈希校验，请以官方仓库发布为准。
 - `localStorage` 保存主题偏好、表面模式、阅读纸面模式、翻页过渡样式、手机底栏样式、阅读器默认排版、桌面侧栏折叠状态、智能存储偏好、封面缩略图迁移版本与 SQLite 镜像 dirty 标记等（绝不明文保存 WebDAV 密码）。
+- 运行日志默认关闭。在设置中开启捕获后，最近 300 条记录保存在本机。日志页可搜索、筛选、折叠重复记录并复制诊断报告。
 - 每本书会记住阅读方向、单双页、首页单排、跟随原书排版、字号、字体、西文字体、行距、页边距和条漫尺寸；目录状态不会持久化，书签功能尚未实现。
 - 应用不上传原文件、书籍内容或封面。主动启用 WebDAV 后，进度、收藏、书库名称与归属及内容指纹会发送到你指定的服务器；各设备需自行导入相同原文件，排版设置仍保留在本机。
 - WebDAV 需已存在的 HTTPS 目录、强 ETag 与条件写入支持；原生端密码保存在应用私有凭据文件中，纯 Web 端密码仅存于当前会话内存，移除连接时一并清除。真实 NAS 与 Android 完整同步链路仍未实测，服务器要求与协议见 [`references/sync-protocol.md`](../references/sync-protocol.md)。
@@ -130,7 +131,7 @@ homura-reader/
 │   │   └── styles/             # tokens / base / library / overlays / controls /
 │   │                           # canvas / legacy / theme-picker / content / mobile-sheets
 │   ├── stores/                 # 9 个 setup store：theme / shelf / reader / ui / settings / importProgress / updates / sync / runtimeLogs
-│   ├── services/               # 101 个：解析、存储、平台适配、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
+│   ├── services/               # 104 个：解析、存储、平台适配、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
 │   │   ├── parsers.ts / epubParser.ts / epubType.ts / epubColumns.ts / epubCss.ts / epubLinks.ts
 │   │   ├── pagination.ts / readerLayout.ts / systemFonts.ts / pageTurn.ts / pageTurnWebGL.ts / pageSnapshot.ts / readerImagePreview.ts
 │   │   ├── pdf.ts / pdfOutline.ts / mobi.ts / markdown.ts / textEncoding.ts
@@ -146,9 +147,9 @@ homura-reader/
 │   │                           # useReaderBackDismiss / useAndroidBackExit / useSettingsTransition /
 │   │                           # useVolumeKeys / usePanelResizeTransition / useSpringExpand /
 │   │                           # useReaderChromeContrast / useVisibleBookCover
-│   └── components/             # 59 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
+│   └── components/             # 62 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
 │                               # ReaderModal、PaginatedView、WebtoonView、ReaderImagePreview、DesktopIsland、SettingsView 等
-├── tests/                      # 99 个 .test.mjs（node:test + jsdom）
+├── tests/                      # 101 个 .test.mjs（node:test + jsdom）
 ├── scripts/                    # check-dark-glow / free-dev-port / generate-icons / release-notes /
 │                               # sync-android-icons / patch-android-manifest
 ├── references/                 # MD3 组件写法、token、双端浮层规范、桌面灵动胶囊、bottom sheet、WebDAV 同步协议
@@ -171,7 +172,7 @@ npm run build      # tauri build，Tauri 会先构建前端再打包安装包
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，797 条用例，覆盖解析、书名/作者排序与拼音搜索、同名识别、书库归属、目录分组、阅读手势、翻页几何、抽屉拖动、多语言、WebDAV 同步与阅读模式恢复 |
+| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，804 条用例，覆盖解析、书名/作者排序与拼音搜索、同名识别、书库归属、目录分组、阅读手势、翻页几何、抽屉拖动、多语言、WebDAV 同步与阅读模式恢复 |
 | `npm run typecheck` | `vue-tsc --noEmit`，类型检查（当前 0 报错） |
 | `npm run dev:vite` | 只启动 Vite 开发服务器，端口固定为 `5173`，支持 HMR |
 | `npm run build:vite` | `check:dark-glow` + 构建前端到 `dist/`，是最快的构建验证 |
@@ -208,7 +209,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev pat
 开发和代码约束以仓库根目录的 [`AGENTS.md`](../AGENTS.md) 为准。提交前至少运行：
 
 ```bash
-npm test          # 单元测试（797 条）
+npm test          # 单元测试（804 条）
 npm run typecheck # vue-tsc 类型检查
 npm run build:vite
 ```
@@ -235,4 +236,4 @@ CI 只在推送 `v*` 标签或手动触发 `workflow_dispatch` 时运行，不�
 - 目录可以跳转，但目录状态不保存；书签功能尚未实现。
 - 书架搜索支持书名、作者与拼音匹配，但标签筛选尚未实现。
 - macOS 安装包尚未签名/公证，首次启动需要手动放行。
-- 项目提供书名与作者检索、同名识别、书库归属、目录分组、手势判定、翻页几何、抽屉双档拖动、多语言词典、WebDAV 同步和阅读模式恢复等单元测试（`npm test`，797 条），配合 `npm run typecheck` 做类型检查；但没有 E2E、覆盖不到完整阅读流程，也没有 ESLint，改动后仍需执行构建并手动回归关键阅读流程。
+- 项目提供书名与作者检索、同名识别、书库归属、目录分组、手势判定、翻页几何、抽屉双档拖动、多语言词典、WebDAV 同步和阅读模式恢复等单元测试（`npm test`，804 条），配合 `npm run typecheck` 做类型检查；但没有 E2E、覆盖不到完整阅读流程，也没有 ESLint，改动后仍需执行构建并手动回归关键阅读流程。

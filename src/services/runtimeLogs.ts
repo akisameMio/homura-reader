@@ -1,8 +1,8 @@
 /* ============================================================================
    HOMURA · 运行日志
    ----------------------------------------------------------------------------
-   只在本机保留最近 300 条运行日志。默认只记录 error，用户可在设置中降低
-   等级或关闭捕获。日志写入走防抖缓存，避免 console 高频输出拖慢界面。
+   只在本机保留最近 300 条运行日志。默认关闭捕获，用户可在设置中手动开启
+   并调整等级。日志写入走防抖缓存，避免 console 高频输出拖慢界面。
    ========================================================================== */
 
 export type RuntimeLogLevel = 'info' | 'warning' | 'error';
@@ -28,7 +28,7 @@ const PERSIST_DELAY = 240;
 
 let entrySequence = 0;
 let entries: RuntimeLogEntry[] = readPersistedLogs();
-let captureEnabled = true;
+let captureEnabled = false;
 let minimumLevel: RuntimeLogLevel = 'error';
 let captureInstalled = false;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -145,14 +145,72 @@ export function formatRuntimeLogSource(source: string) {
   return source === 'APP' ? 'APP' : `APP · ${source}`;
 }
 
+export interface CollapsedRuntimeLogEntry {
+  entry: RuntimeLogEntry;
+  count: number;
+  oldestAt: number;
+}
+
+export interface HighlightSegment {
+  text: string;
+  match: boolean;
+}
+
+function localDateKey(at: number) {
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) return 'unknown';
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+// 合并同一自然日内相邻的重复日志（相同等级、来源、消息与堆栈），保留最新时间戳并记录最早触发时间。
+export function collapseAdjacentRuntimeLogs(list: RuntimeLogEntry[]): CollapsedRuntimeLogEntry[] {
+  const result: CollapsedRuntimeLogEntry[] = [];
+  for (const entry of list) {
+    const prev = result[result.length - 1];
+    if (
+      prev
+      && prev.entry.level === entry.level
+      && prev.entry.source === entry.source
+      && prev.entry.message === entry.message
+      && (prev.entry.detail || '') === (entry.detail || '')
+      && localDateKey(prev.entry.at) === localDateKey(entry.at)
+    ) {
+      prev.count += 1;
+      prev.oldestAt = Math.min(prev.oldestAt, entry.at);
+    } else {
+      result.push({ entry, count: 1, oldestAt: entry.at });
+    }
+  }
+  return result;
+}
+
+function literalLogQuery(query: string, flags: 'iu' | 'giu') {
+  const keyword = query.trim();
+  return keyword ? new RegExp(keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags) : null;
+}
+
+export function splitHighlightSegments(text: string, query: string): HighlightSegment[] {
+  const pattern = literalLogQuery(query, 'giu');
+  if (!pattern || !text) return [{ text, match: false }];
+  const segments: HighlightSegment[] = [];
+  let cursor = 0;
+  for (const { 0: matched, index } of text.matchAll(pattern)) {
+    if (index > cursor) segments.push({ text: text.slice(cursor, index), match: false });
+    segments.push({ text: matched, match: true });
+    cursor = index + matched.length;
+  }
+  if (cursor < text.length) segments.push({ text: text.slice(cursor), match: false });
+  return segments.length ? segments : [{ text, match: false }];
+}
+
 // 搜索同时覆盖消息、来源、等级与堆栈，方便按错误关键字或模块名定位。
 export function matchesRuntimeLogQuery(entry: RuntimeLogEntry, query: string) {
-  const keyword = query.trim().toLowerCase();
-  if (!keyword) return true;
+  const pattern = literalLogQuery(query, 'iu');
+  if (!pattern) return true;
   const haystack = [entry.message, entry.source, entry.level, entry.detail || '', formatRuntimeLogTimestamp(entry.at)]
-    .join('\n')
-    .toLowerCase();
-  return haystack.includes(keyword);
+    .join('\n');
+  return pattern.test(haystack);
 }
 
 export function subscribeRuntimeLogs(listener: (entries: RuntimeLogEntry[]) => void) {

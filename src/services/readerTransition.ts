@@ -227,6 +227,8 @@ export function playSharedCoverFlight({
   target,
   layer,
   cloneElement,
+  overlaySource,
+  overlayDirection,
   fromRect,
   toRect,
   duration = 420,
@@ -239,6 +241,8 @@ export function playSharedCoverFlight({
   target: HTMLElement;
   layer: HTMLElement;
   cloneElement?: HTMLElement;
+  overlaySource?: HTMLElement | null;
+  overlayDirection?: 'out' | 'in';
   fromRect?: DOMRect | null;
   toRect?: DOMRect | null;
   duration?: number;
@@ -280,14 +284,84 @@ export function playSharedCoverFlight({
 
   const face = (cloneElement ?? target).cloneNode(true) as HTMLElement;
   Object.assign(face.style, {
+    position: 'relative',
     width: '100%',
     height: '100%',
+    aspectRatio: 'auto',
     borderRadius: '0',
     boxShadow: 'none',
     transform: 'none',
     transition: 'none',
     opacity: '1'
   });
+  const faceImg = face.querySelector<HTMLImageElement>(':scope > img');
+  if (faceImg) {
+    Object.assign(faceImg.style, {
+      position: 'absolute',
+      inset: '0',
+      width: '100%',
+      height: '100%',
+      objectFit: 'cover'
+    });
+  }
+
+  let overlayAnim: Animation | null = null;
+  const overlayNodes = overlaySource && overlayDirection
+    ? [...overlaySource.querySelectorAll<HTMLElement>(
+        ':scope > .md-collection-badges, :scope > .book-badges, :scope > .book-progress-track'
+      )]
+    : [];
+  if (overlayNodes.length) {
+    const overlayHost = document.createElement('div');
+    overlayHost.setAttribute('aria-hidden', 'true');
+    if (overlayDirection === 'out') {
+      Object.assign(overlayHost.style, {
+        position: 'absolute',
+        left: '50%',
+        top: '50%',
+        width: `${from.width}px`,
+        height: `${from.height}px`,
+        transform: `translate(-50%, -50%) scale(${1 / scale})`,
+        transformOrigin: 'center center',
+        pointerEvents: 'none',
+        zIndex: '4'
+      });
+    } else {
+      Object.assign(overlayHost.style, {
+        position: 'absolute',
+        inset: '0',
+        pointerEvents: 'none',
+        zIndex: '4'
+      });
+    }
+    for (const node of overlayNodes) {
+      overlayHost.append(node.cloneNode(true));
+    }
+    face.append(overlayHost);
+
+    if (overlayDirection === 'out') {
+      overlayAnim = overlayHost.animate(
+        [{ opacity: 1 }, { opacity: 0 }],
+        {
+          duration: Math.min(160, Math.round(duration * 0.42)),
+          easing: 'cubic-bezier(0.3, 0, 0.8, 0.15)',
+          fill: 'both'
+        }
+      );
+    } else {
+      const fadeDelay = Math.round(duration * 0.38);
+      overlayAnim = overlayHost.animate(
+        [{ opacity: 0 }, { opacity: 1 }],
+        {
+          delay: fadeDelay,
+          duration: Math.max(120, duration - fadeDelay),
+          easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)',
+          fill: 'both'
+        }
+      );
+    }
+  }
+
   flight.append(face);
   layer.append(flight);
 
@@ -349,6 +423,7 @@ export function playSharedCoverFlight({
     flight.remove();
     movement.cancel();
     secondary?.cancel();
+    overlayAnim?.cancel();
   }
 
   window.addEventListener('resize', finish, { once: true });

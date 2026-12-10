@@ -503,14 +503,31 @@
       border-radius: var(--md-shelf-cover-radius);
       background: var(--md-secondary-container);
       pointer-events: none;
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      transition:
+        opacity 220ms var(--md-ease-decelerate) 35ms,
+        transform 280ms var(--md-ease-expressive) 35ms;
     }
     .md-collection-stack::after {
       inset: 1.5% 6% 6%;
       background: color-mix(in oklab, var(--md-secondary-container) 84%, var(--md-on-secondary-container));
+      transition:
+        opacity 200ms var(--md-ease-decelerate),
+        transform 240ms var(--md-ease-expressive);
     }
     .md-collection-stack.is-flight-hidden::before,
     .md-collection-stack.is-flight-hidden::after {
-      visibility: hidden;
+      opacity: 0;
+      transition:
+        opacity 120ms var(--md-ease-accelerate),
+        transform 140ms var(--md-ease-accelerate);
+    }
+    .md-collection-stack.is-flight-hidden::before {
+      transform: translateY(8px) scale(0.96);
+    }
+    .md-collection-stack.is-flight-hidden::after {
+      transform: translateY(5px) scale(0.98);
     }
     .md-collection-stack > .md-shelf-cover {
       position: absolute;
@@ -643,7 +660,9 @@
       .md-filter-chip::before,
       .md-menu-item,
       .md-card,
-      .md-card::after {
+      .md-card::after,
+      .md-collection-stack::before,
+      .md-collection-stack::after {
         transition: none;
       }
     }

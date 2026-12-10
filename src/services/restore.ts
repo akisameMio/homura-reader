@@ -1194,6 +1194,7 @@ export async function readStoredBook(
   book.loadOutline = parsed.loadOutline || null;
   book.chmOutline = parsed.chmOutline || null;
   book.chmLoadChapters = parsed.chmLoadChapters || null;
+  book.epubOutline = parsed.epubOutline || null;
   book.chapters = parsed.chapters;
   book.epubStyleSheets = parsed.epubStyleSheets;
   book.nativeArchiveId = (parsed.nativeArchiveId || undefined) as string | undefined;

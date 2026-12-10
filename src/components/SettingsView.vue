@@ -383,7 +383,7 @@
             class="settings-topbar md-topbar-fade"
             :style="isCompact ? { paddingTop: 'env(safe-area-inset-top)' } : null"
           >
-            <div class="settings-topbar-inner" :class="{ 'is-log-searching': activeSection === 'logs' && logSearchOpen }">
+            <div class="settings-topbar-inner">
               <MdIconButton
                 ref="backButtonRef"
                 type="button"
@@ -396,60 +396,12 @@
               <div class="settings-topbar-title">
                 <h1 class="md-topbar-title">{{ t(sectionTitles[activeSection]) }}</h1>
               </div>
-              <div v-if="activeSection === 'logs'" class="settings-topbar-actions">
-                <div v-if="logSearchOpen" class="settings-log-search" role="search">
-                  <MdIcon name="search" :size="19" />
-                  <input
-                    ref="logSearchInputRef"
-                    v-model="logQuery"
-                    type="text"
-                    inputmode="search"
-                    enterkeyhint="search"
-                    autocomplete="off"
-                    spellcheck="false"
-                    :placeholder="t('搜索日志')"
-                    :aria-label="t('搜索日志')"
-                    @keydown.esc.stop="closeLogSearch"
-                  />
-                  <MdIconButton
-                    type="button"
-                    class="settings-log-search-close"
-                    :aria-label="t('关闭搜索')"
-                    :title="t('关闭搜索')"
-                    @click="closeLogSearch"
-                  >
-                    <MdIcon name="close" :size="18" />
-                  </MdIconButton>
-                </div>
-                <div v-else class="settings-log-actions">
-                  <MdIconButton
-                    type="button"
-                    preserve-user-activation
-                    class="settings-log-action"
-                    :aria-label="t('搜索日志')"
-                    :title="t('搜索日志')"
-                    @click="openLogSearch"
-                  >
-                    <MdIcon name="search" :size="22" />
-                  </MdIconButton>
-                  <MdIconButton
-                    type="button"
-                    preserve-user-activation
-                    class="settings-log-action"
-                    :aria-label="t('导出日志')"
-                    :title="t('导出日志')"
-                    :disabled="!filteredLogs.length || logExporting"
-                    @click="exportLogs"
-                  >
-                    <MdIcon name="ios_share" :size="22" />
-                  </MdIconButton>
-                </div>
-              </div>
             </div>
           </header>
           <div
             ref="detailScrollRef"
             class="settings-detail-scroll"
+            :class="{ 'is-fixed-viewport': activeSection === 'logs' }"
             :style="isCompact ? { paddingTop: 'calc(var(--settings-detail-topbar-height, 104px) + env(safe-area-inset-top, 0px))' } : null"
           >
           <div class="settings-detail">
@@ -885,18 +837,14 @@
                 <h2 id="settings-usage-heading">{{ t('本机用量') }}</h2>
                 <div class="settings-list">
                   <div class="settings-list-row">
-                    <span class="settings-row-icon">
-                      <MdIcon name="folder_open" />
-                    </span>
+                    <M3Shape name="cookie-4" icon="folder_open" :icon-size="20" tone="surface" class="settings-row-icon" />
                     <span class="settings-value-copy">
                       <b>{{ t('原始文件与缓存') }}</b>
                     </span>
                     <b class="settings-row-value">{{ storageNativeText }}</b>
                   </div>
                   <div class="settings-list-row">
-                    <span class="settings-row-icon">
-                      <MdIcon name="database" />
-                    </span>
+                    <M3Shape name="clover-4" icon="database" :icon-size="20" tone="surface" class="settings-row-icon" />
                     <span class="settings-value-copy">
                       <b>{{ t('WebView 本地数据') }}</b>
                     </span>
@@ -950,102 +898,7 @@
               </section>
             </template>
             <SyncSettings v-else-if="activeSection === 'sync'" />
-            <template v-else-if="activeSection === 'logs'">
-              <div class="settings-detail-hero settings-logs-hero">
-                <div class="settings-detail-hero-heading">
-                  <span class="settings-detail-hero-icon" aria-hidden="true"><MdIcon name="history" /></span>
-                  <h2>{{ settings.runtimeLogCapture ? t('记录中') : t('已暂停') }}</h2>
-                </div>
-                <dl class="settings-logs-summary">
-                  <div>
-                    <dt>{{ t('信息') }}</dt>
-                    <dd>{{ runtimeLogs.infoCount }}</dd>
-                  </div>
-                  <div>
-                    <dt>{{ t('警告') }}</dt>
-                    <dd>{{ runtimeLogs.warningCount }}</dd>
-                  </div>
-                  <div>
-                    <dt>{{ t('错误') }}</dt>
-                    <dd>{{ runtimeLogs.errorCount }}</dd>
-                  </div>
-                </dl>
-              </div>
-              <section class="settings-detail-group" aria-labelledby="settings-log-settings-heading">
-                <h2 id="settings-log-settings-heading">{{ t('记录偏好') }}
-                  <MdInfoHint :label="t('记录偏好')">{{ t('启用捕获后，用户操作记录不受日志等级影响；等级控制控制台诊断信息。日志只保存在本机，不会随同步上传。') }}</MdInfoHint>
-                </h2>
-                <div class="settings-list">
-                  <MdSwitch
-                    class="settings-list-row"
-                    :model-value="settings.runtimeLogCapture"
-                    @update:model-value="settings.setRuntimeLogCapture"
-                  >
-                    <span class="settings-value-copy"><b>{{ t('日志捕获') }}</b></span>
-                  </MdSwitch>
-                  <SettingsSelectRow
-                    :label="t('日志等级')"
-                    :model-value="settings.runtimeLogLevel"
-                    :options="logLevelOptions"
-                    @update:model-value="settings.setRuntimeLogLevel"
-                  />
-                </div>
-              </section>
-              <section class="settings-detail-group" aria-labelledby="settings-recent-log-heading">
-                <div class="settings-log-section-heading">
-                  <h2 id="settings-recent-log-heading">{{ t('最近记录') }}</h2>
-                  <span class="settings-log-count">{{ t('{0} 条记录', { 0: filteredLogs.length }) }}</span>
-                  <button
-                    type="button"
-                    class="settings-text-button settings-log-clear"
-                    :class="{ 'is-armed': logsClearArmed }"
-                    :disabled="runtimeLogs.entries.length === 0"
-                    @click="requestLogClear"
-                  >
-                    {{ logsClearArmed ? t('确认清空日志') : t('清空全部日志') }}
-                  </button>
-                </div>
-                <div role="status">
-                  <p v-if="logActionNote" class="settings-log-action-note">{{ logActionNote }}</p>
-                </div>
-                <div class="settings-list settings-log-panel">
-                  <div class="settings-log-filter">
-                    <MdSegmentedControl
-                      :model-value="logFilter"
-                      :options="logFilterOptions"
-                      :aria-label="t('筛选日志等级')"
-                      @update:model-value="setLogFilter"
-                    />
-                  </div>
-                  <ul v-if="filteredLogs.length" class="settings-log-list" role="list">
-                    <li v-for="entry in filteredLogs" :key="entry.id" class="settings-log-entry" :class="`is-${entry.level}`">
-                      <span class="settings-row-icon settings-log-marker" aria-hidden="true">
-                        <MdIcon :name="entry.level === 'error' ? 'error' : entry.level === 'warning' ? 'warning' : entry.source === 'operation' ? 'history' : 'info'" />
-                      </span>
-                      <div class="settings-log-entry-body">
-                        <p class="settings-log-message">{{ entry.message }}</p>
-                        <div class="settings-log-meta">
-                          <span>{{ t(entry.level === 'info' ? '信息' : entry.level === 'warning' ? '警告' : '错误') }}</span>
-                          <span>{{ entry.source === 'operation' ? t('用户操作') : formatRuntimeLogSource(entry.source) }}</span>
-                          <time class="settings-log-time">{{ formatRuntimeLogTimestamp(entry.at) }}</time>
-                        </div>
-                        <details v-if="entry.detail" class="settings-log-detail">
-                          <summary><MdIcon name="expand_more" :size="16" />{{ t('查看详情') }}</summary>
-                          <pre>{{ entry.detail }}</pre>
-                        </details>
-                      </div>
-                    </li>
-                  </ul>
-                  <div v-else class="settings-log-empty">
-                    <span class="settings-row-icon" aria-hidden="true"><MdIcon :name="logSearchActive ? 'search' : 'history'" /></span>
-                    <div>
-                      <b>{{ logSearchActive || logFilter !== 'all' ? t('没有匹配的日志') : !settings.runtimeLogCapture ? t('日志捕获已关闭。') : t('暂无日志') }}</b>
-                      <p v-if="logSearchActive">{{ t('换个关键词，或切换等级再试试。') }}</p>
-                    </div>
-                  </div>
-                </div>
-              </section>
-            </template>
+            <RuntimeLogsSettings v-else-if="activeSection === 'logs'" />
             <template v-else-if="activeSection === 'about'">
               <div class="settings-detail-hero settings-about-hero">
                 <img :src="logoUrl" :alt="t('HOMURA 应用图标')" />
@@ -1063,9 +916,7 @@
                 <div class="settings-list">
                   <button type="button" class="settings-list-row" aria-haspopup="dialog"
                     :aria-expanded="updates.updateDialogOpen" @click="openUpdatePanel($event, updates.handlePrimaryUpdateAction)">
-                    <span class="settings-row-icon">
-                      <MdIcon name="update" />
-                    </span>
+                    <M3Shape name="sunny" icon="update" :icon-size="20" tone="surface" class="settings-row-icon" />
                     <span class="settings-value-copy">
                       <b>{{ hasPendingInstall ? t('继续安装') : t('检查更新') }}</b>
                     </span>
@@ -1079,9 +930,7 @@
                     :aria-expanded="updates.changelogOpen"
                     @click="openUpdatePanel($event, updates.openChangelog)"
                   >
-                    <span class="settings-row-icon">
-                      <MdIcon name="article" />
-                    </span>
+                    <M3Shape name="cookie-4" icon="article" :icon-size="20" tone="surface" class="settings-row-icon" />
                     <span class="settings-value-copy">
                       <b>{{ t('更新日志') }}</b>
                     </span>
@@ -1094,9 +943,7 @@
                 <h2 id="settings-open-source-heading">{{ t('开源信息') }}</h2>
                 <div class="settings-list">
                   <button type="button" class="settings-list-row" @click="openRepository">
-                    <span class="settings-row-icon">
-                      <MdIcon name="open_in_new" />
-                    </span>
+                    <M3Shape name="gem" icon="open_in_new" :icon-size="20" tone="surface" class="settings-row-icon" />
                     <span class="settings-value-copy">
                       <b>{{ t('开源仓库') }}</b>
                     </span>
@@ -1104,9 +951,7 @@
                     <MdIcon name="chevron_right" />
                   </button>
                   <button type="button" class="settings-list-row" @click="openLicense">
-                    <span class="settings-row-icon">
-                      <MdIcon name="info" />
-                    </span>
+                    <M3Shape name="clover-4" icon="info" :icon-size="20" tone="surface" class="settings-row-icon" />
                     <span class="settings-value-copy">
                       <b>{{ t('开源许可') }}</b>
                     </span>
@@ -1186,7 +1031,7 @@
             </template>
             <template v-else-if="activeSection === 'debug'">
               <div class="settings-detail-hero settings-detail-hero-heading">
-                <span class="settings-detail-hero-icon" aria-hidden="true"><MdIcon name="science" /></span>
+                <M3Shape name="cookie-7" icon="science" :icon-size="25" tone="primary" class="settings-detail-hero-icon" />
                 <h2>{{ t('调试与实验功能') }}</h2>
               </div>
               <section class="settings-detail-group" aria-labelledby="settings-debug-general-heading">
@@ -1198,7 +1043,7 @@
                     @update:model-value="settings.setBlockStartupUpdateCheck"
                   >
                     <span class="settings-debug-switch-label">
-                      <span class="settings-row-icon"><MdIcon name="update" /></span>
+                      <M3Shape name="sunny" icon="update" :icon-size="20" tone="surface" class="settings-row-icon" />
                       <span class="settings-value-copy"><b>{{ t('启动时屏蔽自动检查更新') }}</b></span>
                     </span>
                   </MdSwitch>
@@ -1208,7 +1053,7 @@
                     @update:model-value="settings.setShowFullscreenButton"
                   >
                     <span class="settings-debug-switch-label">
-                      <span class="settings-row-icon"><MdIcon name="fullscreen" /></span>
+                      <M3Shape name="gem" icon="fullscreen" :icon-size="20" tone="surface" class="settings-row-icon" />
                       <span class="settings-value-copy"><b>{{ t('显示全屏按钮') }}</b></span>
                     </span>
                   </MdSwitch>
@@ -1218,12 +1063,12 @@
                 <h2 id="settings-demo-heading">{{ t('示例内容') }}</h2>
                 <div class="settings-list">
                   <button type="button" class="settings-list-row" @click="addDemoManga">
-                    <span class="settings-row-icon"><MdIcon name="auto_stories" /></span>
+                    <M3Shape name="cookie-4" icon="auto_stories" :icon-size="20" tone="surface" class="settings-row-icon" />
                     <span class="settings-value-copy"><b>{{ t('添加示例漫画') }}</b></span>
                     <MdIcon name="add" />
                   </button>
                   <button type="button" class="settings-list-row" @click="addDemoNovel">
-                    <span class="settings-row-icon"><MdIcon name="article" /></span>
+                    <M3Shape name="clover-4" icon="article" :icon-size="20" tone="surface" class="settings-row-icon" />
                     <span class="settings-value-copy"><b>{{ t('添加示例小说') }}</b></span>
                     <MdIcon name="add" />
                   </button>
@@ -1235,7 +1080,7 @@
             </template>
           </div>
           </div>
-          <DesktopScrollbar :target="detailScrollRef" :disabled="!detailSettled || returningDetail" />
+          <DesktopScrollbar :target="detailScrollRef" :disabled="!detailSettled || returningDetail || activeSection === 'logs'" />
         </div>
       </div>
     </section>
@@ -1296,14 +1141,6 @@ import type { DiskStorageStats } from '../services/storageStats.ts';
 import { formatBytes, isAndroid } from '../services/platform.ts';
 import { openGitHubUrl } from '../services/external.ts';
 import { LICENSE_PAGE_URL, REPOSITORY_URL } from '../services/updates.ts';
-import {
-  formatRuntimeLogSource,
-  formatRuntimeLogTimestamp,
-  matchesRuntimeLogQuery,
-  type RuntimeLogFilter,
-  type RuntimeLogLevel
-} from '../services/runtimeLogs.ts';
-import { deliverRuntimeLogExport, formatRuntimeLogEntries, runtimeLogExportFileName } from '../services/runtimeLogExport.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useReaderStore } from '../stores/reader.ts';
 import { useSettingsStore } from '../stores/settings.ts';
@@ -1323,6 +1160,7 @@ import { createSettingsTransition, measureSettingsTransition, settingsSelectBack
 import { readSettingsSection, sectionTitles, type SettingsSection } from '../services/settingsSectionHistory.ts';
 import { pageScrollMemory, restoreElementScrollTop } from '../services/pageScrollMemory.ts';
 import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
+import M3Shape from './M3Shape.vue';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
@@ -1334,6 +1172,7 @@ import ThemeSwatchGrid from './ThemeSwatchGrid.vue';
 import SettingsInterfacePreview from './SettingsInterfacePreview.vue';
 import SettingsSelectRow from './SettingsSelectRow.vue';
 import SyncSettings from './SyncSettings.vue';
+import RuntimeLogsSettings from './RuntimeLogsSettings.vue';
 import DesktopScrollbar from './DesktopScrollbar.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
@@ -1368,33 +1207,12 @@ const webtoonOptions = [
   { value: 'medium', label: WEBTOON_FIT_LABELS.medium },
   { value: 'wide', label: WEBTOON_FIT_LABELS.wide }
 ];
-const logLevelOptions: { value: RuntimeLogLevel; label: string }[] = [
-  { value: 'error', label: '错误' },
-  { value: 'warning', label: '警告' },
-  { value: 'info', label: '信息' }
-];
-const logFilterOptions = [
-  { value: 'all', label: '全部' },
-  { value: 'info', label: '信息' },
-  { value: 'warning', label: '警告' },
-  { value: 'error', label: '错误' }
-];
-
 const emit = defineEmits(['detail-change']);
 const activeSection = ref<SettingsSection | null>(null);
 const openingAnchor = shallowRef<ReturnType<typeof measureSettingsTransition>['anchor']>(null);
 const detailSettled = ref(false);
 const returningDetail = ref(false);
 const detailInsets = shallowRef<{ left: string; right: string }>();
-const logFilter = ref<RuntimeLogFilter>('all');
-const logsClearArmed = ref(false);
-let logsClearTimer: ReturnType<typeof setTimeout> | null = null;
-const logSearchOpen = ref(false);
-const logQuery = ref('');
-const logSearchInputRef = shallowRef<HTMLInputElement | null>(null);
-const logExporting = ref(false);
-const logActionNote = ref('');
-let logActionNoteTimer: ReturnType<typeof setTimeout> | null = null;
 const pageRef = shallowRef<HTMLElement | null>(null);
 const readingCardRef = shallowRef<HTMLElement | null>(null);
 const readingBodyRef = shallowRef<HTMLElement | null>(null);
@@ -1564,13 +1382,6 @@ const diskSegments = computed(() => {
 const storageTotalText = computed(() =>
   diskSegments.value ? formatBytes(diskSegments.value.totalBytes) : ''
 );
-const filteredLogs = computed(() => {
-  const keyword = logQuery.value.trim();
-  return runtimeLogs.newestFirst.filter(entry =>
-    (logFilter.value === 'all' || entry.level === logFilter.value) && matchesRuntimeLogQuery(entry, keyword)
-  );
-});
-const logSearchActive = computed(() => logQuery.value.trim().length > 0);
 const logTotalText = computed(() => t('{0} 条记录', { 0: runtimeLogs.entries.length }));
 const syncStatusBadge = computed(() => {
   if (!sync.config.url) return t('暂无信息');
@@ -1609,87 +1420,6 @@ function setFontSize(value: number | string) {
   settings.setReaderDefault('fontSize', Number(value));
 }
 
-function setLogFilter(value: string | number) {
-  const next = value as RuntimeLogFilter;
-  if (next === 'all' || next === 'info' || next === 'warning' || next === 'error') {
-    logFilter.value = next;
-  }
-}
-
-function disarmLogClear() {
-  logsClearArmed.value = false;
-  if (logsClearTimer) {
-    clearTimeout(logsClearTimer);
-    logsClearTimer = null;
-  }
-}
-
-function requestLogClear() {
-  if (!logsClearArmed.value) {
-    logsClearArmed.value = true;
-    logsClearTimer = setTimeout(disarmLogClear, 4000);
-    return;
-  }
-  runtimeLogs.clear();
-  disarmLogClear();
-}
-
-function openLogSearch() {
-  logSearchOpen.value = true;
-  nextTick(() => logSearchInputRef.value?.focus());
-}
-
-function closeLogSearch() {
-  logSearchOpen.value = false;
-  logQuery.value = '';
-}
-
-function setLogActionNote(text: string) {
-  logActionNote.value = text;
-  if (logActionNoteTimer) clearTimeout(logActionNoteTimer);
-  logActionNoteTimer = setTimeout(() => {
-    logActionNote.value = '';
-    logActionNoteTimer = null;
-  }, 6000);
-}
-
-function clearLogActionNote() {
-  logActionNote.value = '';
-  if (logActionNoteTimer) {
-    clearTimeout(logActionNoteTimer);
-    logActionNoteTimer = null;
-  }
-}
-
-async function exportLogs() {
-  if (logExporting.value || !filteredLogs.value.length) return;
-  logExporting.value = true;
-  clearLogActionNote();
-  try {
-    const now = new Date();
-    const filterLabel = logFilterOptions.find(option => option.value === logFilter.value)?.label || '全部';
-    const keyword = logQuery.value.trim();
-    const header = [
-      t('HOMURA 运行日志'),
-      `${t('导出时间')}：${formatRuntimeLogTimestamp(now.getTime())}`,
-      `${t('筛选')}：${t(filterLabel)}${keyword ? ` · ${t('关键词')}：${keyword}` : ''}`,
-      t('共 {0} 条', { 0: filteredLogs.value.length }),
-      ''
-    ].join('\n');
-    const contents = `${header}\n${formatRuntimeLogEntries(filteredLogs.value)}\n`;
-    const outcome = await deliverRuntimeLogExport(contents, runtimeLogExportFileName(now));
-    if (outcome === 'cancelled') return;
-    const notes: Record<string, string> = {
-      saved: '日志已导出',
-      downloaded: '日志已下载',
-      copied: '日志已复制到剪贴板',
-      failed: '导出失败，请重试'
-    };
-    setLogActionNote(t(notes[outcome] || '导出失败，请重试'));
-  } finally {
-    logExporting.value = false;
-  }
-}
 
 const DEFAULT_FONT_SIZE_PRESETS = [14, 16, 18, 20, 24] as const;
 const SMART_STORAGE_BUDGET_STOPS = [64, 128, 256, 512, 1024, 1536, 2048, 3072, 4096] as const;
@@ -2116,12 +1846,6 @@ function onSettingsKeydown(event: KeyboardEvent) {
   }
 }
 
-watch(activeSection, () => {
-  disarmLogClear();
-  closeLogSearch();
-  clearLogActionNote();
-});
-
 onMounted(() => {
   refreshStorage();
   window.addEventListener('keydown', onSettingsKeydown);
@@ -2156,8 +1880,6 @@ onBeforeUnmount(() => {
   emit('detail-change', false);
   dataCancelVisibility?.disconnect();
   dataCancelVisibility = null;
-  disarmLogClear();
-  clearLogActionNote();
   window.removeEventListener('keydown', onSettingsKeydown);
   window.removeEventListener('popstate', onSectionPopState);
   window.removeEventListener('resize', onSettingsResize);
@@ -2259,6 +1981,22 @@ onBeforeUnmount(() => {
   -webkit-overflow-scrolling: touch;
   padding-top: var(--settings-detail-topbar-height);
   scroll-padding-top: var(--settings-detail-topbar-height);
+}
+
+.settings-detail-scroll.is-fixed-viewport {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.settings-detail-scroll.is-fixed-viewport > .settings-detail {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  margin: 0 auto;
+  padding-bottom: 24px;
 }
 
 @media (min-width: 900px) {
@@ -3090,70 +2828,6 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.settings-topbar-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  pointer-events: auto;
-}
-
-.settings-log-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 4px;
-  border-radius: 999px;
-  background: var(--md-surface);
-}
-
-.settings-log-action {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  color: var(--md-on-surface);
-  cursor: pointer;
-}
-
-.settings-log-search {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: min(340px, 38vw);
-  height: 56px;
-  padding: 0 8px 0 18px;
-  border-radius: 999px;
-  background: var(--md-surface);
-  color: var(--md-on-surface-variant);
-  box-shadow: 0 6px 10px -8px color-mix(in oklab, var(--md-shadow-color-soft) 18%, transparent);
-}
-
-.settings-log-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--md-on-surface);
-  font-family: inherit;
-  font-size: 13px;
-}
-
-.settings-log-search input::placeholder {
-  color: var(--md-on-surface-variant);
-}
-
-.settings-log-search-close {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  color: var(--md-on-surface-variant);
-  cursor: pointer;
-}
 
 .has-detail .settings-topbar-inner {
   justify-content: flex-start;
@@ -3274,19 +2948,9 @@ button.settings-list-row {
 }
 
 .settings-row-icon {
-  display: grid;
-  place-items: center;
   flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 13px;
-  background: var(--md-surface-container);
-  color: var(--md-on-surface-variant);
-}
-
-.settings-row-icon svg {
-  width: 22px;
-  height: 22px;
+  width: 44px;
+  height: 44px;
 }
 
 .settings-detail-note {
@@ -3296,175 +2960,6 @@ button.settings-list-row {
   color: var(--md-on-surface-variant);
 }
 
-.settings-log-section-heading {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  column-gap: var(--md-space-150);
-  margin: 0 18px var(--md-space-100);
-}
-
-.settings-log-section-heading > h2 {
-  margin: 0;
-  color: var(--md-on-surface-variant);
-  font-size: 16px;
-  font-weight: 650;
-}
-
-.settings-log-count {
-  color: var(--md-on-surface-variant);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.settings-log-clear {
-  margin-inline-start: auto;
-  color: var(--md-error);
-}
-
-.settings-log-clear.is-armed {
-  background: var(--md-error-container);
-  color: var(--md-on-error-container);
-}
-
-.settings-log-action-note {
-  margin: 0 18px var(--md-space-100);
-  color: var(--md-primary);
-  font-size: 12px;
-}
-
-.settings-log-panel {
-  --settings-log-inset: var(--md-space-250);
-}
-
-.settings-log-filter,
-.settings-log-entry,
-.settings-log-empty {
-  padding: var(--md-space-200) var(--settings-log-inset);
-}
-
-.settings-log-filter > .md-segmented {
-  max-width: 360px;
-}
-
-.settings-log-filter :deep(.md-segmented-option) {
-  min-height: 44px;
-}
-
-.settings-log-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.settings-log-entry,
-.settings-log-empty {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: var(--md-space-150);
-  overflow-wrap: anywhere;
-}
-
-.settings-log-entry + .settings-log-entry {
-  border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
-}
-
-.settings-log-marker {
-  width: 32px;
-  height: 32px;
-  border-radius: 11px;
-}
-
-.settings-log-marker svg {
-  width: 18px;
-  height: 18px;
-}
-
-.settings-log-entry.is-warning .settings-log-marker {
-  background: var(--md-tertiary-container);
-  color: var(--md-on-tertiary-container);
-}
-
-.settings-log-entry.is-error .settings-log-marker {
-  background: var(--md-error-container);
-  color: var(--md-on-error-container);
-}
-
-.settings-log-meta {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--md-space-50) var(--md-space-150);
-  color: var(--md-on-surface-variant);
-  font-size: 11px;
-}
-
-.settings-log-time {
-  font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, monospace;
-  font-variant-numeric: tabular-nums;
-  margin-inline-start: auto;
-}
-
-.settings-log-message {
-  margin: 0 0 var(--md-space-50);
-  color: var(--md-on-surface);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.6;
-}
-
-.settings-log-detail {
-  color: var(--md-primary);
-  font-size: 11px;
-}
-
-.settings-log-detail summary {
-  display: flex;
-  align-items: center;
-  gap: var(--md-space-50);
-  width: fit-content;
-  min-height: 44px;
-  cursor: pointer;
-  list-style: none;
-}
-
-.settings-log-detail summary::-webkit-details-marker {
-  display: none;
-}
-
-.settings-log-detail[open] summary svg {
-  transform: rotate(180deg);
-}
-
-.settings-log-detail pre {
-  max-height: 220px;
-  overflow: auto;
-  margin: 0;
-  padding: var(--md-space-150);
-  border-radius: 14px;
-  background: var(--md-surface-high);
-  color: var(--md-on-surface);
-  font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-}
-
-.settings-log-empty {
-  align-items: center;
-}
-
-.settings-log-empty b {
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.settings-log-empty p {
-  margin: var(--md-space-50) 0 0;
-  color: var(--md-on-surface-variant);
-  font-size: 12px;
-}
 
 .settings-list:has(.settings-surface-row) {
   border-radius: 20px;
@@ -3845,56 +3340,10 @@ button.settings-list-row {
   gap: var(--md-space-150);
 }
 
-.settings-logs-hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) min(50%, 360px);
-  align-items: center;
-  gap: var(--md-space-300);
-}
-
 .settings-detail-hero-icon {
-  display: grid;
-  place-items: center;
   flex: none;
-  width: 52px;
-  height: 52px;
-  border-radius: 18px;
-  background: var(--md-primary-container);
-  color: var(--md-on-primary-container);
-}
-
-.settings-detail-hero-icon :deep(svg) {
-  width: 25px;
-  height: 25px;
-}
-
-.settings-logs-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 0;
-}
-
-.settings-logs-summary > div {
-  display: grid;
-  gap: var(--md-space-50);
-  padding-inline: var(--md-space-150);
-  text-align: center;
-}
-
-.settings-logs-summary > div + div {
-  border-inline-start: 1px solid var(--md-outline-variant);
-}
-
-.settings-logs-summary dt {
-  color: var(--md-on-surface-variant);
-  font-size: 12px;
-}
-
-.settings-logs-summary dd {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
+  width: 56px;
+  height: 56px;
 }
 
 .settings-about-hero {
@@ -4141,30 +3590,6 @@ button.settings-list-row {
     height: 25px;
   }
 
-  .settings-log-actions {
-    gap: 3px;
-    padding: 2px;
-  }
-
-  .settings-log-action {
-    width: 42px;
-    height: 42px;
-  }
-
-  .settings-log-search {
-    flex: 1;
-    width: auto;
-    height: 46px;
-    padding-left: 14px;
-  }
-
-  .is-log-searching .settings-topbar-title {
-    display: none;
-  }
-
-  .is-log-searching .settings-topbar-actions {
-    flex: 1;
-  }
 
   .settings-detail {
     padding: 8px 16px calc(24px + env(safe-area-inset-bottom));
@@ -4291,36 +3716,9 @@ button.settings-list-row {
 }
 
 @container settings (max-width: 599px) {
-  .settings-logs-hero {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--md-space-200);
-  }
-
   .settings-detail-hero-icon {
-    width: 46px;
-    height: 46px;
-    border-radius: 16px;
-  }
-
-  .settings-logs-summary {
-    padding-top: var(--md-space-200);
-    border-top: 1px solid var(--md-outline-variant);
-  }
-
-  .settings-log-section-heading > h2 {
-    font-size: 15px;
-  }
-
-  .settings-log-panel {
-    --settings-log-inset: var(--md-space-200);
-  }
-
-  .settings-log-filter > .md-segmented {
-    max-width: none;
-  }
-
-  .settings-log-time {
-    margin-inline-start: 0;
+    width: 50px;
+    height: 50px;
   }
 }
 </style>

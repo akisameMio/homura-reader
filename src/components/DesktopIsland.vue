@@ -1,9 +1,10 @@
 <template>
-  <div
-    v-show="visible || !!surface || surfaceLeaving"
-    ref="rootRef"
-    class="desktop-island md-fab-pos"
-  >
+  <Transition name="island-dock">
+    <div
+      v-show="visible || !!surface || surfaceLeaving"
+      ref="rootRef"
+      class="desktop-island md-fab-pos"
+    >
     <!-- 卡片切换复用外壳；胶囊展开和收起时才播放裁切动画。 -->
     <Transition
       name="island-surface"
@@ -228,7 +229,8 @@
         <span>{{ importProgress.hasFailures ? t('失败 {0}', { 0: importProgress.failed }) : t('完成') }}</span>
       </span>
     </button>
-  </div>
+    </div>
+  </Transition>
 </template>
 
 <script setup lang="ts">
@@ -1226,6 +1228,31 @@ onBeforeUnmount(() => {
   transition-delay: 60ms;
 }
 
+.island-dock-enter-active {
+  transition:
+    opacity 200ms var(--md-ease-decelerate),
+    transform 300ms var(--md-ease-expressive);
+  will-change: opacity, transform;
+}
+
+.island-dock-leave-active {
+  pointer-events: none;
+  transition:
+    opacity 160ms var(--md-ease-accelerate),
+    transform 180ms var(--md-ease-accelerate);
+  will-change: opacity, transform;
+}
+
+.island-dock-enter-from {
+  opacity: 0;
+  transform: translateY(12px) scale(0.84);
+}
+
+.island-dock-leave-to {
+  opacity: 0;
+  transform: translateY(10px) scale(0.86);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .island-import-trigger:not(.is-card-primary):not(.is-card-tonal):not(.is-card-danger):hover {
     box-shadow:
@@ -1272,7 +1299,9 @@ onBeforeUnmount(() => {
   .island-surface-enter-active > *,
   .island-surface-leave-active > *,
   .island-orb-enter-active,
-  .island-orb-leave-active {
+  .island-orb-leave-active,
+  .island-dock-enter-active,
+  .island-dock-leave-active {
     transition: none;
     animation: none;
   }

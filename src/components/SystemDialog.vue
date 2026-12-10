@@ -5,43 +5,70 @@
     :class="{ 'is-closing': closing }"
     :role="role === 'alertdialog' ? 'alertdialog' : undefined"
     :aria-labelledby="title ? titleId : undefined"
+    :aria-busy="busy || undefined"
     @cancel.prevent="onCancelEvent"
     @click="onBackdropClick"
   >
     <div ref="surfaceRef" class="system-dialog-surface" tabindex="-1" :style="surfaceStyle">
-      <ReaderDrawerHeader
-        prominent
-        :title="title"
-        :subtitle="subtitle"
-        :title-id="titleId"
-        :back-label="backLabel"
-        :close-label="closeLabel"
-        :close-disabled="closeDisabled"
-        @close="requestClose"
-        @back="$emit('back')"
-      />
+      <header v-if="hasHeader" class="system-dialog-header" :class="{ 'has-back': !!backLabel }">
+        <button
+          v-if="backLabel"
+          type="button"
+          class="system-dialog-back"
+          :aria-label="backLabel"
+          :title="backLabel"
+          :disabled="closeDisabled"
+          @click="$emit('back')"
+        >
+          <MdIcon name="arrow_back" :size="20" />
+        </button>
 
-      <div class="system-dialog-body">
-        <slot />
+        <M3Shape
+          v-if="icon"
+          class="system-dialog-hero-badge"
+          :name="resolvedShape"
+          :size="56"
+          :icon="icon"
+          :icon-size="24"
+          :tone="tone === 'danger' ? 'danger' : 'primary'"
+        />
+
+        <h2 v-if="title" :id="titleId" class="system-dialog-title">{{ title }}</h2>
+        <p v-if="subtitle" class="system-dialog-subtitle">{{ subtitle }}</p>
+        <div v-if="$slots.status" class="system-dialog-status">
+          <slot name="status" />
+        </div>
+      </header>
+
+      <div class="system-dialog-body-shell">
+        <DesktopScrollbar
+          :target="bodyRef"
+          :inset-top="4"
+          :inset-bottom="6"
+          :disabled="!open"
+        />
+        <div ref="bodyRef" class="system-dialog-body">
+          <slot />
+        </div>
       </div>
 
       <footer v-if="hasFooter" class="system-dialog-footer">
-        <div class="system-dialog-footer-start">
-          <slot name="footer-start">
-            <button
-              v-if="cancelLabel"
-              ref="cancelButtonRef"
-              type="button"
-              class="md-surface-text-button system-dialog-text-btn"
-              :disabled="closeDisabled"
-              @click="requestCancel"
-            >
-              {{ cancelLabel }}
-            </button>
-          </slot>
+        <div v-if="$slots['footer-start']" class="system-dialog-footer-start">
+          <slot name="footer-start" />
         </div>
 
         <div class="system-dialog-footer-end">
+          <button
+            v-if="cancelLabel"
+            ref="cancelButtonRef"
+            type="button"
+            class="system-dialog-text-btn"
+            :disabled="closeDisabled"
+            @click="requestCancel"
+          >
+            {{ cancelLabel }}
+          </button>
+
           <slot name="footer-end">
             <button
               v-if="primaryAction"
@@ -55,7 +82,7 @@
               :disabled="primaryAction.disabled"
               @click="$emit('primary')"
             >
-              <MdIcon v-if="primaryAction.icon" :name="primaryAction.icon" :size="20" />
+              <MdIcon v-if="primaryAction.icon" :name="primaryAction.icon" :size="18" />
               <span>{{ primaryAction.label }}</span>
             </button>
           </slot>
@@ -68,8 +95,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useSlots, watch, type PropType } from 'vue';
 import { registerSheetDialog } from '../services/sheetDialogs.ts';
+import type { M3ShapeName } from '../services/m3Shapes.ts';
+import DesktopScrollbar from './DesktopScrollbar.vue';
+import M3Shape from './M3Shape.vue';
 import MdIcon from './MdIcon.vue';
-import ReaderDrawerHeader from './ReaderDrawerHeader.vue';
 
 export interface SystemDialogAction {
   label: string;
@@ -82,11 +111,15 @@ const props = defineProps({
   open: { type: Boolean, default: false },
   title: { type: String, default: '' },
   subtitle: { type: String, default: '' },
+  icon: { type: String, default: '' },
+  shape: { type: String as PropType<M3ShapeName | ''>, default: '' },
+  tone: { type: String as PropType<'default' | 'danger'>, default: 'default' },
   role: { type: String as PropType<'dialog' | 'alertdialog'>, default: 'dialog' },
   width: { type: Number, default: 416 },
   backLabel: { type: String, default: '' },
   closeLabel: { type: String, default: '关闭' },
   closeDisabled: { type: Boolean, default: false },
+  busy: { type: Boolean, default: false },
   dismissOnBackdrop: { type: Boolean, default: true },
   cancelLabel: { type: String, default: '' },
   primaryAction: { type: Object as PropType<SystemDialogAction | null>, default: null }
@@ -97,11 +130,13 @@ const emit = defineEmits<{
   cancel: [];
   back: [];
   primary: [];
+  closed: [];
 }>();
 
 const slots = useSlots();
 const dialogRef = shallowRef<HTMLDialogElement | null>(null);
 const surfaceRef = shallowRef<HTMLElement | null>(null);
+const bodyRef = shallowRef<HTMLElement | null>(null);
 const cancelButtonRef = shallowRef<HTMLButtonElement | null>(null);
 const closing = ref(false);
 let closeTimer = 0;
@@ -109,6 +144,12 @@ let unregisterDialog: (() => void) | null = null;
 
 const titleId = `system-dialog-title-${Math.random().toString(36).slice(2, 8)}`;
 const surfaceStyle = computed(() => ({ '--system-dialog-width': `${props.width}px` }));
+const resolvedShape = computed<M3ShapeName>(() => (
+  props.shape || (props.tone === 'danger' ? 'soft-burst' : 'sunny')
+));
+const hasHeader = computed(() => (
+  !!props.icon || !!props.title || !!props.subtitle || !!props.backLabel || !!slots.status
+));
 const hasFooter = computed(() => (
   !!props.cancelLabel || !!props.primaryAction || !!slots['footer-start'] || !!slots['footer-end']
 ));
@@ -152,9 +193,11 @@ function closeNativeDialog() {
     return;
   }
   const finish = () => {
+    if (props.open) return;
     closing.value = false;
-    if (el.open && !props.open) el.close();
+    if (el.open) el.close();
     releaseRegistration();
+    emit('closed');
   };
   if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     finish();
@@ -168,9 +211,9 @@ function closeNativeDialog() {
   }, 165);
 }
 
-watch(() => props.open, async isOpen => {
+watch(() => props.open, async () => {
   await nextTick();
-  if (isOpen) openNativeDialog();
+  if (props.open) openNativeDialog();
   else closeNativeDialog();
 }, { immediate: true });
 
@@ -240,11 +283,11 @@ html[data-platform="android"] .system-dialog::backdrop {
   max-height: calc(100dvh - 48px);
   overflow: hidden;
   border-radius: 28px;
-  background: color-mix(in oklab, var(--md-surface-container) 65%, var(--md-surface-low));
+  background: color-mix(in oklab, var(--md-surface-container) 78%, var(--md-surface-low));
   color: var(--md-on-surface);
   box-shadow:
-    0 2px 6px -2px color-mix(in oklab, var(--md-shadow-color-soft) 28%, transparent),
-    0 18px 46px -16px color-mix(in oklab, var(--md-shadow-color-soft) 48%, transparent);
+    0 2px 6px -2px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent),
+    0 20px 48px -16px color-mix(in oklab, var(--md-shadow-color-soft) 44%, transparent);
   transform-origin: center center;
   animation: system-dialog-in 280ms var(--md-ease-expressive) both;
 }
@@ -261,24 +304,109 @@ html[data-platform="android"] .system-dialog::backdrop {
 
 [data-mode="dark"] .system-dialog-surface {
   box-shadow:
-    0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 60%, transparent),
-    0 18px 44px -12px var(--md-shadow-color-soft);
+    0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 58%, transparent),
+    0 20px 46px -14px var(--md-shadow-color-soft);
 }
 
-.system-dialog-surface :deep(.md-drawer-header.is-prominent) {
-  min-height: 76px;
-  padding: 16px 20px 12px;
+/* Material 3 Expressive 居中徽章式头部 */
+.system-dialog-header {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 28px 24px 16px;
 }
 
-.system-dialog-surface :deep(.md-drawer-title) {
+.system-dialog-header.has-back {
+  padding-inline: 56px;
+}
+
+.system-dialog-back {
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--md-ease-decelerate),
+    color 160ms var(--md-ease-decelerate),
+    transform 200ms var(--md-ease-expressive);
+}
+
+.system-dialog-back:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.system-dialog-back:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .system-dialog-back:not(:disabled):hover {
+    background: color-mix(in oklab, var(--md-on-surface) 8%, transparent);
+    color: var(--md-on-surface);
+  }
+}
+
+.system-dialog-back:not(:disabled):active {
+  transform: scale(0.92);
+}
+
+.system-dialog-hero-badge {
+  margin-bottom: 14px;
+}
+
+.system-dialog-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--md-on-surface);
   overflow-wrap: anywhere;
 }
 
+.system-dialog-subtitle {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--md-on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+.system-dialog-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 6px;
+}
+
+.system-dialog-body-shell {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
 .system-dialog-body {
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 20px 4px;
+  padding: 0 24px 6px;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -291,7 +419,7 @@ html[data-platform="android"] .system-dialog::backdrop {
 
 .system-dialog-body :deep(.md-mobile-sheet-card) {
   margin-bottom: 10px;
-  border-radius: 22px;
+  border-radius: 20px;
 }
 
 .system-dialog-body :deep(.md-mobile-sheet-card:last-child) {
@@ -299,15 +427,15 @@ html[data-platform="android"] .system-dialog::backdrop {
 }
 
 .system-dialog-body :deep(.md-mobile-sheet-label) {
-  margin: 14px 14px 7px;
+  margin: 14px 12px 7px;
 }
 
 .system-dialog-body :deep(.md-mobile-sheet-label:first-child) {
-  margin-top: 3px;
+  margin-top: 2px;
 }
 
 .system-dialog-body :deep(.md-mobile-sheet-row) {
-  min-height: 62px;
+  min-height: 58px;
   gap: 12px;
   padding: 10px 16px;
 }
@@ -345,66 +473,114 @@ html[data-platform="android"] .system-dialog::backdrop {
   outline-offset: -3px;
 }
 
+/* Material 3 Expressive 右对齐底部操作区 */
 .system-dialog-footer {
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 88px;
-  padding: 16px 20px 20px;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 18px 24px 22px;
 }
 
-.system-dialog-footer-start,
+.system-dialog-footer-start {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-inline-end: auto;
+}
+
 .system-dialog-footer-end {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
 }
 
 .system-dialog-text-btn,
 .system-dialog-footer-start :deep(.md-surface-text-button) {
-  min-height: 44px;
-  padding-inline: 12px;
-  font-size: 13px;
-  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--md-primary);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-radius 240ms var(--md-ease-expressive),
+    transform 200ms var(--md-ease-expressive),
+    background-color 160ms var(--md-ease-decelerate),
+    opacity 160ms var(--md-ease-decelerate);
+}
+
+.system-dialog-text-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.system-dialog-text-btn:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .system-dialog-text-btn:not(:disabled):hover,
+  .system-dialog-footer-start :deep(.md-surface-text-button:not(:disabled):hover) {
+    background: color-mix(in oklab, var(--md-primary) 10%, transparent);
+  }
+}
+
+.system-dialog-text-btn:not(:disabled):active,
+.system-dialog-footer-start :deep(.md-surface-text-button:not(:disabled):active) {
+  border-radius: 14px;
+  transform: scale(0.96);
 }
 
 .system-dialog-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  min-width: 104px;
-  height: 56px;
+  gap: 6px;
+  min-width: 76px;
+  height: 40px;
   padding-inline: 22px;
   border: 0;
-  border-radius: 28px;
-  font-size: 13px;
+  border-radius: 999px;
+  font-size: 14px;
   font-weight: 650;
   line-height: 1.25;
   white-space: nowrap;
   cursor: pointer;
   transition:
-    border-radius 260ms var(--md-ease-expressive),
-    transform 220ms var(--md-ease-expressive),
-    background-color var(--md-duration-short) var(--md-ease-emphasized),
-    opacity var(--md-duration-short) var(--md-ease-emphasized);
+    border-radius 240ms var(--md-ease-expressive),
+    transform 200ms var(--md-ease-expressive),
+    background-color 160ms var(--md-ease-decelerate),
+    opacity 160ms var(--md-ease-decelerate);
 }
 
 .system-dialog-action.is-primary {
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+}
+
+.system-dialog-action.is-tonal {
   background: var(--md-primary-container);
   color: var(--md-on-primary-container);
 }
 
-.system-dialog-action.is-tonal {
-  background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
-}
-
 .system-dialog-action.is-danger {
-  background: var(--md-error-container);
-  color: var(--md-on-error-container);
+  background: var(--md-error);
+  color: var(--md-on-error);
 }
 
 .system-dialog-action:disabled {
@@ -419,18 +595,18 @@ html[data-platform="android"] .system-dialog::backdrop {
 
 @media (hover: hover) and (pointer: fine) {
   .system-dialog-action.is-primary:not(:disabled):hover {
-    background: color-mix(in oklab, var(--md-primary-container) 92%, var(--md-on-primary-container));
+    background: color-mix(in oklab, var(--md-primary) 90%, var(--md-on-primary));
   }
   .system-dialog-action.is-tonal:not(:disabled):hover {
-    background: color-mix(in oklab, var(--md-secondary-container) 92%, var(--md-on-secondary-container));
+    background: color-mix(in oklab, var(--md-primary-container) 90%, var(--md-on-primary-container));
   }
   .system-dialog-action.is-danger:not(:disabled):hover {
-    background: color-mix(in oklab, var(--md-error-container) 92%, var(--md-on-error-container));
+    background: color-mix(in oklab, var(--md-error) 90%, var(--md-on-error));
   }
 }
 
 .system-dialog-action:not(:disabled):active {
-  border-radius: 16px;
+  border-radius: 14px;
   transform: scale(0.96);
 }
 
@@ -471,6 +647,8 @@ html[data-platform="android"] .system-dialog::backdrop {
   .system-dialog.is-closing::backdrop,
   .system-dialog-surface,
   .system-dialog.is-closing .system-dialog-surface,
+  .system-dialog-back,
+  .system-dialog-text-btn,
   .system-dialog-action {
     animation: none;
     transition: none;

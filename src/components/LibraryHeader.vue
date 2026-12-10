@@ -597,7 +597,8 @@ button.library-title-text {
   inset-inline: var(--library-pill-clip-start) 0;
   opacity: 0;
 }
-.library-pill-track.is-morphing :is(.library-search-field, .library-selection-field) {
+/* 搜索框包含原生文本输入，WKWebView 对其动态施加 filter: blur 会在占位文字顶部绘出紫色伪影，仅做透明淡入 */
+.library-pill-track.is-morphing .library-selection-field {
   filter: blur(calc((1 - var(--library-field-opacity)) * 5px));
 }
 .is-active-field {
@@ -640,6 +641,8 @@ button.library-title-text {
 .library-search-input {
   flex: 1;
   min-width: 0;
+  -webkit-appearance: none;
+  appearance: none;
   border: 0;
   background: transparent;
   color: var(--md-on-surface);
@@ -647,7 +650,7 @@ button.library-title-text {
   font-weight: 500;
   caret-color: var(--md-primary);
 }
-/* 胶囊弹簧变形期间隐藏原生文本光标，避免 WKWebView 在位移+模糊层里拖出紫色光标残影 */
+/* 胶囊弹簧变形期间隐藏原生文本光标，避免位移过程中光标残影 */
 .library-pill-track.is-morphing .library-search-input {
   caret-color: transparent;
 }

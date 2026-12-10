@@ -136,8 +136,11 @@
     v-if="!isCompact && (bookDetailOpen || collectionDetailOpen)"
     :open="!!pendingShelfDialog"
     :title="pendingShelfDialog?.title || t('书库管理')"
+    :icon="shelfSystemIcon"
+    :shape="shelfSystemShape"
+    :tone="pendingShelfDialog?.kind === 'confirm' && pendingShelfDialog?.intent === 'delete' ? 'danger' : 'default'"
     :role="pendingShelfDialog?.kind === 'confirm' ? 'alertdialog' : 'dialog'"
-    :cancel-label="pendingShelfDialog?.kind === 'confirm' || pendingShelfDialog?.folders ? t('取消') : ''"
+    :cancel-label="t('取消')"
     :primary-action="shelfSystemAction"
     @close="resolveShelfDialog()"
     @cancel="resolveShelfDialog()"
@@ -154,9 +157,13 @@
     v-if="!isCompact && activeNav === 'settings'"
     :open="updates.updateDialogOpen"
     :title="settingsUpdateTitle"
+    :icon="settingsUpdateIcon"
+    :shape="settingsUpdateShape"
+    :tone="settingsUpdateStatus === 'error' || settingsUpdateStatus === 'download-error' ? 'danger' : 'default'"
     :close-label="settingsUpdateStatus === 'downloading' ? t('取消下载') : t('关闭软件更新')"
     :close-disabled="closingSettingsUpdate"
     :dismiss-on-backdrop="settingsUpdateStatus !== 'downloading'"
+    :cancel-label="settingsUpdateCancelLabel"
     :primary-action="settingsUpdateAction"
     @close="closeSettingsUpdate"
     @cancel="closeSettingsUpdate"
@@ -174,33 +181,14 @@
       @cancel-download="updates.cancelCurrentDownload"
       @install="updates.installDownloadedUpdate"
     />
-    <template #footer-start>
-      <template v-if="settingsUpdateStatus === 'available'">
-        <button
-          type="button"
-          class="md-surface-text-button"
-          :disabled="closingSettingsUpdate"
-          @click="closeSettingsUpdate"
-        >
-          {{ t('稍后提醒') }}
-        </button>
-        <button
-          type="button"
-          class="md-surface-text-button"
-          :disabled="closingSettingsUpdate"
-          @click="settingsUpdatePanelRef?.openDetails()"
-        >
-          {{ t('查看详情') }}
-        </button>
-      </template>
+    <template v-if="settingsUpdateStatus === 'available'" #footer-start>
       <button
-        v-else-if="settingsUpdateStatus === 'downloaded'"
         type="button"
         class="md-surface-text-button"
         :disabled="closingSettingsUpdate"
-        @click="closeSettingsUpdate"
+        @click="settingsUpdatePanelRef?.openDetails()"
       >
-        {{ t('稍后安装') }}
+        {{ t('查看详情') }}
       </button>
     </template>
   </SystemDialog>
@@ -694,6 +682,25 @@ const headerTitle = computed(() => {
 });
 const shelfSystemContentRef = shallowRef(null);
 const shelfSystemAction = computed(() => shelfSystemContentRef.value?.primaryAction ?? null);
+const shelfSystemIcon = computed(() => {
+  const request = pendingShelfDialog.value;
+  if (!request) return 'info';
+  if (request.kind === 'confirm') {
+    if (request.intent === 'delete') return 'delete';
+    return request.confirmIcon || 'info';
+  }
+  if (request.kind === 'name') return request.intent === 'rename' ? 'edit' : 'create_new_folder';
+  if (request.kind === 'move' || request.kind === 'folder') return 'folder_open';
+  return 'info';
+});
+const shelfSystemShape = computed(() => {
+  const request = pendingShelfDialog.value;
+  if (!request) return 'sunny';
+  if (request.kind === 'confirm' && request.intent === 'delete') return 'soft-burst';
+  if (request.kind === 'name') return 'cookie-7';
+  if (request.kind === 'move' || request.kind === 'folder') return 'clover-4';
+  return 'sunny';
+});
 const settingsUpdatePanelRef = shallowRef(null);
 const closingSettingsUpdate = ref(false);
 const settingsUpdatePayload = computed(() => ({
@@ -714,6 +721,26 @@ const settingsUpdateTitle = computed(() => {
   if (settingsUpdateStatus.value === 'downloaded') return t('下载完成');
   if (settingsUpdateStatus.value === 'loading') return t('检查更新');
   return t('软件更新');
+});
+const settingsUpdateIcon = computed(() => {
+  const status = settingsUpdateStatus.value;
+  if (status === 'downloaded' || status === 'latest') return 'check_circle';
+  if (status === 'error' || status === 'download-error') return 'error';
+  if (status === 'loading') return 'update';
+  return 'download';
+});
+const settingsUpdateShape = computed(() => {
+  const status = settingsUpdateStatus.value;
+  if (status === 'downloaded' || status === 'latest') return 'cookie-9';
+  if (status === 'error' || status === 'download-error') return 'soft-burst';
+  return 'sunny';
+});
+const settingsUpdateCancelLabel = computed(() => {
+  const status = settingsUpdateStatus.value;
+  if (status === 'available') return t('稍后提醒');
+  if (status === 'downloaded') return t('稍后安装');
+  if (status === 'loading' || status === 'latest' || status === 'error' || status === 'download-error') return t('关闭');
+  return '';
 });
 const settingsUpdateAction = computed(() => {
   const action = settingsUpdatePanelRef.value?.primaryAction ?? null;

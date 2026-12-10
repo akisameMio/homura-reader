@@ -80,6 +80,50 @@ function isFallbackNativeError(error: unknown) {
     || error.code === NativeErrorCode.DISABLED;
 }
 
+export interface DiagnosticReportOptions {
+  appVersion: string;
+  platform: string;
+  viewport: string;
+  captureEnabled: boolean;
+  logLevel: string;
+  totalCount: number;
+  warningCount: number;
+  errorCount: number;
+  entries: RuntimeLogEntry[];
+  generatedAt?: Date;
+}
+
+export function formatDiagnosticReport(options: DiagnosticReportOptions) {
+  const at = options.generatedAt ?? new Date();
+  const lines = [
+    '### HOMURA Diagnostic Report',
+    `- Version: v${options.appVersion}`,
+    `- Platform: ${options.platform}`,
+    `- Viewport: ${options.viewport}`,
+    `- Log Capture: ${options.captureEnabled ? 'on' : 'off'} (level: ${options.logLevel})`,
+    `- Summary: ${options.totalCount} total (${options.warningCount} warnings, ${options.errorCount} errors)`,
+    `- Generated: ${formatRuntimeLogTimestamp(at.getTime())}`,
+    ''
+  ];
+
+  if (options.entries.length) {
+    const contents = formatRuntimeLogEntries(options.entries);
+    let fenceLength = 3;
+    for (const match of contents.matchAll(/`{3,}/g)) {
+      fenceLength = Math.max(fenceLength, match[0].length + 1);
+    }
+    const fence = '`'.repeat(fenceLength);
+    lines.push(`${fence}text`, contents, fence);
+  } else {
+    lines.push('_No matching log entries._');
+  }
+  return lines.join('\n');
+}
+
+export async function copyRuntimeLogText(contents: string) {
+  return copyToClipboard(contents);
+}
+
 export async function deliverRuntimeLogExport(contents: string, fileName: string): Promise<RuntimeLogExportOutcome> {
   if (isAndroid) {
     return (await copyToClipboard(contents)) ? 'copied' : 'failed';
