@@ -36,6 +36,7 @@ const SUBJECT_ALIASES = new Map([
   ['Update README.md', 'docs(readme): 同步更新中文 README'],
   ['Update README.en.md', 'docs(readme): 同步更新英文 README'],
   ['Update README.ja.md', 'docs(readme): 同步更新日文 README'],
+  ['Update README.es.md', 'docs(readme): 同步更新西班牙语 README'],
   ['Revise README for clarity and project details', 'docs(readme): 调整 README 结构与项目说明']
 ]);
 

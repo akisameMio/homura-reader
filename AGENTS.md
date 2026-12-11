@@ -282,7 +282,7 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 
 ## 10. 去哪里找上下文
 
-- `README.md` / `README.en.md` / `README.ja.md`：功能、快捷键、构建、已知限制，三份语言版本需同步更新。
+- `README.md` / `README.en.md` / `README.ja.md` / `README.es.md`：功能、快捷键、构建、已知限制，四份语言版本需同步更新。
 - `docs/features.md`：面向用户的逐条功能细则，是 README 的详细补充。
 - `references/`：MD3 组件写法、token 全表、系统布局说明、桌面灵动胶囊状态机——比 `.trae/` 里的旧笔记更可信。
 - `references/sync-protocol.md`：WebDAV 同步范围、文档格式、强 ETag / 冲突处理与真实环境验证边界。
