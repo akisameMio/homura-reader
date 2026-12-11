@@ -35,7 +35,7 @@
         @keydown="onKeydown(index, $event)"
       >
         <span v-if="option.icon" class="md-segmented-icon"><MdIcon :name="option.icon" :size="iconSize" /></span>
-        <span v-if="!iconOnly">{{ labels[index] }}</span>
+        <span v-if="!iconOnly" class="md-segmented-label">{{ labels[index] }}</span>
       </button>
     </div>
     <div v-if="options.length" ref="selectionLayer" class="md-segmented-selection" aria-hidden="true">
@@ -48,7 +48,7 @@
           :class="{ 'is-selected': index === activeIndex }"
         >
           <span v-if="option.icon" class="md-segmented-icon"><MdIcon :name="option.icon" :size="iconSize" /></span>
-          <span v-if="!iconOnly">{{ labels[index] }}</span>
+          <span v-if="!iconOnly" class="md-segmented-label">{{ labels[index] }}</span>
         </span>
       </div>
     </div>
@@ -448,6 +448,12 @@ button.md-segmented-option:disabled {
   display: grid;
   flex: none;
   place-items: center;
+}
+
+.md-segmented-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (hover: hover) and (pointer: fine) {

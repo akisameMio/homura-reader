@@ -134,7 +134,7 @@ docs/features.md           面向用户的功能细则（README 的详细补充�
 - 书库、收藏、进度这类会写盘的状态统一走 `mutationQueue.ts` 串行化（`shelf.ts` 内有 `collectionQueue` / `favoriteQueue` / `mutationQueue` 三条队列），不要并发直写。
 - Android 漫画页由 Kotlin 按屏幕长边降采样并转成 WebP，再由 asset 协议直接喂给 `<img>`。`src-tauri/Cargo.toml` 的 `protocol-asset` feature 与 `tauri.conf.json` 的 `$APPCACHE/**` scope 必须保留，删掉会退回 Blob 通道并明显变慢。
 - 原生页缓存按最近访问顺序淘汰（Android 32 个文件、桌面 24 个文件，容量预算均为 192 MiB）。EPUB 漫画的 Android 预取使用前端阅读页序指定的条目索引。前端页图 URL 跟随当前翻页或滚动窗口回收。
-- 图标统一走 `src/components/MdIcon.vue`（Material Symbols 24dp 内联路径），选中态用 `filled`；不引入图标库 / 组件库。新增依赖需要明确理由。
+- 图标统一走 `src/components/MdIcon.vue`（随包发布的 Material Symbols Rounded 字体子集），选中态用 `filled`；不引入图标库 / 组件库。新增字形时同步更新码点和字体子集。
 - 注释用中文；复杂模块顶部保留现有的 banner 注释风格。只在逻辑不直观处写注释，不要给没改动的代码补注释。
 - **不要添加冗余的解释性说明**：不要在设置项、菜单条目、按钮等 UI 元素旁添加描述其显而易见用途的说明文字（如"开启后将……"）。用户能从控件名称与上下文理解含义；只有当操作存在不可预期的副作用或破坏性后果时才值得附加说明。代码中同理——变量名、函数名、类型签名已经传达了意图，不要用注释或文档重复它们。
 - 界面文案统一走 `useI18n()` 的 `t()`：中文原文即 key，英文 / 日文在 `src/locales/` 覆盖；插值用 `{0}` 这类占位符，不要在组件里手拼语言分支。

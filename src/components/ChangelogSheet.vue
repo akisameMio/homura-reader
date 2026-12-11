@@ -363,9 +363,10 @@ watch(() => props.open, open => {
   color: var(--md-on-surface-variant);
 }
 
-.changelog-error-icon svg {
+.changelog-error-icon .md3-icon {
   width: 21px;
   height: 21px;
+  font-size: 21px;
 }
 
 .changelog-skeleton {

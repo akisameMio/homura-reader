@@ -1244,11 +1244,11 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-.logs-row-detail summary svg {
+.logs-row-detail summary .md3-icon {
   transition: transform 160ms var(--md-ease-emphasized);
 }
 
-.logs-row-detail[open] summary svg {
+.logs-row-detail[open] summary .md3-icon {
   transform: rotate(180deg);
 }
 
@@ -1458,7 +1458,7 @@ onBeforeUnmount(() => {
   .logs-clear-btn,
   .logs-row,
   .logs-row-copy,
-  .logs-row-detail summary svg,
+  .logs-row-detail summary .md3-icon,
   .logs-footer-chip,
   .logs-top-btn {
     transition: none;

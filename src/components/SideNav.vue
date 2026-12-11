@@ -737,12 +737,13 @@ onBeforeUnmount(() => {
     width: var(--sidenav-row-height);
   }
 
-  .sidenav-item svg {
+  .sidenav-item .md3-icon {
     width: 20px;
     height: 20px;
+    font-size: 20px;
   }
 
-  .sidenav-list.is-sliding .sidenav-item.is-active svg {
+  .sidenav-list.is-sliding .sidenav-item.is-active .md3-icon {
     animation: sidenav-icon-select 180ms var(--md-ease-emphasized);
   }
 
@@ -834,7 +835,7 @@ onBeforeUnmount(() => {
       transition: none;
     }
 
-    .sidenav-list.is-sliding .sidenav-item.is-active svg {
+    .sidenav-list.is-sliding .sidenav-item.is-active .md3-icon {
       animation: none;
     }
   }
@@ -982,9 +983,10 @@ onBeforeUnmount(() => {
     justify-content: center;
   }
 
-  .mobile-nav-item svg {
+  .mobile-nav-item .md3-icon {
     width: 24px;
     height: 24px;
+    font-size: 24px;
   }
 
   .mobile-nav-item.is-active {
@@ -1049,9 +1051,10 @@ onBeforeUnmount(() => {
     transition: color 200ms var(--md-ease-emphasized);
   }
 
-  .mobile-nav.is-docked .mobile-nav-icon svg {
+  .mobile-nav.is-docked .mobile-nav-icon .md3-icon {
     width: 22px;
     height: 22px;
+    font-size: 22px;
     transition: transform 180ms var(--md-ease-emphasized);
   }
 
@@ -1093,7 +1096,7 @@ onBeforeUnmount(() => {
     opacity: 0.1;
   }
 
-  .mobile-nav.is-docked .mobile-nav-item:active .mobile-nav-icon svg {
+  .mobile-nav.is-docked .mobile-nav-item:active .mobile-nav-icon .md3-icon {
     transform: scale(0.94);
   }
 
@@ -1105,7 +1108,7 @@ onBeforeUnmount(() => {
     .mobile-nav.is-docked .mobile-nav-icon,
     .mobile-nav.is-docked .mobile-nav-icon::before,
     .mobile-nav.is-docked .mobile-nav-icon::after,
-    .mobile-nav.is-docked .mobile-nav-icon svg {
+    .mobile-nav.is-docked .mobile-nav-icon .md3-icon {
       transition: none;
     }
   }

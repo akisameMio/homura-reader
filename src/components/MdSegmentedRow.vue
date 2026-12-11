@@ -64,7 +64,7 @@ const selectedOption = computed(() => props.options.find(option => option.value 
   overflow-wrap: anywhere;
 }
 
-.md-segmented-row-label > svg {
+.md-segmented-row-label > .md3-icon {
   color: var(--md-on-surface-variant);
 }
 

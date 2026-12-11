@@ -32,9 +32,10 @@
         display: grid;
       }
     }
-    .md-icon-button svg {
+    .md-icon-button .md3-icon {
       width: 24px;
       height: 24px;
+      font-size: 24px;
     }
     .md-icon-button.is-outlined {
       --icon-button-shadow: inset 0 0 0 1px var(--md-outline-variant);
@@ -105,9 +106,10 @@
       height: 36px;
       color: var(--reader-chrome-ink, var(--md-reader-ink));
     }
-    .md-reader-topbar .md-icon-button svg {
+    .md-reader-topbar .md-icon-button .md3-icon {
       width: 19px;
       height: 19px;
+      font-size: 19px;
     }
     .md-reader-topbar-divider {
       width: 1px;
@@ -783,9 +785,10 @@
         width: 32px;
         height: 32px;
       }
-      .md-reader-topbar .md-icon-button svg {
+      .md-reader-topbar .md-icon-button .md3-icon {
         width: 18px;
         height: 18px;
+        font-size: 18px;
       }
     }
 

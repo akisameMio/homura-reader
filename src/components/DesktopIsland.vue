@@ -826,13 +826,14 @@ onBeforeUnmount(() => {
   color: var(--md-on-primary-container);
 }
 
-.island-update-orb.is-checking :deep(svg) {
+.island-update-orb.is-checking :deep(.md3-icon) {
   animation: island-update-turn 1.2s linear infinite;
 }
 
-.island-update-orb :deep(svg) {
+.island-update-orb :deep(.md3-icon) {
   width: 21px;
   height: 21px;
+  font-size: 21px;
 }
 
 .island-update-dot {
@@ -949,9 +950,10 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 
-.island-action-face :deep(svg) {
+.island-action-face :deep(.md3-icon) {
   width: 20px;
   height: 20px;
+  font-size: 20px;
   flex: none;
 }
 
@@ -973,9 +975,10 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.island-import-layer :deep(svg) {
+.island-import-layer :deep(.md3-icon) {
   width: 20px;
   height: 20px;
+  font-size: 20px;
 }
 
 .island-import-layer.is-hidden {
@@ -1036,6 +1039,7 @@ onBeforeUnmount(() => {
 .island-ring-icon {
   width: 18px;
   height: 18px;
+  font-size: 18px;
 }
 
 .desktop-island-surface {
@@ -1327,7 +1331,7 @@ html[data-macos-webkit] .island-surface-enter-active > :not(.md-drawer-tab-panel
     animation: none;
   }
 
-  .island-update-orb.is-checking :deep(svg) {
+  .island-update-orb.is-checking :deep(.md3-icon) {
     animation: none;
   }
 }

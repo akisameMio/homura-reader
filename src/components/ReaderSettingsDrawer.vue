@@ -424,7 +424,7 @@ function selectTab(tab: SettingsTab) {
   inset: -4px;
   content: '';
 }
-:global(#reader-settings-drawer .has-inline-tabs .md-icon-button svg) { width: 18px; height: 18px; }
+:global(#reader-settings-drawer .has-inline-tabs .md-icon-button .md3-icon) { width: 18px; height: 18px; font-size: 18px; }
 :global(#reader-settings-drawer .md-drawer-heading) { flex-basis: auto; }
 .reader-drawer-tabs { max-width: 100%; margin-inline-start: auto; border-radius: 999px; }
 .reader-drawer-tabs :deep(.md-segmented-options),
@@ -540,7 +540,7 @@ function selectTab(tab: SettingsTab) {
 .reader-settings-selects :deep(.settings-select-row) { min-height: 48px; padding: 10px 16px; gap: 8px; }
 .reader-settings-selects :deep(.settings-select-label) { font-size: 13px; }
 .reader-settings-selects :deep(.settings-select-control) { font-size: 12px; }
-.reader-settings-selects :deep(.settings-select-row > svg) { width: 18px; height: 18px; }
+.reader-settings-selects :deep(.settings-select-row > .md3-icon) { width: 18px; height: 18px; font-size: 18px; }
 .reader-settings-selects :deep(.reader-settings-font-row + .settings-select-row)::before,
 .reader-settings-selects :deep(.settings-select-row + .settings-select-row)::before,
 .reader-settings-row + .reader-settings-row::before {
@@ -606,7 +606,7 @@ function selectTab(tab: SettingsTab) {
   }
   :global(#reader-settings-drawer .has-inline-tabs .md-drawer-title) { font-size: 16px; }
   :global(#reader-settings-drawer .has-inline-tabs .md-icon-button) { width: 34px; height: 34px; }
-  :global(#reader-settings-drawer .has-inline-tabs .md-icon-button svg) { width: 17px; height: 17px; }
+  :global(#reader-settings-drawer .has-inline-tabs .md-icon-button .md3-icon) { width: 17px; height: 17px; font-size: 17px; }
   .reader-drawer-tabs :deep(.md-segmented-options),
   .reader-drawer-tabs :deep(.md-segmented-labels) {
     grid-template-columns: repeat(var(--md-segment-count), minmax(42px, 1fr));

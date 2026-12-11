@@ -94,9 +94,10 @@ function swatchStyle(option: ThemeOption) {
   box-shadow: none;
 }
 
-.is-strip .theme-swatch-check svg {
+.is-strip .theme-swatch-check .md3-icon {
   width: 16px;
   height: 16px;
+  font-size: 16px;
 }
 
 @container theme-palette (width < 530px) {

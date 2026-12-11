@@ -35,7 +35,7 @@
               :aria-label="store.cancelRequested ? t('正在停止导入') : t('停止导入')"
               @click="store.requestCancel()"
             >
-              <MdIcon name="stop" class="h-4 w-4" />
+              <MdIcon name="stop" :size="16" />
               <span>{{ store.cancelRequested ? t('正在停止…') : t('停止') }}</span>
             </button>
           </div>

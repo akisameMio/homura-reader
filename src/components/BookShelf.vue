@@ -10,7 +10,7 @@
       @dragover="onRootDragOver"
       @drop="onRootDrop"
     >
-      <MdIcon name="chevron_left" class="w-5 h-5" />
+      <MdIcon name="chevron_left" :size="20" />
     </MdIconButton>
   </div>
   <Teleport v-if="selectionTarget" :to="selectionTarget">
@@ -47,7 +47,6 @@
         v-for="slot in importPlaceholderCount"
         :key="`import-slot-${slot}`"
         class="md-shelf-card shelf-import-placeholder self-start"
-        :style="{ '--shelf-shimmer-delay': `${(slot - 1) * 110}ms` }"
         aria-hidden="true"
       >
         <div class="md-shelf-cover"></div>
@@ -767,11 +766,9 @@ onBeforeUnmount(() => {
   overflow-anchor: none;
 }
 .shelf-import-placeholder .md-shelf-cover {
-  border: 0.5px solid var(--md-outline-variant);
-  background: linear-gradient(112deg,
-    var(--md-surface-high) 10%,
-    color-mix(in oklab, var(--md-surface-high) 66%, var(--md-surface)) 51%,
-    var(--md-surface-high) 91%);
+  border: 0;
+  background: var(--md-surface-high);
+  box-shadow: none;
 }
 .shelf-import-placeholder .md-shelf-caption {
   display: grid;
@@ -789,21 +786,14 @@ onBeforeUnmount(() => {
 .shelf-import-placeholder:nth-child(even) .md-shelf-caption::before { width: 68%; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .shelf-import-placeholder .md-shelf-cover::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(110deg,
-      transparent 24%,
-      color-mix(in oklab, var(--md-primary) 14%, transparent) 50%,
-      transparent 76%);
-    transform: translateX(-100%);
-    animation: shelf-import-shimmer 2s linear var(--shelf-shimmer-delay) infinite;
+  .shelf-import-placeholder {
+    will-change: opacity;
+    animation: shelf-import-breathe 1.7s ease-in-out infinite;
   }
 
-  @keyframes shelf-import-shimmer {
-    0% { transform: translateX(-100%); }
-    72%, 100% { transform: translateX(100%); }
+  @keyframes shelf-import-breathe {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.44; }
   }
 }
 

@@ -389,7 +389,7 @@ function onFontMenuKeydown(event: KeyboardEvent) {
   inset: -4px;
   content: '';
 }
-:global(#reader-font-menu .has-inline-tabs .md-icon-button svg) { width: 18px; height: 18px; }
+:global(#reader-font-menu .has-inline-tabs .md-icon-button .md3-icon) { width: 18px; height: 18px; font-size: 18px; }
 :global(#reader-font-menu .md-drawer-heading) { flex-basis: auto; }
 .reader-font-tabs { max-width: 100%; margin-inline-start: auto; border-radius: 999px; }
 .reader-font-tabs :deep(.md-segmented-options),
@@ -436,7 +436,7 @@ function onFontMenuKeydown(event: KeyboardEvent) {
   text-align: left;
 }
 .reader-font-item.has-pin .reader-font-option { padding-right: 6px; }
-.reader-font-option > svg { width: 18px; height: 18px; flex: none; color: var(--md-primary); }
+.reader-font-option > .md3-icon { width: 18px; height: 18px; font-size: 18px; flex: none; color: var(--md-primary); }
 .reader-font-pin {
   position: relative;
   display: grid;
@@ -455,7 +455,7 @@ function onFontMenuKeydown(event: KeyboardEvent) {
   inset: -4px;
   content: '';
 }
-.reader-font-pin :deep(svg) { width: 16px; height: 16px; }
+.reader-font-pin :deep(.md3-icon) { width: 16px; height: 16px; font-size: 16px; }
 .reader-font-pin.is-active {
   color: var(--md-primary);
   opacity: 1;
@@ -475,7 +475,7 @@ function onFontMenuKeydown(event: KeyboardEvent) {
   padding: 10px 16px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 .reader-font-search { display: flex; min-height: 42px; align-items: center; gap: 8px; padding-left: 14px; overflow: hidden; border-radius: 999px; background: var(--md-surface); color: var(--md-on-surface-variant); }
-.reader-font-search > svg { width: 18px; height: 18px; flex: none; }
+.reader-font-search > .md3-icon { width: 18px; height: 18px; font-size: 18px; flex: none; }
 .reader-font-search input { width: 0; min-width: 0; min-height: 42px; flex: 1; padding-right: 12px; border: 0; outline: none; background: transparent; color: var(--md-on-surface); font-size: 13px; }
 .reader-font-search input::placeholder { color: var(--md-on-surface-variant); opacity: 1; }
 .reader-font-search input::-webkit-search-cancel-button { appearance: none; }
@@ -499,7 +499,7 @@ function onFontMenuKeydown(event: KeyboardEvent) {
   }
   :global(#reader-font-menu .has-inline-tabs .md-drawer-title) { font-size: 16px; }
   :global(#reader-font-menu .has-inline-tabs .md-icon-button) { width: 34px; height: 34px; }
-  :global(#reader-font-menu .has-inline-tabs .md-icon-button svg) { width: 17px; height: 17px; }
+  :global(#reader-font-menu .has-inline-tabs .md-icon-button .md3-icon) { width: 17px; height: 17px; font-size: 17px; }
   .reader-font-tabs :deep(.md-segmented-options),
   .reader-font-tabs :deep(.md-segmented-labels) {
     grid-template-columns: repeat(var(--md-segment-count), minmax(42px, 1fr));

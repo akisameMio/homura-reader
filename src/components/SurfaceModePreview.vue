@@ -375,9 +375,10 @@ function selectFollowSurfaceMode(
   box-shadow: 0 1px 4px color-mix(in oklab, var(--md-shadow-color-soft) 20%, transparent);
 }
 
-.surface-mode-check svg {
+.surface-mode-check .md3-icon {
   width: 10px;
   height: 10px;
+  font-size: 10px;
 }
 
 .surface-mode-badge {
@@ -426,10 +427,11 @@ function selectFollowSurfaceMode(
   color: var(--md-on-surface);
 }
 
-.surface-mode-icon svg {
-  display: block;
+.surface-mode-icon .md3-icon {
+  display: inline-flex;
   width: 16px;
   height: 16px;
+  font-size: 16px;
 }
 
 .surface-mode-option.is-selected .surface-mode-icon {
@@ -640,9 +642,10 @@ function selectFollowSurfaceMode(
   box-shadow: none;
 }
 
-.is-cards .surface-mode-check svg {
+.is-cards .surface-mode-check .md3-icon {
   width: 10px;
   height: 10px;
+  font-size: 10px;
 }
 
 /* 底部通栏：跟随设置外观 */
@@ -811,9 +814,10 @@ function selectFollowSurfaceMode(
     height: 15px;
   }
 
-  .is-cards .surface-mode-check svg {
+  .is-cards .surface-mode-check .md3-icon {
     width: 9px;
     height: 9px;
+    font-size: 9px;
   }
 
   .is-cards .surface-mode-option.is-follow {

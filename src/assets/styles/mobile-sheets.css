@@ -164,7 +164,7 @@
   background: var(--md-error-container);
   color: var(--md-on-error-container);
 }
-.md-mobile-sheet-icon svg { width: 21px; height: 21px; }
+.md-mobile-sheet-icon .md3-icon { width: 21px; height: 21px; font-size: 21px; }
 .md-mobile-sheet-copy { flex: 1; min-width: 0; }
 .md-mobile-sheet-copy b {
   display: block;
@@ -194,8 +194,8 @@
   gap: 12px;
   padding: 18px;
 }
-.md-mobile-sheet-notice > svg { flex: none; margin-top: 2px; color: var(--md-on-surface-variant); }
-.md-mobile-sheet-notice.is-danger > svg { color: var(--md-error); }
+.md-mobile-sheet-notice > .md3-icon { flex: none; margin-top: 2px; color: var(--md-on-surface-variant); }
+.md-mobile-sheet-notice.is-danger > .md3-icon { color: var(--md-error); }
 .md-mobile-sheet-actions { display: flex; gap: 8px; }
 .md-mobile-sheet-footer .md-filled-button,
 .md-mobile-sheet-footer .md-tonal-button,

@@ -22,7 +22,7 @@
       @click="onFabClick"
     >
       <span class="import-fab-layer" :class="{ 'is-hidden': !isIdle }" aria-hidden="true">
-        <MdIcon name="upload_file" filled :class="compact ? 'w-5 h-5' : 'w-6 h-6'" />
+        <MdIcon name="upload_file" filled :size="compact ? 20 : 24" />
         <span v-if="!compact" class="import-fab-label">{{ t('导入') }}</span>
       </span>
 
@@ -247,6 +247,7 @@ function onFabClick() {
   z-index: 1;
   width: 18px;
   height: 18px;
+  font-size: 18px;
 }
 
 .import-panel-position {

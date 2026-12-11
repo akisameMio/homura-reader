@@ -63,7 +63,7 @@ HOMURA 是本地优先、内容优先的 ACGN 阅读器。界面服务于「找�
 - **禁止**新增 `--brand-*`、`--bg-*`、`--fg-*`、`--border-line` 等遗留别名（`tokens.css` 末尾映射仅保留给尚未迁完的存量文件）。
 - 一屏只保留一个 `primary` 实心主行动；书架页唯一主行动是「导入」FAB / 桌面灵动胶囊，面板底部的「完成」不与页面 FAB 同时出现。
 - 布局主断点只有 **900px**（`<900` 紧凑布局 / `>=900` 桌面布局）。
-- 图标统一走 `MdIcon.vue` 的 Material Symbols 内联 SVG；**禁止**引入图标库、组件库或远程字体。
+- 图标统一走 `MdIcon.vue` 的 Material Symbols Rounded 本地子集；**禁止**引入图标库、组件库或远程字体。
 - 交互元素必须是原生 `button` / `a` / 表单控件；**禁止** `<div @click>` 冒充按钮，**禁止**按钮内嵌套按钮。
 - 重对象（`File`、Zip 内容、`Animation`、timer、DOM 引用）必须使用 `shallowRef` 或普通变量，禁止进 Vue 深度响应式代理。
 
@@ -198,6 +198,7 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 夜间表面统一
 
 - 基础态透明底；`is-outlined` 加 1px `outline-variant`；`is-filled` 用于当前方向、主行动或明确选中态；`is-favorite` 用于收藏。
 - 图标统一走 `MdIcon.vue`（Material Symbols 24dp 网格）；选中态改用 `:filled="true"`，不自制实心/描边两套几何。
+- 增加图标时在 `MdIcon.vue` 登记私用区码点，并用 FontTools 从 `material-symbols@0.50.0` 的 Rounded WOFF2 按全部已登记码点重建子集。保留可变字体轴，输出到 `src/assets/fonts/homura-symbols-rounded.woff2`，许可随包发布，见 [Material Symbols 许可](../public/vendor/material-symbols-LICENSE.txt)。
 - 按钮内默认 `24px`，菜单 `20px`，筛选 chip `18px`，行内状态 `16px`。`MdIconButton` 内置 `44px` 最小命中区，相邻小按钮的中心至少间隔 `44px`。
 - 底板用 `--icon-button-background`，描边与投影用 `--icon-button-shadow`。组件统一缩放底板和图标，键盘焦点描边留在原生按钮上。
 - 需要在原生点击事件中唤起软键盘或进入浏览器全屏时，传 `preserve-user-activation`。

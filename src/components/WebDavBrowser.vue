@@ -196,7 +196,7 @@ async function read(entry: DavEntry) {
 .dav-pagination span { font-size: 12px; color: var(--md-on-surface-variant); }
 .dav-list { margin: 0; padding: 0; list-style: none; }
 .dav-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; min-width: 0; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--md-outline-variant); }
-.dav-list li > svg { flex: none; width: 24px; height: 24px; color: var(--md-on-surface-variant); }
+.dav-list li > .md3-icon { flex: none; width: 24px; height: 24px; font-size: 24px; color: var(--md-on-surface-variant); }
 .dav-entry-copy { flex: 1; min-width: 0; }
 .dav-entry-copy strong { display: block; font-size: 13px; font-weight: 550; overflow-wrap: anywhere; }
 .dav-entry-copy span { display: block; margin-top: 4px; font-size: 11px; color: var(--md-on-surface-variant); }

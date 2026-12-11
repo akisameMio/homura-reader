@@ -68,5 +68,5 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial });
   -webkit-line-clamp: 2;
 }
 .is-island-note { padding: 0 14px; }
-.is-island-note > .md3-icon { width: 18px; height: 18px; }
+.is-island-note > .md3-icon { width: 18px; height: 18px; font-size: 18px; }
 </style>

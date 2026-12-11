@@ -593,7 +593,7 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial, displayStatus });
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .md-mobile-sheet-icon.is-retrying :deep(svg) {
+  .md-mobile-sheet-icon.is-retrying :deep(.md3-icon) {
     animation: import-retry-spin 1.1s linear infinite;
   }
 

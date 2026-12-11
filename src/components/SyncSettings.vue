@@ -633,7 +633,7 @@ async function disconnect() {
 
 <style scoped>
 .connection-card { display: flex; align-items: center; gap: 18px; padding: 22px 24px; }
-.connection-card > svg { width: 28px; height: 28px; color: var(--md-on-surface-variant); }
+.connection-card > .md3-icon { width: 28px; height: 28px; font-size: 28px; color: var(--md-on-surface-variant); }
 .connection-copy { display: grid; gap: 8px; flex: 1; min-width: 0; }
 .connection-copy strong { font-size: 17px; overflow-wrap: anywhere; }
 .connection-copy > span { font-size: 13px; color: var(--md-on-surface-variant); }
@@ -686,7 +686,7 @@ async function disconnect() {
   color: var(--md-on-surface-variant);
   cursor: pointer;
 }
-.remote-cache-step svg { width: 20px; height: 20px; }
+.remote-cache-step .md3-icon { width: 20px; height: 20px; font-size: 20px; }
 .remote-cache-range { flex: 1; min-width: 0; }
 .remote-cache-range :deep(.md-range-track) { height: 12px; background: var(--md-surface-highest); }
 .remote-cache-range :deep(.md-range-track::before) { display: none; }
@@ -821,7 +821,7 @@ async function disconnect() {
 .sync-password-toggle { display: grid; place-items: center; flex: none; width: 38px; height: 38px; margin-right: -8px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--md-on-surface-variant); cursor: pointer; }
 .sync-password-toggle:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 1px; }
 .sync-password-toggle:disabled { opacity: .38; cursor: default; }
-.sync-password-toggle :deep(svg) { width: 19px; height: 19px; }
+.sync-password-toggle :deep(.md3-icon) { width: 19px; height: 19px; font-size: 19px; }
 .sync-note { margin: 0; color: var(--md-on-surface-variant); font-size: 12px; font-weight: 400; line-height: 1.7; overflow-wrap: anywhere; }
 .sync-note, .sync-pending { font-variant-numeric: tabular-nums; }
 .sync-options > :deep(.md-switch-row) { min-height: var(--md-space-700); padding: var(--md-space-150) var(--md-space-250); }
@@ -837,7 +837,7 @@ async function disconnect() {
 .sync-stats dt { color: var(--md-on-surface-variant); font-size: 11px; line-height: 1.7; }
 .sync-stats dd { margin: 8px 0 0; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sync-feedback { display: flex; align-items: flex-start; gap: 10px; margin: 14px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--md-surface-high); color: var(--md-on-surface); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
-.sync-feedback > svg { flex: none; margin-top: 1px; }
+.sync-feedback > .md3-icon { flex: none; margin-top: 1px; }
 .sync-feedback.is-error { color: var(--md-on-error-container); background: var(--md-error-container); }
 .sync-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
 .sync-actions > button { min-height: 48px; }

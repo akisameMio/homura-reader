@@ -310,8 +310,8 @@ const progressWavePath = computed(() => {
   transition: border-radius 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .cover-image { display: block; width: 100%; height: 100%; object-fit: cover; }
-.cover-fallback { display: grid; width: 100%; place-items: center; }
-.cover-fallback :deep(svg) { width: clamp(28px, 42%, 44px); height: auto; }
+.cover-fallback { container-type: inline-size; display: grid; width: 100%; place-items: center; }
+.cover-fallback :deep(.md3-icon) { width: clamp(28px, 42cqi, 44px); height: clamp(28px, 42cqi, 44px); font-size: clamp(28px, 42cqi, 44px); }
 .book-heading { grid-area: heading; align-self: end; min-width: 0; }
 .book-title {
   display: -webkit-box;
@@ -394,9 +394,11 @@ const progressWavePath = computed(() => {
   position: relative;
   width: 32px;
   height: 32px;
+  font-size: 32px;
   transition:
     width 240ms cubic-bezier(0.22, 1, 0.36, 1),
     height 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    font-size 240ms cubic-bezier(0.22, 1, 0.36, 1),
     transform 420ms var(--md-ease-spring);
 }
 .action-label { color: var(--md-on-primary-container); font-size: 12px; font-weight: 650; text-align: center; }
@@ -429,7 +431,7 @@ const progressWavePath = computed(() => {
 .continue-card.is-compact .cover-shell { border-radius: 10px; }
 .continue-card.is-compact .reading-details { margin-top: 4px; }
 .continue-card.is-compact .action-content { left: 8px; }
-.continue-card.is-compact .play-icon { width: 24px; height: 24px; }
+.continue-card.is-compact .play-icon { width: 24px; height: 24px; font-size: 24px; }
 @media (prefers-reduced-motion: reduce) {
   .continue-card, .cover-shell, .action-content, .play-shape, .play-icon { transition: none; }
   .continue-card:is(:hover, :active), .continue-card:is(:hover, :active) .play-shape, .continue-card:is(:hover, :active) .play-icon { transform: none; }

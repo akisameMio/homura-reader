@@ -18,7 +18,7 @@
             @click="$emit('rename')"
           >
             <span class="min-w-0 truncate">{{ title }}</span>
-            <MdIcon name="edit" class="w-3.5 h-3.5 shrink-0 text-[var(--md-on-surface-variant)] opacity-50 group-hover:opacity-80 transition-opacity duration-200" />
+            <MdIcon name="edit" :size="14" class="shrink-0 text-[var(--md-on-surface-variant)] opacity-50 group-hover:opacity-80 transition-opacity duration-200" />
           </button>
           <h1 v-else :key="title" class="md-topbar-title library-title-text truncate">{{ title }}</h1>
         </Transition>
@@ -44,7 +44,7 @@
                 :aria-pressed="ui.fullscreen"
                 @click="ui.toggleFullscreen()"
               >
-                <MdIcon :name="ui.fullscreen ? 'fullscreen_exit' : 'fullscreen'" class="w-5 h-5" />
+                <MdIcon :name="ui.fullscreen ? 'fullscreen_exit' : 'fullscreen'" :size="20" />
               </MdIconButton>
             </ShelfToolTooltip>
             <div v-if="$slots.actions">
@@ -60,7 +60,7 @@
                 aria-controls="shelf-filter-sheet"
                 @click="$emit('update:filterOpen', true)"
               >
-                <MdIcon name="tune" class="w-5 h-5" />
+                <MdIcon name="tune" :size="20" />
               </MdIconButton>
             </ShelfToolTooltip>
             <ShelfToolTooltip v-if="selectionVisible" :label="t('选择')">
@@ -74,7 +74,7 @@
                 :disabled="!selectable"
                 @click="emit('start-selection')"
               >
-                <MdIcon name="double_circle" class="w-5 h-5" />
+                <MdIcon name="double_circle" :size="20" />
               </MdIconButton>
             </ShelfToolTooltip>
             <ShelfToolTooltip :label="t('搜索书名、作者')" align-end>
@@ -764,7 +764,7 @@ html[data-macos-webkit] .library-pill-track.is-morphing .library-selection-field
 .shelf-sort-option span {
   overflow-wrap: anywhere;
 }
-.shelf-sort-option svg {
+.shelf-sort-option .md3-icon {
   flex: none;
 }
 </style>

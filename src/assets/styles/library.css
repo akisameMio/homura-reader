@@ -40,9 +40,10 @@
       position: relative;
       z-index: 1;
     }
-    .md-filter-chip > svg {
+    .md-filter-chip > .md3-icon {
       width: 18px;
       height: 18px;
+      font-size: 18px;
       flex: none;
     }
     .md-filter-chip.is-selected {
@@ -108,12 +109,13 @@
       text-align: left;
       transition: background-color 200ms cubic-bezier(0.2, 0, 0, 1);
     }
-    .md-menu-item > svg {
+    .md-menu-item > .md3-icon {
       width: 20px;
       height: 20px;
+      font-size: 20px;
       flex: none;
     }
-    .md-menu-item > svg:not(.md-menu-check) {
+    .md-menu-item > .md3-icon:not(.md-menu-check) {
       color: var(--md-on-surface-variant);
     }
     .md-menu-item .md-menu-check {
@@ -441,9 +443,10 @@
         color var(--md-duration-short) var(--md-ease-emphasized),
         transform var(--md-duration-short) var(--md-ease-emphasized);
     }
-    .md-surface-action > svg {
+    .md-surface-action > .md3-icon {
       width: 19px;
       height: 19px;
+      font-size: 19px;
       flex: none;
     }
     .md-surface-action.is-import {
@@ -557,7 +560,7 @@
       color: var(--md-surface);
       white-space: nowrap;
     }
-    .md-collection-badge svg { flex: none; }
+    .md-collection-badge .md3-icon { flex: none; }
     .md-collection-badge-label {
       overflow: hidden;
       text-overflow: ellipsis;
@@ -578,6 +581,7 @@
     }
     .md-library-text-button.is-drop-target { background: var(--md-primary-container); color: var(--md-on-primary-container); }
     .md-cover-icon-badge {
+      container-type: inline-size;
       display: grid;
       flex: none;
       width: clamp(17px, 13%, 36px);
@@ -587,9 +591,10 @@
       background: var(--md-on-surface);
       color: var(--md-surface);
     }
-    .md-cover-icon-badge svg {
-      width: 65%;
-      height: 65%;
+    .md-cover-icon-badge .md3-icon {
+      width: 65cqi;
+      height: 65cqi;
+      font-size: 65cqi;
     }
 
     .md-select-badge {

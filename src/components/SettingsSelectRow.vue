@@ -340,7 +340,7 @@ onBeforeUnmount(() => {
   color: var(--md-on-surface-variant);
 }
 
-.settings-select-arrows > svg:first-child {
+.settings-select-arrows > .md3-icon:first-child {
   transform: rotate(180deg);
   margin-bottom: -4px;
 }
@@ -476,7 +476,7 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.settings-select-option :deep(svg) {
+.settings-select-option :deep(.md3-icon) {
   flex: none;
 }
 

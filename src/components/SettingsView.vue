@@ -1225,8 +1225,8 @@ let readingAnimations: Animation[] = [];
 let readingLayoutToken = 0;
 
 function resolveReadingLayoutMode(width: number): 'wide' | 'stacked' | 'narrow' {
-  if (width <= 359) return 'narrow';
-  if (width <= 679) return 'stacked';
+  if (width <= 539) return 'narrow';
+  if (width <= 899) return 'stacked';
   return 'wide';
 }
 
@@ -2063,10 +2063,11 @@ onBeforeUnmount(() => {
   font-weight: 650;
 }
 
-.settings-card-head h2 svg {
+.settings-card-head h2 .md3-icon {
   flex: none;
   width: 20px;
   height: 20px;
+  font-size: 20px;
   color: var(--md-on-surface-variant);
 }
 
@@ -2271,12 +2272,12 @@ onBeforeUnmount(() => {
 
 .settings-reading-controls {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 4.5fr) minmax(0, 3.5fr) minmax(0, 2fr);
   gap: 12px;
 }
 
 .settings-reading-controls.is-layout-stacked {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
 }
 
 .settings-reading-controls.is-layout-stacked > .settings-block:first-child {
@@ -2317,15 +2318,16 @@ onBeforeUnmount(() => {
 .appearance-content :deep(.md-segmented-option) {
   min-height: 44px;
   gap: 4px;
-  padding-inline: 4px;
-  white-space: normal;
+  padding-inline: 6px;
+  white-space: nowrap;
   text-align: center;
 }
 
-.settings-grid :deep(.md-segmented-option svg) {
+.settings-grid :deep(.md-segmented-option .md3-icon) {
   flex: none;
   width: 14px;
   height: 14px;
+  font-size: 14px;
 }
 
 .settings-paged-block {
@@ -2402,9 +2404,10 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.settings-icon-button svg {
+.settings-icon-button .md3-icon {
   width: 20px;
   height: 20px;
+  font-size: 20px;
 }
 
 .settings-range {
@@ -2448,9 +2451,10 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.settings-text-button svg {
+.settings-text-button .md3-icon {
   width: 17px;
   height: 17px;
+  font-size: 17px;
 }
 
 .settings-tonal-button {
@@ -2745,7 +2749,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.settings-card-open svg {
+.settings-card-open .md3-icon {
   flex: none;
   color: var(--md-on-surface-variant);
 }
@@ -2775,17 +2779,17 @@ onBeforeUnmount(() => {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .settings-card-open:hover svg {
+  .settings-card-open:hover .md3-icon {
     color: var(--md-primary);
   }
 }
 
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .settings-card-open svg {
+  .settings-card-open .md3-icon {
     transition: transform var(--md-duration-short) var(--md-ease-emphasized);
   }
 
-  .settings-card-open:hover svg {
+  .settings-card-open:hover .md3-icon {
     transform: translateX(3px);
   }
 }
@@ -2803,9 +2807,10 @@ onBeforeUnmount(() => {
   pointer-events: auto;
 }
 
-.settings-back-button svg {
+.settings-back-button .md3-icon {
   width: 29px;
   height: 29px;
+  font-size: 29px;
 }
 
 .settings-topbar-title {
@@ -2862,9 +2867,10 @@ onBeforeUnmount(() => {
   font-weight: 650;
 }
 
-.settings-detail-group > h2 > svg {
+.settings-detail-group > h2 > .md3-icon {
   width: 21px;
   height: 21px;
+  font-size: 21px;
 }
 
 .settings-list {
@@ -2909,16 +2915,18 @@ button.settings-list-row {
   font-size: 12px;
 }
 
-.settings-list-row > svg {
+.settings-list-row > .md3-icon {
   flex: none;
   width: 22px;
   height: 22px;
+  font-size: 22px;
   color: var(--md-on-surface-variant);
 }
 
 .settings-list-row > .settings-row-check {
   width: 27px;
   height: 27px;
+  font-size: 27px;
   color: var(--md-primary);
 }
 
@@ -2963,6 +2971,7 @@ button.settings-list-row {
 .settings-surface-row > .settings-row-check {
   width: 20px;
   height: 20px;
+  font-size: 20px;
 }
 
 .settings-hero-copy {
@@ -3385,7 +3394,7 @@ button.settings-list-row {
   color: var(--md-primary);
 }
 
-.import-pane-head svg {
+.import-pane-head .md3-icon {
   flex: none;
 }
 
@@ -3560,9 +3569,10 @@ button.settings-list-row {
     height: 46px;
   }
 
-  .settings-back-button svg {
+  .settings-back-button .md3-icon {
     width: 25px;
     height: 25px;
+    font-size: 25px;
   }
 
 
