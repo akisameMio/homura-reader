@@ -25,6 +25,7 @@ const { openGitHubUrl, openReadingUrl } = await import('../src/services/external
 const { redactSensitiveText } = await import('../src/services/runtimeLogs.ts');
 const { parseReleaseNotes } = await import('../src/services/updates.ts');
 const { cleanSynopsis } = await import('../src/services/epubDetailPreview.ts');
+const { extractExcerptFromHtml } = await import('../src/services/bookmarks.ts');
 const { stripHtmlTags } = await import('../src/services/utils.ts');
 
 test('SVG url() 换行绕过与外部 marker 引用会被拦截，内部 #id 引用保留', () => {
@@ -175,6 +176,41 @@ test('cleanSynopsis 在 DOM 与回退路径均会剔除脚本并彻底清除嵌�
     const noDomOut = cleanSynopsis('<p>无DOM</p><<script>script>x<</script>/script>');
     assert.ok(!/<script|<|>/.test(noDomOut), `无 DOMParser 路径不应残留标签或尖括号：${noDomOut}`);
     assert.equal(noDomOut, '无DOMx');
+  } finally {
+    globalThis.DOMParser = prevDomParser;
+  }
+});
+
+test('extractExcerptFromHtml 单趟解码实体不二次反转义，且彻底过滤嵌套与未闭合脚本标签', () => {
+  // DOM 路径验证
+  const domEntities = extractExcerptFromHtml('<p>&amp;lt;script&amp;gt; &amp;#60; &lt;b&gt; &nbsp; 正文</p>');
+  assert.equal(domEntities, '&lt;script&gt; &#60; <b> 正文');
+
+  const domNested = extractExcerptFromHtml('<p>开篇</p><script>alert(1)</script><style>body{}</style><svg><text>svgtxt</text></svg><p>收尾</p>');
+  assert.equal(domNested, '开篇 收尾');
+  assert.ok(!domNested.includes('alert(1)') && !domNested.includes('svgtxt'));
+
+  // 无 DOMParser 回退路径验证
+  const prevDomParser = globalThis.DOMParser;
+  try {
+    globalThis.DOMParser = undefined;
+
+    const fbEntities = extractExcerptFromHtml('<p>&amp;lt;script&amp;gt; &amp;#x3c; &amp;amp; &lt;b&gt; &nbsp; 正文</p>');
+    assert.equal(fbEntities, '&lt;script&gt; &#x3c; &amp; <b> 正文');
+
+    const fbNestedScript = extractExcerptFromHtml('<p>第一句</p><<script>script>alert(1)<</script>/script><scr<script>ipt>evil()</script><p>第二句</p>');
+    assert.ok(!/<script/i.test(fbNestedScript), `不应残留 <script：${fbNestedScript}`);
+    assert.ok(!fbNestedScript.includes('alert(1)'), `不应残留嵌套脚本内容：${fbNestedScript}`);
+    assert.ok(!fbNestedScript.includes('evil()'), `不应残留拆分嵌套脚本内容：${fbNestedScript}`);
+    assert.ok(fbNestedScript.includes('第一句') && fbNestedScript.includes('第二句'));
+
+    const fbUnclosed = extractExcerptFromHtml('<p>正常正文</p><script>alert(999)');
+    assert.equal(fbUnclosed, '正常正文');
+
+    const fbNestedChapterDiv = extractExcerptFromHtml(
+      '<div class="reader-chapter"><div class="inner"><div>标题</div></div><div class="reader-chapter-rule"></div></div><p>章节首段</p>'
+    );
+    assert.equal(fbNestedChapterDiv, '章节首段');
   } finally {
     globalThis.DOMParser = prevDomParser;
   }

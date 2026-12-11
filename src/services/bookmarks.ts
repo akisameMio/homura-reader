@@ -90,22 +90,37 @@ export function saveBookBookmarks(bookId: string, list: BookBookmark[]): BookBoo
   return sorted;
 }
 
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'"
+};
+
+const RAW_SKIP_TAGS = new Set(['script', 'style']);
+const SKIP_TAG_NAMES = new Set(['style', 'script', 'svg', 'head', 'noscript', 'template', 'rt', 'rp']);
+const BLOCK_TAG_NAMES = new Set([
+  'p', 'div', 'br', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'blockquote', 'section', 'article', 'tr'
+]);
+const VOID_TAG_NAMES = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+  'link', 'meta', 'param', 'source', 'track', 'wbr'
+]);
+
+/** 单趟解码常见 HTML 实体，避免 &amp;lt; 等字符发生二次反转义 */
 function decodeBasicEntities(text: string): string {
-  return text
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
-      const code = parseInt(hex, 16);
-      return code <= 0x10ffff ? String.fromCodePoint(code) : '\uFFFD';
-    })
-    .replace(/&#(\d+);/g, (_, dec) => {
-      const code = parseInt(dec, 10);
-      return code <= 0x10ffff ? String.fromCodePoint(code) : '\uFFFD';
-    });
+  return text.replace(/&(#x[0-9a-f]+|#\d+|nbsp|amp|lt|gt|quot|apos);/gi, (_match, token: string) => {
+    const lower = token.toLowerCase();
+    if (lower in NAMED_HTML_ENTITIES) return NAMED_HTML_ENTITIES[lower];
+    const isHex = lower.startsWith('#x');
+    const code = parseInt(isHex ? lower.slice(2) : lower.slice(1), isHex ? 16 : 10);
+    return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+      ? String.fromCodePoint(code)
+      : '\uFFFD';
+  });
 }
 
 function normalizeText(text: string): string {
@@ -148,21 +163,168 @@ function slicePlainByRatio(plain: string, ratio: number): string {
   return truncateExcerpt(sliced || plain.slice(start));
 }
 
+function hasSkippedChapterClass(attrs: string): boolean {
+  return /\bclass\s*=\s*(?:"[^"]*\breader-chapter(?:-rule)?\b[^"]*"|'[^']*\breader-chapter(?:-rule)?\b[^']*'|reader-chapter(?:-rule)?\b)/i.test(attrs);
+}
+
+/** 在浏览器 / DOM 环境中用 HTML 解析器安全提取正文纯文本 */
+function extractPlainTextWithDom(source: string): string | null {
+  if (typeof DOMParser === 'undefined') return null;
+  try {
+    const doc = new DOMParser().parseFromString(source, 'text/html');
+    const body = doc.body;
+    if (!body) return null;
+    body
+      .querySelectorAll('style, script, svg, head, noscript, template, rt, rp, .reader-chapter, .reader-chapter-rule')
+      .forEach(el => el.remove());
+    body.querySelectorAll('br').forEach(br => br.replaceWith(' '));
+    body
+      .querySelectorAll('p, div, li, h1, h2, h3, h4, h5, h6, blockquote, section, article, tr')
+      .forEach(block => {
+        block.append(' ');
+      });
+    return body.textContent ?? '';
+  } catch {
+    return null;
+  }
+}
+
+/** 在无 DOMParser 的纯运行环境中用线性状态机提取正文，避免正则多字符清洗绕过 */
+function extractPlainTextFallback(source: string): string {
+  const len = source.length;
+  const out: string[] = [];
+  const skipStack: string[] = [];
+  let rawSkipTag: string | null = null;
+  let i = 0;
+
+  while (i < len) {
+    if (rawSkipTag) {
+      const closeNeedle = `</${rawSkipTag}`;
+      const lowerRest = source.slice(i).toLowerCase();
+      const hit = lowerRest.indexOf(closeNeedle);
+      if (hit < 0) break;
+      const afterName = i + hit + closeNeedle.length;
+      const boundaryChar = source[afterName] ?? '';
+      if (boundaryChar === '>' || boundaryChar === '/' || /\s/.test(boundaryChar)) {
+        const closeEnd = source.indexOf('>', afterName);
+        if (closeEnd < 0) break;
+        i = closeEnd + 1;
+        rawSkipTag = null;
+        out.push(' ');
+      } else {
+        i = afterName;
+      }
+      continue;
+    }
+
+    if (source.startsWith('<!--', i)) {
+      const endComment = source.indexOf('-->', i + 4);
+      if (endComment < 0) break;
+      i = endComment + 3;
+      continue;
+    }
+
+    if (source[i] === '<') {
+      let j = i + 1;
+      let quote: string | null = null;
+      let interruptedByLt = false;
+      while (j < len) {
+        const ch = source[j];
+        if (quote) {
+          if (ch === quote) quote = null;
+        } else if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === '>') {
+          break;
+        } else if (ch === '<') {
+          interruptedByLt = true;
+          break;
+        }
+        j++;
+      }
+
+      if (interruptedByLt) {
+        // 丢弃畸形嵌套标签片段（如 <<script> / <scr<script>），从内层 < 继续解析
+        i = j;
+        continue;
+      }
+      if (j >= len) {
+        // 未闭合标签直接截断，不透出潜在注入文本
+        break;
+      }
+
+      const rawTag = source.slice(i + 1, j).trim();
+      i = j + 1;
+      if (!rawTag || rawTag.startsWith('!') || rawTag.startsWith('?')) continue;
+
+      const isClosing = rawTag.startsWith('/');
+      const body = isClosing ? rawTag.slice(1).trim() : rawTag;
+      const nameMatch = body.match(/^([a-zA-Z][a-zA-Z0-9-]*)/);
+      if (!nameMatch) continue;
+
+      const tag = nameMatch[1].toLowerCase();
+      const attrs = body.slice(nameMatch[0].length);
+      const isSelfClosing = !isClosing && (attrs.trimEnd().endsWith('/') || VOID_TAG_NAMES.has(tag));
+
+      if (isClosing) {
+        if (skipStack.length > 0) {
+          const idx = skipStack.lastIndexOf(tag);
+          if (idx >= 0) {
+            skipStack.length = idx;
+            if (skipStack.length === 0 && BLOCK_TAG_NAMES.has(tag)) {
+              out.push(' ');
+            }
+          }
+        } else if (BLOCK_TAG_NAMES.has(tag)) {
+          out.push(' ');
+        }
+        continue;
+      }
+
+      if (skipStack.length === 0 && !isSelfClosing && RAW_SKIP_TAGS.has(tag)) {
+        rawSkipTag = tag;
+        continue;
+      }
+
+      if (skipStack.length > 0) {
+        if (!isSelfClosing && tag === skipStack[skipStack.length - 1]) {
+          skipStack.push(tag);
+        }
+        continue;
+      }
+
+      const shouldSkipBlock = SKIP_TAG_NAMES.has(tag)
+        || (tag === 'div' && hasSkippedChapterClass(attrs));
+      if (shouldSkipBlock) {
+        if (!isSelfClosing) skipStack.push(tag);
+        continue;
+      }
+
+      if (BLOCK_TAG_NAMES.has(tag)) {
+        out.push(' ');
+      }
+      continue;
+    }
+
+    const nextLt = source.indexOf('<', i);
+    const chunk = nextLt < 0 ? source.slice(i) : source.slice(i, nextLt);
+    i = nextLt < 0 ? len : nextLt;
+    if (skipStack.length === 0) {
+      out.push(decodeBasicEntities(chunk.replace(/>/g, '')));
+    }
+  }
+
+  return out.join('');
+}
+
 export function extractExcerptFromHtml(
   rawHtml: string,
   options: { chapterTitle?: string; ratio?: number } = {}
 ): string {
   const source = String(rawHtml || '').trim();
   if (!source) return '';
-  const cleanedHtml = source
-    // 去掉普通小说分页注入的章首页标题块（含嵌套分隔线与章号），避免摘录重复显示章节名和章号
-    .replace(/<div\b[^>]*class="[^"]*\breader-chapter-rule\b[^"]*"[^>]*>[\s\S]*?<\/div>/gi, '')
-    .replace(/<div\b[^>]*class="[^"]*\breader-chapter\b[^"]*"[^>]*>[\s\S]*?<\/div>/gi, ' ')
-    .replace(/<(rt|rp)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(style|script|svg|head)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<\/?(p|div|br|li|h[1-6]|blockquote|section|article|tr)\b[^>]*>/gi, ' ')
-    .replace(/<[^>]+>/g, '');
-  let plain = normalizeText(decodeBasicEntities(cleanedHtml));
+  const rawText = extractPlainTextWithDom(source) ?? extractPlainTextFallback(source);
+  let plain = normalizeText(rawText);
   if (!plain) return '';
   if (options.chapterTitle) {
     plain = stripLeadingChapterTitle(plain, options.chapterTitle);
