@@ -25,7 +25,7 @@
 
 HOMURA は**ローカルファースト**のリーダーです。漫画、ライトノベル、PDF、CHM ドキュメント、画像ギャラリーをインポートすればすぐに読めます。解析・ページ分割・描画はすべて端末上で完結し、書籍の内容がアップロードされることはありません。デスクトップ版は Tauri 2 でパッケージされ、同じフロントエンドが Android ビルドも提供します。
 
-- 現在のバージョン：**2.3.9**
+- 現在のバージョン：**2.3.95**
 - 技術スタック：Vue 3 + Pinia + Vite 6 + Tauri 2 + TypeScript
 - リポジトリ：[Leon-Ning-san/HomuraReader](https://github.com/Leon-Ning-san/HomuraReader)
 - ダウンロード：[GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases)
@@ -125,7 +125,7 @@ npm run build      # tauri build、フロントエンドをビルドしてから
 
 ## 現状と制限
 
-- バージョン `2.3.9`。デスクトップ（macOS / Windows / Linux）と Android（arm64 / armv7）の両方をビルド可能で、主要な読書フローは完成しています。
+- バージョン `2.3.95`。デスクトップ（macOS / Windows / Linux）と Android（arm64 / armv7）の両方をビルド可能で、主要な読書フローは完成しています。
 - リーダーで追加したしおりは端末に保存されます。タグは未実装です。DRM、Huffman 圧縮の MOBI / AZW3、暗号化 PDF は非対応で、PDF はリフローできません。
 - WebDAV 同期には作成済みのフォルダー、強い ETag、条件付き書き込みが必要です。デスクトップ版と Android 版では、接続ごとに自己署名証明書を取り込むか、ローカル HTTP を明示的に許可できます。ネイティブ版はパスワードを端末のプライベート資格情報ファイルに保存し、Web 版はセッションメモリ内のみに保持して接続削除時に消去します（`localStorage` には保存しません）。実際の NAS と Android 端末での同期全体は未検証です。
 - ユニットテストと型チェックがありますが、E2E と ESLint はなく、主要なフローは手動で確認する必要があります。
@@ -174,6 +174,6 @@ npm run build      # tauri build、フロントエンドをビルドしてから
   <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="120" alt="HOMURA アニメーション" />
 </div>
 
-*README は v2.3.9 に合わせて整理しています。詳細は [`docs/features.md`](docs/features.md) を参照してください。機能の状態はコードに準拠します。この魚は小魚のおやつを食べに行きます。* 🐋
+*README は v2.3.95 に合わせて整理しています。詳細は [`docs/features.md`](docs/features.md) を参照してください。機能の状態はコードに準拠します。この魚は小魚のおやつを食べに行きます。* 🐋
 
 *星芒猫娘 Gemini ちゃんも参上！小魚のおやつは半分もらうからね、夜ふかししすぎず楽しく読書してにゃ〜* ✨🐾

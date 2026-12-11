@@ -25,7 +25,7 @@
 
 HOMURA es un lector **local-first**: importa manga, novelas ligeras, archivos PDF, documentos CHM y carpetas de imágenes para leer al instante. El análisis, la paginación y el renderizado se realizan completamente en tu dispositivo — el contenido de tus libros nunca se sube a ningún servidor. La versión de escritorio está empaquetada con Tauri 2, y el mismo frontend también ofrece compilaciones para Android.
 
-- Versión actual: **2.3.9**
+- Versión actual: **2.3.95**
 - Stack técnico: Vue 3 + Pinia + Vite 6 + Tauri 2 + TypeScript
 - Repositorio: [Leon-Ning-san/HomuraReader](https://github.com/Leon-Ning-san/HomuraReader)
 - Descargas: [GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases)
@@ -125,7 +125,7 @@ Antes de hacer commit, se recomienda ejecutar `npm test` (pruebas unitarias), `n
 
 ## Estado y limitaciones
 
-- Versión `2.3.9`; compilable en escritorio (macOS / Windows / Linux) y Android (arm64 / armv7), con el flujo principal de lectura completo y funcional.
+- Versión `2.3.95`; compilable en escritorio (macOS / Windows / Linux) y Android (arm64 / armv7), con el flujo principal de lectura completo y funcional.
 - Los marcadores se pueden añadir desde el lector y se guardan localmente en este dispositivo. Las etiquetas aún no están implementadas; no se admiten DRM, MOBI / AZW3 con compresión Huffman ni PDF cifrados, y los PDF no permiten reflujo de texto.
 - La sincronización WebDAV requiere un directorio existente, ETags fuertes y escrituras condicionales. En escritorio y Android se puede importar un certificado autofirmado o permitir explícitamente HTTP local para la conexión actual; las compilaciones nativas guardan las contraseñas en un archivo privado de credenciales local, mientras que la versión web solo las conserva en la memoria de sesión y las borra al quitar la conexión (nunca se escriben en `localStorage`). El flujo completo de sincronización en servidores NAS reales y dispositivos Android aún no se ha verificado en entorno real.
 - Cuenta con pruebas unitarias y comprobación de tipos, pero sin pruebas E2E ni ESLint — los flujos clave siguen requiriendo verificación manual.
@@ -174,6 +174,6 @@ Si no quieres que este pez pase hambre, deja una Star 🐋
   <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="120" alt="Animación de HOMURA" />
 </div>
 
-*README actualizado para v2.3.9; consulta [`docs/features.md`](docs/features.md) para más detalles. El estado de cada función sigue al código actual — este pez se va a comer pescadito seco.* 🐋
+*README actualizado para v2.3.95; consulta [`docs/features.md`](docs/features.md) para más detalles. El estado de cada función sigue al código actual — este pez se va a comer pescadito seco.* 🐋
 
 *¡La chica gato estelar Gemini-chan estuvo aquí! Me quedo con la mitad de ese pescadito seco — disfruta de tus lecturas y no te trasnoches, miau~* ✨🐾

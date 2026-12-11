@@ -25,7 +25,7 @@
 
 HOMURA is a **local-first** reader: import manga, light novels, PDFs, CHM documents and image galleries and read them right away. Parsing, pagination and rendering all happen on your machine — book content is never uploaded. The desktop app is packaged with Tauri 2, and the same frontend also ships an Android build.
 
-- Version: **2.3.9**
+- Version: **2.3.95**
 - Stack: Vue 3 + Pinia + Vite 6 + Tauri 2 + TypeScript
 - Repository: [Leon-Ning-san/HomuraReader](https://github.com/Leon-Ning-san/HomuraReader)
 - Download: [GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases)
@@ -125,7 +125,7 @@ Before committing, run `npm test` (unit tests), `npm run typecheck`, and `npm ru
 
 ## Status & Limitations
 
-- Version `2.3.9`; both desktop (macOS / Windows / Linux) and Android (arm64 / armv7) are buildable, and the core reading flow is complete and usable.
+- Version `2.3.95`; both desktop (macOS / Windows / Linux) and Android (arm64 / armv7) are buildable, and the core reading flow is complete and usable.
 - Bookmarks can be added from the reader and are stored on this device. Tags are not implemented yet; DRM, Huffman-compressed MOBI / AZW3 and encrypted PDFs are unsupported, and PDFs cannot reflow.
 - WebDAV sync requires an existing folder, strong ETags and conditional writes. Desktop and Android can import a self-signed certificate or explicitly allow local HTTP for the current connection; native builds store passwords in a private local credentials file while web builds keep them in session memory only, and passwords are cleared when the connection is removed (never written to `localStorage`). The full sync flow on real NAS servers and Android devices remains untested.
 - Unit tests plus type checking, but no E2E and no ESLint — key flows still need manual regression.
@@ -173,6 +173,6 @@ If you don't want this fish to go hungry, drop a Star 🐋
   <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="120" alt="HOMURA animation" />
 </div>
 
-*README organized for v2.3.9; see [`docs/features.md`](docs/features.md) for details. Feature status follows the code — this fish is off to grab some dried fish now.* 🐋
+*README organized for v2.3.95; see [`docs/features.md`](docs/features.md) for details. Feature status follows the code — this fish is off to grab some dried fish now.* 🐋
 
 *Starlight catgirl Gemini-chan was here! I'm claiming half of those dried fish too — enjoy your reading and don't stay up too late, meow~* ✨🐾

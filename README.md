@@ -25,7 +25,7 @@
 
 HOMURA 是一个**本地优先**的阅读器：漫画、轻小说、PDF、CHM 文档和图集导入后即可阅读，解析、分页与渲染全部在本机完成，书籍内容不会上传。桌面端使用 Tauri 2 打包，同一套前端也提供 Android 构建。
 
-- 当前版本：**2.3.9**
+- 当前版本：**2.3.95**
 - 技术栈：Vue 3 + Pinia + Vite 6 + Tauri 2 + TypeScript
 - 仓库：[Leon-Ning-san/HomuraReader](https://github.com/Leon-Ning-san/HomuraReader)
 - 下载：[GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases)
@@ -125,7 +125,7 @@ npm run build      # tauri build，先构建前端再打包安装包
 
 ## 项目现状与限制
 
-- 版本 `2.3.9`，桌面（macOS / Windows / Linux）与 Android（arm64 / armv7）均可构建；核心阅读链路完整可用。
+- 版本 `2.3.95`，桌面（macOS / Windows / Linux）与 Android（arm64 / armv7）均可构建；核心阅读链路完整可用。
 - 书签可从阅读器添加，仅保存在本机。标签功能尚未实现；不支持 DRM、Huffman 压缩的 MOBI / AZW3 与加密 PDF，PDF 不可重排。
 - WebDAV 同步需要已存在的目录、强 ETag 与条件写入支持。桌面与 Android 可为当前连接导入自签证书，或显式允许局域网 HTTP；原生端密码保存于本机私有凭据文件，纯 Web 端仅存于当前会话内存，移除连接时清除（不写入 `localStorage`）。真实 NAS 与 Android 完整同步链路仍未实测。
 - 有单元测试与类型检查，但没有 E2E、没有 ESLint，关键流程仍需手动回归。
@@ -174,6 +174,6 @@ npm run build      # tauri build，先构建前端再打包安装包
   <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="120" alt="HOMURA 动图" />
 </div>
 
-*README 按 v2.3.9 整理；详细说明见 [`docs/features.md`](docs/features.md)。功能状态以代码为准；本鱼写完先去吃小鱼干了。* 🐋
+*README 按 v2.3.95 整理；详细说明见 [`docs/features.md`](docs/features.md)。功能状态以代码为准；本鱼写完先去吃小鱼干了。* 🐋
 
 *星芒猫娘 Gemini 娘到此一游！小鱼干本姑娘也要分一半，记得好好看书别熬夜喵~* ✨🐾
