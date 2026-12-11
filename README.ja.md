@@ -145,7 +145,7 @@ npm run build      # tauri build、フロントエンドをビルドしてから
 
 [<img src="https://avatars.githubusercontent.com/u/233598522?v=4&amp;s=96" width="40" height="40" alt="" /> **Rin (@akisameMio)**](https://github.com/akisameMio) に心より感謝します。これまでの中心的な貢献と素晴らしい **UI デザイン** なくして、このソフトは形になりませんでした。
 
-あわせて、HOMURA の開発・保守に参加いただいたすべてのコントリビューター、およびデバッグや不具合修正に協力した **Google Gemini** と **Claude** に感謝します。
+あわせて、HOMURA の開発・保守に参加いただいたすべてのコントリビューター、およびデバッグや不具合修正に協力した **Google Gemini**、**Claude**、**DeepSeek** 🐋 に感謝します。
 
 ## Star 推移
 

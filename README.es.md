@@ -145,7 +145,7 @@ Este es un proyecto que siempre había querido hacer realidad — muchas gracias
 
 Agradecimiento especial a [<img src="https://avatars.githubusercontent.com/u/233598522?v=4&amp;s=96" width="40" height="40" alt="" /> **Rin (@akisameMio)**](https://github.com/akisameMio) por sus contribuciones fundamentales y su extraordinario **diseño de UI** — este software no habría podido tomar forma sin tu apoyo.
 
-Gracias también a todos los colaboradores que han participado en el desarrollo y mantenimiento de HOMURA, así como a **Google Gemini** y **Claude** por su ayuda en la depuración y corrección de errores.
+Gracias también a todos los colaboradores que han participado en el desarrollo y mantenimiento de HOMURA, así como a **Google Gemini**, **Claude** y **DeepSeek** 🐋 por su ayuda en la depuración y corrección de errores.
 
 ## Historial de estrellas
 

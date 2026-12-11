@@ -145,7 +145,7 @@ npm run build      # tauri build，先构建前端再打包安装包
 
 特别致谢 [<img src="https://avatars.githubusercontent.com/u/233598522?v=4&amp;s=96" width="40" height="40" alt="" /> **Rin (@akisameMio)**](https://github.com/akisameMio)，感谢一路以来的核心贡献与出色的 **UI 设计**，这款软件能够成型离不开你的支持。
 
-同时感谢所有参与开发与维护的贡献者，以及协助进行问题排查与代码修复的 **Google Gemini** 与 **Claude**。
+同时感谢所有参与开发与维护的贡献者，以及协助进行问题排查与代码修复的 **Google Gemini**、**Claude** 与 **DeepSeek** 🐋。
 
 ## Star 趋势
 

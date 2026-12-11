@@ -145,7 +145,7 @@ This is a project I have always wanted to build — thank you all for your suppo
 
 Special thanks to [<img src="https://avatars.githubusercontent.com/u/233598522?v=4&amp;s=96" width="40" height="40" alt="" /> **Rin (@akisameMio)**](https://github.com/akisameMio) for the core contributions and outstanding **UI design** — this software wouldn't have come together without your support.
 
-Thanks also to all contributors involved in developing and maintaining HOMURA, as well as **Google Gemini** and **Claude** for assisting with debugging and bug fixes.
+Thanks also to all contributors involved in developing and maintaining HOMURA, as well as **Google Gemini**, **Claude**, and **DeepSeek** 🐋 for assisting with debugging and bug fixes.
 
 ## Star History
 
