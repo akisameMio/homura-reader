@@ -137,6 +137,101 @@ test('同大小文件原地改写后使用新内容身份，旧内容的同步�
   }
 });
 
+test('原位置引用的大小与修改时间未变时跨重启复用摘要，并拒绝失效来源', async t => {
+  let info = { size: 3 * 1024 ** 3, lastModified: 10 };
+  let content = 'book-one';
+  let inspections = 0;
+  let hashes = 0;
+  const previousWindow = globalThis.window;
+  t.after(() => {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  });
+  globalThis.window = { __TAURI__: { core: { async invoke(command) {
+    if (command === 'inspectNativeReference') {
+      inspections++;
+      return info;
+    }
+    assert.equal(command, 'hashNativeReference');
+    hashes++;
+    return { sha256: digest(content).slice(7) };
+  } } } };
+  const source = { kind: 'file', nativeReference: 'reference', contentFingerprint: digest(content) };
+  const reader = client(source);
+  await reader.engine.capture();
+  reader.restart();
+  const before = await reader.engine.capture();
+  assert.equal(before.matchedCount, 1);
+  assert.match(reader.state.identitySignatures.local, /^ref:v1:3221225472:10:/);
+  assert.equal(inspections, 2);
+  assert.equal(hashes, 1);
+  for (const flag of ['changed', 'stale']) {
+    info = { size: info.size, lastModified: 10, [flag]: true };
+    assert.equal((await reader.engine.capture()).unmatchedCount, 1);
+  }
+  assert.equal(hashes, 1);
+  info = { size: info.size, lastModified: 11 };
+  content = 'book-two';
+  assert.equal((await reader.engine.capture()).unmatchedCount, 1);
+  assert.equal(hashes, 2);
+  assert.equal(reader.state.identities.local, digest('book-one'));
+  // 文件提供器省略修改时间时，即使大小不变也必须重新计算摘要。
+  info = { size: info.size };
+  content = 'book-one';
+  assert.equal((await reader.engine.capture()).matchedCount, 1);
+  content = 'book-two';
+  assert.equal((await reader.engine.capture()).unmatchedCount, 1);
+  assert.equal(hashes, 4);
+});
+
+test('同轮同步和冲突重试复用引用核验，替换来源后重新检查', async t => {
+  const previousWindow = globalThis.window;
+  t.after(() => {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  });
+  const calls = [];
+  globalThis.window = { __TAURI__: { core: { async invoke(command, { token }) {
+    calls.push([command, token]);
+    if (command === 'inspectNativeReference') return { size: 8, lastModified: 10 };
+    assert.equal(command, 'hashNativeReference');
+    return { sha256: digest(token).slice(7) };
+  } } } };
+  const source = { kind: 'file', nativeReference: 'book-one' };
+  const reader = client(source);
+  const phases = [];
+  let revision = 1;
+  const server = {
+    async read() {
+      return { document: { schemaVersion: 1, records: [] }, etag: `"${revision}"` };
+    },
+    async write() {
+      if (revision++ === 1) throw Object.assign(new Error('changed'), { code: 'CONFLICT' });
+    }
+  };
+  await reader.engine.sync(server, phase => phases.push(phase));
+  assert.deepEqual(calls, [['inspectNativeReference', 'book-one'], ['hashNativeReference', 'book-one']]);
+  assert.deepEqual(phases, [
+    { phase: 'checking', checked: 0, total: 1 },
+    { phase: 'checking', checked: 1, total: 1 },
+    { phase: 'reading' }, { phase: 'applying' }, { phase: 'uploading' },
+    { phase: 'reading' }, { phase: 'applying' }, { phase: 'uploading' }
+  ]);
+  calls.length = 0;
+  const next = remote();
+  await reader.engine.sync({
+    ...next,
+    async read() {
+      source.nativeReference = 'book-two';
+      return next.read();
+    }
+  });
+  assert.deepEqual(calls, [
+    ['inspectNativeReference', 'book-one'], ['inspectNativeReference', 'book-two'], ['hashNativeReference', 'book-two']
+  ]);
+  assert.equal(reader.state.identities.local, digest('book-two'));
+});
+
 test('不可读的已缓存句柄不应用远端值，恢复后未编辑的旧进度不会覆盖远端新版本', async () => {
   const reader = client();
   await reader.engine.capture();

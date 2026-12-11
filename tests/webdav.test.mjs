@@ -140,6 +140,17 @@ test('原生通道保留 HTTP 状态与 ETag，条件请求只发送给原生', 
   assert.equal(calls[1].args.etag, '"native"');
 });
 
+test('条件写入失败立即记录状态与 ETag 类型，不读取错误正文或记录原始标识', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const body = new ReadableStream({ cancel() {} });
+  globalThis.fetch = async () => new Response(body, { status: 412, headers: { ETag: 'W/"private-tag"' } });
+  const client = new WebDavClient({ url: 'https://example.com/dav/', username: '', password: '' });
+  await assert.rejects(client.write({}, '"private-version"'), error => error.code === 'CONFLICT' && error.status === 412);
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ['[HOMURA] WebDAV PUT HTTP 412, ETag=weak, If-Match']
+  ]);
+});
+
 test('原生返回超限时保持超限分类，不泄露原始异常或尝试浏览器', async () => {
   let fetched = false;
   globalThis.window = { __TAURI__: { core: { invoke: async () => {

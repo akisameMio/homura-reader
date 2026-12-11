@@ -6,9 +6,9 @@
    限流，重新联网、回到前台和退出阅读后再次尝试。
    ========================================================================== */
 
-import { ref, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { defineStore } from 'pinia';
-import { createSyncEngine, type SyncStats } from '../services/syncEngine.ts';
+import { createSyncEngine, type SyncPhase, type SyncStats } from '../services/syncEngine.ts';
 import { loadSyncState, saveSyncState } from '../services/syncPersistence.ts';
 import { fingerprintSource, prepareSourceIdentity } from '../services/syncIdentity.ts';
 import { HomuraStore, subscribeMetadataChanges } from '../services/storage.ts';
@@ -61,6 +61,12 @@ export const useSyncStore = defineStore('sync', () => {
   const syncRemoteBooks = ref(false);
   const remoteCacheBudgetMb = ref(remoteRangeCache.getBudgetMb());
   const status = ref<'idle' | 'testing' | 'syncing' | 'error'>('idle');
+  const activePhase = shallowRef<SyncPhase | null>(null);
+  const capturePhase = shallowRef<SyncPhase | null>(null);
+  const syncPhase = computed(() => {
+    const phase = activePhase.value;
+    return !phase || phase.phase === 'preparing' ? capturePhase.value ?? phase : phase;
+  });
   const error = ref('');
   const remoteSyncStatus = ref<'idle' | 'syncing' | 'error'>('idle');
   const remoteSyncError = ref('');
@@ -75,6 +81,7 @@ export const useSyncStore = defineStore('sync', () => {
   let remoteScan: WebDavBooksClient | null = null;
   let sessionReady = false;
   let captureTimer: ReturnType<typeof setTimeout> | null = null;
+  let captureAfterSync = false;
   let networkTimer: ReturnType<typeof setTimeout> | null = null;
   let lastAttempt = 0;
 
@@ -121,6 +128,8 @@ export const useSyncStore = defineStore('sync', () => {
     if (captureTimer) clearTimeout(captureTimer);
     if (networkTimer) clearTimeout(networkTimer);
     captureTimer = networkTimer = null;
+    captureAfterSync = false;
+    activePhase.value = capturePhase.value = null;
   }
 
   async function exclusive<T>(action: () => Promise<T>): Promise<T> {
@@ -161,13 +170,17 @@ export const useSyncStore = defineStore('sync', () => {
     if (!enabled.value || !target) return;
     const current = generation;
     try {
-      const stats = await exclusive(() => target.capture());
+      const stats = await exclusive(() => target.capture(phase => {
+        if (generation === current) capturePhase.value = phase;
+      }));
       if (generation === current) applyStats(stats);
     } catch (failure) {
-      if (generation === current) {
+      if (generation === current && status.value === 'idle') {
         error.value = message(failure);
-        if (status.value === 'idle') status.value = 'error';
+        status.value = 'error';
       }
+    } finally {
+      if (generation === current) capturePhase.value = null;
     }
   }
 
@@ -185,13 +198,22 @@ export const useSyncStore = defineStore('sync', () => {
     }, delay);
   }
 
-  function changed() {
-    if (!enabled.value || !engine.value) return;
+  function scheduleCapture(alsoSync: boolean) {
     if (captureTimer) clearTimeout(captureTimer);
     captureTimer = setTimeout(() => {
       captureTimer = null;
-      void captureChanges().then(scheduleNetwork);
+      if (status.value === 'syncing') {
+        captureAfterSync ||= alsoSync;
+        return;
+      }
+      void captureChanges().then(() => { if (alsoSync) scheduleNetwork(); });
     }, 750);
+  }
+
+  function changed() {
+    if (!enabled.value || !engine.value) return;
+    if (status.value === 'syncing') captureAfterSync = true;
+    else scheduleCapture(true);
   }
 
   async function hydrateNativePassword(savedLegacyPassword: string | null) {
@@ -423,15 +445,22 @@ export const useSyncStore = defineStore('sync', () => {
     }
     const current = generation;
     const target = engine.value;
+    if (captureTimer) clearTimeout(captureTimer);
+    captureTimer = null;
     status.value = 'syncing';
+    activePhase.value = { phase: 'preparing' };
     error.value = '';
     lastAttempt = Date.now();
     try {
       const client = new WebDavClient({ ...config.value, password: password.value });
-      const stats = await exclusive(() => target.sync(client));
+      const stats = await exclusive(() => target.sync(client, phase => {
+        if (generation === current) activePhase.value = phase;
+      }));
       if (current !== generation) return;
       applyStats(stats);
+      activePhase.value = { phase: 'refreshing' };
       await shelf.refreshSyncedMetadata();
+      if (current !== generation) return;
       sessionReady = true;
       status.value = 'idle';
     } catch (failure) {
@@ -441,7 +470,11 @@ export const useSyncStore = defineStore('sync', () => {
       }
       throw failure;
     } finally {
-      if (current === generation) await captureChanges();
+      if (current === generation) {
+        activePhase.value = null;
+        if (captureAfterSync || status.value === 'error') scheduleCapture(captureAfterSync);
+        captureAfterSync = false;
+      }
     }
   }
 
@@ -489,7 +522,7 @@ export const useSyncStore = defineStore('sync', () => {
   }
 
   return {
-    config, password, trust, enabled, autoSync, syncRemoteBooks, remoteCacheBudgetMb, status, error,
+    config, password, trust, enabled, autoSync, syncRemoteBooks, remoteCacheBudgetMb, status, syncPhase, error,
     remoteSyncStatus, remoteSyncError, lastSyncAt,
     pendingCount, matchedCount, unmatchedCount, remoteOnlyCount,
     initialize, saveConfig, testConnection, syncNow, syncRemoteLibrary, clearConfig,

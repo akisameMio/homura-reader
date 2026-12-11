@@ -9,7 +9,7 @@
 
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { registerReaderBackHandler, type NativeBackEvent } from './useAndroidBackExit.ts';
-import { createSettingsTransition } from './useSettingsTransition.ts';
+import { createSettingsTransition, scalePredictiveBackProgress } from './useSettingsTransition.ts';
 
 const COMMIT_RATIO = 0.28;
 const FLING_VELOCITY = 0.52;
@@ -150,6 +150,7 @@ export interface ReaderMorphDismissOptions {
   getSurfaceEl: () => HTMLElement | null;
   getContentEl: () => HTMLElement | null;
   resolveAnchorEl: (bookId: string) => HTMLElement | null;
+  settleOpening?: () => boolean;
 }
 interface BackGesture {
   pointerId: number;
@@ -180,6 +181,22 @@ export function useReaderBackDismiss(
   let visualsDirty = false;
   let morphMotion: ReturnType<typeof createSettingsTransition> = null;
   let morphGestureStart: number | null = null;
+  let openingSettled = false;
+
+  function isOpeningActive() {
+    if (!opening()) {
+      openingSettled = false;
+      return false;
+    }
+    return !openingSettled;
+  }
+
+  function trySettleOpening() {
+    if (!isOpeningActive()) return true;
+    if (!morph?.settleOpening?.()) return false;
+    openingSettled = true;
+    return true;
+  }
 
   function cleanupMorph() {
     morphMotion?.destroy();
@@ -225,8 +242,7 @@ export function useReaderBackDismiss(
   function applyProgress(progress: number, direction = activeDirection) {
     const p = clamp(progress, 0, 1);
     if (morphMotion) {
-      const base = morphGestureStart ?? 0;
-      morphMotion.seek(base + (1 - base) * p);
+      morphMotion.seek(scalePredictiveBackProgress(p, morphGestureStart ?? 0));
       return;
     }
     if (p === 0 && !visualsDirty) return;
@@ -423,7 +439,7 @@ export function useReaderBackDismiss(
 
   function dismissWithPredictiveBack() {
     if (!reader.currentBook || settling) return;
-    if (opening()) { cancelOpening(); return; }
+    if (!trySettleOpening()) { cancelOpening(); return; }
     const reduceMotion = window.matchMedia
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduceMotion) {
@@ -454,9 +470,13 @@ export function useReaderBackDismiss(
   function onNativeBackEvent(event: NativeBackEvent) {
     if (!reader.currentBook) return;
     const phase = event && event.phase;
-    if (opening()) {
-      if (phase === 'invoked') cancelOpening();
-      return;
+    if (isOpeningActive()) {
+      if ((phase === 'started' || phase === 'invoked') && trySettleOpening()) {
+        // 揭幕已进入展开态，收敛开屏层后交由正常退场形变接管。
+      } else {
+        if (phase === 'invoked') cancelOpening();
+        return;
+      }
     }
 
     if (phase === 'started') {
@@ -491,7 +511,8 @@ export function useReaderBackDismiss(
     if (phase === 'progressed') {
       if (nativeMode !== 'reader') return;
       activeDirection = READER_BACK_DIRECTION;
-      applyProgress(Number(event.progress) || 0, activeDirection);
+      const progress = Number(event.progress) || 0;
+      applyProgress(morphMotion ? progress : Math.min(0.35, progress), activeDirection);
       return;
     }
 
@@ -551,6 +572,7 @@ export function useReaderBackDismiss(
     () => reader.currentBook,
     () => {
       nativeMode = null;
+      openingSettled = false;
       settleToken++;
       gesture = null;
       readerDismissing.value = false;
@@ -580,6 +602,7 @@ export function useReaderBackDismiss(
     onPointerCancel,
     onPointerLostCapture,
     dismissWithPredictiveBack,
+    onNativeBackEvent,
     readerDismissing
   };
 }

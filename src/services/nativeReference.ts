@@ -110,6 +110,15 @@ async function inspectNativeReference(reference: string): Promise<ReferenceInfo>
   return info;
 }
 
+export async function inspectNativeReferenceMetadata(reference: string) {
+  const info = await inspectNativeReference(reference);
+  const lastModified = info.modifiedMs ?? info.lastModified ?? 0;
+  if (!Number.isSafeInteger(lastModified) || lastModified < 0) {
+    throw unsupported('原文件属性无效，无法检查同步身份');
+  }
+  return { size: info.size, lastModified };
+}
+
 export function decodeBase64ToBytes(base64: string): Uint8Array {
   const fromBase64 = (Uint8Array as unknown as { fromBase64?: (input: string) => Uint8Array }).fromBase64;
   if (typeof fromBase64 === 'function') {
@@ -177,7 +186,7 @@ export async function fingerprintNativeReference(reference: string) {
   const response = isAndroid
     ? await invokeNativeCommand('android-archive', 'hashReference', { referenceToken: reference }, FEATURE)
     : await invokeNativeCommand(null, 'hashNativeReference', { token: reference }, FEATURE);
-  if (response?.stale || typeof response?.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(response.sha256)) {
+  if (response?.changed || response?.stale || typeof response?.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(response.sha256)) {
     throw unsupported('无法校验原文件内容');
   }
   return `sha256:${response.sha256}`;

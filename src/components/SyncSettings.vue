@@ -1,5 +1,5 @@
 <template>
-  <div class="sync-settings" :aria-busy="editorBusy || syncBusy || remoteBusy">
+  <div class="sync-settings" :aria-busy="editorBusy || remoteBusy">
     <section class="sync-group">
       <h2>{{ t('远程') }}<MdInfoHint :label="t('远程')">{{ t('移除连接不会删除本机作品或服务器上的同步记录。') }}</MdInfoHint></h2>
       <div class="sync-card connection-card">
@@ -413,7 +413,17 @@ const dirty = computed(() => draft.url !== sync.config.url || draft.username !==
   || draft.password !== sync.password || draft.enabled !== sync.enabled || draft.autoSync !== sync.autoSync
   || draft.syncRemoteBooks !== sync.syncRemoteBooks || allowHttp.value !== sync.trust.allowHttp || certificate.value !== undefined);
 const statusLabel = computed(() => {
-  if (syncBusy.value) return t('正在同步…');
+  if (syncBusy.value) {
+    const progress = sync.syncPhase;
+    switch (progress?.phase) {
+      case 'checking': return t('正在检查本机作品 {0}/{1}…', { 0: progress.checked, 1: progress.total });
+      case 'reading': return t('正在读取远端同步文档…');
+      case 'applying': return t('正在应用同步记录…');
+      case 'uploading': return t('正在上传同步文档…');
+      case 'refreshing': return t('正在刷新本机书架…');
+      default: return t('正在同步…');
+    }
+  }
   if (displayError.value) return t('同步需要处理');
   return sync.enabled ? t('同步已启用') : t('同步已关闭');
 });
@@ -590,7 +600,7 @@ function recheckConnection() {
 async function synchronize() {
   if (editorBusy.value || syncBusy.value || dirty.value || !sync.enabled || !sync.config.url) return;
   performingSync.value = true;
-  if (displayError.value) notice.value = '正在同步…';
+  notice.value = '';
   localError.value = '';
   try {
     await sync.syncNow();

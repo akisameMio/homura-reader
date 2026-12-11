@@ -535,7 +535,7 @@ import { useShelfStore } from '../stores/shelf.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import { useShelfDialogs } from '../composables/useShelfDialogs.ts';
 import { useViewport } from '../composables/useViewport.ts';
-import { createSettingsTransition } from '../composables/useSettingsTransition.ts';
+import { createSettingsTransition, scalePredictiveBackProgress } from '../composables/useSettingsTransition.ts';
 import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
 import { compareBookTitles, matchesBookQuery, normalizeBookTitle, sortShelfBooks } from '../services/bookTitles.ts';
 import { hasStoredBookCover, requestBookCover, retainBookCover } from '../services/bookCover.ts';
@@ -1261,8 +1261,7 @@ function onPredictiveBack(event: NativeBackEvent) {
       moreMenuOpen.value = false;
       gestureStart = startMotion(0)?.pause() ?? null;
     } else if (event.phase === 'progressed' && gestureStart !== null) {
-      const progress = Math.max(0, Math.min(1, event.progress ?? 0));
-      motion?.seek(gestureStart + (1 - gestureStart) * progress);
+      motion?.seek(scalePredictiveBackProgress(event.progress ?? 0, gestureStart));
     } else if (event.phase === 'cancelled') {
       gestureStart = null;
       motion?.playTo(0, finishMotion);

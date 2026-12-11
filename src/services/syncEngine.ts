@@ -7,6 +7,7 @@
 
 import { normalizeCollectionParents } from './collections.ts';
 import type { BookSource, Collection, ReadingProgress } from '../types.ts';
+import { nativeReferenceSourceKey } from './syncIdentity.ts';
 import { mergeSyncDocuments, syncRecordKey, validateSyncDocument, type SyncDocument, type SyncKind, type SyncRecord } from './syncModel.ts';
 import { localSnapshotSignature, portableProgress, replacePortableProgress, type SyncLocalSnapshot } from './syncSnapshot.ts';
 
@@ -42,6 +43,15 @@ export interface SyncStats {
   unmatchedCount: number;
   remoteOnlyCount: number;
   lastSyncAt: number | null;
+}
+
+export type SyncPhase =
+  | { phase: 'checking'; checked: number; total: number }
+  | { phase: 'preparing' | 'reading' | 'applying' | 'uploading' | 'refreshing' };
+
+interface SyncObservation {
+  onPhase?: (phase: SyncPhase) => void;
+  references?: Map<string, { sourceKey: string; identity?: string; signature?: string; unavailable: boolean }>;
 }
 
 export interface SyncEngineDependencies {
@@ -130,13 +140,14 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
     await deps.saveState(state, revision);
   }
 
-  async function observe(state: SyncEngineState, snapshot: SyncLocalSnapshot) {
+  async function observe(state: SyncEngineState, snapshot: SyncLocalSnapshot, observation?: SyncObservation) {
     checkCurrent();
     const previous = state.baseline;
     const baseline = project(snapshot);
     const unmatchedEdits = state.unmatchedEdits ||= dictionary();
     const signatures = state.identitySignatures ||= dictionary();
-    const currentIds = new Set(syncableBooks(snapshot).map(book => book.id));
+    const books = syncableBooks(snapshot);
+    const currentIds = new Set(books.map(book => book.id));
     for (const id of Object.keys(unmatchedEdits)) {
       if (!currentIds.has(id)) delete unmatchedEdits[id];
     }
@@ -148,22 +159,40 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
     }
     unavailable.clear();
     const changedIdentities = new Set<string>();
-    for (const book of syncableBooks(snapshot)) {
-      const oldKey = state.identities[book.id];
+    const references = observation?.references;
+    for (const [index, { id }] of books.entries()) {
+      const oldKey = state.identities[id];
       if (oldKey && !deps.prepareIdentity) continue;
+      let sourceKey: string | null = null;
+      let checking = false;
       try {
-        const source = await deps.getSource(book.id);
+        const source = await deps.getSource(id);
         if (!source) throw new Error('原文件来源不存在');
+        // IndexedDB 每次读取都会克隆来源；比较引用记录，避免对同一个文件重复发原生检查。
+        sourceKey = references ? nativeReferenceSourceKey(source) : null;
+        const cached = references?.get(id);
+        if (cached && cached.sourceKey === sourceKey && cached.identity === oldKey && cached.signature === signatures[id]) {
+          if (cached.unavailable) unavailable.add(id);
+          continue;
+        }
+        checking = true;
+        observation?.onPhase?.({ phase: 'checking', checked: index, total: books.length });
         const prepared = deps.prepareIdentity ? await deps.prepareIdentity(source) : { source, signature: null };
-        if (oldKey && (prepared.signature ?? undefined) === signatures[book.id]) continue;
+        if (oldKey && (prepared.signature ?? undefined) === signatures[id]) continue;
         const key = await deps.fingerprint(prepared.source);
-        if (oldKey && oldKey !== key) changedIdentities.add(book.id);
-        state.identities[book.id] = key;
-        if (prepared.signature === null) delete signatures[book.id];
-        else signatures[book.id] = prepared.signature;
+        if (oldKey && oldKey !== key) changedIdentities.add(id);
+        state.identities[id] = key;
+        if (prepared.signature === null) delete signatures[id];
+        else signatures[id] = prepared.signature;
       } catch {
         // 保留上次已知身份用于恢复比较，但本轮不拿它应用或发布书籍编辑。
-        unavailable.add(book.id);
+        unavailable.add(id);
+      } finally {
+        if (sourceKey) references?.set(id, {
+          sourceKey, identity: state.identities[id], signature: signatures[id], unavailable: unavailable.has(id)
+        });
+        else references?.delete(id);
+        if (checking) observation?.onPhase?.({ phase: 'checking', checked: index + 1, total: books.length });
       }
     }
     checkCurrent();
@@ -183,7 +212,7 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
     for (const id of Object.keys(previous.collections)) {
       if (!baseline.collections[id]) put('collection', id, null, true);
     }
-    for (const book of syncableBooks(snapshot)) {
+    for (const book of books) {
       const key = identityFor(state, book.id);
       const firstSeen = !(book.id in previous.favorites);
       const initial = firstSeen || changedIdentities.has(book.id);
@@ -247,12 +276,12 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
     return { books, progress: [...progress.values()], collections: normalizeCollectionParents([...collections.values()]) };
   }
 
-  async function capture() {
+  async function capture(observation?: SyncObservation) {
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
         const state = await load();
         const snapshot = await deps.readSnapshot();
-        await observe(state, snapshot);
+        await observe(state, snapshot, observation);
         await save(state);
         return stats(state, snapshot, unavailable);
       } catch (error) {
@@ -262,23 +291,33 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
     throw new Error('同步状态保存失败');
   }
 
-  async function synchronize(transport: SyncTransport) {
-    await capture();
+  async function synchronize(transport: SyncTransport, onPhase?: SyncObservation['onPhase']) {
+    const observation: SyncObservation = { onPhase, references: new Map() };
+    await capture(observation);
+    let rejectedEtag: string | null | undefined;
     for (let attempt = 0; attempt < 5; attempt++) {
       checkCurrent();
+      onPhase?.({ phase: 'reading' });
       const remote = await transport.read();
+      if (rejectedEtag !== undefined && rejectedEtag === remote.etag) {
+        throw new Error('WebDAV 服务器拒绝条件写入，请检查目录与服务器兼容性');
+      }
+      rejectedEtag = undefined;
       const remoteDocument = remote.document === null ? emptyDocument() : validateSyncDocument(remote.document);
       try {
-        let state = await load();
+        const state = await load();
         // 先观察离线期间的本地差异，再合并远端；没有本地记录的作品不会覆盖远端默认值。
         let snapshot = await deps.readSnapshot();
-        await observe(state, snapshot);
+        await observe(state, snapshot, observation);
         state.document = mergeSyncDocuments(state.document, remoteDocument);
         await save(state);
         for (let localAttempt = 0; localAttempt < 5; localAttempt++) {
           checkCurrent();
-          snapshot = await deps.readSnapshot();
-          await observe(state, snapshot);
+          if (localAttempt > 0) {
+            snapshot = await deps.readSnapshot();
+            await observe(state, snapshot, observation);
+          }
+          onPhase?.({ phase: 'applying' });
           const next = materialize(state, snapshot);
           try {
             if (localSnapshotSignature(next) !== localSnapshotSignature(snapshot)) await deps.applySnapshot(snapshot, next);
@@ -290,6 +329,7 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
           }
         }
         checkCurrent();
+        onPhase?.({ phase: 'uploading' });
         await transport.write(state.document, remote.etag);
         state.uploaded = JSON.stringify(state.document);
         state.lastSyncAt = (deps.now || Date.now)();
@@ -297,14 +337,15 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
         return stats(state, await deps.readSnapshot(), unavailable);
       } catch (error) {
         const detail = error as { message?: string; code?: string };
-        if (detail.code !== 'CONFLICT' && detail.message !== 'SYNC_STATE_CHANGED') throw error;
+        if (detail.code === 'CONFLICT') rejectedEtag = remote.etag;
+        else if (detail.message !== 'SYNC_STATE_CHANGED') throw error;
       }
     }
     throw new Error('同步冲突频繁，请稍后重试');
   }
 
   return {
-    capture: () => run(capture),
-    sync: (transport: SyncTransport) => run(() => synchronize(transport))
+    capture: (onPhase?: SyncObservation['onPhase']) => run(() => capture({ onPhase })),
+    sync: (transport: SyncTransport, onPhase?: SyncObservation['onPhase']) => run(() => synchronize(transport, onPhase))
   };
 }

@@ -18,6 +18,7 @@ window.clearTimeout = id => timers.delete(id);
 const { createApp, h, reactive, watch, nextTick } = await import('vue');
 const { createPinia, disposePinia } = await import('pinia');
 const { useThemeStore } = await import('../src/stores/theme.ts');
+const { PREDICTIVE_BACK_PREVIEW_CAP } = await import('../src/composables/useSettingsTransition.ts');
 const { createReaderBackExit, useReaderBackDismiss } = await import('../src/composables/useReaderBackDismiss.ts');
 
 async function finishTimers() {
@@ -157,3 +158,159 @@ test('加载失败页退场共用阅读器返回动画，300 毫秒后提交关�
   assert.equal(timers.size, 0);
   reduced = false;
 });
+
+async function morphBackFixture(run, { opening = false, canSettleOpening = true } = {}) {
+  reduced = false;
+  localStorage.clear();
+  timers.clear();
+  const prevCss = globalThis.CSS;
+  const prevTimeline = Object.getOwnPropertyDescriptor(document, 'timeline');
+  const prevClientWidth = Object.getOwnPropertyDescriptor(document.documentElement, 'clientWidth');
+  const prevInnerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+
+  Object.defineProperty(globalThis, 'CSS', { configurable: true, value: { supports: () => true } });
+  Object.defineProperty(document, 'timeline', { configurable: true, value: { currentTime: 1000 } });
+  Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 400 });
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+
+  const effects = [];
+  function animate(keyframes, options) {
+    const animation = new window.EventTarget();
+    const completion = Promise.withResolvers();
+    Object.assign(animation, {
+      keyframes, options, currentTime: 0, playbackRate: 1, finished: completion.promise,
+      pause: () => { animation.paused = true; },
+      play: () => { animation.paused = false; },
+      finish: () => completion.resolve(),
+      cancel() {
+        animation.dispatchEvent(new window.Event('cancel'));
+        completion.reject(new Error('cancelled'));
+      }
+    });
+    completion.promise.catch(() => {});
+    effects.push(animation);
+    return animation;
+  }
+
+  const clip = Object.assign(document.createElement('div'), { animate });
+  const surface = Object.assign(document.createElement('div'), { animate });
+  const content = Object.assign(document.createElement('div'), { animate });
+  const anchor = document.createElement('div');
+  anchor.style.borderTopLeftRadius = '16px';
+  anchor.getBoundingClientRect = () => ({ left: 20, top: 100, right: 140, bottom: 260, width: 120, height: 160 });
+  document.body.append(clip, anchor);
+
+  const pinia = createPinia();
+  const reader = reactive({ currentBook: { id: 'book' }, closeReader() { this.currentBook = null; } });
+  const ui = { readerDrawerOpen: false, settingsOpen: false, tocOpen: false, closeSettings() {}, closeToc() {} };
+  let isOpening = opening;
+  let settleCalls = 0;
+  let cancelCalls = 0;
+  let back;
+
+  const app = createApp({
+    setup() {
+      back = useReaderBackDismiss(
+        reader,
+        ui,
+        () => isOpening,
+        () => { cancelCalls++; isOpening = false; reader.closeReader(); },
+        {
+          getClipEl: () => clip,
+          getSurfaceEl: () => surface,
+          getContentEl: () => content,
+          resolveAnchorEl: () => anchor,
+          settleOpening: () => {
+            settleCalls++;
+            if (!canSettleOpening) return false;
+            isOpening = false;
+            return true;
+          }
+        }
+      );
+      return () => h('div');
+    }
+  });
+  app.use(pinia);
+  app.mount('#app');
+
+  try {
+    await run({
+      reader,
+      back,
+      clip,
+      effects,
+      settleCalls: () => settleCalls,
+      cancelCalls: () => cancelCalls,
+      finishEffects: async () => {
+        effects.forEach(animation => animation.finish());
+        await new Promise(queueMicrotask);
+        await nextTick();
+      }
+    });
+  } finally {
+    app.unmount();
+    disposePinia(pinia);
+    clip.remove();
+    anchor.remove();
+    if (prevCss === undefined) delete globalThis.CSS;
+    else Object.defineProperty(globalThis, 'CSS', { configurable: true, value: prevCss });
+    if (prevTimeline) Object.defineProperty(document, 'timeline', prevTimeline);
+    else delete document.timeline;
+    if (prevClientWidth) Object.defineProperty(document.documentElement, 'clientWidth', prevClientWidth);
+    if (prevInnerHeight) Object.defineProperty(window, 'innerHeight', prevInnerHeight);
+    timers.clear();
+  }
+}
+
+test('开屏展开揭幕期间触发预见式返回时收敛揭幕并完整播放回缩形变', () => morphBackFixture(async ({
+  reader, back, clip, effects, settleCalls, cancelCalls, finishEffects
+}) => {
+  back.onNativeBackEvent({ phase: 'started' });
+  assert.equal(settleCalls(), 1);
+  assert.equal(cancelCalls(), 0);
+  assert.ok(clip.classList.contains('is-morphing'));
+  assert.equal(effects.length, 4);
+
+  back.onNativeBackEvent({ phase: 'progressed', progress: 1 });
+  assert.equal(effects[0].currentTime, PREDICTIVE_BACK_PREVIEW_CAP * 1000);
+
+  back.onNativeBackEvent({ phase: 'invoked' });
+  assert.equal(back.readerDismissing.value, true);
+  assert.ok(reader.currentBook);
+  assert.ok(effects.every(animation => animation.playbackRate > 0));
+
+  await finishEffects();
+  assert.equal(reader.currentBook, null);
+  assert.equal(back.readerDismissing.value, false);
+}, { opening: true, canSettleOpening: true }));
+
+test('仍在解析加载时触发返回仅取消开屏，不启动回缩形变', () => morphBackFixture(async ({
+  reader, back, effects, settleCalls, cancelCalls
+}) => {
+  back.onNativeBackEvent({ phase: 'started' });
+  assert.equal(settleCalls(), 1);
+  assert.equal(effects.length, 0);
+
+  back.onNativeBackEvent({ phase: 'invoked' });
+  assert.equal(cancelCalls(), 1);
+  assert.equal(effects.length, 0);
+  assert.equal(reader.currentBook, null);
+}, { opening: true, canSettleOpening: false }));
+
+test('快速甩动导致系统 BackEvent.progress 直接跳到 1 时仍保留回缩形变收尾动画', () => morphBackFixture(async ({
+  reader, back, effects, finishEffects
+}) => {
+  back.onNativeBackEvent({ phase: 'started' });
+  back.onNativeBackEvent({ phase: 'progressed', progress: 1 });
+  assert.equal(effects[0].currentTime, PREDICTIVE_BACK_PREVIEW_CAP * 1000);
+
+  back.onNativeBackEvent({ phase: 'invoked' });
+  assert.equal(back.readerDismissing.value, true);
+  assert.ok(reader.currentBook, '不能跳过动画直接瞬间关书');
+  assert.ok(effects.every(animation => animation.paused === false && animation.playbackRate > 0));
+
+  await finishEffects();
+  assert.equal(reader.currentBook, null);
+  assert.equal(back.readerDismissing.value, false);
+}, { opening: false }));

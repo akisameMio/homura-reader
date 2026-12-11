@@ -180,6 +180,27 @@ test('ETag 竞争时重新拉取合并，保留另一个客户端写入的独立
   assert.equal(a.local.collections[0].title, '漫画');
 });
 
+test('条件写入被拒且重新读取版本未变时立即结束，不重复 PUT', async () => {
+  for (const etag of [null, '"unchanged"']) {
+    const device = client('device-a');
+    let reads = 0;
+    let writes = 0;
+    await assert.rejects(device.engine.sync({
+      async read() {
+        reads++;
+        return { etag, document: etag === null ? null : { schemaVersion: 1, records: [] } };
+      },
+      async write() {
+        writes++;
+        throw Object.assign(new Error('conditional write rejected'), { code: 'CONFLICT' });
+      }
+    }), /WebDAV 服务器拒绝条件写入/);
+    assert.equal(reads, 2);
+    assert.equal(writes, 1);
+    assert.equal(device.state.lastSyncAt, null);
+  }
+});
+
 test('提交前发生本地编辑时重试，防止同步覆盖网络等待期间的修改', async () => {
   const a = client('device-a');
   const remote = server();

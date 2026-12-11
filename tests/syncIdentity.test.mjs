@@ -73,8 +73,9 @@ test('原位置图片目录的同步指纹保留分层路径，并与复制入�
   const byToken = new Map(files.map(([path, bytes]) => [path, digest(bytes)]));
   const calls = [];
   globalThis.window = { __TAURI__: { core: { async invoke(command, { token }) {
+    calls.push([command, token]);
+    if (command === 'inspectNativeReference') return { size: 5, lastModified: 42 };
     assert.equal(command, 'hashNativeReference');
-    calls.push(token);
     return { sha256: byToken.get(token) };
   } } } };
   const source = {
@@ -82,12 +83,14 @@ test('原位置图片目录的同步指纹保留分层路径，并与复制入�
     entries: files.map(([path]) => ({ kind: 'file', name: '001.jpg', path, nativeReference: path }))
   };
   const prepared = await prepareSourceIdentity(source);
+  assert.match(prepared.signature, /^folder:v1:/);
+  assert.deepEqual(calls, files.map(([path]) => ['inspectNativeReference', path]));
   const copy = {
     ...source,
     entries: files.map(([path, bytes]) => ({ path, blob: new Blob([bytes]) }))
   };
   assert.equal(await fingerprintSource(prepared.source), await fingerprintSource(copy));
-  assert.deepEqual(calls, files.map(([path]) => path));
+  assert.deepEqual(calls.slice(files.length), files.map(([path]) => ['hashNativeReference', path]));
 });
 
 test('文件夹 Unicode 排序与 JSON 转义具有跨语言稳定摘要', async () => {

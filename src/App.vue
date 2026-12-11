@@ -223,7 +223,7 @@
     />
     <div v-if="readerBackLayerActive" class="reader-back-scrim md-scrim" aria-hidden="true"></div>
     <div ref="readerRevealMask" class="reader-reveal-mask" :class="{ 'is-opening': readerOpening }">
-      <ReaderModal :opening="readerOpening" :native-predictive-back-supported="nativePredictiveBackSupported" :resolve-exit-anchor="resolveReaderExitAnchor" @first-frame="onReaderFirstFrame" @cancel-opening="cancelReaderOpen" @open-detail="openReaderBookDetail" />
+      <ReaderModal :opening="readerOpening" :native-predictive-back-supported="nativePredictiveBackSupported" :resolve-exit-anchor="resolveReaderExitAnchor" :settle-opening="settleReaderReveal" @first-frame="onReaderFirstFrame" @cancel-opening="cancelReaderOpen" @open-detail="openReaderBookDetail" />
     </div>
   </Teleport>
   <UpdateDialog
@@ -441,6 +441,7 @@ const collectionDetailOpen = ref(false);
 useScrollBounce(libraryScrollRef);
 
 const readerPhase = ref('shelf');
+const readerRevealExpanding = ref(false);
 const readerOpening = computed(() => readerPhase.value === 'loading' || readerPhase.value === 'reveal');
 const readerLoadingRef = shallowRef(null);
 const readerRevealMask = shallowRef(null);
@@ -488,8 +489,8 @@ async function manageBookStorage(id) {
     title: t('书籍存储'),
     message: book.title,
     options: [
-      { value: 'relink', title: t('重新定位原文件') },
-      { value: 'keep', title: t('保留自动存档到 HOMURA') }
+      { value: 'relink', title: t('重新定位原文件'), icon: 'file_open', kind: 'action' },
+      { value: 'keep', title: t('保留自动存档到 HOMURA'), icon: 'database', kind: 'action' }
     ]
   });
   if (!action || nativeImportPending) return;
@@ -593,6 +594,7 @@ function clearLoadingGuard() {
 function failReaderOpen(message) {
   readerOpenController?.abort();
   clearLoadingGuard();
+  readerRevealExpanding.value = false;
   readerOpeningFrame.value = null;
   readerErrorRevealed.value = false;
   readerLoadingError.value = message || t('无法加载这本书，请重试。');
@@ -625,6 +627,7 @@ async function onReaderFirstFrame(book, ready, cover) {
 }
 
 function onReaderRevealExpanding() {
+  readerRevealExpanding.value = true;
   if (ui.readerBookDetailOpen) bookDetailRef.value?.closeFromReader(true);
 }
 
@@ -632,9 +635,17 @@ function finishReaderReveal() {
   if (readerPhase.value !== 'reveal') return;
   if (ui.readerBookDetailOpen) bookDetailRef.value?.closeFromReader(true);
   readerPhase.value = 'reader';
+  readerRevealExpanding.value = false;
   reader.resumeOpeningPagination();
   readerOpeningFrame.value = null;
   readerLoadingBook.value = null;
+}
+
+function settleReaderReveal() {
+  if (readerPhase.value !== 'reveal' || !readerRevealExpanding.value) return false;
+  readerLoadingRef.value?.finishRevealNow();
+  if (readerPhase.value === 'reveal') finishReaderReveal();
+  return true;
 }
 
 let pendingOpenOptions = null;
@@ -650,6 +661,7 @@ async function resumeReaderWithTransition(book, coverSource, openOptions = null)
   relinkError.value = '';
   readerLoadingError.value = '';
   readerErrorRevealed.value = false;
+  readerRevealExpanding.value = false;
   readerOpeningFrame.value = null;
   readerPreparing.value = false;
   readerDataReady = false;
@@ -760,6 +772,7 @@ async function loadReaderBook(coverSource, { replaceCurrent = false } = {}) {
   relinkError.value = '';
   readerLoadingError.value = '';
   readerErrorRevealed.value = false;
+  readerRevealExpanding.value = false;
   readerOpeningFrame.value = null;
   readerPreparing.value = false;
   readerDataReady = false;
@@ -807,6 +820,7 @@ function finishCancelReaderOpen() {
   clearLoadingGuard();
   if (ui.readerBookDetailOpen) bookDetailRef.value?.closeFromReader(true);
   readerPhase.value = 'shelf';
+  readerRevealExpanding.value = false;
   readerOpeningFrame.value = null;
   readerLoadingBook.value = null;
   readerLoadingError.value = '';
@@ -849,7 +863,9 @@ const headerTitle = computed(() => {
   return activeCollection.value?.title || t('书架');
 });
 const shelfSystemContentRef = shallowRef(null);
-const shelfSystemAction = computed(() => shelfSystemContentRef.value?.primaryAction ?? null);
+const shelfSystemAction = computed(() => (
+  pendingShelfDialog.value?.kind === 'move' ? null : (shelfSystemContentRef.value?.primaryAction ?? null)
+));
 const shelfSystemIcon = computed(() => {
   const request = pendingShelfDialog.value;
   if (!request) return 'info';

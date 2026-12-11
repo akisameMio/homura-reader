@@ -70,11 +70,21 @@ export function normalizeWebDavUrl(value: string, allowLocalHttp = false): strin
   return url.href;
 }
 
-function checkStatus(status: number) {
-  if (status === 401 || status === 403) throw new WebDavError('AUTH', 'WebDAV 认证失败或没有访问权限');
-  if (status === 409 || status === 412) throw new WebDavError('CONFLICT', '远端数据已变化，请重新合并后同步');
-  if (status >= 300 && status < 400) throw new WebDavError('REDIRECT', 'WebDAV 地址发生重定向，请填写最终文件夹地址');
-  if (status < 200 || status >= 300) throw new WebDavError('HTTP', `WebDAV 请求失败（HTTP ${status}）`);
+function warnResponse(method: 'GET' | 'PUT', { status, etag }: DavResponse, condition?: string) {
+  const etagKind = etag == null ? 'missing'
+    : etag.startsWith('W/') && strongEtag(etag.slice(2)) ? 'weak'
+    : strongEtag(etag) ? 'strong' : 'invalid';
+  console.warn(`[HOMURA] WebDAV ${method} HTTP ${status}, ETag=${etagKind}${condition ? `, ${condition}` : ''}`);
+}
+
+function checkStatus(method: 'GET' | 'PUT', response: DavResponse, condition?: string) {
+  const { status } = response;
+  if (status >= 200 && status < 300) return;
+  warnResponse(method, response, condition);
+  if (status === 401 || status === 403) throw new WebDavError('AUTH', 'WebDAV 认证失败或没有访问权限', status);
+  if (status === 409 || status === 412) throw new WebDavError('CONFLICT', '远端数据已变化，请重新合并后同步', status);
+  if (status >= 300 && status < 400) throw new WebDavError('REDIRECT', 'WebDAV 地址发生重定向，请填写最终文件夹地址', status);
+  throw new WebDavError('HTTP', `WebDAV 请求失败（HTTP ${status}）`, status);
 }
 
 function basicAuthorization(username: string, password: string) {
@@ -149,7 +159,10 @@ export class WebDavClient {
           method, headers, body, signal: controller.signal,
           redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer'
         });
-        return { status: response.status, etag: response.headers.get('etag'), body: await boundedResponseText(response) };
+        const responseEtag = response.headers.get('etag');
+        const readDocument = method === 'GET' && response.ok && strongEtag(responseEtag);
+        if (!readDocument) void response.body?.cancel().catch(() => {});
+        return { status: response.status, etag: responseEtag, body: readDocument ? await boundedResponseText(response) : '' };
       } finally { clearTimeout(timer); }
     } catch (error) {
       if (error instanceof WebDavError) throw error;
@@ -165,8 +178,11 @@ export class WebDavClient {
   async read(): Promise<{ document: unknown | null; etag: string | null }> {
     const response = await this.request('GET');
     if (response.status === 404) return { document: null, etag: null };
-    checkStatus(response.status);
-    if (!strongEtag(response.etag)) throw new WebDavError('UNSUPPORTED', 'WebDAV 未提供强 ETag，无法安全同步；浏览器端请检查 ETag 跨域暴露配置');
+    checkStatus('GET', response);
+    if (!strongEtag(response.etag)) {
+      warnResponse('GET', response);
+      throw new WebDavError('UNSUPPORTED', 'WebDAV 未提供强 ETag，无法安全同步；浏览器端请检查 ETag 跨域暴露配置', response.status);
+    }
     try {
       const document: unknown = JSON.parse(response.body);
       // null 只表示 HTTP 404，不能把已存在的损坏文档当成首次同步。
@@ -184,7 +200,7 @@ export class WebDavClient {
       body = JSON.stringify(document);
       if (typeof body !== 'string') throw new Error();
     } catch { throw new WebDavError('INVALID_DATA', '同步文档无法序列化'); }
-    checkStatus((await this.request('PUT', body, etag)).status);
+    checkStatus('PUT', await this.request('PUT', body, etag), etag === null ? 'If-None-Match: *' : 'If-Match');
   }
 
   async testConnection(): Promise<void> { await this.read(); }

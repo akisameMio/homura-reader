@@ -8,7 +8,7 @@
 import { getFile } from './opfs.ts';
 import { canUseNativeBridge, invokeNativeCommand, NativeErrorCode } from './nativeRuntime.ts';
 import type { BookSource } from '../types.ts';
-import { fingerprintNativeReference } from './nativeReference.ts';
+import { fingerprintNativeReference, inspectNativeReferenceMetadata } from './nativeReference.ts';
 import { Sha256, hashBlobCore } from './sha256Core.ts';
 import { canUseComputeWorker, isWorkerInfraError, runComputeTask } from './computeWorkerClient.ts';
 
@@ -37,7 +37,11 @@ async function nativeFingerprint(source: unknown) {
 }
 
 async function fileFingerprint(source: BookSource): Promise<string> {
-  if (source.nativeReference) return fingerprintNativeReference(source.nativeReference);
+  if (source.nativeReference) {
+    const fingerprint = await fingerprintNativeReference(source.nativeReference);
+    if (source.contentFingerprint && fingerprint !== source.contentFingerprint) throw new Error('原文件内容已变更');
+    return fingerprint;
+  }
   if (source.kind === 'managed' && /^sha256:[a-f0-9]{64}$/.test(source.contentFingerprint || '')) {
     return source.contentFingerprint!;
   }
@@ -77,6 +81,17 @@ export interface PreparedSyncIdentity {
   signature: string | null;
 }
 
+function referenceRecord(source: BookSource) {
+  return [source.nativeReference, source.contentFingerprint] as const;
+}
+
+export function nativeReferenceSourceKey(source: BookSource): string | null {
+  if (source.kind !== 'folder') return source.nativeReference ? JSON.stringify(referenceRecord(source)) : null;
+  if (!source.entries?.length || source.entries.length > 20_000
+    || !source.entries.every(entry => entry.nativeReference && entry.kind !== 'folder')) return null;
+  return JSON.stringify([source.name, source.entries.map(entry => [entry.path, entry.name, ...referenceRecord(entry)])]);
+}
+
 // 句柄指向用户可修改的文件；签名与摘要必须来自同一个 File 快照。
 // AppData、OPFS 和 Blob 是应用管理的副本，可以继续复用内容指纹。
 export async function prepareSourceIdentity(source: BookSource): Promise<PreparedSyncIdentity> {
@@ -95,11 +110,18 @@ export async function prepareSourceIdentity(source: BookSource): Promise<Prepare
     };
   }
   if (source.nativeReference) {
-    const fingerprint = await fingerprintNativeReference(source.nativeReference);
-    if (source.contentFingerprint && fingerprint !== source.contentFingerprint) throw new Error('原文件内容已变更');
+    const { size, lastModified } = await inspectNativeReferenceMetadata(source.nativeReference);
+    if (!lastModified) {
+      // 部分文件提供器不返回修改时间，大小相同仍可能有内容变更。
+      const fingerprint = await fileFingerprint(source);
+      return {
+        source: { kind: 'managed', name: source.name, path: source.path, contentFingerprint: fingerprint },
+        signature: fingerprint
+      };
+    }
     return {
-      source: { kind: 'managed', name: source.name, path: source.path, contentFingerprint: fingerprint },
-      signature: fingerprint
+      source,
+      signature: `ref:v1:${size}:${lastModified}:${JSON.stringify(referenceRecord(source))}`
     };
   }
   if (!source.handle) return { source, signature: null };

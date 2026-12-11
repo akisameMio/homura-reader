@@ -141,7 +141,7 @@ async function flyCoverFrom(source?: HTMLElement | null) {
   });
 }
 
-defineExpose({ flyCoverFrom });
+defineExpose({ flyCoverFrom, finishRevealNow: finishReveal });
 
 function stopMotion() {
   errorRevealToken++;

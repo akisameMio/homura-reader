@@ -1,6 +1,16 @@
 import { shallowRef } from 'vue';
 import type { ImportFolder } from '../services/collections.ts';
 
+export interface ShelfMoveOption {
+  value: string;
+  title: string;
+  subtitle?: string;
+  icon?: string;
+  collectionId?: string;
+  bookCount?: number;
+  kind?: 'collection' | 'home' | 'action';
+}
+
 export interface ShelfDialogOptions {
   kind: string;
   title: string;
@@ -12,7 +22,11 @@ export interface ShelfDialogOptions {
   shelfBookCount?: number;
   folders?: ImportFolder[];
   initialName?: string;
-  options?: Array<{ value: string; title?: string }>;
+  options?: ShelfMoveOption[];
+  moveBookIds?: string[];
+  currentCollectionTitle?: string;
+  allowCreateCollection?: boolean;
+  createParentId?: string;
   confirmLabel?: string;
   confirmIcon?: string;
   secondaryAction?: {

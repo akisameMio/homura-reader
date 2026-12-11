@@ -281,9 +281,33 @@ async function perform(action: () => unknown) {
 }
 
 async function chooseDestination() {
-  const options = shelf.collections.filter(item => item.id !== shelf.activeCollectionId).sort(compareBookTitles).map(item => ({ value: item.id, title: collectionPath(item, shelf.collectionsById) }));
-  const target = await askShelfDialog({ kind: 'move', title: t('移入书库'), message: t('将选中的 {0} 本书移动到：', { 0: selectedIds.value.length }), options });
+  const options = shelf.collections
+    .filter(item => item.id !== shelf.activeCollectionId)
+    .sort(compareBookTitles)
+    .map(item => {
+      const parent = item.parentId ? shelf.collectionsById.get(item.parentId) : null;
+      const parentPath = parent ? collectionPath(parent, shelf.collectionsById) : '';
+      const count = (shelf.branchBooks.get(item.id) ?? []).length;
+      return {
+        value: item.id,
+        title: item.title || t('未命名书库'),
+        subtitle: parentPath || undefined,
+        collectionId: item.id,
+        bookCount: count,
+        kind: 'collection' as const
+      };
+    });
+  const target = await askShelfDialog({
+    kind: 'move',
+    title: t('移入书库'),
+    message: t('将选中的 {0} 本书移动到：', { 0: selectedIds.value.length }),
+    moveBookIds: [...selectedIds.value],
+    allowCreateCollection: true,
+    createParentId: shelf.activeCollectionId ?? undefined,
+    options
+  });
   if (typeof target === 'string') await moveSelected(target);
+  else if (target === true) closeSelection();
 }
 
 function moveSelection() {

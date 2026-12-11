@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { createSettingsTransition, measureSettingsTransition } from '../src/composables/useSettingsTransition.ts';
+import {
+  PREDICTIVE_BACK_PREVIEW_CAP,
+  createSettingsTransition,
+  measureSettingsTransition,
+  scalePredictiveBackProgress
+} from '../src/composables/useSettingsTransition.ts';
 import { readSettingsSection } from '../src/services/settingsSectionHistory.ts';
 
 function fixture(run, { reduced = false, clipSupported = true } = {}) {
@@ -141,4 +146,13 @@ test('只从 HOMURA 设置详情历史条目读取已知页面', () => {
     { homuraSettings: true, subPage: 'unknown' }, { homuraSettings: true, subPage: 1 }]) {
     assert.equal(readSettingsSection(state), null);
   }
+});
+
+test('预见式返回拖动预览限制在可见收缩区间并保留提交收尾行程', () => {
+  assert.equal(scalePredictiveBackProgress(0), 0);
+  assert.equal(scalePredictiveBackProgress(0.5), PREDICTIVE_BACK_PREVIEW_CAP * 0.5);
+  assert.equal(scalePredictiveBackProgress(1), PREDICTIVE_BACK_PREVIEW_CAP);
+  assert.equal(scalePredictiveBackProgress(-0.4), 0);
+  assert.equal(scalePredictiveBackProgress(2.5), PREDICTIVE_BACK_PREVIEW_CAP);
+  assert.equal(scalePredictiveBackProgress(0.5, 0.4), 0.4);
 });

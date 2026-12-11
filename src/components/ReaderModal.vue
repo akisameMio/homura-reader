@@ -166,7 +166,8 @@ import { useI18n } from '../composables/useI18n.ts';
 const props = defineProps({
   opening: Boolean,
   nativePredictiveBackSupported: Boolean,
-  resolveExitAnchor: Function as PropType<(bookId: string) => HTMLElement | null>
+  resolveExitAnchor: Function as PropType<(bookId: string) => HTMLElement | null>,
+  settleOpening: Function as PropType<() => boolean>
 });
 const emit = defineEmits<{
   'first-frame': [book: Book, ready: boolean, cover: HTMLImageElement | null];
@@ -210,7 +211,8 @@ const {
   getClipEl: () => clipEl.value,
   getSurfaceEl: () => surfaceEl.value,
   getContentEl: () => contentEl.value,
-  resolveAnchorEl: bookId => props.resolveExitAnchor?.(bookId) ?? null
+  resolveAnchorEl: bookId => props.resolveExitAnchor?.(bookId) ?? null,
+  settleOpening: () => props.settleOpening?.() ?? false
 });
 
 // 桌面：鼠标贴近上边缘唤出顶栏；顶栏可见时，移动鼠标会重新计时

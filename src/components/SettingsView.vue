@@ -1148,7 +1148,7 @@ import {
 import { useUpdateStore } from '../stores/updates.ts';
 import { useSyncStore } from '../stores/sync.ts';
 import { useViewport } from '../composables/useViewport.ts';
-import { createSettingsTransition, measureSettingsTransition, settingsSelectBackKey } from '../composables/useSettingsTransition.ts';
+import { createSettingsTransition, measureSettingsTransition, scalePredictiveBackProgress, settingsSelectBackKey } from '../composables/useSettingsTransition.ts';
 import { readSettingsSection, sectionTitles, type SettingsSection } from '../services/settingsSectionHistory.ts';
 import { pageScrollMemory, restoreElementScrollTop } from '../services/pageScrollMemory.ts';
 import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
@@ -1684,8 +1684,7 @@ function onPredictiveBack(event: NativeBackEvent) {
     backGestureActive = true;
     gestureStartProgress = startMotion(0)?.pause() ?? 0;
   } else if (event.phase === 'progressed' && backGestureActive) {
-    const progress = Math.max(0, Math.min(1, event.progress ?? 0));
-    motion?.seek(gestureStartProgress + (1 - gestureStartProgress) * progress);
+    motion?.seek(scalePredictiveBackProgress(event.progress ?? 0, gestureStartProgress));
   } else if (event.phase === 'cancelled') {
     backGestureActive = false;
     motion?.playTo(0, finishSectionMotion);

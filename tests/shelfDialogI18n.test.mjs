@@ -21,9 +21,17 @@ const { descriptor } = parse(source);
 let compiled = compileScript(descriptor, { id: 'shelf-dialog-i18n', inlineTemplate: true }).content;
 compiled = compiled.replace(/from ["']vue["']/g, `from '${pathToFileURL(require.resolve('vue')).href}'`);
 compiled = compiled.replace("import MdIcon from './MdIcon.vue';", 'const MdIcon = { render: () => null };');
-compiled = compiled.replaceAll("'../composables/useI18n.ts'", `'${new URL('../src/composables/useI18n.ts', import.meta.url).href}'`);
+compiled = compiled.replace("import { useShelfStore } from '../stores/shelf.ts';", `
+  export const testShelf = { library: [], collections: [], branchBooks: new Map() };
+  const useShelfStore = () => testShelf;
+`);
+compiled = compiled.replace("import { hasStoredBookCover, requestBookCover } from '../services/bookCover.ts';",
+  'const hasStoredBookCover = () => false; const requestBookCover = () => {};');
+compiled = compiled.replace(/from '((?:\.\.\/)[^']+)'/g,
+  (_, path) => `from '${new URL(path, new URL('../src/components/', import.meta.url)).href}'`);
 const { code } = await transform(compiled, { loader: 'ts', format: 'esm', target: 'esnext' });
-const { default: ShelfDialogContent } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const { default: ShelfDialogContent, testShelf } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const { useShelfDialogs } = await import('../src/composables/useShelfDialogs.ts');
 
 function mount(request, props = {}) {
   const app = createApp({ render: () => h(ShelfDialogContent, { request, ...props }) });
@@ -102,9 +110,42 @@ test('用户书库名即使与词典键相同也保持原文', async () => {
   });
   try {
     await nextTick();
-    assert.equal(document.querySelector('button').textContent, '设置');
+    assert.equal(document.querySelector('button').textContent.trim(), '设置');
   } finally {
     app.unmount();
     setLocale('zh-CN');
+  }
+});
+
+test('取消后完成的新建只处理原选中的书，不会关闭后来打开的弹窗', async () => {
+  const { askShelfDialog, pendingShelfDialog, resolveShelfDialog } = useShelfDialogs();
+  const request = { kind: 'move', title: '移入书库', allowCreateCollection: true, moveBookIds: ['book-a'] };
+  let finish;
+  testShelf.createCollection = async (_name, parent, ids) => {
+    assert.equal(parent, undefined);
+    assert.deepEqual(ids, ['book-a']);
+    await new Promise(resolve => { finish = resolve; });
+  };
+  const result = askShelfDialog(request);
+  await Promise.resolve();
+  const app = mount(request, { onResolve: resolveShelfDialog });
+  try {
+    document.querySelector('.move-create-trigger').click();
+    await nextTick();
+    document.querySelector('.move-create-submit').click();
+    assert.equal(typeof finish, 'function');
+    resolveShelfDialog();
+    assert.equal(await result, null);
+    const later = { kind: 'confirm', title: '另一个请求' };
+    void askShelfDialog(later);
+    await Promise.resolve();
+    await Promise.resolve();
+    finish();
+    await nextTick();
+    assert.equal(pendingShelfDialog.value, later);
+  } finally {
+    resolveShelfDialog();
+    app.unmount();
+    delete testShelf.createCollection;
   }
 });

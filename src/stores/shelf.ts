@@ -153,13 +153,18 @@ export const useShelfStore = defineStore('shelf', () => {
     });
   }
 
-  async function createCollection(title: string, parentId?: string) {
-    const item = { id: `collection_${crypto.randomUUID()}`, title: title.trim(), createdAt: Date.now(), bookIds: [], ...(parentId ? { parentId } : {}) };
+  async function createCollection(title: string, parentId?: string, bookIds: string[] = []) {
+    const item: Collection = { id: `collection_${crypto.randomUUID()}`, title: title.trim(), createdAt: Date.now(), bookIds: [], ...(parentId ? { parentId } : {}) };
     await updateCollections((current: Collection[]) => {
       const message = collectionNameError(title, current, null, parentId);
       if (message) throw new Error(message);
       if (parentId && !current.some(parent => parent.id === parentId)) throw new Error(t('目标书库不存在'));
-      return [...current, item];
+      const next = [...current, item];
+      if (!bookIds.length) return next;
+      const existing = new Set(library.value.map(book => book.id));
+      const moved = moveCollectionBooks(next, bookIds.filter(id => existing.has(id)), item.id);
+      item.bookIds = moved[moved.length - 1].bookIds;
+      return moved;
     });
     return item;
   }

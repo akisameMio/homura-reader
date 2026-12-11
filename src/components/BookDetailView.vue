@@ -111,7 +111,7 @@
                     <button
                       class="book-detail-tonal-btn"
                       type="button"
-                      :disabled="busy || !shelf.collections.length"
+                      :disabled="busy"
                       :title="t('移动到书库')"
                       @click="moveBook"
                     >
@@ -670,9 +670,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type PropType } from 'vue';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useI18n } from '../composables/useI18n.ts';
-import { useShelfDialogs } from '../composables/useShelfDialogs.ts';
+import { useShelfDialogs, type ShelfMoveOption } from '../composables/useShelfDialogs.ts';
 import { useViewport } from '../composables/useViewport.ts';
-import { createSettingsTransition } from '../composables/useSettingsTransition.ts';
+import { createSettingsTransition, scalePredictiveBackProgress } from '../composables/useSettingsTransition.ts';
 import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
 import { compareBookTitles } from '../services/bookTitles.ts';
 import { hasCustomBookCover, requestBookCover, retainBookCover } from '../services/bookCover.ts';
@@ -1472,8 +1472,7 @@ function onPredictiveBack(event: NativeBackEvent) {
       coverDragActive.value = false;
       gestureStart = startMotion(0)?.pause() ?? null;
     } else if (event.phase === 'progressed' && gestureStart !== null) {
-      const progress = Math.max(0, Math.min(1, event.progress ?? 0));
-      motion?.seek(gestureStart + (1 - gestureStart) * progress);
+      motion?.seek(scalePredictiveBackProgress(event.progress ?? 0, gestureStart));
     } else if (event.phase === 'cancelled') {
       gestureStart = null;
       motion?.playTo(0, finishMotion);
@@ -1651,10 +1650,40 @@ function moveBook() {
   moreMenuOpen.value = false;
   return perform(async item => {
     const current = currentCollection.value;
-    const options = shelf.collections.filter(collection => collection.id !== current?.id)
-      .sort(compareBookTitles).map(collection => ({ value: collection.id, title: collectionPath(collection, shelf.collectionsById) }));
-    if (current) options.unshift({ value: '', title: t('书架首页') });
-    const destination = await askShelfDialog({ kind: 'move', title: t('移动到书库'), message: item.title, options });
+    const options = shelf.collections
+      .filter(collection => collection.id !== current?.id)
+      .sort(compareBookTitles)
+      .map<ShelfMoveOption>(collection => {
+        const parent = collection.parentId ? shelf.collectionsById.get(collection.parentId) : null;
+        const parentPath = parent ? collectionPath(parent, shelf.collectionsById) : '';
+        const count = (shelf.branchBooks.get(collection.id) ?? []).length;
+        return {
+          value: collection.id,
+          title: collection.title || t('未命名书库'),
+          subtitle: parentPath || undefined,
+          collectionId: collection.id,
+          bookCount: count,
+          kind: 'collection'
+        };
+      });
+    if (current) {
+      options.unshift({
+        value: '',
+        title: t('书架首页'),
+        subtitle: t('移出当前书库'),
+        icon: 'local_library',
+        kind: 'home'
+      });
+    }
+    const destination = await askShelfDialog({
+      kind: 'move',
+      title: t('移动到书库'),
+      message: item.title,
+      moveBookIds: [item.id],
+      currentCollectionTitle: current?.title || undefined,
+      allowCreateCollection: true,
+      options
+    });
     if (typeof destination === 'string') await shelf.moveBooks([item.id], destination || null);
   });
 }

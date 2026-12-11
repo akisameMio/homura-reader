@@ -3,6 +3,14 @@ import { prefersReducedMotion } from '../services/spring.ts';
 
 export const settingsSelectBackKey: InjectionKey<ShallowRef<(() => void) | null>> = Symbol('settings-select-back');
 
+export const PREDICTIVE_BACK_PREVIEW_CAP = 0.28;
+
+export function scalePredictiveBackProgress(progress: number, start = 0) {
+  const clamped = Math.max(0, Math.min(1, progress));
+  const ceiling = Math.max(start, PREDICTIVE_BACK_PREVIEW_CAP);
+  return start + (ceiling - start) * clamped;
+}
+
 const TIMELINE = 1000;
 const FULL_CLIP = 'inset(0px 0px 0px 0px round 0px)';
 const IDENTITY = 'translate3d(0px, 0px, 0px)';

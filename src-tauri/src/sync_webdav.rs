@@ -310,18 +310,28 @@ async fn request(
         .send()
         .await
         .map_err(|_| "WebDAV 网络请求失败".to_string())?;
-    if response
-        .content_length()
-        .is_some_and(|size| size > MAX_BYTES as u64)
-    {
-        return Err("NATIVE_LIMIT_EXCEEDED: 远端同步文档超过 8 MiB 上限".into());
-    }
     let status = response.status().as_u16();
     let etag = response
         .headers()
         .get(header::ETAG)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
+    if method != Method::GET
+        || !response.status().is_success()
+        || !etag.as_deref().is_some_and(strong_etag)
+    {
+        return Ok(DavResponse {
+            status,
+            etag,
+            body: String::new(),
+        });
+    }
+    if response
+        .content_length()
+        .is_some_and(|size| size > MAX_BYTES as u64)
+    {
+        return Err("NATIVE_LIMIT_EXCEEDED: 远端同步文档超过 8 MiB 上限".into());
+    }
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
@@ -788,7 +798,16 @@ mod tests {
             listener.local_addr().unwrap()
         );
         let worker = std::thread::spawn(move || {
-            for expected in ["if-none-match: *", "if-match: \"v1\""] {
+            for (expected, response) in [
+                (
+                    "if-none-match: *",
+                    &b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"[..],
+                ),
+                (
+                    "if-match: \"v1\"",
+                    &b"HTTP/1.1 412 Precondition Failed\r\nETag: W/\"v2\"\r\nContent-Length: 1\r\nConnection: close\r\n\r\n\xff"[..],
+                ),
+            ] {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut lines = String::new();
@@ -801,10 +820,13 @@ mod tests {
                     lines.push_str(&line);
                 }
                 assert!(lines.to_lowercase().contains(expected));
-                stream.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                stream.write_all(response).unwrap();
             }
         });
-        for etag in [None, Some("\"v1\"".into())] {
+        for (etag, expected_status, expected_etag) in [
+            (None, 204, None),
+            (Some("\"v1\"".into()), 412, Some("W/\"v2\"")),
+        ] {
             let result = tauri::async_runtime::block_on(request(
                 url.clone(),
                 "".into(),
@@ -816,7 +838,9 @@ mod tests {
                 None,
             ))
             .unwrap();
-            assert_eq!(result.status, 204);
+            assert_eq!(result.status, expected_status);
+            assert_eq!(result.etag.as_deref(), expected_etag);
+            assert!(result.body.is_empty());
         }
         worker.join().unwrap();
         assert!(tauri::async_runtime::block_on(request(
@@ -893,7 +917,7 @@ mod tests {
     #[test]
     fn response_size_is_bounded_and_redirect_is_not_followed() {
         for raw in [
-            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", MAX_BYTES + 1),
+            format!("HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", MAX_BYTES + 1),
             "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
         ] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
