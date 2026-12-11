@@ -34,6 +34,11 @@ export const isAndroidTauri = isAndroid && canUseNativeBridge();
 
 export const isMacOSTauri = /Macintosh/i.test(ua) && !isIOS && canUseNativeBridge();
 
+export const isMacWebKit = /Macintosh|Mac OS X/i.test(ua)
+  && !isIOS
+  && /AppleWebKit/i.test(ua)
+  && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(ua);
+
 // Tauri 的 WebView2 与桌面浏览器都会把 Windows 写进平台信息，
 // 浏览器调试环境（macOS / Linux）不会误判。
 export const isWindows = typeof navigator !== 'undefined'

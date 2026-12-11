@@ -16,10 +16,44 @@ const linearChannels = Array.from({ length: 256 }, (_, byte) => {
   return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
 });
 
+const clampChannel = (value: number) => Math.max(0, Math.min(255, Math.round(value)));
+
 function luminance(r: number, g: number, b: number) {
-  return 0.2126 * linearChannels[Math.round(r)]
-    + 0.7152 * linearChannels[Math.round(g)]
-    + 0.0722 * linearChannels[Math.round(b)];
+  return 0.2126 * linearChannels[clampChannel(r)]
+    + 0.7152 * linearChannels[clampChannel(g)]
+    + 0.0722 * linearChannels[clampChannel(b)];
+}
+
+export function parseOpaqueRgb(color: string): [number, number, number] | null {
+  const trimmed = color.trim();
+  if (!/^rgba?\(/i.test(trimmed)) return null;
+  const parts = trimmed.match(/[\d.]+/g)?.map(Number);
+  if (!parts || parts.length < 3 || parts.some(Number.isNaN)) return null;
+  // 透明色（如 rgba(0, 0, 0, 0)）不能按纯黑处理
+  if (parts.length >= 4 && parts[3] <= 0) return null;
+  return [
+    Math.max(0, Math.min(255, parts[0])),
+    Math.max(0, Math.min(255, parts[1])),
+    Math.max(0, Math.min(255, parts[2]))
+  ];
+}
+
+export function resolvePaperSurface(viewport: HTMLElement, explicitSurface?: HTMLElement | null): HTMLElement | null {
+  if (explicitSurface) return explicitSurface;
+  const clip = viewport.closest('.reader-morph-clip');
+  const morphSurface = clip?.querySelector<HTMLElement>(':scope > .reader-morph-surface');
+  return morphSurface ?? viewport.closest<HTMLElement>('.reader-surface') ?? viewport.parentElement;
+}
+
+export function resolvePaperRgb(viewport: HTMLElement, explicitSurface?: HTMLElement | null): [number, number, number] {
+  const surface = resolvePaperSurface(viewport, explicitSurface);
+  const surfaceRgb = surface ? parseOpaqueRgb(getComputedStyle(surface).backgroundColor) : null;
+  if (surfaceRgb) return surfaceRgb;
+  for (let el = viewport.parentElement; el; el = el.parentElement) {
+    const rgb = parseOpaqueRgb(getComputedStyle(el).backgroundColor);
+    if (rgb) return rgb;
+  }
+  return [255, 255, 255];
 }
 
 function visibleImage(img: HTMLImageElement, viewport: DOMRect) {
@@ -34,7 +68,11 @@ function visibleImage(img: HTMLImageElement, viewport: DOMRect) {
   return [{ img, left, top, width: fit.width, height: fit.height, brightness: filter ? Number(filter[1]) : 1 }];
 }
 
-export function useReaderChromeContrast(viewportRef: ShallowRef<HTMLElement | null>, isOpening: () => boolean) {
+export function useReaderChromeContrast(
+  viewportRef: ShallowRef<HTMLElement | null>,
+  isOpening: () => boolean,
+  surfaceRef?: ShallowRef<HTMLElement | null>
+) {
   const reader = useReaderStore();
   const theme = useThemeStore();
   const ui = useUiStore();
@@ -83,7 +121,7 @@ export function useReaderChromeContrast(viewportRef: ShallowRef<HTMLElement | nu
     const images = source && viewport.contains(source)
       ? Array.from(source.querySelectorAll<HTMLImageElement>('img.manga-page-img[src]')).flatMap(img => visibleImage(img, viewportBounds))
       : [];
-    const paper = getComputedStyle(viewport.parentElement!).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? [255, 255, 255];
+    const paper = resolvePaperRgb(viewport, surfaceRef?.value);
     const paperLuminance = luminance(paper[0], paper[1], paper[2]);
 
     function sampleAt(x: number, y: number) {
@@ -130,9 +168,9 @@ export function useReaderChromeContrast(viewportRef: ShallowRef<HTMLElement | nu
     updateChromeContrast();
   }
 
-  watch([viewportRef, enabled], ([viewport, active], _, onCleanup) => {
+  watch([viewportRef, () => surfaceRef?.value ?? null, enabled], ([viewport, explicitSurface, active], _, onCleanup) => {
     if (!viewport || !active) return;
-    const surface = viewport.parentElement;
+    const surface = resolvePaperSurface(viewport, explicitSurface);
     const onPaperTransitionEnd = (event: TransitionEvent) => {
       if (event.target === surface && event.propertyName === 'background-color') updateChromeContrast();
     };

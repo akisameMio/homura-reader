@@ -1,21 +1,25 @@
 <template>
   <!-- Reader Fullscreen Modal · 沉浸式：工具栏浮在画布上，默认自动隐藏 -->
   <div
-    class="reader-dismiss-layer reader-surface fixed inset-0 bg-[var(--md-reader-paper)] z-50 flex flex-col transition-colors duration-200"
+    class="reader-dismiss-layer reader-surface fixed inset-0 z-50 flex flex-col"
     :style="reader.currentBook ? undefined : { display: 'none' }"
     :data-reader-mode="theme.readerSurfaceMode"
     :inert="opening || ui.readerBookDetailOpen"
   >
-    <div
-      v-if="isCompact && !!reader.currentBook && !nativePredictiveBackSupported"
-      class="reader-back-edge"
-      aria-hidden="true"
-      @pointerdown="onBackPointerDown"
-      @pointermove="onBackPointerMove"
-      @pointerup="onBackPointerUp"
-      @pointercancel="onBackPointerCancel"
-      @lostpointercapture="onBackPointerLostCapture"
-    ></div>
+    <div ref="clipEl" class="reader-morph-clip">
+      <div class="reader-morph-surround" aria-hidden="true"></div>
+      <div ref="surfaceEl" class="reader-morph-surface transition-colors duration-200" aria-hidden="true"></div>
+      <div ref="contentEl" class="reader-morph-content flex flex-col">
+        <div
+          v-if="isCompact && !!reader.currentBook && !nativePredictiveBackSupported"
+          class="reader-back-edge"
+          aria-hidden="true"
+          @pointerdown="onBackPointerDown"
+          @pointermove="onBackPointerMove"
+          @pointerup="onBackPointerUp"
+          @pointercancel="onBackPointerCancel"
+          @lostpointercapture="onBackPointerLostCapture"
+        ></div>
 
     <div
       ref="viewportRef"
@@ -120,6 +124,8 @@
           <button v-if="reader.openError" type="button" class="md-text-button" @click="reader.clearOpenError()">{{ t('关闭') }}</button>
         </div>
       </Transition>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -134,7 +140,7 @@
    设置与目录改为左右抽屉，不再占用顶栏。
    ========================================================================== */
 
-import { computed, shallowRef, watch, onBeforeUnmount } from 'vue';
+import { computed, shallowRef, watch, onBeforeUnmount, type PropType } from 'vue';
 import { classifyReaderGesture } from '../services/readerGestures.ts';
 import { useReaderStore } from '../stores/reader.ts';
 import { useUiStore } from '../stores/ui.ts';
@@ -157,7 +163,11 @@ import PaginatedView from './PaginatedView.vue';
 import WebtoonView from './WebtoonView.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
-const props = defineProps({ opening: Boolean, nativePredictiveBackSupported: Boolean });
+const props = defineProps({
+  opening: Boolean,
+  nativePredictiveBackSupported: Boolean,
+  resolveExitAnchor: Function as PropType<(bookId: string) => HTMLElement | null>
+});
 const emit = defineEmits<{
   'first-frame': [book: Book, ready: boolean, cover: HTMLImageElement | null];
   'cancel-opening': [];
@@ -177,8 +187,11 @@ const reader = useReaderStore();
 const ui = useUiStore();
 const theme = useThemeStore();
 const { isCompact } = useViewport();
+const clipEl = shallowRef<HTMLElement | null>(null);
+const surfaceEl = shallowRef<HTMLElement | null>(null);
+const contentEl = shallowRef<HTMLElement | null>(null);
 const viewportRef = shallowRef<HTMLElement | null>(null);
-const { setContrastPage, updateChromeContrast } = useReaderChromeContrast(viewportRef, isOpening);
+const { setContrastPage, updateChromeContrast } = useReaderChromeContrast(viewportRef, isOpening, surfaceEl);
 const readerChromeVisible = computed(() => Boolean(reader.currentBook) && !props.opening && ui.readerChromeVisible);
 const coverSlide = () => (theme.transitionStyle === 'slide' || theme.transitionStyle === 'push') && reader.layoutConfig.direction !== 'vertical';
 const leftArrowInverted = computed(() => reader.isNavigationInverted());
@@ -193,7 +206,12 @@ const {
   onPointerLostCapture: onBackPointerLostCapture,
   dismissWithPredictiveBack,
   readerDismissing
-} = useReaderBackDismiss(reader, ui, isOpening, cancelOpening);
+} = useReaderBackDismiss(reader, ui, isOpening, cancelOpening, {
+  getClipEl: () => clipEl.value,
+  getSurfaceEl: () => surfaceEl.value,
+  getContentEl: () => contentEl.value,
+  resolveAnchorEl: bookId => props.resolveExitAnchor?.(bookId) ?? null
+});
 
 // 桌面：鼠标贴近上边缘唤出顶栏；顶栏可见时，移动鼠标会重新计时
 function onMouseMove(e: PointerEvent) {

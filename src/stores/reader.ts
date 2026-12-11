@@ -39,6 +39,7 @@ import { logRuntimeOperation } from '../services/runtimeLogs.ts';
 import { isAndroid } from '../services/platform.ts';
 import { showAndroidToast } from '../services/androidToast.ts';
 import { collectionReadingOrder, spreadBounds } from '../services/collectionReading.ts';
+import { defaultReadingDirectionForBook } from '../services/shelfSections.ts';
 import { pageTurnTarget } from '../services/pageTurnGeometry.ts';
 import { scheduleSmartStorage } from '../services/smartStorageRuntime.ts';
 import { readSmartStorageConfig } from '../services/smartStorageSettings.ts';
@@ -473,9 +474,9 @@ export const useReaderStore = defineStore('reader', () => {
     // PDF 版式固定、字号小，双页并排会挤成一团：首次打开默认单页
     if (!saved) {
       if (book.format === 'pdf') next.spread = 1;
-      // MOBI 漫画的 EXTH 会标出原生翻页方向；不覆盖用户主动选的 RTL / 条漫。
-      if (book.type === 'manga' && book.readingDirection === 'rtl' && next.direction === 'ltr') {
-        next.direction = 'rtl';
+      if (settings.readerDefaults.directionByBook && !next.verticalText) {
+        next.pagedDirection = defaultReadingDirectionForBook(book);
+        if (next.direction !== 'vertical') next.direction = next.pagedDirection;
       }
       if (next.direction !== 'vertical') next.pagedDirection = next.direction;
       return next;
@@ -1293,6 +1294,7 @@ export const useReaderStore = defineStore('reader', () => {
       recalculateNovelPaginationAndRender();
     } else {
       requestRender('fade');
+      touchProgress();
     }
   }
 

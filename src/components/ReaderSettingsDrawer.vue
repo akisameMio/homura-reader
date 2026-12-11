@@ -38,16 +38,16 @@
     >
       <!-- 预览随设置一起滚动，给实际控件留足空间。 -->
       <template v-if="!isManga">
-        <section class="reader-settings-card reader-settings-preview" :style="{ paddingInline: previewPadX }" :aria-label="t('排版预览')">
-          <div class="reader-settings-preview-head">
-            <span><MdIcon name="auto_stories" :size="14" />{{ t('排版预览') }}</span>
-            <span>{{ config.fontSize }} px · {{ fontSummary }}</span>
-          </div>
-          <div :style="previewTextStyle">
-            <p :lang="locale" :style="{ fontFamily: resolveFontStack(config.fontFamily) }">{{ t('夜色漫上来，海风把纸页吹得沙沙作响。') }}</p>
-            <p lang="en" :style="{ fontFamily: resolveFontStack(config.fontFamily, config.latinFontFamily) }">The tide turns at dusk.</p>
-          </div>
-        </section>
+        <TypographyPreviewCard
+          :font-size="config.fontSize"
+          :font-family="config.fontFamily"
+          :latin-font-family="config.latinFontFamily"
+          :line-height="config.lineHeight"
+          :page-margin="config.pageMargin"
+          :vertical-text="config.verticalText && !isVertical"
+          :font-summary="fontSummary"
+          :book-excerpt="previewBookExcerpt"
+        />
 
         <section class="reader-settings-card reader-settings-font" aria-labelledby="reader-font-size-label">
           <div class="reader-settings-row-head">
@@ -84,7 +84,7 @@
             </span>
           </button>
           <SettingsSelectRow :label="t('行距')" :model-value="config.lineHeight" :options="lineHeightOptions" @update:model-value="value => reader.setLineHeight(String(value))" />
-          <SettingsSelectRow v-if="!isVertical" :label="t('页边距')" :model-value="config.pageMargin" :options="pageMarginOptions" @update:model-value="value => reader.setPageMargin(String(value))" />
+          <SettingsSelectRow :label="t('页边距')" :model-value="config.pageMargin" :options="pageMarginOptions" @update:model-value="value => reader.setPageMargin(String(value))" />
         </section>
       </template>
 
@@ -159,7 +159,7 @@
       <section class="reader-settings-card">
         <TransitionModePreview
           :mode="selectedTransitionStyle"
-          :scroll-fit="config.webtoonFit"
+          :scroll-fit="isManga ? config.webtoonFit : novelScrollFit"
           :manga="isManga"
         />
         <MdSegmentedRow
@@ -170,9 +170,6 @@
           :options="transitionOptions"
           @update:model-value="value => selectTransitionStyle(String(value))"
         />
-        <div class="reader-settings-scroll-fit reader-settings-availability" :class="{ 'is-unavailable': !canSetScrollWidth }">
-          <SettingsSelectRow :label="t('滚动宽度')" :model-value="config.webtoonFit" :disabled="!canSetScrollWidth" :options="isManga ? webtoonFits : novelScrollWidths" @update:model-value="value => reader.setWebtoonFit(String(value))" />
-        </div>
       </section>
       <template v-if="IMAGE_ENHANCE_ENABLED && isManga && imageEnhanceOptions.length > 1">
         <h3 class="reader-settings-group-label">{{ t('画质增强') }}</h3>
@@ -190,46 +187,22 @@
       </template>
     </div>
 
-    <div
-      id="reader-settings-panel-cover"
-      ref="coverPanel"
-      class="md-drawer-body reader-settings-scroll"
-      :class="{ 'is-active': activeTab === 'cover' }"
-      :inert="activeTab !== 'cover'"
-      role="tabpanel"
-      aria-labelledby="reader-settings-tab-cover"
-    >
-      <h3 class="reader-settings-group-label">{{ t('当前书本') }}<MdInfoHint :label="t('当前书本')"><p>{{ t('为这本书换一张喜欢的封面') }}</p><p>{{ t('仅保存在本机') }} · {{ t('更换封面不会修改原书文件。') }}</p><p v-if="reader.currentBook?.id.startsWith('demo_')">{{ t('示例书封面仅在本次打开期间保留。') }}</p></MdInfoHint></h3>
-      <section class="reader-settings-card reader-settings-cover">
-        <div class="reader-cover-preview">
-          <img v-if="currentCover" :src="currentCover" :alt="t('当前书本封面')" />
-          <div v-else class="reader-cover-placeholder" aria-hidden="true"><MdIcon name="auto_stories" :size="32" /><span>{{ reader.currentBook?.title }}</span></div>
-        </div>
-        <h3 :title="reader.currentBook?.title">{{ reader.currentBook?.title }}</h3>
-        <input ref="coverInput" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.avif,.bmp" class="hidden" :aria-label="t('选择自定义封面图片')" @change="onCoverSelected" />
-        <button type="button" class="md-tonal-button reader-settings-upload" :disabled="coverBusy || (!!reader.currentBook?.remote && !reader.currentBook?.remoteShelf)" @click="coverInput?.click()"><MdIcon name="upload_file" :size="18" />{{ coverBusy ? t('正在保存…') : t('选择封面图片') }}</button>
-        <button v-if="hasCustomCover" type="button" class="md-text-button reader-settings-restore-cover" :disabled="coverBusy || (!!reader.currentBook?.remote && !reader.currentBook?.remoteShelf)" @click="saveCover(null)">{{ t('恢复原封面') }}</button>
-        <p v-if="coverError" role="alert" class="reader-settings-cover-error">{{ coverError }}</p>
-      </section>
-    </div>
   </MobileBottomSheet>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch, useTemplateRef, onBeforeUnmount } from 'vue';
+import { computed, ref, watch, useTemplateRef, onBeforeUnmount } from 'vue';
 import { useReaderStore, WEBTOON_FIT_LABELS, NOVEL_FONT_MIN, NOVEL_FONT_MAX, NOVEL_FONT_STEP } from '../stores/reader.ts';
 import {
   LATIN_FONT_FOLLOW,
   READER_LINE_HEIGHT_OPTIONS,
   READER_MARGIN_OPTIONS,
   extractInstalledFontName,
-  resolveFontLabel,
-  resolveFontStack,
-  resolveLineHeight
+  resolveFontLabel
 } from '../services/readerLayout.ts';
 import { isAndroid } from '../services/platform.ts';
 import { DEFAULT_READER_SETTINGS, useSettingsStore } from '../stores/settings.ts';
-import { useShelfStore } from '../stores/shelf.ts';
+import { defaultReadingDirectionForBook } from '../services/shelfSections.ts';
 import { TRANSITION_OPTIONS } from '../stores/theme.ts';
 import { useUiStore } from '../stores/ui.ts';
 import { useViewport } from '../composables/useViewport.ts';
@@ -241,46 +214,19 @@ import MdSegmentedRow from './MdSegmentedRow.vue';
 import MdSwitch from './MdSwitch.vue';
 import SurfaceModePreview from './SurfaceModePreview.vue';
 import TransitionModePreview from './TransitionModePreview.vue';
+import TypographyPreviewCard from './TypographyPreviewCard.vue';
 import SettingsSelectRow from './SettingsSelectRow.vue';
 import MdIcon from './MdIcon.vue';
 import MdInfoHint from './MdInfoHint.vue';
 import { useI18n } from '../composables/useI18n.ts';
-import { hasCustomBookCover, requestBookCover } from '../services/bookCover.ts';
+import { extractBookmarkExcerpt } from '../services/bookmarks.ts';
 import { hasEpubShadowContent } from '../services/epubColumns.ts';
 import type { ImageEnhanceMode } from '../services/anime4kShaders.ts';
 import { IMAGE_ENHANCE_ENABLED, probeImageEnhanceSupport } from '../services/imageUpscaler.ts';
 
-const { t, locale } = useI18n();
+const { t } = useI18n();
 
 const reader = useReaderStore();
-const shelf = useShelfStore();
-const coverInput = shallowRef<HTMLInputElement | null>(null);
-const coverBusy = ref(false);
-const coverError = ref('');
-const coverBook = computed(() => shelf.library.find(book => book.id === reader.currentBook?.id));
-const currentCover = computed(() => shelf.coverFor(coverBook.value));
-const hasCustomCover = computed(() => !!coverBook.value && hasCustomBookCover(coverBook.value));
-watch(() => reader.currentBook?.id, () => { coverError.value = ''; });
-
-async function saveCover(file: File | null) {
-  if (coverBusy.value) return;
-  coverError.value = '';
-  coverBusy.value = true;
-  try {
-    await reader.setCustomCover(file);
-  } catch (err) {
-    coverError.value = (err as Error).message || t('封面保存失败，请重试');
-  } finally {
-    coverBusy.value = false;
-  }
-}
-
-function onCoverSelected(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = '';
-  if (file) saveCover(file);
-}
 const ui = useUiStore();
 const settings = useSettingsStore();
 const { isPhone, isCompact } = useViewport();
@@ -297,21 +243,12 @@ const fontSummary = computed(() =>
     ? `${fontDisplayName.value} · ${latinFontDisplayName.value}`
     : fontDisplayName.value
 );
-const previewTextStyle = computed(() => ({
-  fontSize: `${config.fontSize}px`,
-  lineHeight: String(resolveLineHeight(config.lineHeight))
-}));
 const settingsOpen = computed(() => ui.settingsOpen);
 const sheet = useTemplateRef<InstanceType<typeof MobileBottomSheet>>('sheet');
 const layoutPanel = useTemplateRef<HTMLElement>('layoutPanel');
 const appearancePanel = useTemplateRef<HTMLElement>('appearancePanel');
-const coverPanel = useTemplateRef<HTMLElement>('coverPanel');
 const activeScrollPanel = computed(() => (
-  activeTab.value === 'layout'
-    ? layoutPanel.value
-    : activeTab.value === 'appearance'
-      ? appearancePanel.value
-      : coverPanel.value
+  activeTab.value === 'layout' ? layoutPanel.value : appearancePanel.value
 ));
 const fontEntry = useTemplateRef<HTMLButtonElement>('fontEntry');
 let layoutScrollBeforeFont = 0;
@@ -334,7 +271,9 @@ const allowSpreadChoice = computed(() => isManga.value ? !isPhone.value : !isCom
 const canOffsetCover = computed(() => !isVertical.value && allowSpreadChoice.value && config.spread === 2);
 const pendingTransitionStyle = ref<string | null>(null);
 const selectedTransitionStyle = computed(() => pendingTransitionStyle.value ?? reader.transitionStyle);
-const canSetScrollWidth = computed(() => selectedTransitionStyle.value === 'scroll');
+const novelScrollFit = computed(() => (
+  config.pageMargin === 'narrow' ? 'wide' : config.pageMargin === 'wide' ? 'screen' : 'medium'
+));
 let transitionFrame = 0;
 
 function cancelPendingTransitionStyle() {
@@ -387,12 +326,6 @@ const webtoonFits = [
   { value: 'wide', label: WEBTOON_FIT_LABELS.wide }
 ];
 
-const novelScrollWidths = [
-  { value: 'screen', label: '窄' },
-  { value: 'medium', label: '标准' },
-  { value: 'wide', label: '宽' }
-];
-
 const enhanceSupport = IMAGE_ENHANCE_ENABLED
   ? probeImageEnhanceSupport()
   : { webgl2: false, anime4k: false, maxTextureSize: 0 };
@@ -416,32 +349,37 @@ const selectedImageEnhance = computed(() => {
 
 // 恢复默认：全部走 store 已有的公开动作，不改动 store API
 function resetDefaults() {
-  reader.setDirection('ltr');
   reader.setVerticalText(false);
+  reader.setDirection(defaultReadingDirectionForBook(reader.currentBook));
   reader.setFollowBookLayout(DEFAULT_READER_SETTINGS.followBookLayout);
   if (reader.layoutConfig.spread !== 2) reader.setSpreadCount(2);
   if (!reader.layoutConfig.coverOffset) reader.toggleCoverOffset();
   reader.setWebtoonFit('screen');
   reader.setFontSize(DEFAULT_READER_SETTINGS.fontSize);
-  reader.setFontFamily('song');
+  reader.setFontFamily(DEFAULT_READER_SETTINGS.fontFamily);
   reader.setLatinFontFamily(LATIN_FONT_FOLLOW);
   reader.setLineHeight('normal');
   reader.setPageMargin('normal');
   reader.setImageEnhance('off');
 }
 
-type SettingsTab = 'layout' | 'appearance' | 'cover';
+type SettingsTab = 'layout' | 'appearance';
 const activeTab = ref<SettingsTab>('appearance');
-watch([activeTab, () => coverBook.value?.id], ([tab]) => {
-  if (tab === 'cover' && coverBook.value) requestBookCover(coverBook.value);
-});
 const tabs: { value: SettingsTab; label: string }[] = [
   { value: 'appearance', label: '外观' },
-  { value: 'layout', label: '排版' },
-  { value: 'cover', label: '封面' }
+  { value: 'layout', label: '排版' }
 ];
 
-const previewPadX = computed(() => (config.pageMargin === 'narrow' ? '16px' : config.pageMargin === 'wide' ? '28px' : '20px'));
+const previewBookExcerpt = computed(() => {
+  if (!settingsOpen.value || isManga.value) return '';
+  const page = reader.activePages[reader.currentIndex];
+  const chapterIndex = typeof page?.chapterIndex === 'number' ? page.chapterIndex : -1;
+  const chapter = chapterIndex >= 0 ? reader.currentBook?.chapters?.[chapterIndex] : null;
+  return extractBookmarkExcerpt(page, {
+    chapter,
+    chapterTitle: String(page?.chapterTitle || page?.title || '')
+  });
+});
 watch(settingsOpen, open => {
   if (open) activeTab.value = ui.fontMenuFromSettings ? 'layout' : 'appearance';
 });
@@ -536,25 +474,7 @@ function selectTab(tab: SettingsTab) {
   background: var(--md-surface);
   color: var(--md-on-surface);
 }
-.reader-settings-preview { padding-block: 14px; }
-.reader-settings-preview-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--md-on-surface-variant);
-  font-size: 11px;
-}
-.reader-settings-preview-head span:first-child { display: inline-flex; align-items: center; gap: 5px; }
-.reader-settings-preview p {
-  display: -webkit-box;
-  margin-top: 8px;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  letter-spacing: 0.01em;
-}
-.reader-settings-preview p + p { margin-top: var(--md-space-75); }
+
 .reader-settings-font { padding: 14px 16px; }
 .reader-settings-row-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .reader-settings-row-head h3 { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
@@ -653,20 +573,6 @@ function selectTab(tab: SettingsTab) {
 .reader-settings-segment-row :deep(button.md-segmented-option::after) {
   inset: -6px 0;
 }
-.reader-settings-scroll-fit { position: relative; }
-.reader-settings-scroll-fit :deep(.settings-select-row) { min-height: 46px; padding: 8px 16px; gap: 8px; }
-.reader-settings-scroll-fit::before {
-  position: absolute;
-  top: 0;
-  right: 16px;
-  left: 16px;
-  height: 1px;
-  background: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
-  content: '';
-}
-.reader-settings-scroll-fit :deep(.settings-select-label) { font-size: 13px; }
-.reader-settings-scroll-fit :deep(.settings-select-control) { font-size: 12px; }
-.reader-settings-scroll-fit :deep(.settings-select-row > svg) { width: 18px; height: 18px; }
 .reader-settings-segment,
 .reader-settings-segment-row {
   --md-segmented-bg: var(--md-surface-low);
@@ -687,34 +593,6 @@ function selectTab(tab: SettingsTab) {
 .reader-settings-availability.is-unavailable { opacity: 0.45; pointer-events: none; }
 .reader-settings-availability :deep(button:disabled) { opacity: 1; }
 
-.reader-settings-cover { padding: 24px 18px 20px; text-align: center; }
-.reader-cover-preview { width: 140px; aspect-ratio: 3 / 4; margin: 0 auto 20px; overflow: hidden; border-radius: 6px 13px 13px 6px; background: var(--md-primary-container); box-shadow: 0 8px 20px color-mix(in oklab, var(--md-shadow-color-soft) 12%, transparent); }
-.reader-cover-preview img { width: 100%; height: 100%; object-fit: cover; }
-.reader-cover-placeholder { display: flex; height: 100%; flex-direction: column; justify-content: center; align-items: center; gap: 20px; padding: 20px; color: var(--md-on-primary-container); }
-.reader-cover-placeholder > svg { flex: none; }
-.reader-cover-placeholder span {
-  display: -webkit-box;
-  max-width: 100%;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  font-family: 'Songti SC', serif;
-  font-size: 20px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-.reader-settings-cover > h3 {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  font-size: 14px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.reader-settings-upload { width: 100%; margin-top: 18px; }
-.reader-settings-restore-cover { width: 100%; margin-top: 6px; }
-.reader-settings-cover-error { margin-top: 12px; color: var(--md-error); font-size: 12px; line-height: 1.7; }
 .reader-settings-reset-card { padding: 4px; border-radius: 16px; }
 .reader-settings-reset { width: 100%; min-height: 40px; border-radius: 12px; color: var(--md-on-surface-variant); font-size: 13px; }
 @media (hover: hover) and (pointer: fine) {
@@ -744,9 +622,7 @@ function selectTab(tab: SettingsTab) {
     margin-bottom: 12px;
     border-radius: 18px;
   }
-  .reader-settings-preview {
-    padding-block: 12px;
-  }
+
   .reader-settings-font {
     padding: 12px 14px;
   }
@@ -762,31 +638,6 @@ function selectTab(tab: SettingsTab) {
   .reader-settings-segment-row.is-centered :deep(.md-segmented-option) {
     padding-inline: 2px;
     font-size: 11.5px;
-  }
-  .reader-settings-cover {
-    padding: 18px 14px 16px;
-  }
-  .reader-cover-preview {
-    width: 120px;
-    margin-bottom: 14px;
-  }
-  .reader-cover-placeholder {
-    gap: 14px;
-    padding: 14px;
-  }
-  .reader-cover-placeholder span {
-    font-size: 17px;
-    line-height: 1.5;
-  }
-  .reader-settings-upload {
-    min-height: 40px;
-    margin-top: 14px;
-    font-size: 13px;
-  }
-  .reader-settings-restore-cover {
-    min-height: 36px;
-    margin-top: 4px;
-    font-size: 12.5px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -2,7 +2,7 @@
   <div
     ref="track"
     class="md-segmented"
-    :class="{ 'has-selection': activeIndex >= 0, 'has-many-options': options.length >= 3, 'is-disabled': disabled, 'is-tablist': tabIdPrefix }"
+    :class="{ 'has-selection': activeIndex >= 0, 'has-many-options': options.length >= 3, 'is-disabled': disabled, 'is-tablist': tabIdPrefix, 'is-icon-only': iconOnly }"
     :role="tabIdPrefix ? 'tablist' : 'group'"
     :aria-label="ariaLabel ? t(ariaLabel) : undefined"
     :aria-disabled="disabled || undefined"
@@ -28,13 +28,14 @@
         :aria-selected="tabIdPrefix ? index === activeIndex : undefined"
         :aria-controls="tabIdPrefix ? `${tabIdPrefix}-panel-${option.value}` : undefined"
         :tabindex="tabIdPrefix ? (index === activeIndex ? 0 : -1) : undefined"
-        :title="option.title ? t(option.title) : undefined"
+        :aria-label="iconOnly ? labels[index] : undefined"
+        :title="option.title ? t(option.title) : (iconOnly ? labels[index] : undefined)"
         :disabled="disabled"
         @click="onClick(index, $event)"
         @keydown="onKeydown(index, $event)"
       >
-        <span v-if="option.icon" class="md-segmented-icon"><MdIcon :name="option.icon" :size="16" /></span>
-        <span>{{ labels[index] }}</span>
+        <span v-if="option.icon" class="md-segmented-icon"><MdIcon :name="option.icon" :size="iconSize" /></span>
+        <span v-if="!iconOnly">{{ labels[index] }}</span>
       </button>
     </div>
     <div v-if="options.length" ref="selectionLayer" class="md-segmented-selection" aria-hidden="true">
@@ -46,8 +47,8 @@
           class="md-segmented-option"
           :class="{ 'is-selected': index === activeIndex }"
         >
-          <span v-if="option.icon" class="md-segmented-icon"><MdIcon :name="option.icon" :size="16" /></span>
-          <span>{{ labels[index] }}</span>
+          <span v-if="option.icon" class="md-segmented-icon"><MdIcon :name="option.icon" :size="iconSize" /></span>
+          <span v-if="!iconOnly">{{ labels[index] }}</span>
         </span>
       </div>
     </div>
@@ -67,7 +68,9 @@ const props = defineProps({
   options: { type: Array as PropType<ReadonlyArray<{ value: string | number; label: string; title?: string; icon?: string }>>, required: true },
   ariaLabel: { type: String, default: '' },
   disabled: { type: Boolean, default: false },
-  tabIdPrefix: { type: String, default: '' }
+  tabIdPrefix: { type: String, default: '' },
+  iconOnly: { type: Boolean, default: false },
+  iconSize: { type: Number, default: 16 }
 });
 
 const emit = defineEmits(['update:modelValue']);
@@ -165,7 +168,7 @@ function select(index: number, button: HTMLButtonElement | null) {
   if (props.disabled || !option || (!props.tabIdPrefix && index === activeIndex.value)) return;
   setHovered(null);
   const rect = button?.getBoundingClientRect();
-  const origin = rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null;
+  const origin = rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, element: button ?? undefined } : null;
   emit('update:modelValue', option.value, origin);
 }
 
@@ -461,7 +464,7 @@ button.md-segmented-option:disabled {
 
 /* 手机窄屏下三项以上的分段控件优先保证文字完整。 */
 @media (max-width: 480px) {
-  .md-segmented.has-many-options .md-segmented-icon {
+  .md-segmented.has-many-options:not(.is-icon-only) .md-segmented-icon {
     display: none;
   }
 }

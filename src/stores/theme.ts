@@ -46,7 +46,7 @@ export const THEME_OPTIONS = Object.freeze([
 export const SURFACE_MODE_OPTIONS = Object.freeze([
   { value: 'light', label: '白昼', note: '清透纸白', title: '白昼清爽模式', icon: 'light_mode' },
   { value: 'dark', label: '夜间', note: '深褐低光', title: '夜间深邃模式', icon: 'dark_mode' },
-  { value: 'auto', label: '跟随系统设置', note: '随系统切换', title: '跟随系统深浅色', icon: 'contrast' }
+  { value: 'auto', label: '跟随系统设置', note: '随系统切换', title: '跟随系统深浅色', icon: 'desktop_windows' }
 ]);
 export const READER_SURFACE_MODE_OPTIONS = Object.freeze([
   { value: 'parchment', label: '羊皮纸', note: '暖调低蓝', title: '羊皮纸阅读模式', icon: 'auto_stories', theme: 'amber' },
@@ -82,9 +82,9 @@ function readReaderSurfaceMode(): ReaderSurfaceMode {
     const saved = localStorage.getItem('homura_reader_surface_mode');
     return saved !== null && READER_SURFACE_MODE_ORDER.includes(saved)
       ? saved as ReaderSurfaceMode
-      : 'settings';
+      : 'parchment';
   } catch (err) {
-    return 'settings';
+    return 'parchment';
   }
 }
 
@@ -116,7 +116,7 @@ function normalizeSurfaceMode(value: unknown): SurfaceMode {
 function normalizeReaderSurfaceMode(value: unknown): ReaderSurfaceMode {
   return typeof value === 'string' && READER_SURFACE_MODE_ORDER.includes(value)
     ? value as ReaderSurfaceMode
-    : 'settings';
+    : 'parchment';
 }
 
 function systemPrefersDark() {

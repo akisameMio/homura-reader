@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSettingsSelectMotion } from '../src/services/settingsSelectMotion.ts';
 
-function fixture(run, { contentHeight = 220, bottomBoundary } = {}) {
+function fixture(run, { contentHeight = 220, bottomBoundary, userAgent } = {}) {
   const names = ['window', 'getComputedStyle', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'];
   const previous = new Map(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   const frames = new Map();
@@ -16,8 +16,10 @@ function fixture(run, { contentHeight = 220, bottomBoundary } = {}) {
   let sequence = 0;
   let closed = 0;
   const viewport = { width: 1000, height: 600, offsetLeft: 0, offsetTop: 0 };
+  const mockWindow = { visualViewport: viewport, matchMedia: () => media };
+  if (userAgent !== undefined) mockWindow.navigator = { userAgent };
   Object.defineProperties(globalThis, {
-    window: { configurable: true, value: { visualViewport: viewport, matchMedia: () => media } },
+    window: { configurable: true, value: mockWindow },
     getComputedStyle: { configurable: true, value: element => element.style },
     performance: { configurable: true, value: { now: () => now } },
     requestAnimationFrame: { configurable: true, value: callback => { frames.set(++sequence, callback); return sequence; } },
@@ -92,8 +94,8 @@ test('菜单从胶囊精确起步，沿固定右上角单调展开和收回', ()
     assert.equal(control.style.opacity, '0');
     previous = current;
   }
-  assert.deepEqual(edges(menu), [620, 212.25, 800, 432.25]);
-  assert.equal(menu.style.borderRadius, '18px');
+  assert.deepEqual(edges(menu), [688, 212.25, 800, 432.25]);
+  assert.equal(menu.style.borderRadius, '15px');
   assert.equal(menu.style.backgroundColor, 'var(--md-surface)');
   assert.equal(menu.style['--settings-select-menu-elevation'], '1');
 
@@ -158,7 +160,7 @@ test('视口底部空间不足时胶囊文字与外壳一起锁定右下角', ()
   assert.ok(edges(menu)[1] < 212.25);
   step(245);
   assert.equal(list.style.height, '220px');
-  assert.deepEqual(edges(menu), [620, 28.25, 800, 248.25]);
+  assert.deepEqual(edges(menu), [688, 28.25, 800, 248.25]);
   setOpen(false);
   step(110);
   assert.ok(edges(menu)[1] > 12 && edges(menu)[1] < 212.25);
@@ -172,9 +174,9 @@ test('紧凑菜单在底栏上方完整展开三项', () => fixture(({ setOpen, 
   bounds.top = 470;
   bounds.bottom = 506;
   setOpen(true, true);
-  assert.deepEqual(edges(menu), [620, 338, 800, 506]);
+  assert.deepEqual(edges(menu), [688, 338, 800, 506]);
   assert.equal(list.style.height, '168px');
-  assert.equal(menu.style.borderRadius, '18px');
+  assert.equal(menu.style.borderRadius, '15px');
 }, { contentHeight: 168, bottomBoundary: 512 }));
 
 test('锚点两侧空间均不足时平移紧凑菜单以完整显示选项', () => fixture(({ setOpen, menu, bounds, viewport }) => {
@@ -182,17 +184,24 @@ test('锚点两侧空间均不足时平移紧凑菜单以完整显示选项', ()
   bounds.top = 100;
   bounds.bottom = 136;
   setOpen(true, true);
-  assert.deepEqual(edges(menu), [620, 12, 800, 180]);
+  assert.deepEqual(edges(menu), [688, 12, 800, 180]);
 }, { contentHeight: 168, bottomBoundary: 218 }));
 
-test('按展开宽度测量换行后的菜单高度', () => fixture(({ setOpen, list, menu }) => {
+test('按内容自适应宽度，超长文案按最大宽度换行并测量高度', () => fixture(({ setOpen, list, menu }) => {
+  let calls = 0;
   list.getBoundingClientRect = () => {
-    assert.equal(list.style.width, '180px');
+    calls++;
+    if (calls === 1) {
+      assert.equal(list.style.width, 'max-content');
+      assert.equal(list.style.height, '');
+      return { width: 260, height: 120 };
+    }
+    assert.equal(list.style.width, '220px');
     assert.equal(list.style.height, '');
-    return { height: 194.5 };
+    return { width: 220, height: 194.5 };
   };
   setOpen(true, true);
-  assert.deepEqual(edges(menu), [620, 212.25, 800, 406.75]);
+  assert.deepEqual(edges(menu), [580, 212.25, 800, 406.75]);
   assert.equal(list.style.height, '194.5px');
 }));
 
@@ -248,6 +257,21 @@ test('收起时使用新选项的胶囊边界和底色', () => fixture(({ setOpe
   assert.equal(menu.style.backgroundColor, 'var(--md-surface-high)');
 }));
 
+test('WebKit 下 style.font 为空时仍逐项同步胶囊字体样式', () => fixture(({ setOpen, control, pill }) => {
+  control.style.font = '';
+  control.style.fontSize = '12px';
+  control.style.fontFamily = '"PingFang SC", sans-serif';
+  control.style.fontWeight = '500';
+  control.style.lineHeight = '18px';
+  control.style.letterSpacing = '0.01em';
+  setOpen(true, true);
+  assert.equal(pill.style.fontSize, '12px');
+  assert.equal(pill.style.fontFamily, '"PingFang SC", sans-serif');
+  assert.equal(pill.style.fontWeight, '500');
+  assert.equal(pill.style.lineHeight, '18px');
+  assert.equal(pill.style.letterSpacing, '0.01em');
+}));
+
 test('快速切换、减少动态效果和卸载都会清理待执行的帧', () => fixture(({ motion, setOpen, control, menu, step, media, listeners, frames, closed }) => {
   for (let click = 0; click < 20; click++) {
     setOpen(click % 2 === 0);
@@ -261,7 +285,7 @@ test('快速切换、减少动态效果和卸载都会清理待执行的帧', ()
   step(30);
   media.matches = true;
   listeners.forEach(listener => listener());
-  assert.deepEqual(edges(menu), [620, 212.25, 800, 432.25]);
+  assert.deepEqual(edges(menu), [688, 212.25, 800, 432.25]);
   assert.equal(frames.size, 0);
   setOpen(false);
   assert.equal(closed(), 2);
@@ -278,3 +302,26 @@ test('快速切换、减少动态效果和卸载都会清理待执行的帧', ()
   assert.equal(frames.size, 0);
   assert.equal(listeners.size, 0);
 }));
+
+test('macOS WKWebView 下开合动画跳过 filter: blur() 并保持文字交叉淡化', () => fixture(({ setOpen, pill, options, step }) => {
+  setOpen(true);
+  assert.equal(pill.style.filter, 'none');
+  assert.equal(options.style.filter, 'none');
+  assert.equal(options.style.opacity, '0');
+  for (let i = 0; i < 28; i++) {
+    step(10);
+    assert.equal(pill.style.filter, 'none');
+    assert.equal(options.style.filter, 'none');
+  }
+  assert.equal(pill.style.opacity, '0');
+  assert.equal(options.style.opacity, '1');
+
+  setOpen(false);
+  for (let i = 0; i < 22; i++) {
+    step(10);
+    assert.equal(pill.style.filter, 'none');
+    assert.equal(options.style.filter, 'none');
+  }
+  assert.equal(pill.style.opacity, '1');
+  assert.equal(options.style.opacity, '0');
+}, { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)' }));

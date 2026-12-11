@@ -120,6 +120,23 @@ test('翻页方式包含平移与条漫，旧无动画偏好回退分页滑动',
   assert.equal(theme.transitionStyle, 'slide');
 }, { homura_transition_style: 'none' }));
 
+test('旧版手动阅读方向保留，切回按类型后只影响没有排版记录的新书', () => fixture(async ({ settings, reader, shelf }) => {
+  setSampleBooks(shelf, [manga('manual'), manga('automatic'), manga('scroll')]);
+  assert.equal(settings.readerDefaults.directionByBook, false);
+  assert.equal(await reader.openBook('manual'), true);
+  assert.equal(reader.layoutConfig.direction, 'ltr');
+  settings.setDefaultReadingDirection('auto');
+  assert.equal(await reader.openBook('automatic'), true);
+  assert.equal(reader.layoutConfig.direction, 'rtl');
+  assert.equal(await reader.openBook('manual'), true);
+  assert.equal(reader.layoutConfig.direction, 'ltr');
+  settings.setDefaultReadingDirection('ltr');
+  settings.setTransitionStyle('scroll');
+  assert.equal(await reader.openBook('scroll'), true);
+  assert.equal(reader.layoutConfig.direction, 'vertical');
+  assert.equal(reader.layoutConfig.pagedDirection, 'ltr');
+}, { homura_reader_defaults: JSON.stringify({ direction: 'ltr', pagedDirection: 'ltr' }) }));
+
 test('设置页滚动默认值持久化，切回分页恢复 RTL，旧纵向默认值仍识别为滚动', () => fixture(({ settings, theme }) => {
   assert.equal(settings.transitionStyle, 'scroll');
   settings.setTransitionStyle('curl');
@@ -164,7 +181,7 @@ test('漫画滚动复用按屏滚动与进度跳转，重开保存滚动模式�
   assert.equal(reader.layoutConfig.direction, 'rtl');
   assert.equal(reader.transitionStyle, 'curl');
   assert.equal(await reader.openBook('other'), true);
-  assert.equal(reader.layoutConfig.direction, 'ltr');
+  assert.equal(reader.layoutConfig.direction, 'rtl');
   assert.equal(reader.transitionStyle, 'curl');
 }));
 

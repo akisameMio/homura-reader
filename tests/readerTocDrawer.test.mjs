@@ -67,9 +67,11 @@ const drawer = await compile('ReaderTocDrawer', [
   ["'./M3Shape.vue'", `'${m3Shape}'`],
   ["'./TocTreeList.vue'", `'${tocTree}'`],
   ["import { useReaderStore } from '../stores/reader.ts';", 'const useReaderStore = () => globalThis.tocTestReader;'],
+  ["import { useThemeStore } from '../stores/theme.ts';", "const useThemeStore = () => ({ readerSurfaceMode: 'settings', effectiveSurfaceMode: 'light', pureBlackMode: false });"],
   ["'../stores/ui.ts'", `'${new URL('../src/stores/ui.ts', import.meta.url).href}'`],
   ["'../services/tocTree.ts'", `'${new URL('../src/services/tocTree.ts', import.meta.url).href}'`],
-  ["'../services/bookmarks.ts'", `'${new URL('../src/services/bookmarks.ts', import.meta.url).href}'`]
+  ["'../services/bookmarks.ts'", `'${new URL('../src/services/bookmarks.ts', import.meta.url).href}'`],
+  ["'../services/readerLayout.ts'", `'${new URL('../src/services/readerLayout.ts', import.meta.url).href}'`]
 ]);
 const { default: ReaderTocDrawer } = await import(drawer);
 
@@ -252,7 +254,7 @@ test('PDF 有书签目录时按书签显示并跳转到对应页', async () => {
   } finally { context.cleanup(); }
 });
 
-test('大部漫画目录在抽屉尺寸落定前也只挂载附近行，支持键盘定位和输入页码', async t => {
+test('大部漫画目录在抽屉尺寸落定前也只挂载附近行，支持键盘定位与点击跳转', async t => {
   const prototype = window.Element.prototype;
   const original = Object.getOwnPropertyDescriptor(prototype, 'clientHeight');
   Object.defineProperty(prototype, 'clientHeight', {
@@ -269,17 +271,15 @@ test('大部漫画目录在抽屉尺寸落定前也只挂载附近行，支持�
     const current = document.querySelector('.reader-toc-pages [aria-current="page"]');
     assert.equal(current.textContent, '10000');
     assert.ok(buttons().length < 150);
+    assert.equal(document.querySelector('.reader-toc-jump'), null);
     current.focus();
     current.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
     await nextTick();
     assert.equal(document.activeElement.textContent, '13000');
     assert.ok(buttons().length < 150);
 
-    const input = document.querySelector('.reader-toc-jump input');
-    input.value = '12345';
-    input.dispatchEvent(new window.Event('input', { bubbles: true }));
-    input.form.requestSubmit();
-    assert.deepEqual(context.calls, [['jump', 12344]]);
+    document.activeElement.click();
+    assert.deepEqual(context.calls, [['jump', 12999]]);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(buttons().length, 0);
     assert.equal(document.activeElement, context.trigger);

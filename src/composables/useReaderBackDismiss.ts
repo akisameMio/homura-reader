@@ -1,19 +1,22 @@
 /* ============================================================================
    HOMURA · 阅读器预见式返回
    ----------------------------------------------------------------------------
-   Android 14+ 直接消费系统 BackEvent.progress / swipeEdge，逐帧写 CSS 变量，
-   与全面屏返回的边缘形变指示器共用进度源；其他环境保留 pointer 手势回退。
-   全过程不触发 Vue 响应式重渲染。
+   优先复用与书本详情页一致的容器形变退场（createSettingsTransition），
+   在有可见书卡锚点时沿 280ms SHAPE_EASE 收缩回书架卡片，并同步驱动
+   Android 14+ 预见式返回与指针边缘滑返；若目标卡片不在视口内或环境不支持，
+   则回退至横滑退场方案。全过程不触发 Vue 响应式重渲染。
    ========================================================================== */
 
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { registerReaderBackHandler, type NativeBackEvent } from './useAndroidBackExit.ts';
+import { createSettingsTransition } from './useSettingsTransition.ts';
 
 const COMMIT_RATIO = 0.28;
 const FLING_VELOCITY = 0.52;
 const MIN_FLING_DISTANCE = 24;
 export const READER_BACK_SETTLE_DURATION = 300;
 const SETTLE_DURATION = READER_BACK_SETTLE_DURATION;
+const MORPH_GESTURE_SETTLE_DURATION = 180;
 const READER_SCALE_DELTA = 0.055;
 const READER_RADIUS = 26;
 const LIBRARY_MAX_OFFSET = 28;
@@ -29,6 +32,27 @@ const READER_BACK_CSS_VARS = [
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
+}
+
+function measureCardAnchor(card: HTMLElement | null) {
+  if (!card?.isConnected) return null;
+  const rect = card.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const viewportWidth = document.documentElement.clientWidth;
+  const viewportHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+  const x = Math.max(0, rect.left);
+  const y = Math.max(0, rect.top);
+  const endX = Math.min(viewportWidth, rect.right);
+  const endY = Math.min(viewportHeight, rect.bottom);
+  if (endX <= x || endY <= y) return null;
+  const radius = `${parseFloat(getComputedStyle(card).borderTopLeftRadius) || 0}px`;
+  const inset = `${y}px ${viewportWidth - endX}px ${viewportHeight - endY}px ${x}px`;
+  return {
+    inset,
+    radius,
+    clipPath: `inset(${inset} round ${radius})`,
+    transform: `translate3d(${x}px, ${y}px, 0px)`
+  };
 }
 
 export function applyReaderBackProgress(progress: number, direction = READER_BACK_DIRECTION) {
@@ -121,6 +145,12 @@ interface UiLike {
   closeReaderBookDetail?: () => void;
   closeImagePreview?: () => void;
 }
+export interface ReaderMorphDismissOptions {
+  getClipEl: () => HTMLElement | null;
+  getSurfaceEl: () => HTMLElement | null;
+  getContentEl: () => HTMLElement | null;
+  resolveAnchorEl: (bookId: string) => HTMLElement | null;
+}
 interface BackGesture {
   pointerId: number;
   startX: number;
@@ -132,7 +162,11 @@ interface BackGesture {
   active: boolean;
 }
 export function useReaderBackDismiss(
-  reader: ReaderLike, ui: UiLike, opening = () => false, cancelOpening = () => {}
+  reader: ReaderLike,
+  ui: UiLike,
+  opening = () => false,
+  cancelOpening = () => {},
+  morph?: ReaderMorphDismissOptions
 ) {
   let gesture: BackGesture | null = null;
   let settling = false;
@@ -144,9 +178,57 @@ export function useReaderBackDismiss(
   let activeDirection = 1;
   let nativeMode: string | null = null;
   let visualsDirty = false;
+  let morphMotion: ReturnType<typeof createSettingsTransition> = null;
+  let morphGestureStart: number | null = null;
+
+  function cleanupMorph() {
+    morphMotion?.destroy();
+    morphMotion = null;
+    morphGestureStart = null;
+    document.documentElement.classList.remove('reader-morph-dismissing');
+  }
+
+  function startMorphMotion() {
+    if (morphMotion) return morphMotion;
+    if (!morph) return null;
+    const bookId = (reader.currentBook as { id?: string } | null)?.id;
+    if (!bookId) return null;
+    const clipEl = morph.getClipEl();
+    const surfaceEl = morph.getSurfaceEl();
+    const contentEl = morph.getContentEl();
+    if (!clipEl || !surfaceEl || !contentEl) return null;
+
+    // 先解除底层书架平移与遮罩，确保测得的书卡锚点与最终落位完全一致。
+    document.documentElement.classList.add('reader-morph-dismissing');
+    const anchor = measureCardAnchor(morph.resolveAnchorEl(bookId));
+    if (!anchor) {
+      document.documentElement.classList.remove('reader-morph-dismissing');
+      return null;
+    }
+
+    const created = createSettingsTransition(clipEl, surfaceEl, contentEl, anchor, 0, () => {
+      if (morphMotion !== created) return;
+      const wasDismissing = readerDismissing.value;
+      cleanupMorph();
+      if (wasDismissing) reader.closeReader();
+      readerDismissing.value = false;
+      settling = false;
+    });
+    if (!created) {
+      document.documentElement.classList.remove('reader-morph-dismissing');
+      return null;
+    }
+    morphMotion = created;
+    return morphMotion;
+  }
 
   function applyProgress(progress: number, direction = activeDirection) {
     const p = clamp(progress, 0, 1);
+    if (morphMotion) {
+      const base = morphGestureStart ?? 0;
+      morphMotion.seek(base + (1 - base) * p);
+      return;
+    }
     if (p === 0 && !visualsDirty) return;
     visualsDirty = applyReaderBackProgress(p, direction);
   }
@@ -168,6 +250,7 @@ export function useReaderBackDismiss(
     pendingDirection = 1;
     activeDirection = 1;
     visualsDirty = false;
+    cleanupMorph();
     resetReaderBackVisuals();
   }
 
@@ -183,6 +266,35 @@ export function useReaderBackDismiss(
   function clearGesture(e: PointerEvent | null) {
     if (e) releasePointer(e);
     gesture = null;
+  }
+
+  function settleMorph(commit: boolean, settleDuration?: number) {
+    if (settling) return;
+    const active = morphMotion;
+    if (!active) {
+      settle(commit);
+      return;
+    }
+    settling = true;
+    readerDismissing.value = commit;
+    const token = ++settleToken;
+    cancelAnimationFrame(frameId);
+    frameId = 0;
+    morphGestureStart = null;
+
+    const finish = async () => {
+      if (token !== settleToken) return;
+      if (commit) {
+        reader.closeReader();
+        await nextTick();
+      }
+      if (token !== settleToken) return;
+      cleanupMorph();
+      readerDismissing.value = false;
+      settling = false;
+    };
+
+    active.playTo(commit ? 1 : 0, () => { void finish(); }, settleDuration);
   }
 
   function settle(commit: boolean) {
@@ -252,7 +364,12 @@ export function useReaderBackDismiss(
       if (dx > 0 && absX > absY * 1.15) {
         gesture.axis = 'x';
         gesture.active = true;
-        document.documentElement.classList.add('reader-back-active');
+        const started = startMorphMotion();
+        if (started) {
+          morphGestureStart = started.pause();
+        } else {
+          document.documentElement.classList.add('reader-back-active');
+        }
       } else if (absY > absX) {
         // 纵向滑动交还给条漫原生滚动
         clearGesture(e);
@@ -285,7 +402,11 @@ export function useReaderBackDismiss(
 
     e.preventDefault();
     e.stopPropagation();
-    settle(commit);
+    if (morphMotion) {
+      settleMorph(commit);
+    } else {
+      settle(commit);
+    }
   }
 
   function onPointerUp(e: PointerEvent) {
@@ -303,7 +424,18 @@ export function useReaderBackDismiss(
   function dismissWithPredictiveBack() {
     if (!reader.currentBook || settling) return;
     if (opening()) { cancelOpening(); return; }
+    const reduceMotion = window.matchMedia
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMotion) {
+      resetVisuals();
+      reader.closeReader();
+      return;
+    }
     activeDirection = 1;
+    if (startMorphMotion()) {
+      settleMorph(true);
+      return;
+    }
     settle(true);
   }
 
@@ -345,6 +477,11 @@ export function useReaderBackDismiss(
       settleToken++;
       cancelAnimationFrame(frameId);
       frameId = 0;
+      const started = morphMotion ?? startMorphMotion();
+      if (started) {
+        morphGestureStart = started.pause();
+        return;
+      }
       document.documentElement.classList.remove('reader-back-settling');
       document.documentElement.classList.add('reader-back-active');
       if (visualsDirty) applyProgress(0, activeDirection);
@@ -360,6 +497,10 @@ export function useReaderBackDismiss(
 
     if (phase === 'cancelled') {
       nativeMode = null;
+      if (morphMotion) {
+        settleMorph(false);
+        return;
+      }
       readerDismissing.value = false;
       resetVisuals();
       return;
@@ -376,10 +517,15 @@ export function useReaderBackDismiss(
         closeOpenDrawer();
         return;
       }
-      activeDirection = 1;
+      dismissWithPredictiveBack();
+      return;
     }
     nativeMode = null;
-    settle(true);
+    if (morphMotion) {
+      settleMorph(true, MORPH_GESTURE_SETTLE_DURATION);
+    } else {
+      settle(true);
+    }
   }
 
   function onFallbackBack() {
@@ -389,6 +535,16 @@ export function useReaderBackDismiss(
       return;
     }
     dismissWithPredictiveBack();
+  }
+
+  function onWindowResize() {
+    if (!morphMotion) return;
+    settleToken++;
+    const wasDismissing = readerDismissing.value;
+    cleanupMorph();
+    if (wasDismissing) reader.closeReader();
+    readerDismissing.value = false;
+    settling = false;
   }
 
   watch(
@@ -403,13 +559,17 @@ export function useReaderBackDismiss(
     }
   );
 
+  window.addEventListener('resize', onWindowResize);
+
   // 应用级返回监听始终存在，低版本及原生回调失效时由它转发到阅读器。
   const unregisterReaderBackHandler = registerReaderBackHandler(onFallbackBack, onNativeBackEvent);
 
   onBeforeUnmount(() => {
     settleToken++;
+    window.removeEventListener('resize', onWindowResize);
     unregisterReaderBackHandler();
     cancelAnimationFrame(frameId);
+    cleanupMorph();
     document.documentElement.classList.remove('reader-back-active', 'reader-back-settling');
   });
 

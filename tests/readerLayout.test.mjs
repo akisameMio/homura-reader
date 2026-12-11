@@ -53,18 +53,18 @@ test('字体档位是 原始 / 方体 / 宋体 / 楷体 / 圆体', () => {
   }
 });
 
-test('旧的 hei 归一为方体，未知值回退宋体', () => {
+test('旧的 hei 归一为方体，未知值回退原始', () => {
   assert.equal(resolveFontValue('hei'), 'square');
   assert.equal(resolveFontValue('default'), 'system');
   assert.equal(resolveFontValue('song'), 'song');
-  assert.equal(resolveFontValue('nope'), 'song');
-  assert.equal(resolveFontValue(undefined), 'song');
+  assert.equal(resolveFontValue('nope'), 'system');
+  assert.equal(resolveFontValue(undefined), 'system');
 });
 
-test('resolveFontStack 跟随归一后的档位，未知值用宋体栈', () => {
+test('resolveFontStack 跟随归一后的档位，未知值用原始字体栈', () => {
   assert.equal(resolveFontStack('hei'), resolveFontStack('square'));
   assert.match(resolveFontStack('round'), /Yuanti SC/);
-  assert.match(resolveFontStack('nope'), /Songti SC/);
+  assert.match(resolveFontStack('nope'), /Inter/);
 });
 
 test('窄屏按单页几何，不给双页预留中缝', () => {
@@ -96,7 +96,7 @@ test('已安装字体值支持安全校验、名称解析与带中文回退的 C
 
   for (const bad of ['installed:.SF NS', 'installed:@SimSun', 'installed:url(https://x)', 'installed:Bad;Font', 'installed:']) {
     assert.equal(isValidFontValue(bad), false, bad);
-    assert.equal(resolveFontValue(bad), 'song', bad);
+    assert.equal(resolveFontValue(bad), 'system', bad);
   }
 });
 

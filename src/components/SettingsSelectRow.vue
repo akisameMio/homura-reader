@@ -57,8 +57,10 @@
               @focus="activeIndex = index"
               @click="select(option.value)"
             >
-              <span>{{ t(option.label) }}</span>
-              <MdIcon v-if="option.value === modelValue" name="check" :size="18" />
+              <span class="settings-select-option-label">{{ t(option.label) }}</span>
+              <span class="settings-select-option-check" aria-hidden="true">
+                <MdIcon v-if="option.value === modelValue" name="check" :size="16" />
+              </span>
             </button>
           </div>
         </div>
@@ -319,6 +321,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 6px 10px;
   font-size: 13px;
+  white-space: nowrap;
 }
 
 .settings-select-control {
@@ -392,7 +395,7 @@ onBeforeUnmount(() => {
     calc(28% * var(--settings-select-scrollbar-opacity)), transparent);
   overflow: hidden auto;
   overscroll-behavior: contain;
-  border: 8px solid transparent;
+  border: 5px solid transparent;
   scrollbar-width: thin;
   scrollbar-color: var(--settings-select-scrollbar-color) transparent;
 }
@@ -420,8 +423,9 @@ onBeforeUnmount(() => {
 }
 
 .settings-select-menu-options {
-  display: grid;
-  gap: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .settings-select-option {
@@ -429,21 +433,41 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 10px;
   width: 100%;
-  min-height: 48px;
-  padding: 8px 12px;
+  min-height: 36px;
+  padding: 6px 10px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--settings-option-surface);
   color: inherit;
   font: inherit;
-  font-size: 0.875rem;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: break-word;
   text-align: left;
   cursor: pointer;
   transition: background-color 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.settings-select-option-label {
+  min-width: 0;
+}
+
+.settings-select-option-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+@media (pointer: coarse) {
+  .settings-select-option {
+    min-height: 44px;
+    padding: 8px 12px;
+  }
 }
 
 .settings-select-option.is-selected {

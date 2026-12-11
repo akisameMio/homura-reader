@@ -4,6 +4,7 @@
       v-if="book"
       ref="layerEl"
       class="book-detail-layer"
+      :data-book-id="book.id"
       :class="{
         'is-preparing': preparing,
         'is-settled': settled,
@@ -41,11 +42,11 @@
                 ref="backEl"
                 class="book-detail-back"
                 type="button"
-                :aria-label="t(readerOverlay ? '返回书籍' : '返回书架')"
-                @click="dismissBack"
+                :aria-label="t('返回书架')"
+                @click="onBackButtonClick"
               >
                 <MdIcon name="arrow_back" :size="20" />
-                <span>{{ t(readerOverlay ? '返回书籍' : '返回书架') }}</span>
+                <span>{{ t('返回书架') }}</span>
               </button>
             </header>
 
@@ -62,7 +63,7 @@
                   :disabled="busy"
                   :aria-label="t('更换封面')"
                   :title="t('更换封面')"
-                  @click="pickCover"
+                  @click="openCoverEditor"
                 >
                   <MdIcon name="edit" :size="16" />
                 </button>
@@ -570,6 +571,99 @@
       <button type="submit" hidden tabindex="-1" aria-hidden="true"></button>
     </form>
   </SystemDialog>
+
+  <!-- 移动端/安卓：更换封面走底部抽屉 -->
+  <MobileBottomSheet
+    v-if="isCompact"
+    :open="editingCover && !!book"
+    panel-id="mobile-book-detail-cover"
+    :title="t('更换封面')"
+    title-id="mobile-book-detail-cover-title"
+    :busy="busy"
+    auto-height
+    @close="closeCoverEditor"
+    @cancel="closeCoverEditor"
+  >
+    <div class="md-mobile-sheet-card book-detail-cover-sheet-card">
+      <button
+        type="button"
+        class="book-detail-cover-stage"
+        :disabled="busy"
+        :aria-label="t('选择自定义封面图片')"
+        @click="pickCover"
+      >
+        <div class="book-detail-cover-preview">
+          <img v-if="coverUrl" :src="coverUrl" :alt="t('当前书本封面')" draggable="false" />
+          <div v-else class="book-detail-cover-placeholder" aria-hidden="true">
+            <MdIcon name="auto_stories" :size="30" />
+            <span>{{ book?.title }}</span>
+          </div>
+        </div>
+      </button>
+      <p class="book-detail-cover-book-title" :title="book?.title">{{ book?.title }}</p>
+      <p class="book-detail-cover-note">{{ t('仅保存在本机') }} · {{ t('更换封面不会修改原书文件。') }}</p>
+      <p v-if="book?.id.startsWith('demo_')" class="book-detail-cover-note">{{ t('示例书封面仅在本次打开期间保留。') }}</p>
+      <p v-if="coverError" role="alert" class="book-detail-cover-error">{{ coverError }}</p>
+    </div>
+    <template #footer>
+      <button type="button" class="md-filled-button" :disabled="busy" @click="pickCover">
+        <MdIcon name="upload_file" :size="20" />{{ busy ? t('正在保存…') : t('选择封面图片') }}
+      </button>
+      <button v-if="hasCustomCover" type="button" class="md-tonal-button" :disabled="busy" @click="restoreCoverFromEditor">
+        <MdIcon name="undo" :size="20" />{{ t('恢复原封面') }}
+      </button>
+      <button type="button" class="md-text-button" :disabled="busy" @click="closeCoverEditor">{{ t('取消') }}</button>
+    </template>
+  </MobileBottomSheet>
+
+  <!-- 桌面端：更换封面走 Material 3 Expressive 系统弹窗 -->
+  <SystemDialog
+    v-else
+    :open="editingCover && !!book"
+    :title="t('更换封面')"
+    :subtitle="book?.title || ''"
+    icon="upload_file"
+    shape="clover-4"
+    :cancel-label="t('关闭')"
+    :close-disabled="busy"
+    :busy="busy"
+    :primary-action="{ label: busy ? t('正在保存…') : t('选择封面图片'), icon: 'upload_file', variant: 'primary', disabled: busy }"
+    @close="closeCoverEditor"
+    @cancel="closeCoverEditor"
+    @primary="pickCover"
+  >
+    <div
+      class="md-mobile-sheet-card book-detail-cover-dialog-card"
+      :class="{ 'is-dragging': coverDragActive }"
+      @dragover.prevent.stop="onCoverDragOver"
+      @dragleave.stop="onCoverDragLeave"
+      @drop.prevent.stop="onCoverDrop"
+    >
+      <button
+        type="button"
+        class="book-detail-cover-stage"
+        :disabled="busy"
+        :aria-label="t('选择自定义封面图片')"
+        @click="pickCover"
+      >
+        <div class="book-detail-cover-preview">
+          <img v-if="coverUrl" :src="coverUrl" :alt="t('当前书本封面')" draggable="false" />
+          <div v-else class="book-detail-cover-placeholder" aria-hidden="true">
+            <MdIcon name="auto_stories" :size="30" />
+            <span>{{ book?.title }}</span>
+          </div>
+        </div>
+      </button>
+      <p class="book-detail-cover-note">{{ t('仅保存在本机') }} · {{ t('更换封面不会修改原书文件。') }}</p>
+      <p v-if="book?.id.startsWith('demo_')" class="book-detail-cover-note">{{ t('示例书封面仅在本次打开期间保留。') }}</p>
+      <p v-if="coverError" role="alert" class="book-detail-cover-error">{{ coverError }}</p>
+    </div>
+    <template v-if="hasCustomCover" #footer-start>
+      <button type="button" class="md-surface-text-button" :disabled="busy" @click="restoreCoverFromEditor">
+        <MdIcon name="undo" :size="18" />{{ t('恢复原封面') }}
+      </button>
+    </template>
+  </SystemDialog>
 </template>
 
 <script setup lang="ts">
@@ -618,6 +712,7 @@ const props = defineProps({
 const emit = defineEmits<{
   'detail-change': [open: boolean];
   'close-reader-detail': [];
+  'back-to-shelf': [];
   'deleted-book': [id: string];
   read: [id: string, cover: HTMLElement | null, options?: { targetSourcePath?: string; targetFragment?: string }];
 }>();
@@ -935,6 +1030,9 @@ const favoriteBusy = ref(false);
 const actionError = ref('');
 const moreMenuOpen = ref(false);
 const editingInfo = ref(false);
+const editingCover = ref(false);
+const coverError = ref('');
+const coverDragActive = ref(false);
 const editTitle = ref('');
 const editAuthor = ref('');
 let origin: HTMLElement | null = null;
@@ -1076,6 +1174,8 @@ function finishMotion() {
   backRequested = false;
   moreMenuOpen.value = false;
   editingInfo.value = false;
+  editingCover.value = false;
+  coverDragActive.value = false;
   entry.value = null;
   clearHeldCover();
   source.value = null;
@@ -1101,8 +1201,11 @@ function enter(item: Book, animate: boolean) {
   preparing.value = animate && !!anchor;
   settled.value = !preparing.value;
   actionError.value = '';
+  coverError.value = '';
   moreMenuOpen.value = false;
   editingInfo.value = false;
+  editingCover.value = false;
+  coverDragActive.value = false;
   entry.value = item;
   requestBookCover(item);
   emit('detail-change', true);
@@ -1142,7 +1245,10 @@ function openFromReader(id: string, focusTarget: HTMLElement | null) {
   readerOverlayTrigger = focusTarget;
   moreMenuOpen.value = false;
   editingInfo.value = false;
+  editingCover.value = false;
+  coverDragActive.value = false;
   actionError.value = '';
+  coverError.value = '';
   stopCoverFlight();
   motion?.destroy();
   motion = null;
@@ -1177,6 +1283,8 @@ function finishReaderOverlayClose() {
   readerOverlayTrigger = null;
   moreMenuOpen.value = false;
   editingInfo.value = false;
+  editingCover.value = false;
+  coverDragActive.value = false;
   if (!wasOpen) {
     entry.value = null;
     clearHeldCover();
@@ -1197,6 +1305,8 @@ function closeFromReader(immediate = false) {
   }
   moreMenuOpen.value = false;
   editingInfo.value = false;
+  editingCover.value = false;
+  coverDragActive.value = false;
   const reduceMotion = typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (immediate || reduceMotion) {
@@ -1208,12 +1318,44 @@ function closeFromReader(immediate = false) {
   return true;
 }
 
+function closeToShelfFromReader() {
+  if (!readerOverlay.value || busy.value || pendingShelfDialog.value) return false;
+  const hadShelfDetail = readerOverlayWasOpen;
+  const currentId = entry.value?.id;
+  readerOverlayWasOpen = false;
+  if (hadShelfDetail) {
+    if (currentId && readHistoryId() === currentId) {
+      const state = { ...window.history.state };
+      delete state.homuraBookDetail;
+      try { window.history.replaceState(state, ''); } catch {}
+    }
+    emit('detail-change', false);
+  }
+  return closeFromReader();
+}
+
+function onBackButtonClick() {
+  if (readerOverlay.value) {
+    if (busy.value || pendingShelfDialog.value || readerOverlayLeaving.value) return;
+    moreMenuOpen.value = false;
+    editingInfo.value = false;
+    editingCover.value = false;
+    coverDragActive.value = false;
+    emit('back-to-shelf');
+    return;
+  }
+  dismissBack();
+}
+
 function switchToBook(item: BookMetadata) {
   if (!entry.value || item.id === book.value?.id || busy.value || returning.value) return;
   stopCoverFlight();
   moreMenuOpen.value = false;
   editingInfo.value = false;
+  editingCover.value = false;
+  coverDragActive.value = false;
   actionError.value = '';
+  coverError.value = '';
   clearHeldCover();
   origin = null;
   entry.value = item;
@@ -1233,6 +1375,8 @@ function closeToCover() {
   stopCoverFlight();
   moreMenuOpen.value = false;
   editingInfo.value = false;
+  editingCover.value = false;
+  coverDragActive.value = false;
   holdCover();
   const shouldFlyBack = gestureStart === null;
   returning.value = true;
@@ -1247,6 +1391,10 @@ function dismissBack() {
   if (!entry.value) return false;
   if (moreMenuOpen.value) {
     moreMenuOpen.value = false;
+    return true;
+  }
+  if (editingCover.value) {
+    if (!busy.value) closeCoverEditor();
     return true;
   }
   if (editingInfo.value) {
@@ -1283,6 +1431,8 @@ function leaveDetail(navigate: () => void) {
   if (busy.value || pendingShelfDialog.value) return true;
   moreMenuOpen.value = false;
   editingInfo.value = false;
+  editingCover.value = false;
+  coverDragActive.value = false;
   afterReturn = navigate;
   return dismissBack();
 }
@@ -1318,6 +1468,8 @@ function onPredictiveBack(event: NativeBackEvent) {
     if (event.phase === 'started') {
       moreMenuOpen.value = false;
       editingInfo.value = false;
+      editingCover.value = false;
+      coverDragActive.value = false;
       gestureStart = startMotion(0)?.pause() ?? null;
     } else if (event.phase === 'progressed' && gestureStart !== null) {
       const progress = Math.max(0, Math.min(1, event.progress ?? 0));
@@ -1341,6 +1493,11 @@ function onKeydown(event: KeyboardEvent) {
   if (moreMenuOpen.value) {
     moreMenuOpen.value = false;
     moreBtnEl.value?.focus({ preventScroll: true });
+    event.preventDefault();
+    return;
+  }
+  if (editingCover.value) {
+    if (!busy.value) closeCoverEditor();
     event.preventDefault();
     return;
   }
@@ -1389,8 +1546,23 @@ async function toggleFavorite() {
   }
 }
 
+function openCoverEditor() {
+  if (!canEditCover.value || busy.value) return;
+  coverError.value = '';
+  coverDragActive.value = false;
+  editingCover.value = true;
+}
+
+function closeCoverEditor() {
+  if (busy.value) return;
+  editingCover.value = false;
+  coverError.value = '';
+  coverDragActive.value = false;
+}
+
 function pickCover() {
   if (!canEditCover.value || busy.value) return;
+  coverError.value = '';
   coverInput.value?.click();
 }
 
@@ -1398,14 +1570,50 @@ function onCoverSelected(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = '';
-  if (file) void saveCover(file);
+  if (file) void saveCover(file, editingCover.value);
 }
 
-function saveCover(file: File | null) {
-  return perform(async item => {
+function onCoverDragOver(event: DragEvent) {
+  if (busy.value || !canEditCover.value) return;
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  coverDragActive.value = true;
+}
+
+function onCoverDragLeave(event: DragEvent) {
+  const currentTarget = event.currentTarget as HTMLElement | null;
+  const related = event.relatedTarget as Node | null;
+  if (currentTarget && related && currentTarget.contains(related)) return;
+  coverDragActive.value = false;
+}
+
+function onCoverDrop(event: DragEvent) {
+  coverDragActive.value = false;
+  if (busy.value || !canEditCover.value) return;
+  const file = event.dataTransfer?.files?.[0];
+  if (file) void saveCover(file, true);
+}
+
+function restoreCoverFromEditor() {
+  return saveCover(null, true);
+}
+
+async function saveCover(file: File | null, fromEditor = false) {
+  const item = book.value;
+  if (!item || busy.value || props.blocked || returning.value) return;
+  if (fromEditor) coverError.value = '';
+  else actionError.value = '';
+  busy.value = true;
+  try {
     clearHeldCover();
     await shelf.setBookCover(item.id, file);
-  });
+  } catch (error) {
+    console.warn('[HOMURA] 封面保存失败', error);
+    const message = (error as Error)?.message || t('封面保存失败，请重试');
+    if (fromEditor || editingCover.value) coverError.value = message;
+    else actionError.value = message;
+  } finally {
+    busy.value = false;
+  }
 }
 
 function focusEditTitle() {
@@ -1509,7 +1717,7 @@ function onMenuEditInfo() {
 
 function onMenuPickCover() {
   moreMenuOpen.value = false;
-  pickCover();
+  openCoverEditor();
 }
 
 function onMenuRestoreCover() {
@@ -1575,7 +1783,7 @@ onBeforeUnmount(() => {
   motion?.destroy();
   clearHeldCover();
 });
-defineExpose({ open, openFromReader, closeFromReader, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiveBack });
+defineExpose({ open, openFromReader, closeFromReader, closeToShelfFromReader, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiveBack });
 </script>
 
 <style scoped>
@@ -2884,6 +3092,119 @@ html[data-platform="android"] .book-detail-cover {
   }
 }
 
+/* 更换封面弹窗 / 底部抽屉样式 */
+.book-detail-cover-sheet-card,
+.book-detail-cover-dialog-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 20px 18px 18px;
+  text-align: center;
+  transition: background-color 180ms var(--md-ease-decelerate), box-shadow 180ms var(--md-ease-decelerate);
+}
+
+.book-detail-cover-dialog-card.is-dragging {
+  background: color-mix(in oklab, var(--md-primary-container) 38%, var(--md-surface));
+  box-shadow: inset 0 0 0 2px var(--md-primary);
+}
+
+.book-detail-cover-stage {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 16px;
+  transition: transform 240ms var(--md-ease-expressive);
+}
+.book-detail-cover-stage:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.book-detail-cover-stage:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 4px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .book-detail-cover-stage:not(:disabled):hover {
+    transform: translateY(-2px) scale(1.015);
+  }
+}
+.book-detail-cover-stage:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+.book-detail-cover-preview {
+  width: 136px;
+  aspect-ratio: 420 / 620;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  box-shadow:
+    0 2px 6px -2px color-mix(in oklab, var(--md-shadow-color-soft) 22%, transparent),
+    0 12px 26px -10px color-mix(in oklab, var(--md-shadow-color-soft) 34%, transparent);
+}
+.book-detail-cover-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.book-detail-cover-placeholder {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  color: var(--md-on-secondary-container);
+}
+.book-detail-cover-placeholder span {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.book-detail-cover-book-title {
+  margin: 14px 0 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+  color: var(--md-on-surface);
+  overflow-wrap: anywhere;
+}
+
+.book-detail-cover-note {
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--md-on-surface-variant);
+}
+.book-detail-cover-note + .book-detail-cover-note {
+  margin-top: 4px;
+}
+
+.book-detail-cover-error {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--md-error);
+  overflow-wrap: anywhere;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .book-detail-layer.is-over-reader,
   .book-detail-layer.is-over-reader.is-reader-leaving {
@@ -2892,6 +3213,9 @@ html[data-platform="android"] .book-detail-cover {
   .book-detail-back,
   .book-detail-cover,
   .book-detail-cover-edit,
+  .book-detail-cover-sheet-card,
+  .book-detail-cover-dialog-card,
+  .book-detail-cover-stage,
   .book-detail-read,
   .book-detail-icon-btn,
   .book-detail-tonal-btn,

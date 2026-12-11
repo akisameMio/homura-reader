@@ -33,13 +33,14 @@ interface Pose extends Bounds {
 }
 
 const VIEWPORT_INSET = 12;
-const MENU_WIDTH = 180;
-const MENU_RADIUS = 18;
+const MENU_MIN_WIDTH = 112;
+const MENU_MAX_WIDTH = 220;
+const MENU_RADIUS = 15;
 const MENU_MAX_HEIGHT = 320;
 const MIN_BLUR = 0.5;
 const MAX_BLUR = 6;
 
-function expandedBounds(pill: Bounds, list: HTMLElement, bottomBoundary?: number): MenuBounds {
+function expandedBounds(pill: Bounds, menu: HTMLElement, list: HTMLElement, bottomBoundary?: number): MenuBounds {
   const viewport = window.visualViewport;
   const leftLimit = (viewport?.offsetLeft ?? 0) + VIEWPORT_INSET;
   const topLimit = (viewport?.offsetTop ?? 0) + VIEWPORT_INSET;
@@ -49,9 +50,19 @@ function expandedBounds(pill: Bounds, list: HTMLElement, bottomBoundary?: number
   const limit = bottomBoundary !== undefined && bottomBoundary > topLimit
     ? Math.min(bottomBoundary, bottomLimit)
     : bottomLimit;
-  const width = Math.min(Math.max(MENU_WIDTH, pill.right - pill.left), Math.max(0, rightLimit - leftLimit));
+  const maxWidth = Math.min(MENU_MAX_WIDTH, Math.max(0, rightLimit - leftLimit));
+  // 先给外层容器提供足够测量空间，避免 0px 包含块导致 WebKit 把绝对定位列表挤成单字换行。
+  menu.style.width = `${maxWidth}px`;
+  list.style.width = 'max-content';
+  list.style.height = '';
+  const measuredWidth = list.getBoundingClientRect().width;
+  const contentWidth = Number.isFinite(measuredWidth) && measuredWidth > 0
+    ? Math.ceil(measuredWidth)
+    : MENU_MIN_WIDTH;
+  const width = Math.min(Math.max(MENU_MIN_WIDTH, pill.right - pill.left, contentWidth), maxWidth);
   const left = Math.max(leftLimit, right - width);
-  // 先按实际宽度排版，再量取高度，给长文案换行留出空间。
+  // 再按实际宽度排版并量取高度，给长文案换行留出空间。
+  menu.style.width = `${width}px`;
   list.style.width = `${width}px`;
   list.style.height = '';
   const height = Math.min(MENU_MAX_HEIGHT, list.getBoundingClientRect().height, limit - topLimit);
@@ -72,15 +83,27 @@ function fade(progress: number, start: number, end: number) {
   return value * value * (3 - 2 * value);
 }
 
-function drawInk(element: HTMLElement, opacity: number) {
+function supportsTextBlurFilter() {
+  const nav = window.navigator ?? (typeof navigator !== 'undefined' ? navigator : undefined);
+  const ua = nav?.userAgent ?? '';
+  // macOS WebKit（WKWebView / Safari）对动态变化的 filter: blur() 文本层光栅化会在顶部边缘产生紫色伪影。
+  const isMacWebKit = /Macintosh|Mac OS X/i.test(ua)
+    && !/iPad|iPhone|iPod/i.test(ua)
+    && /AppleWebKit/i.test(ua)
+    && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(ua);
+  return !isMacWebKit;
+}
+
+function drawInk(element: HTMLElement, opacity: number, allowBlur: boolean) {
   const blur = MAX_BLUR * (1 - opacity);
   element.style.opacity = String(opacity);
   // CSS filter: blur() 的边缘采样为透明（decal），低半径直接绕过滤镜。
-  element.style.filter = opacity > 0 && blur >= MIN_BLUR ? `blur(${blur}px)` : 'none';
+  element.style.filter = allowBlur && opacity > 0 && blur >= MIN_BLUR ? `blur(${blur}px)` : 'none';
 }
 
 export function createSettingsSelectMotion(elements: SelectMotionElements) {
   const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const allowBlur = supportsTextBlurFilter();
   let expanded: MenuBounds | null = null;
   let current: Pose | null = null;
   let targetOpen = false;
@@ -125,7 +148,7 @@ export function createSettingsSelectMotion(elements: SelectMotionElements) {
       radius: Math.min(parseFloat(style.borderTopRightRadius || '999'), rect.height / 2, rect.width / 2),
       elevation: 0, pillOpacity: 1, listOpacity: 0
     };
-    expanded ??= expandedBounds(collapsed, list, elements.bottomBoundary?.());
+    expanded ??= expandedBounds(collapsed, menu, list, elements.bottomBoundary?.());
     const from = current ?? collapsed;
     const to = open
       ? { ...expanded, radius: MENU_RADIUS, elevation: 1, pillOpacity: 0, listOpacity: 1 }
@@ -134,7 +157,13 @@ export function createSettingsSelectMotion(elements: SelectMotionElements) {
     const toColor = open ? 'var(--md-surface)' : style.getPropertyValue('--settings-select-control-surface').trim() || style.backgroundColor;
     pill.style.width = `${rect.width}px`;
     pill.style.height = `${rect.height}px`;
-    pill.style.font = style.font;
+    // WebKit 在部分字体栈下 getComputedStyle(el).font 会返回空串，逐项同步字体样式避免替身字号回退导致换行。
+    if (style.font) pill.style.font = style.font;
+    if (style.fontSize) pill.style.fontSize = style.fontSize;
+    if (style.fontFamily) pill.style.fontFamily = style.fontFamily;
+    if (style.fontWeight) pill.style.fontWeight = style.fontWeight;
+    if (style.lineHeight) pill.style.lineHeight = style.lineHeight;
+    if (style.letterSpacing) pill.style.letterSpacing = style.letterSpacing;
     pill.style.top = expanded.opensUp ? 'auto' : '0px';
     pill.style.bottom = expanded.opensUp ? '0px' : 'auto';
     list.style.height = `${expanded.bottom - expanded.top}px`;
@@ -162,8 +191,8 @@ export function createSettingsSelectMotion(elements: SelectMotionElements) {
       menu.style.setProperty('--settings-select-menu-elevation', String(pose.elevation));
       menu.style.backgroundColor = time === 0 ? fromColor : time === 1 ? toColor
         : `color-mix(in oklab, ${fromColor} ${(1 - progress) * 100}%, ${toColor})`;
-      drawInk(pill, pose.pillOpacity);
-      drawInk(options, pose.listOpacity);
+      drawInk(pill, pose.pillOpacity, allowBlur);
+      drawInk(options, pose.listOpacity, allowBlur);
     };
 
     finish = () => {

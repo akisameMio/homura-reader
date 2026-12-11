@@ -105,11 +105,11 @@ const MANGA_PAGE_GAP = 8;
 const MANGA_ROOT_PADDING = 8;
 const MANGA_SEGMENT_HEIGHT = 16_000_000;
 const MANGA_SEGMENT_MARGIN = 200_000;
-// 窄屏也保留档位差异，避免三个宽度都被视口截成同一值。
+// 窄屏也保留档位差异，避免三个页边距都被视口截成同一值。
 const NOVEL_SCROLL_WIDTHS: Record<string, string> = {
-  screen: 'min(90%, 660px)',
-  medium: 'min(95%, 720px)',
-  wide: 'min(100%, 1024px)'
+  wide: 'min(90%, 660px)',
+  normal: 'min(95%, 720px)',
+  narrow: 'min(100%, 1024px)'
 };
 
 const props = defineProps({ opening: Boolean });
@@ -177,7 +177,7 @@ let enhanceGeneration = 0;
 
 const novelContentStyle = computed(() => ({
   ...resolveProseStyle(reader.layoutConfig),
-  maxWidth: NOVEL_SCROLL_WIDTHS[reader.layoutConfig.webtoonFit] ?? NOVEL_SCROLL_WIDTHS.screen
+  maxWidth: NOVEL_SCROLL_WIDTHS[String(reader.layoutConfig.pageMargin)] ?? NOVEL_SCROLL_WIDTHS.normal
 }));
 const isManga = computed(() => reader.currentBook && reader.currentBook.type === 'manga');
 const mangaHeights = shallowRef(new WebtoonPageHeights(0, () => 0));

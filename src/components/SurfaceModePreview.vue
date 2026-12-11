@@ -1,60 +1,118 @@
 <template>
   <div class="surface-mode-preview" :class="{ 'is-cards': cards && isReader }" role="group" :aria-label="isReader ? t('阅读模式') : t('表面')">
-    <button
-      v-for="option in options"
-      :key="option.value"
-      type="button"
-      class="surface-mode-option"
-      :class="{ 'is-selected': selectedValue === option.value, 'is-follow': option.value === 'settings' }"
-      :title="t(option.title)"
-      :aria-label="`${t(option.label)}: ${optionDescription(option)}`"
-      :aria-pressed="selectedValue === option.value"
-      @click="selectMode(option.value, $event)"
-    >
-      <span
-        class="surface-mode-card"
+    <template v-for="option in options" :key="option.value">
+      <div
+        v-if="cards && isReader && option.value === 'settings'"
+        class="surface-mode-option is-follow"
         :class="{ 'is-selected': selectedValue === option.value }"
-        :data-theme="previewTheme(option)"
-        :data-mode="previewMode(option)"
-        :data-black="previewBlack(option)"
       >
-        <span class="surface-mode-sheet" :class="sheetClass(option)" aria-hidden="true">
-          <template v-if="cards && isReader">
-            <span class="surface-mode-sample-top">
-              <b class="surface-mode-sample-glyph">Aa</b>
-              <span class="surface-mode-sample-folio">01</span>
+        <button
+          type="button"
+          class="surface-mode-follow-trigger"
+          :title="t(option.title)"
+          :aria-label="`${t(option.label)}: ${optionDescription(option)}`"
+          :aria-pressed="selectedValue === option.value"
+          @click="selectMode(option.value, $event)"
+        >
+          <span
+            class="surface-mode-card"
+            :class="{ 'is-selected': selectedValue === option.value }"
+            :data-theme="previewTheme(option)"
+            :data-mode="previewMode(option)"
+            :data-black="previewBlack(option)"
+          >
+            <span class="surface-mode-sheet" :class="sheetClass(option)" aria-hidden="true">
+              <span class="surface-mode-sample-top">
+                <b class="surface-mode-sample-glyph">Aa</b>
+                <span class="surface-mode-sample-folio">01</span>
+              </span>
+              <span class="surface-mode-sample-lines">
+                <i class="is-indent"></i>
+                <i></i>
+                <i class="is-short"></i>
+              </span>
             </span>
-            <span class="surface-mode-sample-lines">
-              <i class="is-indent"></i>
-              <i></i>
-              <i class="is-short"></i>
-            </span>
-          </template>
-          <template v-else>
-            <span class="surface-mode-palette"><i></i><i></i><i></i></span>
-            <span class="surface-mode-copy-block"><i></i><i></i><i></i></span>
-            <span class="surface-mode-footer"><i></i><i></i></span>
-            <span v-if="isReader && option.value === 'settings'" class="surface-mode-badge">{{ t('跟随') }}</span>
-          </template>
-        </span>
-        <span v-if="selectedValue === option.value && !(cards && isReader)" class="surface-mode-check" aria-hidden="true">
-          <MdIcon name="check" />
-        </span>
-      </span>
-
-      <span class="surface-mode-meta">
-        <span class="surface-mode-meta-head">
-          <span class="surface-mode-icon" aria-hidden="true">
-            <MdIcon :name="option.icon" />
           </span>
-          <span class="surface-mode-note">{{ t(option.label) }}</span>
-          <span v-if="cards && isReader && selectedValue === option.value" class="surface-mode-check" aria-hidden="true">
+
+          <span class="surface-mode-meta">
+            <span class="surface-mode-meta-head">
+              <span class="surface-mode-note">{{ t(option.label) }}</span>
+              <span v-if="selectedValue === option.value" class="surface-mode-check" aria-hidden="true">
+                <MdIcon name="check" />
+              </span>
+            </span>
+            <span class="surface-mode-description">{{ optionDescription(option) }}</span>
+          </span>
+        </button>
+
+        <MdSegmentedControl
+          class="surface-mode-follow-capsule"
+          data-sheet-no-drag
+          icon-only
+          :icon-size="17"
+          :model-value="theme.surfaceMode"
+          :options="followSurfaceOptions"
+          aria-label="表面模式"
+          @click="ensureFollowReaderSurface"
+          @update:model-value="selectFollowSurfaceMode"
+        />
+      </div>
+
+      <button
+        v-else
+        type="button"
+        class="surface-mode-option"
+        :class="{ 'is-selected': selectedValue === option.value, 'is-follow': option.value === 'settings' }"
+        :title="t(option.title)"
+        :aria-label="`${t(option.label)}: ${optionDescription(option)}`"
+        :aria-pressed="selectedValue === option.value"
+        @click="selectMode(option.value, $event)"
+      >
+        <span
+          class="surface-mode-card"
+          :class="{ 'is-selected': selectedValue === option.value }"
+          :data-theme="previewTheme(option)"
+          :data-mode="previewMode(option)"
+          :data-black="previewBlack(option)"
+        >
+          <span class="surface-mode-sheet" :class="sheetClass(option)" aria-hidden="true">
+            <template v-if="cards && isReader">
+              <span class="surface-mode-sample-top">
+                <b class="surface-mode-sample-glyph">Aa</b>
+                <span class="surface-mode-sample-folio">01</span>
+              </span>
+              <span class="surface-mode-sample-lines">
+                <i class="is-indent"></i>
+                <i></i>
+                <i class="is-short"></i>
+              </span>
+            </template>
+            <template v-else>
+              <span class="surface-mode-palette"><i></i><i></i><i></i></span>
+              <span class="surface-mode-copy-block"><i></i><i></i><i></i></span>
+              <span class="surface-mode-footer"><i></i><i></i></span>
+              <span v-if="isReader && option.value === 'settings'" class="surface-mode-badge">{{ t('跟随') }}</span>
+            </template>
+          </span>
+          <span v-if="selectedValue === option.value && !(cards && isReader)" class="surface-mode-check" aria-hidden="true">
             <MdIcon name="check" />
           </span>
         </span>
-        <span v-if="cards && isReader" class="surface-mode-description">{{ optionDescription(option) }}</span>
-      </span>
-    </button>
+
+        <span class="surface-mode-meta">
+          <span class="surface-mode-meta-head">
+            <span class="surface-mode-icon" aria-hidden="true">
+              <MdIcon :name="option.icon" />
+            </span>
+            <span class="surface-mode-note">{{ t(option.label) }}</span>
+            <span v-if="cards && isReader && selectedValue === option.value" class="surface-mode-check" aria-hidden="true">
+              <MdIcon name="check" />
+            </span>
+          </span>
+          <span v-if="cards && isReader" class="surface-mode-description">{{ optionDescription(option) }}</span>
+        </span>
+      </button>
+    </template>
   </div>
 </template>
 
@@ -66,6 +124,7 @@ import {
   useThemeStore
 } from '../stores/theme.ts';
 import MdIcon from './MdIcon.vue';
+import MdSegmentedControl from './MdSegmentedControl.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
 const { t } = useI18n();
@@ -90,6 +149,7 @@ const options = computed<PreviewOption[]>(() => (
   isReader.value ? READER_SURFACE_MODE_OPTIONS : SURFACE_MODE_OPTIONS
 ) as PreviewOption[]);
 const selectedValue = computed(() => (isReader.value ? theme.readerSurfaceMode : theme.surfaceMode));
+const followSurfaceOptions = SURFACE_MODE_OPTIONS;
 
 const activeSurfaceLabel = computed(() => {
   const matched = SURFACE_MODE_OPTIONS.find(item => item.value === theme.surfaceMode);
@@ -142,6 +202,22 @@ function selectMode(mode: string, event: MouseEvent) {
     y: rect.top + rect.height / 2,
     element: button
   });
+}
+
+function ensureFollowReaderSurface() {
+  if (isReader.value && theme.readerSurfaceMode !== 'settings') {
+    theme.setReaderSurfaceMode('settings');
+  }
+}
+
+function selectFollowSurfaceMode(
+  mode: string,
+  origin?: { x: number; y: number; element?: HTMLElement } | null
+) {
+  ensureFollowReaderSurface();
+  if (mode !== theme.surfaceMode) {
+    theme.setSurfaceMode(mode, false, origin ?? null);
+  }
 }
 </script>
 
@@ -574,9 +650,30 @@ function selectMode(mode: string, event: MouseEvent) {
   grid-column: 1 / -1;
   flex-direction: row;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-height: 68px;
-  padding: 9px 12px 9px 9px;
+  padding: 9px 10px 9px 9px;
+  cursor: default;
+}
+
+.is-cards .surface-mode-follow-trigger {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.is-cards .surface-mode-follow-trigger:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
 }
 
 .is-cards .is-follow .surface-mode-card {
@@ -609,8 +706,41 @@ function selectMode(mode: string, event: MouseEvent) {
   padding-inline: 0;
 }
 
+.is-cards .is-follow .surface-mode-meta-head {
+  justify-content: flex-start;
+}
+
 .is-cards .is-follow .surface-mode-note {
   white-space: normal;
+}
+
+.surface-mode-follow-capsule {
+  --md-segmented-bg: var(--md-surface-high);
+  --md-segmented-selected-bg: var(--md-surface);
+  --md-segmented-selected-color: var(--md-on-surface);
+  --md-segmented-color: var(--md-on-surface-variant);
+  --md-segmented-inset: 3px;
+  flex: none;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--md-outline-variant) 48%, transparent);
+}
+
+.surface-mode-follow-capsule :deep(.md-segmented-options),
+.surface-mode-follow-capsule :deep(.md-segmented-labels) {
+  grid-template-columns: repeat(3, 32px);
+}
+
+.surface-mode-follow-capsule :deep(.md-segmented-option) {
+  width: 32px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 999px;
+}
+
+.surface-mode-follow-capsule :deep(.md-segmented-thumb) {
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--md-outline-variant) 40%, transparent);
 }
 
 .is-cards .surface-mode-option:focus-visible {
@@ -688,8 +818,12 @@ function selectMode(mode: string, event: MouseEvent) {
 
   .is-cards .surface-mode-option.is-follow {
     min-height: 56px;
-    padding: 7px 10px 7px 7px;
-    gap: 10px;
+    padding: 7px 8px 7px 7px;
+    gap: 8px;
+  }
+
+  .is-cards .surface-mode-follow-trigger {
+    gap: 8px;
   }
 
   .is-cards .is-follow .surface-mode-card {
@@ -704,6 +838,17 @@ function selectMode(mode: string, event: MouseEvent) {
 
   .is-cards .is-follow .surface-mode-sample-glyph {
     font-size: 12px;
+  }
+
+  .surface-mode-follow-capsule :deep(.md-segmented-options),
+  .surface-mode-follow-capsule :deep(.md-segmented-labels) {
+    grid-template-columns: repeat(3, 28px);
+  }
+
+  .surface-mode-follow-capsule :deep(.md-segmented-option) {
+    width: 28px;
+    min-height: 28px;
+    height: 28px;
   }
 }
 </style>

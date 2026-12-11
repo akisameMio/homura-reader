@@ -5,7 +5,7 @@
 import { createApp, watchEffect } from 'vue';
 import { createPinia } from 'pinia';
 import App from './App.vue';
-import { isAndroid, isAndroidTauri, isMacOSTauri, isWindowsTauri } from './services/platform.ts';
+import { isAndroid, isAndroidTauri, isMacOSTauri, isMacWebKit, isWindowsTauri } from './services/platform.ts';
 import { logRuntime } from './services/runtimeLogs.ts';
 import { useI18n } from './composables/useI18n.ts';
 import { useRuntimeLogStore } from './stores/runtimeLogs.ts';
@@ -15,6 +15,7 @@ import './assets/homura.css';
 // 平台标记只用于渲染性能降级，不参与业务判断
 document.documentElement.dataset.platform = isAndroid ? 'android' : 'desktop';
 if (isAndroidTauri) document.documentElement.setAttribute('data-android-webview', '');
+if (isMacWebKit) document.documentElement.setAttribute('data-macos-webkit', '');
 
 const { locale, t } = useI18n();
 watchEffect(() => {

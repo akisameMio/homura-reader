@@ -33,6 +33,11 @@ export function bookShelfCategory(book: Book) {
   return 'other';
 }
 
+export function defaultReadingDirectionForBook(book: Book | null | undefined): 'ltr' | 'rtl' {
+  if (!book) return 'ltr';
+  return bookShelfCategory(book) === 'manga' ? 'rtl' : 'ltr';
+}
+
 export function groupShelfBooks(books: Book[]) {
   return [{ key: 'novel', title: '小说' }, { key: 'manga', title: '漫画' }, { key: 'other', title: '其他' }]
     .map(section => ({ ...section, books: books.filter(book => bookShelfCategory(book) === section.key) }))

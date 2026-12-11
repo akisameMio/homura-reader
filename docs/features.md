@@ -13,7 +13,7 @@
 | 移动平台 | Android arm64-v8a / armeabi-v7a APK |
 | 核心链路 | 导入、原位置入库与智能存档、本地存档、恢复、书本详情、分页/滚动阅读、目录跳转、书签、进度记忆、多级书库、收藏、自定义封面、导入进度与失败重试、应用内更新、运行日志查看与导出均可用 |
 | 尚未完成 | 标签功能尚未实现 |
-| 质量保障 | 有 `node:test` + jsdom 单元测试（814 条）与 `vue-tsc` 类型检查；没有 ESLint 或 E2E，关键阅读流程仍需手动回归 |
+| 质量保障 | 有 `node:test` + jsdom 单元测试（821 条）与 `vue-tsc` 类型检查；没有 ESLint 或 E2E，关键阅读流程仍需手动回归 |
 | 许可 | MIT，完整条款见 [`LICENSE`](../LICENSE) |
 
 ## 功能概览
@@ -55,11 +55,12 @@
 
 - 分页阅读支持左到右、右到左（日漫）；选择「条漫」可切换为纵向长卷。
 - 漫画支持单页 / 双页与「首页单排」；窗口宽度小于 `768px` 时强制按单页显示。
-- 小说正文内置原始 / 方体 / 宋体 / 楷体 / 圆体，桌面端还支持枚举、分类、搜索与置顶系统已安装字体，并支持独立设置西文字体；行距与页边距各有三档；字号可在 `14–28px` 之间拖动滑块或逐级调整，只提供偶数档。每页行数随字体、字号、行距、页边距和窗口自动重新计算，长段落也会继续分页，按书保留排版与阅读进度。
+- 小说正文内置原始 / 方体 / 宋体 / 楷体 / 圆体，桌面端还支持枚举、分类、搜索与置顶系统已安装字体，并支持独立设置西文字体；行距与页边距各有三档；默认使用原始字体和 `22px` 字号。字号可在 `14–28px` 之间拖动滑块或逐级调整，只提供偶数档。每页行数随字体、字号、行距、页边距和窗口自动重新计算，长段落也会继续分页，按书保留排版与阅读进度。
 - 流式 EPUB 支持基于 Shadow DOM + CSS Multi-column 的多栏精排，并在长卷模式下保留原书样式；通过阅读设置的「跟随原书排版」开关可切换原书精排与统一重排。
-- 阅读设置的「封面」页签可选择本地图片作为自定义封面，支持恢复原封面；书架、继续阅读与书库封面同步更新，导入书籍的封面重启后保留，不修改原书文件。示例书封面仅在本次打开期间保留。
-- 阅读设置分「外观 / 排版 / 封面」三个页签，分类胶囊放在抽屉标题右侧；滚动区固定使用细滚动条。
-- 漫画滚动阅读提供完整单张、适中宽幅、超宽满屏三档尺寸。
+- 书本详情可选择本地图片作为自定义封面，桌面端的封面弹窗也支持拖放，支持恢复原封面；书架、继续阅读与书库封面同步更新，导入书籍的封面重启后保留，不修改原书文件。示例书封面仅在本次打开期间保留。
+- 阅读设置分「外观 / 排版」两个页签，分类胶囊放在抽屉标题右侧；滚动区固定使用细滚动条。
+- 漫画滚动阅读提供完整单张、适中宽幅、超宽满屏三档尺寸。小说滚动阅读的正文宽度随页边距调整。
+- 阅读方向可按书籍类型自动选择。漫画默认从右到左，轻小说和其他格式默认从左到右。已有方向设置与按书保存的排版仍会生效。
 - 小说分页阅读支持竖排文字：在「翻页布局」下开启后，文字从上往下、各列从右往左排列；单双页、字号和行距仍可调整，横竖排切换与重开按书恢复。
 - 翻页方式可选圆角覆盖式滑动、WebGL 纸面快照卷页、淡入、平移和条漫；上一页沿同一纸面轨迹逆向还原。条漫与长卷阅读提供竖向进度条、章节刻度预览与触屏长按吸附（Android 附带振动反馈），切回分页时恢复之前的左右方向。
 - 分页与条漫阅读中的插图及漫画页面支持轻点/双指缩放预览与下滑关闭；漫画阅读器顶栏与分页箭头会根据画面亮度自动调整对比度。
@@ -148,9 +149,9 @@ homura-reader/
 │   │                           # useReaderBackDismiss / useAndroidBackExit / useSettingsTransition /
 │   │                           # useVolumeKeys / usePanelResizeTransition / useSpringExpand /
 │   │                           # useReaderChromeContrast / useVisibleBookCover
-│   └── components/             # 62 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
+│   └── components/             # 63 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
 │                               # ReaderModal、PaginatedView、WebtoonView、ReaderImagePreview、DesktopIsland、SettingsView 等
-├── tests/                      # 102 个 .test.mjs（node:test + jsdom）
+├── tests/                      # 103 个 .test.mjs（node:test + jsdom）
 ├── scripts/                    # check-dark-glow / free-dev-port / generate-icons / release-notes /
 │                               # sync-android-icons / patch-android-manifest
 ├── references/                 # MD3 组件写法、token、双端浮层规范、桌面灵动胶囊、bottom sheet、WebDAV 同步协议
@@ -173,7 +174,7 @@ npm run build      # tauri build，Tauri 会先构建前端再打包安装包
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，814 条用例，覆盖解析、书名/作者排序与拼音搜索、同名识别、书库归属、目录分组、阅读手势、翻页几何、抽屉拖动、多语言、WebDAV 同步与阅读模式恢复 |
+| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，821 条用例，覆盖解析、书名/作者排序与拼音搜索、同名识别、书库归属、目录分组、阅读手势、翻页几何、抽屉拖动、多语言、WebDAV 同步与阅读模式恢复 |
 | `npm run typecheck` | `vue-tsc --noEmit`，类型检查（当前 0 报错） |
 | `npm run dev:vite` | 只启动 Vite 开发服务器，端口固定为 `5173`，支持 HMR |
 | `npm run build:vite` | `check:dark-glow` + 构建前端到 `dist/`，是最快的构建验证 |
@@ -210,7 +211,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev pat
 开发和代码约束以仓库根目录的 [`AGENTS.md`](../AGENTS.md) 为准。提交前至少运行：
 
 ```bash
-npm test          # 单元测试（814 条）
+npm test          # 单元测试（821 条）
 npm run typecheck # vue-tsc 类型检查
 npm run build:vite
 ```
@@ -237,4 +238,4 @@ CI 只在推送 `v*` 标签或手动触发 `workflow_dispatch` 时运行，不�
 - 自定义书签仅保存在添加它的设备上。
 - 书架搜索支持书名、作者与拼音匹配，但标签筛选尚未实现。
 - macOS 安装包尚未签名/公证，首次启动需要手动放行。
-- 项目提供书名与作者检索、同名识别、书库归属、目录分组、手势判定、翻页几何、抽屉双档拖动、多语言词典、WebDAV 同步和阅读模式恢复等单元测试（`npm test`，814 条），配合 `npm run typecheck` 做类型检查；但没有 E2E、覆盖不到完整阅读流程，也没有 ESLint，改动后仍需执行构建并手动回归关键阅读流程。
+- 项目提供书名与作者检索、同名识别、书库归属、目录分组、手势判定、翻页几何、抽屉双档拖动、多语言词典、WebDAV 同步和阅读模式恢复等单元测试（`npm test`，821 条），配合 `npm run typecheck` 做类型检查；但没有 E2E、覆盖不到完整阅读流程，也没有 ESLint，改动后仍需执行构建并手动回归关键阅读流程。

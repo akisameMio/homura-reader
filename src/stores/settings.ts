@@ -35,14 +35,15 @@ const DEFAULT_RUNTIME_LOG_LEVEL: RuntimeLogLevel = 'error';
 export const DEFAULT_READER_SETTINGS = Object.freeze({
   direction: 'ltr',
   pagedDirection: 'ltr',
+  directionByBook: true,
   verticalText: false,
   verticalAutoRtl: true,
   followBookLayout: true,
   spread: 2,
   coverOffset: true,
-  fontSize: 16,
+  fontSize: 22,
   webtoonFit: 'screen',
-  fontFamily: 'song',
+  fontFamily: 'system',
   latinFontFamily: LATIN_FONT_FOLLOW,
   lineHeight: 'normal',
   pageMargin: 'normal',
@@ -63,6 +64,10 @@ function normalizeReaderDefaults(value: unknown) {
     pagedDirection: source.direction === 'ltr' || source.direction === 'rtl'
       ? source.direction
       : source.pagedDirection === 'rtl' ? 'rtl' : 'ltr',
+    // 旧设置已有默认方向时沿用，避免升级后改变新书的翻页方向。
+    directionByBook: typeof source.directionByBook === 'boolean'
+      ? source.directionByBook
+      : !DIRECTIONS.includes(source.direction as string),
     verticalText: source.verticalText === true,
     verticalAutoRtl: typeof source.verticalAutoRtl === 'boolean'
       ? source.verticalAutoRtl
@@ -236,8 +241,18 @@ export const useSettingsStore = defineStore('settings', () => {
       patch.pagedDirection = linkedDir;
       if (readerDefaults.direction !== 'vertical') patch.direction = linkedDir;
     }
-    const next = normalizeReaderDefaults(patch);
-    Object.assign(readerDefaults, next);
+    Object.assign(readerDefaults, normalizeReaderDefaults(patch));
+    persistReaderDefaults();
+  }
+
+  function setDefaultReadingDirection(value: string) {
+    if (value !== 'auto' && value !== 'ltr' && value !== 'rtl') return;
+    const pagedDirection = value === 'rtl' ? 'rtl' : 'ltr';
+    Object.assign(readerDefaults, {
+      directionByBook: value === 'auto',
+      pagedDirection,
+      direction: readerDefaults.direction === 'vertical' ? 'vertical' : pagedDirection
+    });
     persistReaderDefaults();
   }
 
@@ -371,6 +386,7 @@ export const useSettingsStore = defineStore('settings', () => {
     smartStorageEnabled,
     smartStorageBudgetMb,
     setReaderDefault,
+    setDefaultReadingDirection,
     setTransitionStyle,
     resetReaderDefaults,
     isPinnedFont,

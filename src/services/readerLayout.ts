@@ -99,7 +99,7 @@ export function isValidLatinFontValue(value: unknown): value is string {
 export function resolveFontValue(value: unknown): string {
   const normalized = (FONT_ALIASES as Record<string, string>)[value as string] || value;
   if (isValidFontValue(normalized)) return normalized;
-  return 'song';
+  return 'system';
 }
 
 export function resolveLatinFontValue(value: unknown): string {
@@ -112,7 +112,7 @@ export function resolveFontLabel(value: unknown): { text: string; translate: boo
   const installed = extractInstalledFontName(resolved);
   if (installed) return { text: installed, translate: false };
   const match = READER_FONT_OPTIONS.find((option) => option.value === resolved);
-  return { text: match?.label || '宋体', translate: true };
+  return { text: match?.label || '原始', translate: true };
 }
 
 export function resolveLatinFontLabel(value: unknown): { text: string; translate: boolean } {
@@ -152,7 +152,7 @@ export function resolveFontStack(value: unknown, latinValue?: unknown) {
   const installed = extractInstalledFontName(resolved);
   const cjkStack = installed
     ? `"${installed}", ${INSTALLED_FONT_FALLBACK_STACK}`
-    : (READER_FONT_OPTIONS.find((option) => option.value === resolved) || READER_FONT_OPTIONS.find((option) => option.value === 'song'))!.stack;
+    : (READER_FONT_OPTIONS.find((option) => option.value === resolved) || READER_FONT_OPTIONS.find((option) => option.value === 'system'))!.stack;
   const latinName = extractInstalledFontName(resolveLatinFontValue(latinValue));
   return latinName ? `"${latinName}", ${cjkStack}` : cjkStack;
 }

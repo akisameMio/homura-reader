@@ -118,6 +118,7 @@
     :manage-storage-action="manageBookStorage"
     @detail-change="onBookDetailChange"
     @close-reader-detail="onReaderBookDetailClosed"
+    @back-to-shelf="onReaderBookDetailBackToShelf"
     @deleted-book="onBookDetailDeleted"
     @read="onBookDetailRead"
   />
@@ -222,7 +223,7 @@
     />
     <div v-if="readerBackLayerActive" class="reader-back-scrim md-scrim" aria-hidden="true"></div>
     <div ref="readerRevealMask" class="reader-reveal-mask" :class="{ 'is-opening': readerOpening }">
-      <ReaderModal :opening="readerOpening" :native-predictive-back-supported="nativePredictiveBackSupported" @first-frame="onReaderFirstFrame" @cancel-opening="cancelReaderOpen" @open-detail="openReaderBookDetail" />
+      <ReaderModal :opening="readerOpening" :native-predictive-back-supported="nativePredictiveBackSupported" :resolve-exit-anchor="resolveReaderExitAnchor" @first-frame="onReaderFirstFrame" @cancel-opening="cancelReaderOpen" @open-detail="openReaderBookDetail" />
     </div>
   </Teleport>
   <UpdateDialog
@@ -530,8 +531,22 @@ function openReaderBookDetail(trigger = null) {
   }
 }
 
+let returningToShelfFromReaderDetail = false;
+
 function onReaderBookDetailClosed() {
+  returningToShelfFromReaderDetail = false;
   ui.markReaderBookDetailClosed();
+}
+
+function onReaderBookDetailBackToShelf() {
+  if (!ui.readerBookDetailOpen) return;
+  returningToShelfFromReaderDetail = true;
+  if (reader.currentBook || reader.openingBook) {
+    reader.closeReader();
+  }
+  if (!bookDetailRef.value?.closeToShelfFromReader()) {
+    returningToShelfFromReaderDetail = false;
+  }
 }
 
 async function onBookDetailRead(id, coverSource, openOptions = null) {
@@ -674,10 +689,61 @@ async function resumeReaderWithTransition(book, coverSource, openOptions = null)
   }
 }
 
+let readerExitOrigin = null;
+
+function isVisibleAnchor(el) {
+  if (!(el instanceof HTMLElement) || !el.isConnected) return false;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  const viewportWidth = document.documentElement.clientWidth;
+  const viewportHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+  return Math.min(viewportWidth, rect.right) > Math.max(0, rect.left)
+    && Math.min(viewportHeight, rect.bottom) > Math.max(0, rect.top);
+}
+
+function escapeAttrValue(value) {
+  return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+    ? CSS.escape(value)
+    : value.replace(/["\\]/g, '\\$&');
+}
+
+function findVisibleBookCover(containerSelector, bookId) {
+  if (!bookId || typeof document === 'undefined') return null;
+  const container = document.querySelector(containerSelector);
+  if (!container) return null;
+  const escaped = escapeAttrValue(bookId);
+  for (const el of container.querySelectorAll(`[data-book-id="${escaped}"] [data-book-cover]`)) {
+    if (isVisibleAnchor(el)) return el;
+  }
+  return null;
+}
+
+function resolveReaderExitAnchor(bookId) {
+  if (!bookId) return null;
+  if (readerExitOrigin?.bookId === bookId && isVisibleAnchor(readerExitOrigin.el)) {
+    return readerExitOrigin.el;
+  }
+  if (bookDetailOpen.value && !ui.readerBookDetailOpen) {
+    const escaped = escapeAttrValue(bookId);
+    const detailCover = document.querySelector(`.book-detail-layer:not(.is-over-reader)[data-book-id="${escaped}"] .book-detail-cover`);
+    if (isVisibleAnchor(detailCover)) return detailCover;
+  }
+  if (collectionDetailOpen.value) {
+    const cover = findVisibleBookCover('.collection-detail-layer', bookId);
+    if (cover) return cover;
+  }
+  return findVisibleBookCover('.library-back-layer', bookId);
+}
+
 async function openBookWithTransition(id, coverSource, openOptions = null, { replaceCurrent = false } = {}) {
   if (readerOpening.value || (!replaceCurrent && reader.currentBook)) return;
   const book = bookById(id);
   if (!book) return;
+  if (coverSource instanceof HTMLElement) {
+    readerExitOrigin = { bookId: id, el: coverSource };
+  } else if (!replaceCurrent || readerExitOrigin?.bookId !== id) {
+    readerExitOrigin = null;
+  }
   readerLoadingBook.value = book;
   pendingOpenOptions = openOptions;
   await loadReaderBook(coverSource, { replaceCurrent });
@@ -948,7 +1014,9 @@ watch(() => reader.currentBook, book => {
     shelfFilterOpen.value = false;
     return;
   }
-  if (ui.readerBookDetailOpen && !readerOpening.value) bookDetailRef.value?.closeFromReader(true);
+  if (ui.readerBookDetailOpen && !readerOpening.value && !returningToShelfFromReaderDetail) {
+    bookDetailRef.value?.closeFromReader(true);
+  }
   if (readerPhase.value === 'reader') readerPhase.value = 'shelf';
 });
 

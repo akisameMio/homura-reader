@@ -72,7 +72,7 @@ export default {
   '部分内容删除失败，请重试': 'Some items could not be deleted. Please try again.',
   '选择': 'Select',
   '返回书架': 'Back to shelf',
-  '返回书籍': 'Back to book',
+  '按书籍类型': 'By book type',
   '移出书库': 'Move out of collection',
   '删除': 'Delete',
   '收藏内容': 'Favorites',

@@ -1286,6 +1286,27 @@ onBeforeUnmount(() => {
   }
 }
 
+@keyframes island-content-in-flat {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.93);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+html[data-macos-webkit] .island-surface-enter-from,
+html[data-macos-webkit] .island-surface-leave-to,
+html[data-macos-webkit] .island-surface-leave-active > * {
+  filter: none;
+}
+
+html[data-macos-webkit] .island-surface-enter-active > :not(.md-drawer-tab-panel) {
+  animation: island-content-in-flat 420ms var(--island-spring) 50ms both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .desktop-island,
   .island-update-orb,

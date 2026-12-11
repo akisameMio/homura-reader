@@ -89,11 +89,11 @@
             <div class="settings-block settings-paged-block">
               <p class="settings-control-label">{{ t('阅读方向') }}</p>
               <MdSegmentedControl
-                :model-value="readerDefaults.pagedDirection"
+                :model-value="defaultReadingDirection"
                 :options="directionOptions"
                 :disabled="isScrollDefault"
                 :aria-label="t('阅读方向')"
-                @update:model-value="setDirection"
+                @update:model-value="settings.setDefaultReadingDirection"
               />
             </div>
             <div class="settings-block settings-paged-block">
@@ -500,7 +500,6 @@
                   class="reading-preview-frame"
                   :class="[
                     isScrollDefault ? 'is-scroll' : (readerDefaults.spread === 2 ? 'is-spread' : 'is-single'),
-                    `is-fit-${readerDefaults.webtoonFit}`,
                     { 'is-rtl': !isScrollDefault && readerDefaults.pagedDirection === 'rtl', 'is-vertical': !isScrollDefault && readerDefaults.verticalText }
                   ]"
                   :style="{ '--reading-preview-size': `${(7 + (readerDefaults.fontSize - 14) * 0.2).toFixed(1)}px` }"
@@ -564,10 +563,10 @@
                   />
                   <SettingsSelectRow
                     :label="t('阅读方向')"
-                    :model-value="readerDefaults.pagedDirection"
+                    :model-value="defaultReadingDirection"
                     :options="directionOptions"
                     :disabled="isScrollDefault"
-                    @update:model-value="setDirection"
+                    @update:model-value="settings.setDefaultReadingDirection"
                   />
                   <SettingsSelectRow
                     :label="t('跨页布局')"
@@ -674,12 +673,6 @@
                       </button>
                     </div>
                   </div>
-                  <SettingsSelectRow
-                    :label="t('滚动宽度')"
-                    :model-value="readerDefaults.webtoonFit"
-                    :options="webtoonOptions"
-                    @update:model-value="value => settings.setReaderDefault('webtoonFit', value)"
-                  />
                   <MdSwitch
                     v-if="isAndroid"
                     class="settings-list-row"
@@ -1152,7 +1145,6 @@ import {
   TRANSITION_OPTIONS,
   useThemeStore
 } from '../stores/theme.ts';
-import { WEBTOON_FIT_LABELS } from '../stores/reader.ts';
 import { useUpdateStore } from '../stores/updates.ts';
 import { useSyncStore } from '../stores/sync.ts';
 import { useViewport } from '../composables/useViewport.ts';
@@ -1195,17 +1187,13 @@ const debugNote = ref('');
 
 const transitionOptions = TRANSITION_OPTIONS;
 const directionOptions = [
+  { value: 'auto', label: '按书籍类型', icon: 'auto_stories' },
   { value: 'ltr', label: '从左到右', title: '普通排版', icon: 'chevron_right' },
   { value: 'rtl', label: '从右到左', title: '日漫', icon: 'chevron_left' }
 ];
 const spreadOptions = [
   { value: 1, label: '单页', icon: 'article' },
   { value: 2, label: '双页', icon: 'auto_stories' }
-];
-const webtoonOptions = [
-  { value: 'screen', label: WEBTOON_FIT_LABELS.screen },
-  { value: 'medium', label: WEBTOON_FIT_LABELS.medium },
-  { value: 'wide', label: WEBTOON_FIT_LABELS.wide }
 ];
 const emit = defineEmits(['detail-change']);
 const activeSection = ref<SettingsSection | null>(null);
@@ -1329,6 +1317,7 @@ const themeLabel = computed(() => {
   return option ? t(option.title.replace(' (默认)', '')) : theme.themeColor;
 });
 const isScrollDefault = computed(() => readerDefaults.direction === 'vertical');
+const defaultReadingDirection = computed(() => readerDefaults.directionByBook ? 'auto' : readerDefaults.pagedDirection);
 const storageInfo = ref<{ usage: number; quota: number; ratio: number } | null>(null);
 const diskStats = ref<DiskStorageStats | null>(null);
 const storageRevealing = ref(false);
@@ -1401,10 +1390,6 @@ const storageAriaLabel = computed(() => {
   return t('HOMURA 使用 {0}，其他应用使用 {1}，磁盘剩余 {2}', { 0: formatBytes(segments.appBytes), 1: formatBytes(segments.otherBytes), 2: formatBytes(segments.freeBytes) });
 });
 const progressCount = computed(() => Object.keys(shelf.progressMap || {}).length);
-
-function setDirection(value: string) {
-  settings.setReaderDefault('direction', value);
-}
 
 // 占比极小时仍保留 3px，避免本应用的使用量在进度条上完全消失。
 function segmentWidth(ratio: number) {
@@ -3157,17 +3142,8 @@ button.settings-list-row {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  width: 56%;
-  height: 100%;
-  transition: width var(--md-duration-medium) var(--md-ease-emphasized);
-}
-
-.reading-preview-frame.is-fit-medium .reading-preview-scroll {
   width: 74%;
-}
-
-.reading-preview-frame.is-fit-wide .reading-preview-scroll {
-  width: 92%;
+  height: 100%;
 }
 
 .reading-preview-block {

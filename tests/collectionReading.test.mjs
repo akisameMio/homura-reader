@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { collectionReadingOrder, spreadBounds } from '../src/services/collectionReading.ts';
-import { bookShelfCategory, groupShelfBooks } from '../src/services/shelfSections.ts';
+import { bookShelfCategory, defaultReadingDirectionForBook, groupShelfBooks } from '../src/services/shelfSections.ts';
 
 test('类别筛选兼容旧书，PDF 与未知类型归其他，图像类 EPUB 仍归漫画', () => {
   const books = [
@@ -18,6 +18,17 @@ test('类别筛选兼容旧书，PDF 与未知类型归其他，图像类 EPUB �
   assert.deepEqual(ids('other'), ['pdf_old', 'unrecognized']);
   assert.deepEqual(ids('manga'), ['epub_comic', 'img_folder']);
   assert.deepEqual(ids('novel'), ['txt_old', 'md_old', 'mobi_old', 'legacy']);
+});
+
+test('轻小说和其他（含 PDF）默认从左到右翻页，漫画默认从右到左翻页', () => {
+  assert.equal(defaultReadingDirectionForBook({ id: 'cbz', type: 'manga', format: 'cbz' }), 'rtl');
+  assert.equal(defaultReadingDirectionForBook({ id: 'epub_comic', type: 'manga', format: 'epub' }), 'rtl');
+  assert.equal(defaultReadingDirectionForBook({ id: 'img_folder', type: 'manga' }), 'rtl');
+  assert.equal(defaultReadingDirectionForBook({ id: 'novel', type: 'novel', format: 'epub' }), 'ltr');
+  assert.equal(defaultReadingDirectionForBook({ id: 'txt', type: 'novel', format: 'txt' }), 'ltr');
+  assert.equal(defaultReadingDirectionForBook({ id: 'pdf', type: 'manga', format: 'pdf' }), 'ltr');
+  assert.equal(defaultReadingDirectionForBook({ id: 'other', type: 'document' }), 'ltr');
+  assert.equal(defaultReadingDirectionForBook(null), 'ltr');
 });
 
 test('主页按小说、漫画、其他分组，保留各组原有排序', () => {

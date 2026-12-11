@@ -448,7 +448,7 @@ function computeEpubColumnMetrics(layoutConfig: ReaderLayoutConfig) {
     metrics.textHeight,
     layoutConfig.fontSize,
     layoutConfig.spread,
-    layoutConfig.fontFamily || 'song',
+    layoutConfig.fontFamily || 'system',
     layoutConfig.latinFontFamily || 'follow',
     layoutConfig.lineHeight || 'normal',
     layoutConfig.pageMargin || 'normal',

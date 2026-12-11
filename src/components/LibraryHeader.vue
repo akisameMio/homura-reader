@@ -601,6 +601,10 @@ button.library-title-text {
 .library-pill-track.is-morphing .library-selection-field {
   filter: blur(calc((1 - var(--library-field-opacity)) * 5px));
 }
+html[data-macos-webkit] .library-pill-track.is-morphing .library-pill-buttons,
+html[data-macos-webkit] .library-pill-track.is-morphing .library-selection-field {
+  filter: none;
+}
 .is-active-field {
   opacity: var(--library-field-opacity);
 }

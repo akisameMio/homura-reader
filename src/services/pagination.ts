@@ -1027,7 +1027,7 @@ function computeNovelMetrics(layoutConfig: ReaderLayoutConfig) {
     availableTextHeight,
     layoutConfig.fontSize,
     layoutConfig.spread,
-    layoutConfig.fontFamily || 'song',
+    layoutConfig.fontFamily || 'system',
     layoutConfig.latinFontFamily || 'follow',
     layoutConfig.lineHeight || 'normal',
     layoutConfig.pageMargin || 'normal',

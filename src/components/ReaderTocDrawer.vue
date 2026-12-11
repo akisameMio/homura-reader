@@ -25,23 +25,6 @@
         :aria-label="t('目录分类')"
         @update:model-value="activeTab = String($event)"
       />
-      <form v-if="largeMangaGrid" v-show="activeTab === 'book'" class="reader-toc-jump" data-sheet-no-drag @submit.prevent="jumpToPageNumber">
-        <input
-          v-model="jumpPageNumber"
-          class="md-mobile-sheet-field"
-          type="number"
-          inputmode="numeric"
-          enterkeyhint="go"
-          required
-          min="1"
-          :max="mangaPageCount"
-          :placeholder="t('页码')"
-          :aria-label="t('页码')"
-        />
-        <button type="submit" class="md-toc-page" :aria-label="t('跳转页码')" :title="t('跳转页码')">
-          <MdIcon name="arrow_forward" :size="18" />
-        </button>
-      </form>
     </template>
 
     <section
@@ -143,7 +126,7 @@
       role="tabpanel"
       aria-labelledby="reader-toc-tab-bookmarks"
     >
-      <div class="reader-toc-card reader-toc-bookmarks">
+      <div class="reader-toc-bookmarks">
         <div class="reader-bookmark-search" data-sheet-no-drag>
           <MdIcon name="search" :size="18" class="reader-bookmark-search-icon" />
           <input
@@ -153,6 +136,7 @@
             :placeholder="t('搜索书签')"
             :aria-label="t('搜索书签')"
           />
+          <span v-if="bookmarks.length && !bookmarkQuery" class="reader-bookmark-count" aria-hidden="true">{{ bookmarks.length }}</span>
           <button
             v-if="bookmarkQuery"
             type="button"
@@ -165,16 +149,27 @@
         </div>
 
         <ul v-if="filteredBookmarks.length" class="reader-bookmark-list" :aria-label="t('书签')">
-          <li v-for="item in filteredBookmarks" :key="item.id" class="reader-bookmark-item">
+          <li v-for="item in filteredBookmarks" :key="item.id" class="reader-toc-card reader-bookmark-item">
             <div class="reader-bookmark-meta">
-              <span class="reader-bookmark-chapter" :title="item.chapterTitle">{{ item.chapterTitle }}</span>
-              <span class="reader-bookmark-info">
-                <span class="reader-bookmark-page">{{ t('第 {0} 页', { 0: item.pageNumber }) }}</span>
-                <span aria-hidden="true">·</span>
-                <time class="reader-bookmark-time">{{ formatBookmarkTime(item.createdAt, t) }}</time>
+              <span class="reader-bookmark-chapter" :title="item.chapterTitle">
+                <MdIcon name="bookmark" :size="14" class="reader-bookmark-icon" />
+                <span class="reader-bookmark-chapter-text">{{ item.chapterTitle }}</span>
+              </span>
+              <span class="reader-bookmark-pills">
+                <span class="reader-bookmark-pill">{{ t('第 {0} 页', { 0: item.pageNumber }) }}</span>
+                <time class="reader-bookmark-pill is-time">{{ formatBookmarkTime(item.createdAt, t) }}</time>
               </span>
             </div>
-            <p v-if="item.excerpt" class="reader-bookmark-excerpt">{{ item.excerpt }}</p>
+            <div
+              v-if="item.excerpt"
+              class="reader-bookmark-paper"
+              :class="bookmarkPaperClass"
+              :data-mode="bookmarkPreviewMode"
+              :data-black="bookmarkPreviewBlack"
+            >
+              <p class="reader-bookmark-excerpt" :style="{ fontFamily: bookmarkFontStack }">{{ item.excerpt }}</p>
+              <span class="reader-bookmark-paper-fade" aria-hidden="true"></span>
+            </div>
             <div class="reader-bookmark-actions">
               <button
                 type="button"
@@ -187,13 +182,13 @@
                 @click="jumpToBookmarkItem(item)"
               >
                 <span>{{ t('跳转') }}</span>
-                <MdIcon name="chevron_right" :size="16" />
+                <MdIcon name="chevron_right" :size="15" />
               </button>
             </div>
           </li>
         </ul>
 
-        <div v-else class="reader-bookmark-empty">
+        <div v-else class="reader-toc-card reader-bookmark-empty">
           <M3Shape
             name="cookie-7"
             :size="48"
@@ -256,6 +251,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { useReaderStore } from '../stores/reader.ts';
+import { useThemeStore } from '../stores/theme.ts';
 import { useUiStore } from '../stores/ui.ts';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
@@ -271,6 +267,7 @@ import {
   type TocVisibleRow
 } from '../services/tocTree.ts';
 import { formatBookmarkTime, type BookBookmark } from '../services/bookmarks.ts';
+import { resolveFontStack } from '../services/readerLayout.ts';
 import type { ChmOutlineEntry, EpubOutlineEntry, PdfOutlineEntry, ReaderPage } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
 
@@ -292,6 +289,7 @@ const MANGA_ROW_STRIDE = MANGA_CELL_HEIGHT + MANGA_CELL_GAP;
 const MANGA_ROW_OVERSCAN = 4;
 
 const reader = useReaderStore();
+const theme = useThemeStore();
 const ui = useUiStore();
 const tocOpen = computed(() => ui.tocOpen);
 const sheet = useTemplateRef<InstanceType<typeof MobileBottomSheet>>('sheet');
@@ -304,7 +302,6 @@ const mangaGrid = useTemplateRef<HTMLElement>('mangaGrid');
 const mangaColumns = ref(5);
 const mangaGridTop = ref(0);
 const mangaFocusIndex = ref(-1);
-const jumpPageNumber = ref<string | number>('');
 const bookmarkQuery = ref('');
 const collapsedIds = shallowRef<Set<string>>(new Set());
 let initializedTreeKey = '';
@@ -317,6 +314,27 @@ const tabs = computed(() => [
 
 const bookmarks = computed<BookBookmark[]>(() => (
   Array.isArray(reader.currentBookmarks) ? reader.currentBookmarks : []
+));
+
+const bookmarkPaperClass = computed(() => {
+  if (theme.readerSurfaceMode === 'parchment') return 'is-paper-parchment';
+  if (theme.readerSurfaceMode === 'green') return 'is-paper-green';
+  if (theme.readerSurfaceMode === 'blue') return 'is-paper-blue';
+  return 'is-paper-settings';
+});
+
+const bookmarkPreviewMode = computed(() => (
+  theme.readerSurfaceMode === 'settings' ? theme.effectiveSurfaceMode : 'light'
+));
+
+const bookmarkPreviewBlack = computed(() => (
+  theme.readerSurfaceMode === 'settings' && theme.effectiveSurfaceMode === 'dark' && theme.pureBlackMode
+    ? 'pure'
+    : undefined
+));
+
+const bookmarkFontStack = computed(() => (
+  resolveFontStack(reader.layoutConfig?.fontFamily, reader.layoutConfig?.latinFontFamily)
 ));
 
 const filteredBookmarks = computed(() => {
@@ -435,10 +453,6 @@ async function onMangaGridKeydown(event: KeyboardEvent) {
   if (tocOpen.value) mangaGrid.value?.querySelector<HTMLButtonElement>(`[data-page-number="${target + 1}"]`)?.focus({ preventScroll: true });
 }
 
-function jumpToPageNumber() {
-  const page = Number(jumpPageNumber.value);
-  if (Number.isInteger(page) && page >= 1 && page <= mangaPageCount.value) jumpTo(page - 1);
-}
 
 const currentPdfEntryIndex = computed(() => {
   const page = reader.currentIndex + 1;
@@ -702,7 +716,6 @@ watch(tocOpen, open => {
   if (open) {
     activeTab.value = 'book';
     mangaFocusIndex.value = -1;
-    jumpPageNumber.value = '';
     bookmarkQuery.value = '';
     ensureTreeInitialized();
     if (reader.currentBook?.format === 'pdf') {
@@ -910,30 +923,25 @@ function removeBookmarkItem(id: string) {
 .reader-toc-current { width: 16px; height: 16px; flex: none; }
 .reader-toc-list button:disabled { opacity: 0.5; cursor: default; }
 .reader-toc-list button:focus-visible,
-.reader-toc-pages button:focus-visible,
-.reader-toc-jump button:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -2px; }
+.reader-toc-pages button:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -2px; }
 .reader-toc-pages { padding: 10px; overflow-anchor: none; }
 .reader-toc-pages .md-toc-grid { gap: 6px; padding: 0; }
 .reader-toc-pages .md-toc-page { min-width: 0; min-height: 40px; border-radius: 10px; }
 .reader-toc-pages.is-virtual .md-toc-page { height: 44px; }
-.reader-toc-jump { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
-.reader-toc-jump input { width: 76px; height: 44px; padding: 0 8px; border-radius: 12px; }
-.reader-toc-jump button { display: grid; place-items: center; width: 44px; min-height: 44px; }
 .reader-toc-empty { padding: 28px 16px; color: var(--md-on-surface-variant); font-size: 13px; text-align: center; }
-.reader-toc-bookmarks { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.reader-toc-bookmarks { display: flex; flex-direction: column; gap: 10px; }
 .reader-bookmark-search {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 42px;
-  padding: 0 12px;
-  border-radius: 14px;
-  background: var(--md-surface-high);
+  min-height: 40px;
+  padding: 0 12px 0 14px;
+  border-radius: 999px;
+  background: var(--md-surface);
   color: var(--md-on-surface-variant);
-  transition: background-color 180ms ease, box-shadow 180ms ease;
+  transition: box-shadow 180ms ease;
 }
 .reader-bookmark-search:focus-within {
-  background: color-mix(in oklab, var(--md-surface-high) 70%, var(--md-primary-container) 30%);
   box-shadow: inset 0 0 0 1.5px var(--md-primary);
 }
 .reader-bookmark-search-icon { flex: none; opacity: 0.78; }
@@ -943,11 +951,25 @@ function removeBookmarkItem(id: string) {
   border: 0;
   background: transparent;
   color: var(--md-on-surface);
-  font-size: 13.5px;
+  font-size: 13px;
   line-height: 1.4;
   outline: none;
 }
 .reader-bookmark-search-input::placeholder { color: var(--md-on-surface-variant); opacity: 0.8; }
+.reader-bookmark-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--md-surface-low);
+  color: var(--md-on-surface-variant);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .reader-bookmark-search-clear {
   display: grid;
   place-items: center;
@@ -961,70 +983,142 @@ function removeBookmarkItem(id: string) {
   background: color-mix(in oklab, var(--md-on-surface) 10%, transparent);
   color: var(--md-on-surface);
 }
-.reader-bookmark-list { display: flex; flex-direction: column; gap: 8px; }
+.reader-bookmark-list { display: flex; flex-direction: column; gap: 10px; }
 .reader-bookmark-item {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
-  border-radius: 16px;
-  background: var(--md-surface-low);
-  transition: background-color 160ms ease;
-}
-[data-mode="dark"] .reader-bookmark-item {
-  background: var(--md-surface-container);
+  gap: 8px;
+  padding: 11px 13px 10px;
 }
 .reader-bookmark-meta {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 .reader-bookmark-chapter {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--md-on-surface);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.35;
-}
-.reader-bookmark-info {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+  flex: 1;
+  color: var(--md-on-surface);
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.reader-bookmark-icon {
   flex: none;
+  color: var(--md-primary);
+}
+.reader-bookmark-chapter-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reader-bookmark-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.reader-bookmark-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--md-surface-low);
   color: var(--md-on-surface-variant);
-  font-size: 11.5px;
+  font-size: 10.5px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.reader-bookmark-pill.is-time {
+  font-weight: 500;
+}
+.reader-bookmark-paper {
+  --preview-paper: var(--md-surface-low);
+  --preview-ink: var(--md-on-surface);
+  --preview-rule: color-mix(in oklab, var(--md-outline-variant) 68%, transparent);
+  --preview-guide: color-mix(in oklab, var(--md-outline) 28%, transparent);
+  position: relative;
+  padding: 10px 14px 12px;
+  overflow: hidden;
+  border: 1px solid var(--preview-rule);
+  border-radius: 13px;
+  background: var(--preview-paper);
+  color: var(--preview-ink);
+  transition: background-color 220ms ease, color 220ms ease, border-color 220ms ease;
+}
+.reader-bookmark-paper::before,
+.reader-bookmark-paper::after {
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  width: 0;
+  border-left: 1px dashed var(--preview-guide);
+  opacity: 0.34;
+  pointer-events: none;
+  content: '';
+}
+.reader-bookmark-paper::before { left: 9px; }
+.reader-bookmark-paper::after { right: 9px; }
+.reader-bookmark-paper.is-paper-settings[data-mode="dark"][data-black="pure"] {
+  --preview-paper: var(--md-canvas-black);
+}
+.reader-bookmark-paper.is-paper-parchment {
+  --preview-paper: var(--md-parchment-paper);
+  --preview-ink: var(--md-parchment-ink);
+  --preview-rule: color-mix(in oklab, var(--md-parchment-rule) 78%, transparent);
+  --preview-guide: color-mix(in oklab, var(--md-parchment-ink-soft) 34%, transparent);
+}
+.reader-bookmark-paper.is-paper-green {
+  --preview-paper: var(--md-reader-green-paper);
+  --preview-ink: var(--md-reader-green-ink);
+  --preview-rule: color-mix(in oklab, var(--md-reader-green-rule) 78%, transparent);
+  --preview-guide: color-mix(in oklab, var(--md-reader-green-ink-soft) 34%, transparent);
+}
+.reader-bookmark-paper.is-paper-blue {
+  --preview-paper: var(--md-reader-blue-paper);
+  --preview-ink: var(--md-reader-blue-ink);
+  --preview-rule: color-mix(in oklab, var(--md-reader-blue-rule) 78%, transparent);
+  --preview-guide: color-mix(in oklab, var(--md-reader-blue-ink-soft) 34%, transparent);
 }
 .reader-bookmark-excerpt {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  color: var(--md-on-surface-variant);
-  font-size: 12.5px;
-  line-height: 1.5;
+  -webkit-line-clamp: 3;
+  font-size: 13px;
+  line-height: 1.62;
+  letter-spacing: 0.01em;
+  text-indent: 2em;
   overflow-wrap: anywhere;
+}
+.reader-bookmark-paper-fade {
+  position: absolute;
+  inset: auto 0 0;
+  height: 16px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--preview-paper) 95%);
 }
 .reader-bookmark-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  margin-top: 2px;
+  gap: 6px;
 }
 .reader-bookmark-btn {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  min-height: 30px;
-  padding: 0 11px;
+  min-height: 26px;
+  padding: 0 10px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   transition: background-color 160ms ease, color 160ms ease;
@@ -1037,12 +1131,11 @@ function removeBookmarkItem(id: string) {
   color: var(--md-error);
 }
 .reader-bookmark-btn.is-jump {
-  background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
+  background: color-mix(in oklab, var(--md-primary-container) 62%, var(--md-surface-low));
+  color: var(--md-on-primary-container);
 }
 .reader-bookmark-btn.is-jump:hover {
   background: var(--md-primary-container);
-  color: var(--md-on-primary-container);
 }
 .reader-bookmark-btn:focus-visible,
 .reader-bookmark-search-clear:focus-visible {
@@ -1094,16 +1187,18 @@ function removeBookmarkItem(id: string) {
   .reader-toc-summary p { font-size: 11px; }
   .reader-toc-card { border-radius: 18px; }
   .reader-toc-list .md-drawer-list-item { border-radius: 12px; }
-  .reader-toc-bookmarks { padding: 10px; gap: 8px; }
-  .reader-bookmark-search { min-height: 38px; padding: 0 10px; border-radius: 12px; }
-  .reader-bookmark-search-input { font-size: 13px; }
-  .reader-bookmark-list { gap: 7px; }
-  .reader-bookmark-item { padding: 10px 12px; gap: 5px; border-radius: 14px; }
-  .reader-bookmark-chapter { font-size: 12.5px; }
-  .reader-bookmark-info { font-size: 11px; }
-  .reader-bookmark-excerpt { font-size: 12px; line-height: 1.45; }
-  .reader-bookmark-btn { min-height: 28px; padding: 0 10px; font-size: 11.5px; }
-  .reader-bookmark-empty { padding: 28px 14px; }
+  .reader-toc-bookmarks { gap: 8px; }
+  .reader-bookmark-search { min-height: 38px; padding: 0 10px 0 12px; }
+  .reader-bookmark-search-input { font-size: 12.5px; }
+  .reader-bookmark-list { gap: 8px; }
+  .reader-bookmark-item { padding: 10px 11px 9px; gap: 7px; }
+  .reader-bookmark-chapter { font-size: 12px; }
+  .reader-bookmark-paper { padding: 9px 12px 11px; border-radius: 12px; }
+  .reader-bookmark-paper::before { left: 8px; }
+  .reader-bookmark-paper::after { right: 8px; }
+  .reader-bookmark-excerpt { font-size: 12.5px; line-height: 1.56; }
+  .reader-bookmark-btn { min-height: 26px; padding: 0 9px; font-size: 11px; }
+  .reader-bookmark-empty { padding: 30px 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
   :global(#reader-toc-drawer.is-side-left .has-inline-tabs),

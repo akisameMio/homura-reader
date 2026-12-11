@@ -322,6 +322,7 @@
 
     .reader-dismiss-layer {
       pointer-events: auto;
+      isolation: isolate;
       transform-origin: center center;
       transform:
         translate3d(var(--homura-back-reader-x), 0, 0)
@@ -329,6 +330,56 @@
       border-radius: var(--homura-back-reader-radius);
       will-change: transform, border-radius;
       backface-visibility: hidden;
+    }
+
+    html.reader-back-active .reader-dismiss-layer,
+    html.reader-back-settling .reader-dismiss-layer {
+      overflow: hidden;
+    }
+
+    html.reader-morph-dismissing .reader-dismiss-layer {
+      transform: none;
+      border-radius: 0;
+      will-change: auto;
+    }
+
+    html.reader-morph-dismissing .library-back-layer.is-under-reader {
+      transform: none;
+      transition: none;
+      will-change: auto;
+    }
+
+    html.reader-morph-dismissing .reader-back-scrim {
+      display: none;
+    }
+
+    .reader-morph-clip,
+    .reader-morph-surface,
+    .reader-morph-content {
+      position: absolute;
+      inset: 0;
+    }
+
+    .reader-morph-surface {
+      background: var(--md-reader-paper);
+      pointer-events: none;
+    }
+
+    .reader-morph-clip.is-morphing > .reader-morph-surface {
+      clip-path: var(--settings-anchor-clip);
+    }
+
+    .reader-morph-surround {
+      display: none;
+    }
+
+    .reader-morph-clip.is-morphing > .reader-morph-surround {
+      display: block;
+      position: absolute;
+      inset: var(--settings-anchor-inset);
+      border-radius: var(--settings-anchor-radius);
+      outline: 150vmax solid var(--md-reader-paper);
+      pointer-events: none;
     }
 
     html[data-platform="android"] .reader-dismiss-layer {
