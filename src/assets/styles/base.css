@@ -518,3 +518,122 @@
       outline: 2px solid var(--md-primary);
       outline-offset: 2px;
     }
+
+    /* ==========================================================================
+       磨砂玻璃界面材质（主页、设置页与无背景图时的莫奈氛围底色）
+       ========================================================================== */
+    html[data-surface-material="frosted"]:not([data-home-background]) .library-back-layer,
+    html[data-surface-material="frosted"]:not([data-home-background]) .settings-transition-surface {
+      background:
+        radial-gradient(64% 56% at 14% 12%, color-mix(in oklab, var(--md-primary-container) 54%, transparent) 0%, transparent 72%),
+        radial-gradient(58% 52% at 88% 18%, color-mix(in oklab, var(--md-tertiary-container) 46%, transparent) 0%, transparent 70%),
+        radial-gradient(62% 58% at 68% 92%, color-mix(in oklab, var(--md-secondary-container) 48%, transparent) 0%, transparent 72%),
+        var(--md-surface-low);
+    }
+
+    html[data-mode="dark"][data-surface-material="frosted"]:not([data-home-background]) .library-back-layer,
+    html[data-mode="dark"][data-surface-material="frosted"]:not([data-home-background]) .settings-transition-surface {
+      background:
+        radial-gradient(64% 56% at 14% 12%, color-mix(in oklab, var(--md-primary-container) 34%, transparent) 0%, transparent 72%),
+        radial-gradient(58% 52% at 88% 18%, color-mix(in oklab, var(--md-tertiary-container) 28%, transparent) 0%, transparent 70%),
+        radial-gradient(62% 58% at 68% 92%, color-mix(in oklab, var(--md-secondary-container) 30%, transparent) 0%, transparent 72%),
+        var(--md-surface-low);
+    }
+
+    html[data-surface-material="frosted"] .md-topbar-fade::before {
+      background: linear-gradient(
+        to bottom,
+        color-mix(in oklab, var(--md-surface-low) 28%, transparent),
+        color-mix(in oklab, var(--md-surface-low) 10%, transparent) 60%,
+        transparent
+      );
+      -webkit-backdrop-filter: blur(10px);
+      backdrop-filter: blur(10px);
+    }
+
+    html[data-android-webview][data-surface-material="frosted"] .md-topbar-fade::before {
+      background: linear-gradient(color-mix(in oklab, var(--md-surface-low) 56%, transparent), transparent);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+
+    html[data-surface-material="frosted"] .mobile-nav {
+      background: var(--md-glass-surface-strong);
+      -webkit-backdrop-filter: var(--md-glass-blur);
+      backdrop-filter: var(--md-glass-blur);
+    }
+
+    html[data-surface-material="frosted"] .sidenav,
+    html[data-surface-material="frosted"] .library-pill-surface,
+    html[data-surface-material="frosted"] .continue-card,
+    html[data-surface-material="frosted"] .empty-shelf-zone,
+    html[data-surface-material="frosted"] .settings-card {
+      background: var(--md-glass-surface);
+      -webkit-backdrop-filter: var(--md-glass-blur);
+      backdrop-filter: var(--md-glass-blur);
+    }
+
+    html[data-surface-material="frosted"] .library-back-layer > .sidenav {
+      box-shadow:
+        inset 0 0 0 1px var(--md-glass-border),
+        0 0 0 1px var(--md-glass-outline),
+        0 14px 34px -20px color-mix(in oklab, var(--md-shadow-color-soft) 55%, transparent);
+    }
+
+    html[data-surface-material="frosted"] .library-pill-surface {
+      box-shadow:
+        inset 0 0 0 1px var(--md-glass-border),
+        0 0 0 1px var(--md-glass-outline),
+        var(--md-elevation-level1);
+    }
+
+    html[data-surface-material="frosted"] .continue-card {
+      box-shadow:
+        inset 0 0 0 1px var(--md-glass-border),
+        var(--md-elevation-card-soft);
+    }
+
+    html[data-surface-material="frosted"] .settings-card {
+      box-shadow:
+        inset 0 0 0 1px var(--md-glass-border),
+        0 6px 10px -8px color-mix(in oklab, var(--md-shadow-color-soft) 18%, transparent),
+        0 14px 30px -16px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent);
+    }
+
+    html[data-surface-material="frosted"] .settings-card .md-segmented {
+      --md-segmented-bg: var(--md-glass-control);
+    }
+
+    /* 详情页仅在共享元素转场落位后启用毛玻璃，避免展开/收起时透出底层概览卡片。 */
+    html[data-surface-material="frosted"] .settings-transition-layer.is-settled .settings-back-button {
+      --icon-button-background: var(--md-glass-surface-strong);
+      -webkit-backdrop-filter: var(--md-glass-blur);
+      backdrop-filter: var(--md-glass-blur);
+    }
+
+    html[data-surface-material="frosted"] .settings-transition-layer.is-settled :is(
+      .settings-detail-hero,
+      .settings-list,
+      .settings-slider-card,
+      .background-settings:not(.is-quick),
+      .sync-card,
+      .dav-browser
+    ) {
+      background: var(--md-glass-surface);
+      -webkit-backdrop-filter: var(--md-glass-blur);
+      backdrop-filter: var(--md-glass-blur);
+      box-shadow: inset 0 0 0 1px var(--md-glass-border);
+      --md-range-halo: transparent;
+    }
+
+    html[data-surface-material="frosted"] .settings-transition-layer.is-settled .settings-slider-pill {
+      background: var(--md-glass-control);
+    }
+
+    html[data-surface-material="frosted"] .settings-transition-layer.is-settled :is(
+      .bg-target-tabs.md-segmented,
+      .bg-align-control,
+      .glass-tint-control
+    ) {
+      --md-segmented-bg: var(--md-glass-control);
+    }

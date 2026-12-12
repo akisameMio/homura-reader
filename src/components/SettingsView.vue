@@ -465,6 +465,104 @@
                   </button>
                 </div>
               </section>
+              <section class="settings-detail-group" aria-labelledby="settings-material-heading">
+                <h2 id="settings-material-heading">
+                  <MdIcon name="double_circle" />
+                  {{ t('界面材质') }}
+                  <MdInfoHint :label="t('界面材质')">{{ t('界面材质独立于自定义背景生效；未设置背景图片时，磨砂玻璃会自动铺设柔和的莫奈流光底纹。') }}</MdInfoHint>
+                </h2>
+                <div class="settings-list" role="group" :aria-label="t('界面材质')">
+                  <button
+                    v-for="option in surfaceMaterialOptions"
+                    :key="option.value"
+                    type="button"
+                    class="settings-list-row settings-surface-row"
+                    :aria-pressed="theme.surfaceMaterial === option.value"
+                    @click="theme.setSurfaceMaterial(option.value)"
+                  >
+                    <SettingsInterfacePreview :material="option.value" thumbnail />
+                    <span class="settings-value-copy">
+                      <b>{{ t(option.label) }}</b>
+                      <span>{{ t(option.note) }}</span>
+                    </span>
+                    <MdIcon v-if="theme.surfaceMaterial === option.value" name="check" class="settings-row-check" />
+                  </button>
+                </div>
+                <div class="settings-glass-collapse" :class="{ 'is-open': theme.surfaceMaterial === 'frosted' }" :aria-hidden="theme.surfaceMaterial !== 'frosted'">
+                  <div class="settings-glass-collapse-inner">
+                    <div class="settings-list settings-glass-panel">
+                      <div class="settings-glass-sliders">
+                        <div class="settings-glass-slider-item">
+                          <div class="settings-glass-slider-head">
+                            <span>{{ t('磨砂通透度') }}</span>
+                            <b>{{ theme.glassConfig.translucency }}%</b>
+                          </div>
+                          <MdRange
+                            :model-value="theme.glassConfig.translucency"
+                            :min="0"
+                            :max="100"
+                            :disabled="theme.surfaceMaterial !== 'frosted'"
+                            :aria-label="t('磨砂通透度')"
+                            :aria-value-text="theme.glassConfig.translucency + '%'"
+                            @update:model-value="theme.updateGlassConfig({ translucency: $event })"
+                          />
+                        </div>
+                        <div class="settings-glass-slider-item">
+                          <div class="settings-glass-slider-head">
+                            <span>{{ t('磨砂模糊度') }}</span>
+                            <b>{{ t('{0} px', { 0: theme.glassConfig.blur }) }}</b>
+                          </div>
+                          <MdRange
+                            :model-value="theme.glassConfig.blur"
+                            :min="0"
+                            :max="36"
+                            :disabled="theme.surfaceMaterial !== 'frosted'"
+                            :aria-label="t('磨砂模糊度')"
+                            :aria-value-text="t('{0} px', { 0: theme.glassConfig.blur })"
+                            @update:model-value="theme.updateGlassConfig({ blur: $event })"
+                          />
+                        </div>
+                        <div class="settings-glass-slider-item">
+                          <div class="settings-glass-slider-head">
+                            <span>{{ t('透色饱和度') }}</span>
+                            <b>{{ theme.glassConfig.saturation }}%</b>
+                          </div>
+                          <MdRange
+                            :model-value="theme.glassConfig.saturation"
+                            :min="100"
+                            :max="220"
+                            :disabled="theme.surfaceMaterial !== 'frosted'"
+                            :aria-label="t('透色饱和度')"
+                            :aria-value-text="theme.glassConfig.saturation + '%'"
+                            @update:model-value="theme.updateGlassConfig({ saturation: $event })"
+                          />
+                        </div>
+                      </div>
+                      <div class="settings-glass-tint-row">
+                        <MdSegmentedRow
+                          class="glass-tint-control"
+                          label="玻璃色调"
+                          :model-value="theme.glassConfig.tint"
+                          :options="glassTintOptions"
+                          :disabled="theme.surfaceMaterial !== 'frosted'"
+                          @update:model-value="theme.updateGlassConfig({ tint: $event })"
+                        />
+                      </div>
+                      <div class="settings-glass-footer">
+                        <button
+                          type="button"
+                          class="settings-text-button settings-glass-reset"
+                          :disabled="theme.surfaceMaterial !== 'frosted' || isDefaultGlassConfig"
+                          @click="theme.resetGlassConfig()"
+                        >
+                          <MdIcon name="undo" :size="16" />
+                          <span>{{ t('恢复默认') }}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
               <section v-if="isCompact" class="settings-detail-group" aria-labelledby="settings-mobile-nav-heading">
                 <h2 id="settings-mobile-nav-heading">
                   <MdIcon name="dock_to_bottom" />
@@ -1077,7 +1175,10 @@ import { useReaderStore } from '../stores/reader.ts';
 import { useSettingsStore } from '../stores/settings.ts';
 import { useRuntimeLogStore } from '../stores/runtimeLogs.ts';
 import {
+  DEFAULT_GLASS_CONFIG,
+  GLASS_TINT_OPTIONS,
   MOBILE_NAV_STYLE_OPTIONS,
+  SURFACE_MATERIAL_OPTIONS,
   SURFACE_MODE_OPTIONS,
   THEME_OPTIONS,
   TRANSITION_OPTIONS,
@@ -1094,8 +1195,10 @@ import M3Shape from './M3Shape.vue';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
+import MdRange from './MdRange.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
+import MdSegmentedRow from './MdSegmentedRow.vue';
 import MdSwitch from './MdSwitch.vue';
 import ThemeSwatchGrid from './ThemeSwatchGrid.vue';
 import { useBackground } from '../composables/useBackground.ts';
@@ -1247,6 +1350,14 @@ const pureBlackOptions = [
   { value: false, label: '标准', black: 'standard' },
   { value: true, label: '纯黑', black: 'pure' }
 ];
+const surfaceMaterialOptions = SURFACE_MATERIAL_OPTIONS;
+const glassTintOptions = GLASS_TINT_OPTIONS;
+const isDefaultGlassConfig = computed(() => (
+  theme.glassConfig.translucency === DEFAULT_GLASS_CONFIG.translucency
+  && theme.glassConfig.blur === DEFAULT_GLASS_CONFIG.blur
+  && theme.glassConfig.saturation === DEFAULT_GLASS_CONFIG.saturation
+  && theme.glassConfig.tint === DEFAULT_GLASS_CONFIG.tint
+));
 const mobileNavStyleOptions = MOBILE_NAV_STYLE_OPTIONS;
 const surfaceOptions = SURFACE_MODE_OPTIONS.map(option => ({
   ...option,
@@ -2906,6 +3017,129 @@ button.settings-list-row {
   width: 20px;
   height: 20px;
   font-size: 20px;
+}
+
+.settings-glass-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--md-duration-medium) var(--md-ease-emphasized),
+    visibility 0s linear var(--md-duration-medium);
+}
+
+.settings-glass-collapse.is-open {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition:
+    grid-template-rows var(--md-duration-medium) var(--md-ease-emphasized),
+    visibility 0s linear 0s;
+}
+
+.settings-glass-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.settings-glass-panel {
+  margin-top: 12px;
+  border-radius: 20px;
+  --md-range-halo: var(--md-surface);
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+  transition:
+    opacity var(--md-duration-short) var(--md-ease-emphasized),
+    transform var(--md-duration-medium) var(--md-ease-emphasized);
+}
+
+.settings-glass-collapse.is-open .settings-glass-panel {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity var(--md-duration-short) var(--md-ease-emphasized) 40ms,
+    transform var(--md-duration-medium) var(--md-ease-emphasized);
+}
+
+.settings-glass-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px;
+}
+
+.settings-glass-slider-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-glass-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.settings-glass-slider-head span {
+  color: var(--md-on-surface-variant);
+}
+
+.settings-glass-slider-head b {
+  color: var(--md-primary);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-glass-tint-row {
+  padding: 10px 18px;
+}
+
+.glass-tint-control {
+  width: 100%;
+  --md-segmented-bg: var(--md-surface-high);
+  --md-segmented-selected-bg: var(--md-surface);
+  --md-segmented-selected-color: var(--md-on-surface);
+}
+
+.glass-tint-control :deep(.md-segmented-row-label) {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.glass-tint-control :deep(.md-segmented-row-control) {
+  min-inline-size: min(204px, 100%);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--md-outline-variant) 45%, transparent);
+}
+
+.glass-tint-control :deep(.md-segmented-option) {
+  min-height: 34px;
+  padding: 4px 12px;
+  font-size: 12px;
+}
+
+.glass-tint-control :deep(.md-segmented-thumb) {
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--md-outline-variant) 38%, transparent);
+}
+
+.settings-glass-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 12px;
+}
+
+.settings-glass-reset {
+  min-height: 38px;
+  padding-inline: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-glass-collapse,
+  .settings-glass-panel {
+    transition: none;
+  }
 }
 
 .settings-hero-copy {

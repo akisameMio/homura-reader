@@ -1,7 +1,7 @@
 <template>
   <div
     class="settings-interface-preview"
-    :class="{ 'is-thumbnail': thumbnail, 'is-nav-thumbnail': navThumbnail, 'is-auto': mode === 'auto' }"
+    :class="{ 'is-thumbnail': thumbnail, 'is-nav-thumbnail': navThumbnail, 'is-auto': mode === 'auto', 'is-frosted': isFrosted }"
     :data-mode="mode === 'auto' ? 'light' : mode || undefined"
     :data-theme="mode ? theme.themeColor : undefined"
     :data-black="black || (mode === 'dark' && theme.pureBlackMode ? 'pure' : mode ? 'standard' : undefined)"
@@ -57,16 +57,19 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useThemeStore } from '../stores/theme.ts';
 
 const theme = useThemeStore();
-defineProps({
+const props = defineProps({
   mode: { type: String, default: '' },
   thumbnail: { type: Boolean, default: false },
   navThumbnail: { type: Boolean, default: false },
   navStyle: { type: String, default: '' },
-  black: { type: String, default: '' }
+  black: { type: String, default: '' },
+  material: { type: String, default: '' }
 });
+const isFrosted = computed(() => (props.material || theme.surfaceMaterial) === 'frosted');
 </script>
 
 <style scoped>
@@ -89,6 +92,23 @@ defineProps({
 
 .is-auto {
   background: linear-gradient(125deg, var(--md-canvas-light) 0 49.4%, var(--md-canvas-dark) 50.6% 100%);
+}
+
+.is-frosted {
+  background:
+    radial-gradient(96% 78% at 14% 12%, color-mix(in oklab, var(--md-primary-container) 78%, transparent) 0%, transparent 66%),
+    radial-gradient(92% 76% at 88% 26%, color-mix(in oklab, var(--md-tertiary-container) 72%, transparent) 0%, transparent 64%),
+    radial-gradient(100% 80% at 54% 92%, color-mix(in oklab, var(--md-secondary-container) 68%, transparent) 0%, transparent 66%),
+    var(--md-surface-low);
+}
+
+.is-frosted .preview-feature,
+.is-frosted .preview-books,
+.is-frosted .preview-chip:not(.is-active),
+.is-frosted .preview-nav,
+.is-frosted .preview-actions i {
+  background: color-mix(in oklab, var(--md-surface) 64%, transparent);
+  border-color: color-mix(in oklab, var(--md-outline-variant) 52%, transparent);
 }
 
 /* 顶部栏 */

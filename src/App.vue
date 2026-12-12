@@ -336,6 +336,9 @@ const { t } = useI18n();
 
 const theme = useThemeStore();
 const { background: homeBackground } = useBackground(() => theme.homeBackground, () => theme.effectiveSurfaceMode === 'dark');
+watch(() => Boolean(homeBackground.value), active => {
+  document.documentElement.toggleAttribute('data-home-background', active);
+}, { immediate: true, flush: 'sync' });
 const shelf = useShelfStore();
 const reader = useReaderStore();
 const settings = useSettingsStore();
@@ -1398,6 +1401,7 @@ onBeforeUnmount(() => {
   uninstallProgressFlushHooks?.();
   clearLoadingGuard();
   ui.setCloseReaderBookDetailHandler(null);
+  document.documentElement.removeAttribute('data-home-background');
   window.removeEventListener('keydown', onFullscreenKeydown);
   window.removeEventListener('popstate', restoreSettingsFromHistory);
 });

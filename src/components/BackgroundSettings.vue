@@ -86,17 +86,19 @@
           <div class="bg-quick-slider-collapse" :class="{ 'is-open': prefs.enabled }" :aria-hidden="!prefs.enabled">
             <div class="bg-quick-slider-inner">
               <div class="bg-quick-slider">
-                <div class="bg-slider-head">
-                  <span>{{ t('背景可见度') }}</span>
-                  <b>{{ prefs.opacity }}%</b>
+                <div class="bg-slider-item">
+                  <div class="bg-slider-head">
+                    <span>{{ t('背景可见度') }}</span>
+                    <b>{{ prefs.opacity }}%</b>
+                  </div>
+                  <MdRange
+                    :model-value="prefs.opacity"
+                    :disabled="!prefs.enabled"
+                    :aria-label="t('背景可见度')"
+                    :aria-value-text="prefs.opacity + '%'"
+                    @update:model-value="update({ opacity: $event })"
+                  />
                 </div>
-                <MdRange
-                  :model-value="prefs.opacity"
-                  :disabled="!prefs.enabled"
-                  :aria-label="t('背景可见度')"
-                  :aria-value-text="prefs.opacity + '%'"
-                  @update:model-value="update({ opacity: $event })"
-                />
               </div>
             </div>
           </div>
@@ -941,7 +943,7 @@ async function replace(file: File | null) {
 .bg-quick-slider {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 10px;
   margin-top: 9px;
   padding: 10px 6px 2px;
   border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);

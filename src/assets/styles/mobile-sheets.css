@@ -294,3 +294,65 @@
 .md-mobile-sheet-dialog.is-desktop-side .md-mobile-sheet:focus-visible {
   outline: none;
 }
+
+/* 磨砂玻璃界面材质激活时，阅读器抽屉外壳启用毛玻璃，内部卡片改为半透明承托避免双重模糊。 */
+html[data-surface-material="frosted"] .md-drawer.md-reader-sheet,
+html[data-surface-material="frosted"] .md-mobile-sheet.md-reader-sheet {
+  background: var(--md-glass-sheet);
+  -webkit-backdrop-filter: var(--md-glass-blur-sheet);
+  backdrop-filter: var(--md-glass-blur-sheet);
+}
+html[data-surface-material="frosted"] .md-drawer.md-reader-sheet {
+  box-shadow:
+    inset 1px 0 0 var(--md-glass-border),
+    0 2px 8px -3px color-mix(in oklab, var(--md-shadow-color-soft) 26%, transparent),
+    0 24px 64px -34px color-mix(in oklab, var(--md-shadow-color-soft) 50%, transparent);
+}
+html[data-surface-material="frosted"] .md-drawer.md-reader-sheet.is-side-left {
+  box-shadow:
+    inset -1px 0 0 var(--md-glass-border),
+    0 2px 8px -3px color-mix(in oklab, var(--md-shadow-color-soft) 26%, transparent),
+    0 24px 64px -34px color-mix(in oklab, var(--md-shadow-color-soft) 50%, transparent);
+}
+html[data-surface-material="frosted"] .md-mobile-sheet.md-reader-sheet {
+  box-shadow:
+    inset 0 1px 0 var(--md-glass-border),
+    0 -12px 50px -28px var(--md-shadow-color-soft);
+}
+html[data-surface-material="frosted"] .md-reader-sheet .md-drawer-header.is-prominent .md-icon-button {
+  --icon-button-background: var(--md-glass-sheet-card);
+}
+html[data-surface-material="frosted"] .md-reader-sheet .reader-drawer-tabs {
+  --md-segmented-bg: var(--md-glass-sheet-card);
+}
+html[data-surface-material="frosted"] .md-reader-sheet :is(
+  .reader-settings-card,
+  .bg-quick-card,
+  .reader-toc-card,
+  .reader-font-default,
+  .reader-font-list,
+  .reader-font-search,
+  .reader-font-empty
+) {
+  background: var(--md-glass-sheet-card);
+  --md-range-halo: transparent;
+}
+html[data-surface-material="frosted"] .md-reader-sheet :is(
+  .reader-settings-card,
+  .reader-toc-card,
+  .reader-font-default,
+  .reader-font-list,
+  .reader-font-search,
+  .reader-font-empty
+) {
+  box-shadow: inset 0 0 0 1px var(--md-glass-outline);
+}
+html[data-surface-material="frosted"] .md-reader-sheet :is(
+  .reader-settings-segment,
+  .reader-settings-segment-row
+) {
+  --md-segmented-bg: var(--md-glass-control);
+}
+html[data-surface-material="frosted"] .md-reader-sheet .reader-font-step {
+  background: var(--md-glass-control);
+}

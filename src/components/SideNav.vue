@@ -1018,6 +1018,12 @@ onBeforeUnmount(() => {
     box-shadow: 0 -1px 0 color-mix(in oklab, var(--md-outline-variant) 36%, transparent);
   }
 
+  :global(html[data-surface-material="frosted"]) .mobile-nav.is-docked {
+    background: var(--md-glass-surface-strong);
+    -webkit-backdrop-filter: var(--md-glass-blur);
+    backdrop-filter: var(--md-glass-blur);
+  }
+
   .mobile-nav.is-docked .mobile-nav-item {
     max-width: 140px;
     height: auto;

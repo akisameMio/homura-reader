@@ -594,6 +594,66 @@
     }
 
     /* ==========================================================================
+       2.2 Frosted Glass Tokens — 磨砂玻璃界面材质令牌
+       --------------------------------------------------------------------------
+       仅在 html[data-surface-material="frosted"] 时启用；
+       由 --md-glass-level / --md-glass-blur-px / --md-glass-saturate 驱动，
+       Android WebView 降级为高不透明度填充，关闭 backdrop-filter 避免掉帧。
+       ========================================================================== */
+    :root,
+    [data-mode="light"] {
+      --md-glass-base: var(--md-surface);
+      --md-glass-base-low: var(--md-surface-low);
+      --md-glass-base-container: var(--md-surface-container);
+      --md-glass-surface: color-mix(in oklab, var(--md-glass-base) calc(74% + (50 - var(--md-glass-level, 50)) * 0.4%), transparent);
+      --md-glass-surface-strong: color-mix(in oklab, var(--md-glass-base-low) calc(80% + (50 - var(--md-glass-level, 50)) * 0.36%), transparent);
+      --md-glass-sheet: color-mix(in oklab, var(--md-glass-base-container) calc(74% + (50 - var(--md-glass-level, 50)) * 0.4%), transparent);
+      --md-glass-sheet-card: color-mix(in oklab, var(--md-glass-base) calc(64% + (50 - var(--md-glass-level, 50)) * 0.44%), transparent);
+      --md-glass-sheet-card-selected: color-mix(in oklab, var(--md-primary-container) 22%, var(--md-glass-sheet-card));
+      --md-glass-control: color-mix(in oklab, var(--md-surface-high) calc(58% + (50 - var(--md-glass-level, 50)) * 0.44%), transparent);
+      --md-glass-border: color-mix(in oklab, var(--md-surface) 58%, var(--md-outline-variant));
+      --md-glass-outline: color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
+      --md-glass-blur: blur(var(--md-glass-blur-px, 20px)) saturate(var(--md-glass-saturate, 150%));
+      --md-glass-blur-sheet: blur(var(--md-glass-sheet-blur-px, 24px)) saturate(var(--md-glass-saturate, 150%));
+    }
+
+    [data-mode="dark"] {
+      --md-glass-base: var(--md-surface);
+      --md-glass-base-low: var(--md-surface-low);
+      --md-glass-base-container: var(--md-surface-container);
+      --md-glass-surface: color-mix(in oklab, var(--md-glass-base) calc(78% + (50 - var(--md-glass-level, 50)) * 0.36%), transparent);
+      --md-glass-surface-strong: color-mix(in oklab, var(--md-glass-base-low) calc(84% + (50 - var(--md-glass-level, 50)) * 0.28%), transparent);
+      --md-glass-sheet: color-mix(in oklab, var(--md-glass-base-container) calc(78% + (50 - var(--md-glass-level, 50)) * 0.36%), transparent);
+      --md-glass-sheet-card: color-mix(in oklab, var(--md-glass-base) calc(66% + (50 - var(--md-glass-level, 50)) * 0.42%), transparent);
+      --md-glass-sheet-card-selected: color-mix(in oklab, var(--md-primary-container) 24%, var(--md-glass-sheet-card));
+      --md-glass-control: color-mix(in oklab, var(--md-surface-high) calc(62% + (50 - var(--md-glass-level, 50)) * 0.4%), transparent);
+      --md-glass-border: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+      --md-glass-outline: color-mix(in oklab, var(--md-outline-variant) 46%, transparent);
+    }
+
+    [data-glass-tint="monet"] {
+      --md-glass-base: color-mix(in oklab, var(--md-primary-container) 18%, var(--md-surface));
+      --md-glass-base-low: color-mix(in oklab, var(--md-primary-container) 14%, var(--md-surface-low));
+      --md-glass-base-container: color-mix(in oklab, var(--md-primary-container) 16%, var(--md-surface-container));
+    }
+
+    [data-mode="dark"][data-glass-tint="monet"] {
+      --md-glass-base: color-mix(in oklab, var(--md-primary-container) 22%, var(--md-surface));
+      --md-glass-base-low: color-mix(in oklab, var(--md-primary-container) 18%, var(--md-surface-low));
+      --md-glass-base-container: color-mix(in oklab, var(--md-primary-container) 20%, var(--md-surface-container));
+    }
+
+    html[data-android-webview] {
+      --md-glass-surface: color-mix(in oklab, var(--md-glass-base) calc(88% + (50 - var(--md-glass-level, 50)) * 0.2%), transparent);
+      --md-glass-surface-strong: color-mix(in oklab, var(--md-glass-base-low) calc(92% + (50 - var(--md-glass-level, 50)) * 0.14%), transparent);
+      --md-glass-sheet: color-mix(in oklab, var(--md-glass-base-container) calc(90% + (50 - var(--md-glass-level, 50)) * 0.18%), transparent);
+      --md-glass-sheet-card: color-mix(in oklab, var(--md-glass-base) calc(84% + (50 - var(--md-glass-level, 50)) * 0.2%), transparent);
+      --md-glass-control: color-mix(in oklab, var(--md-surface-high) calc(76% + (50 - var(--md-glass-level, 50)) * 0.2%), transparent);
+      --md-glass-blur: none;
+      --md-glass-blur-sheet: none;
+    }
+
+    /* ==========================================================================
        3. MD3 Motion Tokens — 非线性缓动曲线与时长
        --------------------------------------------------------------------------
        MD3 的曲线都是「慢起步 → 中段加速 → 缓停」的非线性曲线；

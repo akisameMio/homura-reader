@@ -497,6 +497,12 @@ function selectTab(tab: SettingsTab) {
   color: var(--md-on-primary);
   box-shadow: 0 0 0 3px var(--md-surface);
 }
+:global(html[data-surface-material="frosted"]) .reader-font-range {
+  --md-range-halo: transparent;
+}
+:global(html[data-surface-material="frosted"]) .reader-font-range.is-bubble :deep(.md-range-thumb) {
+  box-shadow: 0 0 0 3px var(--md-glass-sheet-card);
+}
 .reader-font-step {
   position: relative;
   width: 34px;

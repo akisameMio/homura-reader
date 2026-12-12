@@ -369,6 +369,7 @@ const progressWavePath = computed(() => {
 .progress-track::after { position: absolute; top: 7px; right: 0; width: 6px; height: 6px; border-radius: 50%; background: currentColor; content: ''; }
 .action-panel { position: absolute; inset: 0 0 0 auto; width: 28%; }
 .action-surface { position: absolute; inset: 0; width: 100%; height: 100%; fill: color-mix(in oklab, var(--md-primary-container) 54%, var(--md-surface-low)); }
+:global(html[data-surface-material="frosted"]) .action-surface { fill: color-mix(in oklab, var(--md-primary-container) 56%, transparent); }
 .action-content {
   position: absolute;
   inset: 0 8px 0 14px;

@@ -201,6 +201,9 @@ const { background } = useBackground(() => {
   if (!book || !prefs || (prefs.novelOnly && bookShelfCategory(book) !== 'novel')) return;
   return prefs;
 }, () => theme.effectiveSurfaceMode === 'dark');
+watch(() => Boolean(background.value && reader.currentBook), active => {
+  document.documentElement.toggleAttribute('data-reader-background', active);
+}, { immediate: true, flush: 'sync' });
 const { isCompact } = useViewport();
 const clipEl = shallowRef<HTMLElement | null>(null);
 const surfaceEl = shallowRef<HTMLElement | null>(null);
@@ -452,6 +455,7 @@ onBeforeUnmount(() => {
   theme.setReaderActive(false);
   setReaderScrollLock(false);
   document.documentElement.classList.remove('reader-active');
+  document.documentElement.removeAttribute('data-reader-background');
 });
 
 useShortcuts(reader, viewportRef, dismissWithPredictiveBack, isOpening, cancelOpening, coverSlide);

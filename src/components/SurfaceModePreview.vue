@@ -535,6 +535,18 @@ function selectFollowSurfaceMode(
   background: color-mix(in oklab, var(--md-primary-container) 16%, var(--md-surface));
 }
 
+:global(html[data-surface-material="frosted"]) .is-cards .surface-mode-option {
+  background: var(--md-glass-sheet-card);
+}
+
+:global(html[data-surface-material="frosted"]) .is-cards .surface-mode-option.is-selected {
+  background: var(--md-glass-sheet-card-selected);
+}
+
+:global(html[data-surface-material="frosted"]) .surface-mode-follow-capsule {
+  --md-segmented-bg: var(--md-glass-control);
+}
+
 .is-cards .surface-mode-card {
   height: 70px;
   aspect-ratio: auto;

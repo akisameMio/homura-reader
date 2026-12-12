@@ -18,6 +18,32 @@ import { createMutationQueue } from '../services/mutationQueue.ts';
 // 原生窗口 / 浏览器地址栏底色，与 homura.css 的 --md-surface 保持一致
 const SURFACE_CANVAS = { light: '#F8FAFC', dark: '#0F1115', black: '#000000' };
 const PURE_BLACK_KEY = 'homura_pure_black';
+const SURFACE_MATERIAL_KEY = 'homura_surface_material';
+const GLASS_CONFIG_KEY = 'homura_glass_config';
+const SURFACE_MATERIAL_ORDER = ['solid', 'frosted'] as const;
+export type SurfaceMaterial = (typeof SURFACE_MATERIAL_ORDER)[number];
+export const SURFACE_MATERIAL_OPTIONS = Object.freeze([
+  { value: 'solid' as SurfaceMaterial, label: '经典实色', note: '纯粹纸面与层级' },
+  { value: 'frosted' as SurfaceMaterial, label: '磨砂玻璃', note: '通透毛玻璃与莫奈流光底纹' }
+]);
+const GLASS_TINT_ORDER = ['neutral', 'monet'] as const;
+export type GlassTint = (typeof GLASS_TINT_ORDER)[number];
+export const GLASS_TINT_OPTIONS = Object.freeze([
+  { value: 'neutral' as GlassTint, label: '中性原色' },
+  { value: 'monet' as GlassTint, label: '莫奈润色' }
+]);
+export interface GlassConfig {
+  translucency: number;
+  blur: number;
+  saturation: number;
+  tint: GlassTint;
+}
+export const DEFAULT_GLASS_CONFIG: Readonly<GlassConfig> = Object.freeze({
+  translucency: 50,
+  blur: 20,
+  saturation: 150,
+  tint: 'neutral'
+});
 const MOBILE_NAV_STYLE_KEY = 'homura_mobile_nav_style';
 const MOBILE_NAV_STYLE_ORDER = ['floating', 'docked'] as const;
 export type MobileNavStyle = (typeof MOBILE_NAV_STYLE_ORDER)[number];
@@ -132,6 +158,43 @@ function readMobileNavStyle(): MobileNavStyle {
   }
 }
 
+function clampGlassNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(num)));
+}
+
+function normalizeGlassConfig(raw: unknown): GlassConfig {
+  const obj = raw && typeof raw === 'object' ? raw as Partial<GlassConfig> : {};
+  const tint = typeof obj.tint === 'string' && (GLASS_TINT_ORDER as readonly string[]).includes(obj.tint)
+    ? obj.tint as GlassTint
+    : DEFAULT_GLASS_CONFIG.tint;
+  return {
+    translucency: clampGlassNumber(obj.translucency, 0, 100, DEFAULT_GLASS_CONFIG.translucency),
+    blur: clampGlassNumber(obj.blur, 0, 36, DEFAULT_GLASS_CONFIG.blur),
+    saturation: clampGlassNumber(obj.saturation, 100, 220, DEFAULT_GLASS_CONFIG.saturation),
+    tint
+  };
+}
+
+function readSurfaceMaterial(hasActiveBackground: boolean): SurfaceMaterial {
+  try {
+    const saved = localStorage.getItem(SURFACE_MATERIAL_KEY);
+    if (saved !== null && (SURFACE_MATERIAL_ORDER as readonly string[]).includes(saved)) {
+      return saved as SurfaceMaterial;
+    }
+  } catch (err) {}
+  return hasActiveBackground ? 'frosted' : 'solid';
+}
+
+function readGlassConfig(): GlassConfig {
+  try {
+    const saved = localStorage.getItem(GLASS_CONFIG_KEY);
+    if (saved) return normalizeGlassConfig(JSON.parse(saved));
+  } catch (err) {}
+  return { ...DEFAULT_GLASS_CONFIG };
+}
+
 function surfaceCanvas(modeName: EffectiveSurfaceMode, pureBlack: boolean) {
   return modeName === 'dark' && pureBlack ? SURFACE_CANVAS.black : SURFACE_CANVAS[modeName];
 }
@@ -197,6 +260,12 @@ export const useThemeStore = defineStore('theme', () => {
 
   function onBackgroundStorage(event: StorageEvent) {
     if (event.key === BACKGROUND_KEY || event.key === null) applyBackgrounds(readBackgrounds());
+    if (event.key === SURFACE_MATERIAL_KEY || event.key === GLASS_CONFIG_KEY || event.key === null) {
+      const hasBg = Boolean((homeBackground.value.assetId && homeBackground.value.enabled) || (readerBackground.value.assetId && readerBackground.value.enabled));
+      surfaceMaterial.value = readSurfaceMaterial(hasBg);
+      glassConfig.value = readGlassConfig();
+      syncSurfaceMaterialDom();
+    }
   }
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('storage', onBackgroundStorage);
@@ -251,7 +320,24 @@ export const useThemeStore = defineStore('theme', () => {
   const surfaceMode = ref<SurfaceMode>('light');
   const readerSurfaceMode = ref<ReaderSurfaceMode>(readReaderSurfaceMode());
   const pureBlackMode = ref(readPureBlackMode());
+  const hasInitialActiveBackground = Boolean(
+    (saved.home.assetId && saved.home.enabled) || (saved.reader.assetId && saved.reader.enabled)
+  );
+  const surfaceMaterial = ref<SurfaceMaterial>(readSurfaceMaterial(hasInitialActiveBackground));
+  const glassConfig = ref<GlassConfig>(readGlassConfig());
   const mobileNavStyle = ref<MobileNavStyle>(readMobileNavStyle());
+
+  function syncSurfaceMaterialDom() {
+    if (typeof document === 'undefined') return;
+    const html = document.documentElement;
+    html.setAttribute('data-surface-material', surfaceMaterial.value);
+    html.setAttribute('data-glass-tint', glassConfig.value.tint);
+    html.style.setProperty('--md-glass-level', String(glassConfig.value.translucency));
+    html.style.setProperty('--md-glass-blur-px', `${glassConfig.value.blur}px`);
+    html.style.setProperty('--md-glass-sheet-blur-px', `${Math.min(40, glassConfig.value.blur + 4)}px`);
+    html.style.setProperty('--md-glass-saturate', `${glassConfig.value.saturation}%`);
+  }
+  syncSurfaceMaterialDom();
   const systemDark = ref(systemPrefersDark());
   const transitionStyle = ref(readTransitionStyle());
   const effectiveSurfaceMode = computed<EffectiveSurfaceMode>(() => (
@@ -423,6 +509,25 @@ export const useThemeStore = defineStore('theme', () => {
     setSurfaceMode(surfaceMode.value, false, origin);
   }
 
+  function setSurfaceMaterial(material: unknown) {
+    if (typeof material !== 'string' || !(SURFACE_MATERIAL_ORDER as readonly string[]).includes(material)) return;
+    surfaceMaterial.value = material as SurfaceMaterial;
+    syncSurfaceMaterialDom();
+    try { localStorage.setItem(SURFACE_MATERIAL_KEY, material); } catch (err) {}
+  }
+
+  function updateGlassConfig(patch: Partial<GlassConfig>) {
+    glassConfig.value = normalizeGlassConfig({ ...glassConfig.value, ...patch });
+    syncSurfaceMaterialDom();
+    try { localStorage.setItem(GLASS_CONFIG_KEY, JSON.stringify(glassConfig.value)); } catch (err) {}
+  }
+
+  function resetGlassConfig() {
+    glassConfig.value = { ...DEFAULT_GLASS_CONFIG };
+    syncSurfaceMaterialDom();
+    try { localStorage.setItem(GLASS_CONFIG_KEY, JSON.stringify(glassConfig.value)); } catch (err) {}
+  }
+
   function setMobileNavStyle(style: unknown) {
     if (typeof style !== 'string' || !(MOBILE_NAV_STYLE_ORDER as readonly string[]).includes(style)) return;
     mobileNavStyle.value = style as MobileNavStyle;
@@ -465,6 +570,8 @@ export const useThemeStore = defineStore('theme', () => {
     surfaceMode,
     readerSurfaceMode,
     pureBlackMode,
+    surfaceMaterial,
+    glassConfig,
     mobileNavStyle,
     effectiveSurfaceMode,
     transitionStyle,
@@ -475,6 +582,9 @@ export const useThemeStore = defineStore('theme', () => {
     setReaderLoadingActive,
     setReaderImagePreviewActive,
     setPureBlackMode,
+    setSurfaceMaterial,
+    updateGlassConfig,
+    resetGlassConfig,
     setMobileNavStyle,
     setTransitionStyle,
     toggleTransitionStyle
