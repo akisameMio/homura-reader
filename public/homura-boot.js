@@ -18,8 +18,10 @@ document.documentElement.classList.add('homura-splashing');
 // 在首帧渲染前同步恢复主题色与阅读模式，避免启动时从亮色闪到夜间模式
 (function () {
   try {
-    var theme = localStorage.getItem('homura_theme_color');
-    if (theme) document.documentElement.setAttribute('data-theme', theme);
+    var legacyThemes = { orchid: 'deep-purple', violet: 'indigo', sakura: 'pink', mint: 'teal', olive: 'lime' };
+    var savedTheme = localStorage.getItem('homura_theme_color');
+    var theme = (savedTheme && legacyThemes[savedTheme]) || savedTheme || 'deep-purple';
+    document.documentElement.setAttribute('data-theme', theme);
     var savedMode = localStorage.getItem('homura_surface_mode');
     var mode = savedMode === 'dark' ? 'dark' : 'light';
     if (savedMode === 'auto') {

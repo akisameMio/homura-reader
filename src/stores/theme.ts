@@ -23,6 +23,14 @@ export const MOBILE_NAV_STYLE_OPTIONS = Object.freeze([
 const SURFACE_MODE_ORDER = ['light', 'dark', 'auto'];
 const READER_SURFACE_MODE_ORDER = ['parchment', 'green', 'blue', 'settings'];
 const LEGACY_SURFACE_MODES: Record<string, string> = { warm: 'light' };
+const DEFAULT_THEME_COLOR = 'deep-purple';
+const LEGACY_THEME_COLORS: Record<string, string> = {
+  orchid: 'deep-purple',
+  violet: 'indigo',
+  sakura: 'pink',
+  mint: 'teal',
+  olive: 'lime'
+};
 type SurfaceMode = 'light' | 'dark' | 'auto';
 type EffectiveSurfaceMode = 'light' | 'dark';
 type ReaderSurfaceMode = 'parchment' | 'green' | 'blue' | 'settings';
@@ -32,17 +40,33 @@ const READER_PAPER_TOKENS = {
   blue: '--md-reader-blue-paper'
 };
 export const THEME_OPTIONS = Object.freeze([
-  { name: 'green', title: '森系绿', tones: ['#BEF0A7', '#A3D48D', '#6F9D5C'] },
-  { name: 'mint', title: '薄荷青', tones: ['#98F4D7', '#7BD7BC', '#42A087'] },
-  { name: 'cyan', title: '海盐青', tones: ['#99F0FF', '#74D4E4', '#369EAD'] },
-  { name: 'blue', title: '深海蓝', tones: ['#CCE5FF', '#92CCFF', '#5996C7'] },
-  { name: 'violet', title: '鸢尾紫', tones: ['#DFE0FF', '#BCC2FF', '#848CD0'] },
-  { name: 'orchid', title: '兰花紫 (默认)', tones: ['#F3DAFF', '#E2B6FD', '#A981C3'] },
-  { name: 'sakura', title: '樱雾粉', tones: ['#FFD8E8', '#FFAFD5', '#C679A0'] },
-  { name: 'red', title: '落日赤陶', tones: ['#FFDBD0', '#FFB59F', '#D07A5F'] },
-  { name: 'amber', title: '琥珀金', tones: ['#FFDDB9', '#FDB967', '#C08537'] },
-  { name: 'olive', title: '橄榄青', tones: ['#F1E580', '#D4C967', '#9C9338'] }
+  { name: 'red', title: '红色', tones: ['#FFD6D0', '#FFAB9F', '#F44336'] },
+  { name: 'pink', title: '粉红', tones: ['#FFD5DA', '#FFA8B5', '#E91E63'] },
+  { name: 'purple', title: '紫色', tones: ['#F8D2FF', '#E9A9F5', '#9C27B0'] },
+  { name: 'deep-purple', title: '深紫 (默认)', tones: ['#E3DCFF', '#C8B7FF', '#673AB7'] },
+  { name: 'indigo', title: '靛蓝', tones: ['#D7E0FF', '#AFC1FF', '#3F51B5'] },
+  { name: 'blue', title: '蓝色', tones: ['#CBE5FF', '#94CAFF', '#2196F3'] },
+  { name: 'light-blue', title: '浅蓝', tones: ['#C4E7FF', '#84CEFF', '#03A9F4'] },
+  { name: 'cyan', title: '青色', tones: ['#AEEEFA', '#7ED4E4', '#00BCD4'] },
+  { name: 'teal', title: '蓝绿', tones: ['#B0F0E6', '#81D7CA', '#009688'] },
+  { name: 'green', title: '绿色', tones: ['#C4EFC2', '#99D798', '#4CAF50'] },
+  { name: 'light-green', title: '浅绿', tones: ['#D0ECB8', '#ACD388', '#8BC34A'] },
+  { name: 'lime', title: '青柠', tones: ['#DFE8AF', '#C2CD71', '#CDDC39'] },
+  { name: 'yellow', title: '黄色', tones: ['#EAE4AA', '#D3C766', '#FFEB3B'] },
+  { name: 'amber', title: '琥珀', tones: ['#F8DEA8', '#E6BE69', '#FFC107'] },
+  { name: 'orange', title: '橙色', tones: ['#FFD9B8', '#F9B471', '#FF9800'] },
+  { name: 'deep-orange', title: '深橙', tones: ['#FFD7CC', '#FFAC95', '#FF5722'] },
+  { name: 'brown', title: '棕色', tones: ['#F5DBD2', '#DDBCB0', '#795548'] },
+  { name: 'grey', title: '灰色', tones: ['#E2E1DF', '#C5C4C2', '#9E9E9E'] },
+  { name: 'blue-grey', title: '蓝灰', tones: ['#D2E5EE', '#B0C8D4', '#607D8B'] }
 ]);
+const THEME_COLOR_SET = new Set(THEME_OPTIONS.map(option => option.name));
+
+export function normalizeThemeColor(value: unknown): string {
+  if (typeof value !== 'string') return DEFAULT_THEME_COLOR;
+  const normalized = LEGACY_THEME_COLORS[value] || value;
+  return THEME_COLOR_SET.has(normalized) ? normalized : DEFAULT_THEME_COLOR;
+}
 export const SURFACE_MODE_OPTIONS = Object.freeze([
   { value: 'light', label: '白昼', note: '清透纸白', title: '白昼清爽模式', icon: 'light_mode' },
   { value: 'dark', label: '夜间', note: '深褐低光', title: '夜间深邃模式', icon: 'dark_mode' },
@@ -155,7 +179,7 @@ function applyNativeWindowChrome(
 }
 
 export const useThemeStore = defineStore('theme', () => {
-  const themeColor = ref('orchid');
+  const themeColor = ref(DEFAULT_THEME_COLOR);
   const surfaceMode = ref<SurfaceMode>('light');
   const readerSurfaceMode = ref<ReaderSurfaceMode>(readReaderSurfaceMode());
   const pureBlackMode = ref(readPureBlackMode());
@@ -208,9 +232,10 @@ export const useThemeStore = defineStore('theme', () => {
   }
 
   function setThemeColor(colorName: string) {
-    themeColor.value = colorName;
-    document.documentElement.setAttribute('data-theme', colorName);
-    try { localStorage.setItem('homura_theme_color', colorName); } catch (e) {}
+    const nextTheme = normalizeThemeColor(colorName);
+    themeColor.value = nextTheme;
+    document.documentElement.setAttribute('data-theme', nextTheme);
+    try { localStorage.setItem('homura_theme_color', nextTheme); } catch (e) {}
   }
 
   function setSurfaceMode(modeName: string, silent = false, origin: { x: number; y: number; element?: HTMLElement } | null = null) {

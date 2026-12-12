@@ -1,4 +1,4 @@
-    /* 主题色板：固定 5 列，10 套主题稳定排成两行 */
+    /* 主题色板：固定 5 列，适配 19 套 Material 主题 */
     .theme-swatch-grid {
       display: grid;
       grid-template-columns: repeat(5, minmax(0, 1fr));

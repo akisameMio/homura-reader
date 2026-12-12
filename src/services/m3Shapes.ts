@@ -1,9 +1,17 @@
 /**
+ * 基于 AndroidX Graphics Shapes 与 Compose Material3 形状定义移植为 TypeScript。
+ * Copyright 2022, 2024 The Android Open Source Project
+ * SPDX-License-Identifier: Apache-2.0
+ * 来源与许可见 public/vendor/androidx-shapes-LICENSE.txt。
+ *
  * Material 3 Expressive 35-Shape Library
  *
- * 完整覆盖 Google Material 3 Expressive Shape Library 的 35 个官方几何与有机形状，
- * 全部归一化至 `0 0 100 100` 坐标系，通过精确圆弧切点与对称几何算法生成，
- * 零外部依赖，支持懒计算缓存、SVG `<path>` 与 CSS `clip-path` 复用。
+ * 完整移植 Google AndroidX `androidx.graphics.shapes.RoundedPolygon` 与 Jetpack Compose
+ * `androidx.compose.material3.MaterialShapes` 的官方 35 个几何与有机形状定义
+ * （与 materialpalette.com/shapes 展示的官方轮廓完全一致）：
+ * - 基于三次贝塞尔平滑圆角算法（CornerRounding radius + smoothing）生成精确路径
+ * - 按官方 `normalized()` 规则统一归一化至 `0 0 100 100` 坐标系
+ * - 零外部运行时依赖，支持懒计算缓存、SVG `<path>` 与 CSS `clip-path` 复用
  */
 
 export const M3_SHAPE_VIEWBOX = '0 0 100 100';
@@ -91,11 +99,554 @@ export const M3_SHAPE_LIST: readonly M3ShapeMeta[] = [
   { name: 'heart', label: 'Heart' }
 ] as const;
 
-interface RoundedVertex {
-  x: number;
-  y: number;
-  /** 该顶点的目标圆角半径（0 表示尖角） */
-  r?: number;
+// ── AndroidX Graphics Shapes 内核移植（CornerRounding / Cubic / RoundedCorner / RoundedPolygon）──
+
+const DISTANCE_EPSILON = 1e-4;
+const VIEWBOX_SIZE = 100;
+
+interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
+interface CornerRounding {
+  readonly radius: number;
+  readonly smoothing: number;
+}
+
+interface Cubic {
+  readonly anchor0X: number;
+  readonly anchor0Y: number;
+  readonly control0X: number;
+  readonly control0Y: number;
+  readonly control1X: number;
+  readonly control1Y: number;
+  readonly anchor1X: number;
+  readonly anchor1Y: number;
+}
+
+interface PointNRound {
+  readonly o: Point;
+  readonly r: CornerRounding;
+}
+
+const UNROUNDED: CornerRounding = { radius: 0, smoothing: 0 };
+
+const rounding = (radius: number, smoothing = 0): CornerRounding => ({ radius, smoothing });
+const pt = (x: number, y: number): Point => ({ x, y });
+const addPt = (a: Point, b: Point): Point => ({ x: a.x + b.x, y: a.y + b.y });
+const subPt = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y });
+const mulPt = (p: Point, s: number): Point => ({ x: p.x * s, y: p.y * s });
+const dotPt = (a: Point, b: Point): number => a.x * b.x + a.y * b.y;
+const lenPt = (p: Point): number => Math.hypot(p.x, p.y);
+const rot90 = (p: Point): Point => ({ x: -p.y, y: p.x });
+const lerpPt = (a: Point, b: Point, t: number): Point => ({
+  x: a.x + (b.x - a.x) * t,
+  y: a.y + (b.y - a.y) * t
+});
+
+function unitPt(p: Point): Point {
+  const d = lenPt(p);
+  return d > DISTANCE_EPSILON ? { x: p.x / d, y: p.y / d } : { x: 0, y: 0 };
+}
+
+function rotatePointDeg(p: Point, deg: number, center: Point = pt(0, 0)): Point {
+  const rad = (deg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = p.x - center.x;
+  const dy = p.y - center.y;
+  return {
+    x: center.x + dx * cos - dy * sin,
+    y: center.y + dx * sin + dy * cos
+  };
+}
+
+function lineIntersection(p0: Point, d0: Point, p1: Point, d1: Point): Point | null {
+  const rotatedD1 = rot90(d1);
+  const den = dotPt(d0, rotatedD1);
+  if (Math.abs(den) < DISTANCE_EPSILON) return null;
+  const num = dotPt(subPt(p1, p0), rotatedD1);
+  if (Math.abs(den) < DISTANCE_EPSILON * Math.abs(num)) return null;
+  const k = num / den;
+  return addPt(p0, mulPt(d0, k));
+}
+
+function straightCubic(x0: number, y0: number, x1: number, y1: number): Cubic {
+  return {
+    anchor0X: x0,
+    anchor0Y: y0,
+    control0X: x0 + (x1 - x0) / 3,
+    control0Y: y0 + (y1 - y0) / 3,
+    control1X: x0 + ((x1 - x0) * 2) / 3,
+    control1Y: y0 + ((y1 - y0) * 2) / 3,
+    anchor1X: x1,
+    anchor1Y: y1
+  };
+}
+
+function reverseCubic(c: Cubic): Cubic {
+  return {
+    anchor0X: c.anchor1X,
+    anchor0Y: c.anchor1Y,
+    control0X: c.control1X,
+    control0Y: c.control1Y,
+    control1X: c.control0X,
+    control1Y: c.control0Y,
+    anchor1X: c.anchor0X,
+    anchor1Y: c.anchor0Y
+  };
+}
+
+function circularArcCubic(
+  cx: number,
+  cy: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number
+): Cubic {
+  const center = pt(cx, cy);
+  const p0 = pt(x0, y0);
+  const p1 = pt(x1, y1);
+  const v0 = subPt(p0, center);
+  const v1 = subPt(p1, center);
+  const r = lenPt(v0);
+  if (r < DISTANCE_EPSILON) return straightCubic(x0, y0, x1, y1);
+
+  const p0d = unitPt(v0);
+  const p1d = unitPt(v1);
+  const rotatedP0 = rot90(p0d);
+  const rotatedP1 = rot90(p1d);
+  const clockwise = dotPt(rotatedP0, v1) >= 0;
+  const cosa = Math.max(-1, Math.min(1, dotPt(p0d, p1d)));
+  if (cosa > 0.999) return straightCubic(x0, y0, x1, y1);
+
+  const k =
+    (r * 4 * (Math.sqrt(2 * (1 - cosa)) - Math.sqrt(Math.max(0, 1 - cosa * cosa)))) /
+    (3 * (1 - cosa));
+  const dir = clockwise ? 1 : -1;
+  const c0 = addPt(p0, mulPt(rotatedP0, k * dir));
+  const c1 = subPt(p1, mulPt(rotatedP1, k * dir));
+  return {
+    anchor0X: x0,
+    anchor0Y: y0,
+    control0X: c0.x,
+    control0Y: c0.y,
+    control1X: c1.x,
+    control1Y: c1.y,
+    anchor1X: x1,
+    anchor1Y: y1
+  };
+}
+
+function isZeroLengthCubic(c: Cubic): boolean {
+  return (
+    Math.abs(c.anchor1X - c.anchor0X) < DISTANCE_EPSILON &&
+    Math.abs(c.anchor1Y - c.anchor0Y) < DISTANCE_EPSILON &&
+    Math.abs(c.control0X - c.anchor0X) < DISTANCE_EPSILON &&
+    Math.abs(c.control0Y - c.anchor0Y) < DISTANCE_EPSILON &&
+    Math.abs(c.control1X - c.anchor0X) < DISTANCE_EPSILON &&
+    Math.abs(c.control1Y - c.anchor0Y) < DISTANCE_EPSILON
+  );
+}
+
+function isStraightCubic(c: Cubic): boolean {
+  const dx = c.anchor1X - c.anchor0X;
+  const dy = c.anchor1Y - c.anchor0Y;
+  const len = Math.hypot(dx, dy);
+  if (len < DISTANCE_EPSILON) return true;
+  const cross0 = Math.abs((c.control0X - c.anchor0X) * dy - (c.control0Y - c.anchor0Y) * dx) / len;
+  const cross1 = Math.abs((c.control1X - c.anchor0X) * dy - (c.control1Y - c.anchor0Y) * dx) / len;
+  return cross0 < 1e-3 && cross1 < 1e-3;
+}
+
+class RoundedCorner {
+  readonly p0: Point;
+  readonly p1: Point;
+  readonly p2: Point;
+  readonly d1: Point;
+  readonly d2: Point;
+  readonly cornerRadius: number;
+  readonly smoothing: number;
+  readonly expectedRoundCut: number;
+  readonly expectedCut: number;
+
+  constructor(p0: Point, p1: Point, p2: Point, cornerRounding: CornerRounding = UNROUNDED) {
+    this.p0 = p0;
+    this.p1 = p1;
+    this.p2 = p2;
+
+    const v01 = subPt(p0, p1);
+    const v21 = subPt(p2, p1);
+    const d01 = lenPt(v01);
+    const d21 = lenPt(v21);
+
+    if (d01 > DISTANCE_EPSILON && d21 > DISTANCE_EPSILON) {
+      this.d1 = mulPt(v01, 1 / d01);
+      this.d2 = mulPt(v21, 1 / d21);
+      this.cornerRadius = cornerRounding.radius;
+      this.smoothing = cornerRounding.smoothing;
+
+      const cosAngle = Math.max(-1, Math.min(1, dotPt(this.d1, this.d2)));
+      const sinAngle = Math.sqrt(Math.max(0, 1 - cosAngle * cosAngle));
+      this.expectedRoundCut =
+        sinAngle > 1e-3 ? (this.cornerRadius * (cosAngle + 1)) / sinAngle : 0;
+    } else {
+      this.d1 = pt(0, 0);
+      this.d2 = pt(0, 0);
+      this.cornerRadius = 0;
+      this.smoothing = 0;
+      this.expectedRoundCut = 0;
+    }
+
+    this.expectedCut = (1 + this.smoothing) * this.expectedRoundCut;
+  }
+
+  private calculateActualSmoothingValue(allowedCut: number): number {
+    if (allowedCut > this.expectedCut) return this.smoothing;
+    if (allowedCut > this.expectedRoundCut) {
+      return (
+        (this.smoothing * (allowedCut - this.expectedRoundCut)) /
+        (this.expectedCut - this.expectedRoundCut)
+      );
+    }
+    return 0;
+  }
+
+  private computeFlankingCurve(
+    actualRoundCut: number,
+    actualSmoothing: number,
+    corner: Point,
+    sideStart: Point,
+    circleSegmentIntersection: Point,
+    otherCircleSegmentIntersection: Point,
+    circleCenter: Point,
+    actualR: number
+  ): Cubic {
+    const sideDirection = unitPt(subPt(sideStart, corner));
+    const curveStart = addPt(corner, mulPt(sideDirection, actualRoundCut * (1 + actualSmoothing)));
+    const p = lerpPt(
+      circleSegmentIntersection,
+      mulPt(addPt(circleSegmentIntersection, otherCircleSegmentIntersection), 0.5),
+      actualSmoothing
+    );
+    const curveEnd = addPt(circleCenter, mulPt(unitPt(subPt(p, circleCenter)), actualR));
+    const circleTangent = rot90(subPt(curveEnd, circleCenter));
+    const anchorEnd =
+      lineIntersection(sideStart, sideDirection, curveEnd, circleTangent) ??
+      circleSegmentIntersection;
+    const anchorStart = mulPt(addPt(curveStart, mulPt(anchorEnd, 2)), 1 / 3);
+    return {
+      anchor0X: curveStart.x,
+      anchor0Y: curveStart.y,
+      control0X: anchorStart.x,
+      control0Y: anchorStart.y,
+      control1X: anchorEnd.x,
+      control1Y: anchorEnd.y,
+      anchor1X: curveEnd.x,
+      anchor1Y: curveEnd.y
+    };
+  }
+
+  getCubics(allowedCut0: number, allowedCut1: number): Cubic[] {
+    const allowedCut = Math.min(allowedCut0, allowedCut1);
+    if (
+      this.expectedRoundCut < DISTANCE_EPSILON ||
+      allowedCut < DISTANCE_EPSILON ||
+      this.cornerRadius < DISTANCE_EPSILON
+    ) {
+      return [straightCubic(this.p1.x, this.p1.y, this.p1.x, this.p1.y)];
+    }
+
+    const actualRoundCut = Math.min(allowedCut, this.expectedRoundCut);
+    const actualSmoothing0 = this.calculateActualSmoothingValue(allowedCut0);
+    const actualSmoothing1 = this.calculateActualSmoothingValue(allowedCut1);
+    const actualR = (this.cornerRadius * actualRoundCut) / this.expectedRoundCut;
+    const centerDistance = Math.hypot(actualR, actualRoundCut);
+    const center = addPt(this.p1, mulPt(unitPt(addPt(this.d1, this.d2)), centerDistance));
+    const circleIntersection0 = addPt(this.p1, mulPt(this.d1, actualRoundCut));
+    const circleIntersection2 = addPt(this.p1, mulPt(this.d2, actualRoundCut));
+
+    const flanking0 = this.computeFlankingCurve(
+      actualRoundCut,
+      actualSmoothing0,
+      this.p1,
+      this.p0,
+      circleIntersection0,
+      circleIntersection2,
+      center,
+      actualR
+    );
+    const flanking2 = reverseCubic(
+      this.computeFlankingCurve(
+        actualRoundCut,
+        actualSmoothing1,
+        this.p1,
+        this.p2,
+        circleIntersection2,
+        circleIntersection0,
+        center,
+        actualR
+      )
+    );
+    const arc = circularArcCubic(
+      center.x,
+      center.y,
+      flanking0.anchor1X,
+      flanking0.anchor1Y,
+      flanking2.anchor0X,
+      flanking2.anchor0Y
+    );
+    return [flanking0, arc, flanking2];
+  }
+}
+
+class RoundedPolygon {
+  readonly cubics: readonly Cubic[];
+
+  constructor(cubics: readonly Cubic[]) {
+    this.cubics = cubics;
+  }
+
+  static fromVertices(
+    vertices: readonly Point[],
+    defaultRounding: CornerRounding = UNROUNDED,
+    perVertexRounding?: readonly CornerRounding[]
+  ): RoundedPolygon {
+    const n = vertices.length;
+    if (n < 3) return new RoundedPolygon([]);
+
+    const corners: RoundedCorner[] = [];
+    for (let i = 0; i < n; i++) {
+      const prev = vertices[(i - 1 + n) % n];
+      const curr = vertices[i];
+      const next = vertices[(i + 1) % n];
+      corners.push(new RoundedCorner(prev, curr, next, perVertexRounding?.[i] ?? defaultRounding));
+    }
+
+    const cutAdjusts: Array<[number, number]> = [];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const expectedRoundCut = corners[i].expectedRoundCut + corners[j].expectedRoundCut;
+      const expectedCut = corners[i].expectedCut + corners[j].expectedCut;
+      const side = lenPt(subPt(vertices[j], vertices[i]));
+
+      if (expectedCut < side) {
+        cutAdjusts.push([1, 1]);
+      } else if (expectedRoundCut < side) {
+        cutAdjusts.push([
+          1,
+          expectedCut > expectedRoundCut
+            ? (side - expectedRoundCut) / (expectedCut - expectedRoundCut)
+            : 0
+        ]);
+      } else {
+        cutAdjusts.push([expectedRoundCut > 0 ? side / expectedRoundCut : 0, 0]);
+      }
+    }
+
+    const cornerCubics: Cubic[][] = [];
+    for (let i = 0; i < n; i++) {
+      const prevEdge = (i - 1 + n) % n;
+      const [roundRatio0, cutRatio0] = cutAdjusts[prevEdge];
+      const [roundRatio1, cutRatio1] = cutAdjusts[i];
+      const c = corners[i];
+      const allowedCut0 =
+        c.expectedRoundCut * roundRatio0 + (c.expectedCut - c.expectedRoundCut) * cutRatio0;
+      const allowedCut1 =
+        c.expectedRoundCut * roundRatio1 + (c.expectedCut - c.expectedRoundCut) * cutRatio1;
+      cornerCubics.push(c.getCubics(allowedCut0, allowedCut1));
+    }
+
+    const allCubics: Cubic[] = [];
+    for (let i = 0; i < n; i++) {
+      const curr = cornerCubics[i];
+      const next = cornerCubics[(i + 1) % n];
+      for (const cubic of curr) {
+        if (!isZeroLengthCubic(cubic)) allCubics.push(cubic);
+      }
+      const last = curr[curr.length - 1];
+      const firstNext = next[0];
+      const edge = straightCubic(last.anchor1X, last.anchor1Y, firstNext.anchor0X, firstNext.anchor0Y);
+      if (!isZeroLengthCubic(edge)) allCubics.push(edge);
+    }
+
+    return new RoundedPolygon(allCubics);
+  }
+
+  static regular(
+    numVertices: number,
+    radius = 1,
+    defaultRounding: CornerRounding = UNROUNDED,
+    perVertexRounding?: readonly CornerRounding[]
+  ): RoundedPolygon {
+    const vertices: Point[] = [];
+    for (let i = 0; i < numVertices; i++) {
+      const angle = (Math.PI * 2 * i) / numVertices;
+      vertices.push(pt(Math.cos(angle) * radius, Math.sin(angle) * radius));
+    }
+    return RoundedPolygon.fromVertices(vertices, defaultRounding, perVertexRounding);
+  }
+
+  static circle(numVertices = 8, radius = 1): RoundedPolygon {
+    const outerRadius = radius / Math.cos(Math.PI / numVertices);
+    return RoundedPolygon.regular(numVertices, outerRadius, rounding(radius));
+  }
+
+  static rectangle(
+    width = 2,
+    height = 2,
+    defaultRounding: CornerRounding = UNROUNDED,
+    perVertexRounding?: readonly CornerRounding[]
+  ): RoundedPolygon {
+    const left = -width / 2;
+    const right = width / 2;
+    const top = -height / 2;
+    const bottom = height / 2;
+    // 与 AndroidX RoundedPolygon.rectangle 顶点顺序完全一致（顺时针，SVG y 轴向下）
+    return RoundedPolygon.fromVertices(
+      [pt(right, bottom), pt(left, bottom), pt(left, top), pt(right, top)],
+      defaultRounding,
+      perVertexRounding
+    );
+  }
+
+  static star(
+    numVerticesPerRadius: number,
+    radius = 1,
+    innerRadius = 0.5,
+    outerRounding: CornerRounding = UNROUNDED,
+    innerRounding?: CornerRounding
+  ): RoundedPolygon {
+    const vertices: Point[] = [];
+    const perVertexRounding: CornerRounding[] | undefined = innerRounding ? [] : undefined;
+    const step = (Math.PI * 2) / numVerticesPerRadius;
+    for (let i = 0; i < numVerticesPerRadius; i++) {
+      const a0 = step * i;
+      const a1 = a0 + step / 2;
+      vertices.push(pt(Math.cos(a0) * radius, Math.sin(a0) * radius));
+      vertices.push(pt(Math.cos(a1) * innerRadius, Math.sin(a1) * innerRadius));
+      if (perVertexRounding) {
+        perVertexRounding.push(outerRounding, innerRounding ?? outerRounding);
+      }
+    }
+    return RoundedPolygon.fromVertices(vertices, outerRounding, perVertexRounding);
+  }
+
+  transformed(fn: (x: number, y: number) => Point): RoundedPolygon {
+    return new RoundedPolygon(
+      this.cubics.map(c => {
+        const a0 = fn(c.anchor0X, c.anchor0Y);
+        const c0 = fn(c.control0X, c.control0Y);
+        const c1 = fn(c.control1X, c.control1Y);
+        const a1 = fn(c.anchor1X, c.anchor1Y);
+        return {
+          anchor0X: a0.x,
+          anchor0Y: a0.y,
+          control0X: c0.x,
+          control0Y: c0.y,
+          control1X: c1.x,
+          control1Y: c1.y,
+          anchor1X: a1.x,
+          anchor1Y: a1.y
+        };
+      })
+    );
+  }
+
+  rotated(deg: number): RoundedPolygon {
+    const rad = (deg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    return this.transformed((x, y) => ({ x: x * cos - y * sin, y: x * sin + y * cos }));
+  }
+
+  scaled(sx: number, sy: number): RoundedPolygon {
+    return this.transformed((x, y) => ({ x: x * sx, y: y * sy }));
+  }
+
+  /**
+   * 计算所有三次贝塞尔曲线的精确包围盒并等比居中归一化至 `[0, size] × [0, size]`
+   */
+  normalized(size = VIEWBOX_SIZE): RoundedPolygon {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    const expand1D = (p0: number, p1: number, p2: number, p3: number, isX: boolean) => {
+      const update = (v: number) => {
+        if (isX) {
+          if (v < minX) minX = v;
+          if (v > maxX) maxX = v;
+        } else {
+          if (v < minY) minY = v;
+          if (v > maxY) maxY = v;
+        }
+      };
+      update(p0);
+      update(p3);
+      // 求解导数 B'(t) = 3(at^2 + 2bt + c) = 0
+      const a = -p0 + 3 * p1 - 3 * p2 + p3;
+      const b = 2 * (p0 - 2 * p1 + p2);
+      const c = p1 - p0;
+      const evalAt = (t: number) => {
+        if (t <= 0 || t >= 1) return;
+        const mt = 1 - t;
+        update(
+          mt * mt * mt * p0 +
+            3 * mt * mt * t * p1 +
+            3 * mt * t * t * p2 +
+            t * t * t * p3
+        );
+      };
+      if (Math.abs(a) < 1e-9) {
+        if (Math.abs(b) > 1e-9) evalAt(-c / b);
+      } else {
+        const disc = b * b - 4 * a * c;
+        if (disc >= 0) {
+          const s = Math.sqrt(disc);
+          evalAt((-b + s) / (2 * a));
+          evalAt((-b - s) / (2 * a));
+        }
+      }
+    };
+
+    for (const c of this.cubics) {
+      expand1D(c.anchor0X, c.control0X, c.control1X, c.anchor1X, true);
+      expand1D(c.anchor0Y, c.control0Y, c.control1Y, c.anchor1Y, false);
+    }
+
+    const width = maxX - minX;
+    const height = maxY - minY;
+    const side = Math.max(width, height) || 1;
+    const offsetX = (side - width) / 2 - minX;
+    const offsetY = (side - height) / 2 - minY;
+    const scale = size / side;
+
+    return this.transformed((x, y) => ({
+      x: (x + offsetX) * scale,
+      y: (y + offsetY) * scale
+    }));
+  }
+
+  toSvgPath(): string {
+    if (this.cubics.length === 0) return '';
+    const first = this.cubics[0];
+    const parts: string[] = [`M ${fmt(first.anchor0X)} ${fmt(first.anchor0Y)}`];
+    for (const c of this.cubics) {
+      if (isStraightCubic(c)) {
+        parts.push(`L ${fmt(c.anchor1X)} ${fmt(c.anchor1Y)}`);
+      } else {
+        parts.push(
+          `C ${fmt(c.control0X)} ${fmt(c.control0Y)} ${fmt(c.control1X)} ${fmt(c.control1Y)} ${fmt(c.anchor1X)} ${fmt(c.anchor1Y)}`
+        );
+      }
+    }
+    parts.push('Z');
+    return parts.join(' ');
+  }
 }
 
 const fmt = (n: number): string => {
@@ -103,465 +654,392 @@ const fmt = (n: number): string => {
   return String(v);
 };
 
-/**
- * 将带独立圆角半径的顺时针多边形（SVG y 轴向下）转换为精确圆弧切点 SVG Path。
- * 自动处理凸角与凹角（星形/曲奇谷底），并对相邻切点做长度夹紧防止自交。
- */
-function buildRoundedPolygonPath(vertices: RoundedVertex[]): string {
-  const n = vertices.length;
-  if (n < 3) return '';
+// ── Jetpack Compose MaterialShapes 官方 35 形状定义 ──
 
-  const edges: Array<{ len: number; ux: number; uy: number }> = [];
-  for (let i = 0; i < n; i++) {
-    const a = vertices[i];
-    const b = vertices[(i + 1) % n];
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const len = Math.hypot(dx, dy) || 1;
-    edges.push({ len, ux: dx / len, uy: dy / len });
-  }
+const cornerRound15 = rounding(0.15);
+const cornerRound20 = rounding(0.2);
+const cornerRound30 = rounding(0.3);
+const cornerRound50 = rounding(0.5);
+const cornerRound100 = rounding(1.0);
 
-  // 计算每个顶点理想切距 d = r / tan(theta / 2)
-  const idealD = new Array<number>(n).fill(0);
-  const halfAngleTan = new Array<number>(n).fill(1);
-  const sweepFlags = new Array<number>(n).fill(1);
+const pnr = (x: number, y: number, r: CornerRounding = UNROUNDED): PointNRound => ({
+  o: pt(x, y),
+  r
+});
 
-  for (let i = 0; i < n; i++) {
-    const prevEdge = edges[(i - 1 + n) % n];
-    const nextEdge = edges[i];
-    // 从当前顶点指向前后顶点的单位向量
-    const px = -prevEdge.ux;
-    const py = -prevEdge.uy;
-    const nx = nextEdge.ux;
-    const ny = nextEdge.uy;
+function doRepeat(
+  points: readonly PointNRound[],
+  reps: number,
+  center: Point,
+  mirroring: boolean
+): PointNRound[] {
+  if (mirroring) {
+    const angles = points.map(p => (Math.atan2(p.o.y - center.y, p.o.x - center.x) * 180) / Math.PI);
+    const distances = points.map(p => lenPt(subPt(p.o, center)));
+    const actualReps = reps * 2;
+    const sectionAngle = 360 / actualReps;
+    const out: PointNRound[] = [];
 
-    const dot = Math.max(-1, Math.min(1, px * nx + py * ny));
-    const theta = Math.acos(dot);
-    const t = Math.tan(theta / 2);
-    halfAngleTan[i] = t;
-
-    // SVG y 轴向下：入边向量 (prevEdge.ux, prevEdge.uy) × 出边向量 (nx, ny) > 0 为顺时针凸角
-    const cross = prevEdge.ux * ny - prevEdge.uy * nx;
-    sweepFlags[i] = cross >= 0 ? 1 : 0;
-
-    const r = vertices[i].r ?? 0;
-    if (r > 0 && t > 1e-4 && theta < Math.PI - 1e-4) {
-      idealD[i] = r / t;
+    for (let rep = 0; rep < actualReps; rep++) {
+      for (let index = 0; index < points.length; index++) {
+        const i = rep % 2 === 0 ? index : points.length - 1 - index;
+        if (i > 0 || rep % 2 === 0) {
+          const angleDeg =
+            sectionAngle * rep +
+            (rep % 2 === 0 ? angles[i] : sectionAngle - angles[i] + 2 * angles[0]);
+          const rad = (angleDeg * Math.PI) / 180;
+          out.push({
+            o: pt(center.x + Math.cos(rad) * distances[i], center.y + Math.sin(rad) * distances[i]),
+            r: points[i].r
+          });
+        }
+      }
     }
+    return out;
   }
 
-  // 按每条边的可用长度等比缩放两端切距，保证不重叠
-  const actualD = [...idealD];
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    const sum = actualD[i] + actualD[j];
-    const maxLen = edges[i].len * 0.998;
-    if (sum > maxLen && sum > 0) {
-      const scale = maxLen / sum;
-      actualD[i] = Math.min(actualD[i], idealD[i] * scale);
-      actualD[j] = Math.min(actualD[j], idealD[j] * scale);
-    }
-  }
-  // 二次校验确保相邻边约束全部满足
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    const sum = actualD[i] + actualD[j];
-    const maxLen = edges[i].len * 0.998;
-    if (sum > maxLen && sum > 0) {
-      const scale = maxLen / sum;
-      actualD[i] *= scale;
-      actualD[j] *= scale;
-    }
-  }
-
-  const segments: string[] = [];
-  for (let i = 0; i < n; i++) {
-    const v = vertices[i];
-    const prevEdge = edges[(i - 1 + n) % n];
-    const nextEdge = edges[i];
-    const d = actualD[i];
-
-    if (d > 0.05) {
-      const t1x = v.x - prevEdge.ux * d;
-      const t1y = v.y - prevEdge.uy * d;
-      const t2x = v.x + nextEdge.ux * d;
-      const t2y = v.y + nextEdge.uy * d;
-      const effR = d * halfAngleTan[i];
-      segments.push(i === 0 ? `M ${fmt(t1x)} ${fmt(t1y)}` : `L ${fmt(t1x)} ${fmt(t1y)}`);
-      segments.push(`A ${fmt(effR)} ${fmt(effR)} 0 0 ${sweepFlags[i]} ${fmt(t2x)} ${fmt(t2y)}`);
-    } else {
-      segments.push(i === 0 ? `M ${fmt(v.x)} ${fmt(v.y)}` : `L ${fmt(v.x)} ${fmt(v.y)}`);
-    }
-  }
-
-  segments.push('Z');
-  return segments.join(' ');
-}
-
-function regularPolygon(
-  sides: number,
-  radius: number,
-  cornerRadius: number,
-  startAngleDeg = -90,
-  cx = 50,
-  cy = 50
-): string {
-  const vertices: RoundedVertex[] = [];
-  for (let i = 0; i < sides; i++) {
-    const rad = ((startAngleDeg + (360 * i) / sides) * Math.PI) / 180;
-    vertices.push({
-      x: cx + Math.cos(rad) * radius,
-      y: cy + Math.sin(rad) * radius,
-      r: cornerRadius
+  const np = points.length;
+  const out: PointNRound[] = [];
+  for (let idx = 0; idx < np * reps; idx++) {
+    const src = points[idx % np];
+    const deg = (Math.floor(idx / np) * 360) / reps;
+    out.push({
+      o: rotatePointDeg(src.o, deg, center),
+      r: src.r
     });
   }
-  return buildRoundedPolygonPath(vertices);
+  return out;
 }
 
-function starPolygon(
-  points: number,
-  outerR: number,
-  innerR: number,
-  outerCornerR: number,
-  innerCornerR = outerCornerR,
-  startAngleDeg = -90,
-  cx = 50,
-  cy = 50
-): string {
-  const vertices: RoundedVertex[] = [];
-  const total = points * 2;
-  for (let i = 0; i < total; i++) {
-    const isOuter = i % 2 === 0;
-    const rad = ((startAngleDeg + (360 * i) / total) * Math.PI) / 180;
-    const r = isOuter ? outerR : innerR;
-    vertices.push({
-      x: cx + Math.cos(rad) * r,
-      y: cy + Math.sin(rad) * r,
-      r: isOuter ? outerCornerR : innerCornerR
-    });
-  }
-  return buildRoundedPolygonPath(vertices);
-}
-
-/**
- * 旋转圆角矩形 / 胶囊（精确圆弧，避免 transform 属性依赖）
- */
-function rotatedRoundedRect(
-  width: number,
-  height: number,
-  cornerRadius: number,
-  angleDeg: number,
-  cx = 50,
-  cy = 50
-): string {
-  const hw = width / 2;
-  const hh = height / 2;
-  const rad = (angleDeg * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  const corners = [
-    { x: -hw, y: -hh },
-    { x: hw, y: -hh },
-    { x: hw, y: hh },
-    { x: -hw, y: hh }
-  ];
-  const vertices: RoundedVertex[] = corners.map(pt => ({
-    x: cx + pt.x * cos - pt.y * sin,
-    y: cy + pt.x * sin + pt.y * cos,
-    r: cornerRadius
-  }));
-  return buildRoundedPolygonPath(vertices);
-}
-
-/**
- * 旋转椭圆（精确 SVG 椭圆弧）
- */
-function rotatedEllipse(rx: number, ry: number, angleDeg: number, cx = 50, cy = 50): string {
-  const rad = (angleDeg * Math.PI) / 180;
-  const dx = Math.cos(rad) * rx;
-  const dy = Math.sin(rad) * rx;
-  const x1 = cx - dx;
-  const y1 = cy - dy;
-  const x2 = cx + dx;
-  const y2 = cy + dy;
-  return [
-    `M ${fmt(x1)} ${fmt(y1)}`,
-    `A ${fmt(rx)} ${fmt(ry)} ${fmt(angleDeg)} 1 1 ${fmt(x2)} ${fmt(y2)}`,
-    `A ${fmt(rx)} ${fmt(ry)} ${fmt(angleDeg)} 1 1 ${fmt(x1)} ${fmt(y1)}`,
-    'Z'
-  ].join(' ');
-}
-
-/**
- * 4叶/8叶幸运草：由 N 个饱满圆瓣拼合，瓣间呈清晰内收凹口
- */
-function cloverShape(lobes: number, ringR: number, lobeR: number, startAngleDeg: number): string {
-  const step = (Math.PI * 2) / lobes;
-  const halfAngle = step / 2;
-  // 相邻两圆瓣的交点（外侧/内侧）到中心的距离
-  // 圆心在 (ringR, 0) 与 (ringR cos(step), ringR sin(step))，交点位于角平分线 halfAngle 上
-  const proj = ringR * Math.cos(halfAngle);
-  const perp = ringR * Math.sin(halfAngle);
-  const disc = Math.max(0, lobeR * lobeR - perp * perp);
-  const notchDist = proj + Math.sqrt(disc);
-  // 若相邻交点连线落在圆瓣圆心内侧（xRel < 0），外圆弧跨度 > 180°，largeArcFlag 应为 1
-  const xRel = notchDist * Math.cos(halfAngle) - ringR;
-  const largeArc = xRel < 0 ? 1 : 0;
-
-  const startRad = (startAngleDeg * Math.PI) / 180;
-  const segments: string[] = [];
-
-  for (let i = 0; i < lobes; i++) {
-    const aStart = startRad + (i - 0.5) * step;
-    const aEnd = startRad + (i + 0.5) * step;
-    const sx = 50 + Math.cos(aStart) * notchDist;
-    const sy = 50 + Math.sin(aStart) * notchDist;
-    const ex = 50 + Math.cos(aEnd) * notchDist;
-    const ey = 50 + Math.sin(aEnd) * notchDist;
-    if (i === 0) segments.push(`M ${fmt(sx)} ${fmt(sy)}`);
-    segments.push(`A ${fmt(lobeR)} ${fmt(lobeR)} 0 ${largeArc} 1 ${fmt(ex)} ${fmt(ey)}`);
-  }
-  segments.push('Z');
-  return segments.join(' ');
-}
-
-/**
- * 像素风多边形（网格坐标 0..grid -> 6..94）
- */
-function pixelPolygon(gridCoords: Array<[number, number]>, gridSize: number, inset = 6): string {
-  const span = 100 - inset * 2;
-  const scale = span / gridSize;
-  return (
-    gridCoords
-      .map(([gx, gy], idx) => `${idx === 0 ? 'M' : 'L'} ${fmt(inset + gx * scale)} ${fmt(inset + gy * scale)}`)
-      .join(' ') + ' Z'
+function customPolygon(
+  points: readonly PointNRound[],
+  reps: number,
+  mirroring = false,
+  center: Point = pt(0.5, 0.5)
+): RoundedPolygon {
+  const actualPoints = doRepeat(points, reps, center, mirroring);
+  return RoundedPolygon.fromVertices(
+    actualPoints.map(p => p.o),
+    UNROUNDED,
+    actualPoints.map(p => p.r)
   );
 }
 
-const SHAPE_BUILDERS: Record<M3ShapeName, () => string> = {
-  // ── 第一组（15 个基础几何与星芒形状）──
-  circle: () => 'M 50 4 A 46 46 0 1 1 50 96 A 46 46 0 1 1 50 4 Z',
+const SHAPE_BUILDERS: Record<M3ShapeName, () => RoundedPolygon> = {
+  circle: () => RoundedPolygon.circle(10),
 
-  square: () =>
-    buildRoundedPolygonPath([
-      { x: 7, y: 7, r: 26 },
-      { x: 93, y: 7, r: 26 },
-      { x: 93, y: 93, r: 26 },
-      { x: 7, y: 93, r: 26 }
-    ]),
+  square: () => RoundedPolygon.rectangle(1, 1, cornerRound30),
 
   slanted: () =>
-    buildRoundedPolygonPath([
-      { x: 18, y: 10, r: 19 },
-      { x: 94, y: 10, r: 19 },
-      { x: 82, y: 90, r: 19 },
-      { x: 6, y: 90, r: 19 }
-    ]),
+    customPolygon(
+      [
+        pnr(0.926, 0.97, rounding(0.189, 0.811)),
+        pnr(-0.021, 0.967, rounding(0.187, 0.057))
+      ],
+      2
+    ),
 
   arch: () =>
-    buildRoundedPolygonPath([
-      { x: 10, y: 6, r: 40 },
-      { x: 90, y: 6, r: 40 },
-      { x: 90, y: 92, r: 15 },
-      { x: 10, y: 92, r: 15 }
-    ]),
+    RoundedPolygon.regular(4, 1, UNROUNDED, [
+      cornerRound100,
+      cornerRound100,
+      cornerRound20,
+      cornerRound20
+    ]).rotated(-135),
 
   semicircle: () =>
-    buildRoundedPolygonPath([
-      { x: 6, y: 24, r: 44 },
-      { x: 94, y: 24, r: 44 },
-      { x: 94, y: 76, r: 11 },
-      { x: 6, y: 76, r: 11 }
+    RoundedPolygon.rectangle(1.6, 1, UNROUNDED, [
+      cornerRound20,
+      cornerRound20,
+      cornerRound100,
+      cornerRound100
     ]),
 
-  oval: () => rotatedEllipse(47, 29, -45),
+  oval: () => RoundedPolygon.circle().scaled(1, 0.64).rotated(-45),
 
-  pill: () => rotatedRoundedRect(88, 64, 32, -45),
+  pill: () =>
+    customPolygon(
+      [
+        pnr(0.961, 0.039, rounding(0.426)),
+        pnr(1.001, 0.428),
+        pnr(1.0, 0.609, rounding(1.0))
+      ],
+      2,
+      true
+    ),
 
-  triangle: () => regularPolygon(3, 52, 16, -90, 50, 59),
+  triangle: () => RoundedPolygon.regular(3, 1, cornerRound20).rotated(-90),
 
   arrow: () =>
-    // 顶部圆润三角，底边温和上拱（M3 Expressive Arrow）
-    [
-      'M 41.2 17.5',
-      'C 45.2 10.6 54.8 10.6 58.8 17.5',
-      'L 87.5 67.8',
-      'C 92.6 76.7 84.4 87.2 74.6 84.0',
-      'L 56.2 78.2',
-      'C 52.2 76.9 47.8 76.9 43.8 78.2',
-      'L 25.4 84.0',
-      'C 15.6 87.2 7.4 76.7 12.5 67.8',
-      'Z'
-    ].join(' '),
+    customPolygon(
+      [
+        pnr(0.5, 0.892, rounding(0.313)),
+        pnr(-0.216, 1.05, rounding(0.207)),
+        pnr(0.499, -0.16, rounding(0.215, 1.0)),
+        pnr(1.225, 1.06, rounding(0.211))
+      ],
+      1
+    ),
 
   fan: () =>
-    // 四分之一扇形，左下直角略带圆润
-    [
-      'M 12 22',
-      'C 12 13.5 19.2 8 27.5 9.2',
-      'C 64.5 14.5 90 43.5 90 80',
-      'C 90 87.2 84.2 92 77 92',
-      'L 24 92',
-      'C 17.4 92 12 86.6 12 80',
-      'Z'
-    ].join(' '),
+    customPolygon(
+      [
+        pnr(1.004, 1.0, rounding(0.148, 0.417)),
+        pnr(0.0, 1.0, rounding(0.151)),
+        pnr(0.0, -0.003, rounding(0.148)),
+        pnr(0.978, 0.02, rounding(0.803))
+      ],
+      1
+    ),
 
   diamond: () =>
-    buildRoundedPolygonPath([
-      { x: 50, y: 4, r: 15 },
-      { x: 86, y: 50, r: 15 },
-      { x: 50, y: 96, r: 15 },
-      { x: 14, y: 50, r: 15 }
-    ]),
+    customPolygon(
+      [
+        pnr(0.5, 1.096, rounding(0.151, 0.524)),
+        pnr(0.04, 0.5, rounding(0.159))
+      ],
+      2
+    ),
 
   clamshell: () =>
-    buildRoundedPolygonPath([
-      { x: 25, y: 18, r: 15 },
-      { x: 75, y: 18, r: 15 },
-      { x: 96, y: 50, r: 15 },
-      { x: 75, y: 82, r: 15 },
-      { x: 25, y: 82, r: 15 },
-      { x: 4, y: 50, r: 15 }
-    ]),
+    customPolygon(
+      [
+        pnr(0.171, 0.841, rounding(0.159)),
+        pnr(-0.02, 0.5, rounding(0.14)),
+        pnr(0.17, 0.159, rounding(0.159))
+      ],
+      2
+    ),
 
-  pentagon: () => regularPolygon(5, 48, 17, -90, 50, 53),
+  pentagon: () =>
+    customPolygon(
+      [
+        pnr(0.5, -0.009, rounding(0.172)),
+        pnr(1.03, 0.365, rounding(0.164)),
+        pnr(0.828, 0.97, rounding(0.169))
+      ],
+      1,
+      true
+    ),
 
-  gem: () => regularPolygon(6, 48, 18, -90, 50, 50),
+  gem: () =>
+    customPolygon(
+      [
+        pnr(0.499, 1.023, rounding(0.241, 0.778)),
+        pnr(-0.005, 0.792, rounding(0.208)),
+        pnr(0.073, 0.258, rounding(0.228)),
+        pnr(0.433, 0.0, rounding(0.491))
+      ],
+      1,
+      true
+    ),
 
-  // 8 角深谷柔芒（Very sunny）
-  'very-sunny': () => starPolygon(8, 49, 34, 8.5, 6.5, -90),
+  'very-sunny': () =>
+    customPolygon(
+      [
+        pnr(0.5, 1.08, rounding(0.085)),
+        pnr(0.358, 0.843, rounding(0.085))
+      ],
+      8
+    ),
 
-  // ── 第二组（20 个曲奇、四叶草、星爆、云朵与像素形状）──
-  // 8 角温润星芒（Sunny —— 与弹窗参考图同款）
-  sunny: () => starPolygon(8, 48, 39, 10.5, 9.5, -90),
+  sunny: () => RoundedPolygon.star(8, 1, 0.8, cornerRound15),
 
-  'cookie-4': () => starPolygon(4, 48, 37, 22, 18, -45),
-  'cookie-6': () => starPolygon(6, 47, 41, 18, 16, -90),
-  'cookie-7': () => starPolygon(7, 47, 41.5, 16, 14, -90),
-  'cookie-9': () => starPolygon(9, 47, 42.5, 13, 12, -90),
-  'cookie-12': () => starPolygon(12, 47, 43.2, 10.5, 9.5, -90),
+  'cookie-4': () =>
+    customPolygon(
+      [
+        pnr(1.237, 1.236, rounding(0.258)),
+        pnr(0.5, 0.918, rounding(0.233))
+      ],
+      4
+    ),
 
-  'clover-4': () => cloverShape(4, 25.5, 22.5, -45),
-  'clover-8': () => cloverShape(8, 32, 16, -67.5),
+  'cookie-6': () =>
+    customPolygon(
+      [
+        pnr(0.723, 0.884, rounding(0.394)),
+        pnr(0.5, 1.099, rounding(0.398))
+      ],
+      6
+    ),
 
-  // 12 角锐利星爆（Burst）
-  burst: () => starPolygon(12, 48, 32, 0, 0, -90),
+  'cookie-7': () => RoundedPolygon.star(7, 1, 0.75, cornerRound50).rotated(-90),
 
-  // 10 角柔和星爆（Soft burst）
-  'soft-burst': () => starPolygon(10, 48, 36.5, 6.8, 5.8, -90),
+  'cookie-9': () => RoundedPolygon.star(9, 1, 0.8, cornerRound50).rotated(-90),
 
-  // 15 角深谷尖刺（Boom）
-  boom: () => starPolygon(15, 49, 21, 0, 0, -90),
+  'cookie-12': () => RoundedPolygon.star(12, 1, 0.8, cornerRound50).rotated(-90),
 
-  // 16 瓣柔圆雏菊（Soft boom）
-  'soft-boom': () => starPolygon(16, 48, 22.5, 4.2, 2.2, -90),
+  'clover-4': () =>
+    customPolygon(
+      [
+        pnr(0.5, 0.074),
+        pnr(0.725, -0.099, rounding(0.476))
+      ],
+      4,
+      true
+    ),
 
-  // 8 瓣饱满花朵（Flower）
-  flower: () => starPolygon(8, 48, 26.5, 11.5, 4.5, -90),
+  'clover-8': () =>
+    customPolygon(
+      [
+        pnr(0.5, 0.036),
+        pnr(0.758, -0.101, rounding(0.209))
+      ],
+      8
+    ),
 
-  // 横向蓬松云朵（Puffy）
-  puffy: () => {
-    const cx = 50;
-    const cy = 50;
-    const vertices: RoundedVertex[] = [];
-    const lobes = 10;
-    const total = lobes * 2;
-    for (let i = 0; i < total; i++) {
-      const isOuter = i % 2 === 0;
-      const rad = ((-90 + (360 * i) / total) * Math.PI) / 180;
-      const rx = isOuter ? 48 : 39;
-      const ry = isOuter ? 39 : 31;
-      vertices.push({
-        x: cx + Math.cos(rad) * rx,
-        y: cy + Math.sin(rad) * ry,
-        r: isOuter ? 12 : 4.5
-      });
-    }
-    return buildRoundedPolygonPath(vertices);
-  },
+  burst: () =>
+    customPolygon(
+      [
+        pnr(0.5, -0.006, rounding(0.006)),
+        pnr(0.592, 0.158, rounding(0.006))
+      ],
+      12
+    ),
 
-  // 十字菱形蓬松花（Puffy diamond）
-  'puffy-diamond': () => {
-    const vertices: RoundedVertex[] = [];
-    const total = 16;
-    for (let i = 0; i < total; i++) {
-      const rad = ((-90 + (360 * i) / total) * Math.PI) / 180;
-      const mod = i % 4;
-      // 主轴 4 个大圆瓣 + 对角 4 个小肩瓣 + 8 个柔和过渡谷
-      const radius = mod === 0 ? 48 : mod === 2 ? 36 : 31;
-      const cornerR = mod === 0 ? 15 : mod === 2 ? 10 : 5;
-      vertices.push({
-        x: 50 + Math.cos(rad) * radius,
-        y: 50 + Math.sin(rad) * radius,
-        r: cornerR
-      });
-    }
-    return buildRoundedPolygonPath(vertices);
-  },
+  'soft-burst': () =>
+    customPolygon(
+      [
+        pnr(0.193, 0.277, rounding(0.053)),
+        pnr(0.176, 0.055, rounding(0.053))
+      ],
+      10
+    ),
 
-  // 幽灵圆拱（Ghost-ish）
+  boom: () =>
+    customPolygon(
+      [
+        pnr(0.457, 0.296, rounding(0.007)),
+        pnr(0.5, -0.051, rounding(0.007))
+      ],
+      15
+    ),
+
+  'soft-boom': () =>
+    customPolygon(
+      [
+        pnr(0.733, 0.454),
+        pnr(0.839, 0.437, rounding(0.532)),
+        pnr(0.949, 0.449, rounding(0.439, 1.0)),
+        pnr(0.998, 0.478, rounding(0.174))
+      ],
+      16,
+      true
+    ),
+
+  flower: () =>
+    customPolygon(
+      [
+        pnr(0.37, 0.187),
+        pnr(0.416, 0.049, rounding(0.381)),
+        pnr(0.479, 0.001, rounding(0.095))
+      ],
+      8,
+      true
+    ),
+
+  puffy: () =>
+    customPolygon(
+      [
+        pnr(0.5, 0.053),
+        pnr(0.545, -0.04, rounding(0.405)),
+        pnr(0.67, -0.035, rounding(0.426)),
+        pnr(0.717, 0.066, rounding(0.574)),
+        pnr(0.722, 0.128),
+        pnr(0.777, 0.002, rounding(0.36)),
+        pnr(0.914, 0.149, rounding(0.66)),
+        pnr(0.926, 0.289, rounding(0.66)),
+        pnr(0.881, 0.346),
+        pnr(0.94, 0.344, rounding(0.126)),
+        pnr(1.003, 0.437, rounding(0.255))
+      ],
+      2,
+      true
+    ).scaled(1, 0.742),
+
+  'puffy-diamond': () =>
+    customPolygon(
+      [
+        pnr(0.87, 0.13, rounding(0.146)),
+        pnr(0.818, 0.357),
+        pnr(1.0, 0.332, rounding(0.853))
+      ],
+      4,
+      true
+    ),
+
   'ghost-ish': () =>
-    [
-      'M 10 48',
-      'C 10 23.5 27.5 6 50 6',
-      'C 72.5 6 90 23.5 90 48',
-      'L 90 77',
-      'C 90 88.5 79.5 95.5 68.5 91.2',
-      'C 62.5 88.8 56.8 84 50 84',
-      'C 43.2 84 37.5 88.8 31.5 91.2',
-      'C 20.5 95.5 10 88.5 10 77',
-      'Z'
-    ].join(' '),
+    customPolygon(
+      [
+        pnr(0.5, 0.0, rounding(1.0)),
+        pnr(1.0, 0.0, rounding(1.0)),
+        pnr(1.0, 1.14, rounding(0.254, 0.106)),
+        pnr(0.575, 0.906, rounding(0.253))
+      ],
+      1,
+      true
+    ),
 
-  // 像素圆（Pixel circle，12×12 对称像素格）
   'pixel-circle': () =>
-    pixelPolygon(
+    customPolygon(
       [
-        [4, 0], [8, 0], [8, 1], [10, 1], [10, 2], [11, 2], [11, 4], [12, 4],
-        [12, 8], [11, 8], [11, 10], [10, 10], [10, 11], [8, 11], [8, 12], [4, 12],
-        [4, 11], [2, 11], [2, 10], [1, 10], [1, 8], [0, 8], [0, 4], [1, 4],
-        [1, 2], [2, 2], [2, 1], [4, 1]
+        pnr(0.5, 0.0),
+        pnr(0.704, 0.0),
+        pnr(0.704, 0.065),
+        pnr(0.843, 0.065),
+        pnr(0.843, 0.148),
+        pnr(0.926, 0.148),
+        pnr(0.926, 0.296),
+        pnr(1.0, 0.296)
       ],
-      12
+      2,
+      true
     ),
 
-  // 像素右向三角（Pixel triangle，10×12 对称阶梯）
   'pixel-triangle': () =>
-    pixelPolygon(
+    customPolygon(
       [
-        [1, 0], [3, 0], [3, 1], [5, 1], [5, 2], [7, 2], [7, 4], [9, 4], [9, 5], [11, 5],
-        [11, 7], [9, 7], [9, 8], [7, 8], [7, 10], [5, 10], [5, 11], [3, 11], [3, 12], [1, 12]
+        pnr(0.11, 0.5),
+        pnr(0.113, 0.0),
+        pnr(0.287, 0.0),
+        pnr(0.287, 0.087),
+        pnr(0.421, 0.087),
+        pnr(0.421, 0.17),
+        pnr(0.56, 0.17),
+        pnr(0.56, 0.265),
+        pnr(0.674, 0.265),
+        pnr(0.675, 0.344),
+        pnr(0.789, 0.344),
+        pnr(0.789, 0.439),
+        pnr(0.888, 0.439)
       ],
-      12
+      1,
+      true
     ),
 
-  // 双层叠压圆包（Bun）
   bun: () =>
-    [
-      'M 30 8',
-      'L 70 8',
-      'A 21 21 0 0 1 70 50',
-      'A 21 21 0 0 1 70 92',
-      'L 30 92',
-      'A 21 21 0 0 1 30 50',
-      'A 21 21 0 0 1 30 8',
-      'Z'
-    ].join(' '),
+    customPolygon(
+      [
+        pnr(0.796, 0.5),
+        pnr(0.853, 0.518, rounding(1.0)),
+        pnr(0.992, 0.631, rounding(1.0)),
+        pnr(0.968, 1.0, rounding(1.0))
+      ],
+      2,
+      true
+    ),
 
-  // 几何圆润爱心（Heart）
   heart: () =>
-    [
-      'M 50 91',
-      'C 48.2 91 46.5 90.2 45.2 88.8',
-      'L 16.5 57.8',
-      'C 4.5 44.8 6.8 23.5 21.8 14.8',
-      'C 32.8 8.4 45.8 12.2 50 23.8',
-      'C 54.2 12.2 67.2 8.4 78.2 14.8',
-      'C 93.2 23.5 95.5 44.8 83.5 57.8',
-      'L 54.8 88.8',
-      'C 53.5 90.2 51.8 91 50 91',
-      'Z'
-    ].join(' ')
+    customPolygon(
+      [
+        pnr(0.5, 0.268, rounding(0.016)),
+        pnr(0.792, -0.066, rounding(0.958)),
+        pnr(1.064, 0.276, rounding(1.0)),
+        pnr(0.501, 0.946, rounding(0.129))
+      ],
+      1,
+      true
+    )
 };
 
 const pathCache = new Map<M3ShapeName, string>();
@@ -577,7 +1055,7 @@ export function getM3ShapePath(name: M3ShapeName): string {
   const key: M3ShapeName = isM3ShapeName(name) ? name : 'sunny';
   const cached = pathCache.get(key);
   if (cached) return cached;
-  const path = SHAPE_BUILDERS[key]();
+  const path = SHAPE_BUILDERS[key]().normalized(VIEWBOX_SIZE).toSvgPath();
   pathCache.set(key, path);
   return path;
 }

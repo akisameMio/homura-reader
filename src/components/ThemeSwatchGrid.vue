@@ -75,6 +75,7 @@ function swatchStyle(option: ThemeOption) {
   width: 30px;
   height: 30px;
   background: var(--swatch-deep);
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
   box-shadow: none;
 }
 
@@ -82,6 +83,7 @@ function swatchStyle(option: ThemeOption) {
   width: 26px;
   height: 26px;
   background: var(--md-primary);
+  border-color: transparent;
   outline: 2px solid var(--md-primary);
   outline-offset: 3px;
 }

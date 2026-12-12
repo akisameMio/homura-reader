@@ -144,6 +144,99 @@
       cursor: default;
     }
 
+    /* MD3 Expressive 离散滑块：轨道内全档位刻度圆点 + 拖动数值悬浮胶囊 */
+    .md-range.is-discrete .md-range-track {
+      height: 14px;
+      background: var(--md-secondary-container);
+    }
+    .md-range.is-discrete .md-range-track::before {
+      display: none;
+    }
+    .md-range.is-discrete .md-range-fill {
+      width: calc(7px + (100% - 14px) * var(--md-range-ratio));
+      border-radius: 999px 2px 2px 999px;
+      background-image: none;
+    }
+    .md-range.is-discrete .md-range-stop {
+      position: absolute;
+      top: 50%;
+      z-index: 1;
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: var(--md-primary);
+      opacity: 0.72;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+    .md-range.is-discrete .md-range-stop.is-filled {
+      background: var(--md-on-primary);
+      opacity: 0.9;
+    }
+    .md-range.is-discrete .md-range-stop.is-current {
+      opacity: 0;
+    }
+    .md-range.is-discrete .md-range-thumb {
+      z-index: 2;
+      left: calc(7px + (100% - 14px) * var(--md-range-ratio));
+      height: 32px;
+      border-radius: 999px;
+    }
+    .md-range.is-discrete.is-dragging .md-range-thumb {
+      transform: translate(-50%, -50%) scaleX(0.76);
+    }
+    .md-range.is-discrete .md-range-input::-webkit-slider-thumb {
+      width: 14px;
+    }
+    .md-range.is-discrete .md-range-input::-moz-range-thumb {
+      width: 14px;
+    }
+
+    /* 拖动/键盘聚焦时在手柄上方弹出的深色数值胶囊 */
+    .md-range-indicator {
+      position: absolute;
+      bottom: calc(50% + 22px);
+      left: clamp(2px, var(--md-range-progress), calc(100% - 2px));
+      z-index: 4;
+      box-sizing: border-box;
+      min-width: 68px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 999px;
+      background: var(--md-on-surface);
+      color: var(--md-surface);
+      font-size: 12px;
+      font-weight: 620;
+      line-height: 28px;
+      text-align: center;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      box-shadow: 0 3px 10px -2px color-mix(in oklab, var(--md-shadow-color) 28%, transparent);
+      opacity: 0;
+      transform: translate(-50%, 6px) scale(0.84);
+      transform-origin: center bottom;
+      pointer-events: none;
+    }
+    .md-range.is-discrete .md-range-indicator {
+      left: calc(7px + (100% - 14px) * var(--md-range-ratio));
+    }
+    .md-range.is-dragging .md-range-indicator,
+    .md-range-input:focus-visible + .md-range-track .md-range-indicator {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .md-range.is-discrete .md-range-thumb {
+        transition: transform 140ms var(--md-ease-emphasized);
+      }
+      .md-range-indicator {
+        transition:
+          opacity 140ms var(--md-ease-emphasized),
+          transform 180ms var(--md-ease-spring);
+      }
+    }
+
     /* 字号滑条：胶囊轨道 + 内嵌数值圆钮（阅读设置专用） */
     .md-range.is-bubble {
       height: 36px;

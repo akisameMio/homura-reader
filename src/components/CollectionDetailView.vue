@@ -279,7 +279,7 @@
             </div>
           </div>
 
-          <div class="collection-detail-body">
+          <div class="collection-detail-body" @pointerdown="onSwipePointerDown">
             <!-- 书库整体阅读进度汇总 -->
             <section v-if="branchBooks.length" class="collection-detail-section" aria-labelledby="collection-progress-title">
               <div class="collection-detail-section-head">
@@ -427,7 +427,7 @@
                       class="collection-detail-list-item"
                       :class="{ 'is-selected': selecting && selectedIds.includes(item.id) }"
                       :data-book-id="item.id"
-                      draggable="true"
+                      :draggable="!selecting"
                       @dragstart="onBookDrag($event, item.id)"
                     >
                       <button
@@ -534,6 +534,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { useShelfStore } from '../stores/shelf.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import { useShelfDialogs } from '../composables/useShelfDialogs.ts';
+import { useSwipeSelect } from '../composables/useSwipeSelect.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import { createSettingsTransition, scalePredictiveBackProgress } from '../composables/useSettingsTransition.ts';
 import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
@@ -898,6 +899,20 @@ const allSelected = computed(() => {
 });
 
 
+const { onPointerDown: onSwipePointerDown, cancelSwipeSelect } = useSwipeSelect({
+  enabled: () => selecting.value && !busy.value,
+  getItems: () => [
+    ...childCollections.value.map(child => ({ kind: 'collection' as const, id: child.id })),
+    ...renderedBooks.value.map(book => ({ kind: 'book' as const, id: book.id }))
+  ],
+  getSelected: () => ({ bookIds: selectedIds.value, collectionIds: selectedCollectionIds.value }),
+  applySelected: next => {
+    selectedIds.value = next.bookIds;
+    selectedCollectionIds.value = next.collectionIds;
+  },
+  getScrollContainer: () => pageEl.value
+});
+
 function clearSelection() {
   selectedIds.value = [];
   selectedCollectionIds.value = [];
@@ -910,6 +925,7 @@ function startSelection() {
 }
 
 function closeSelection() {
+  cancelSwipeSelect();
   selecting.value = false;
   clearSelection();
 }

@@ -8,16 +8,16 @@
           <span v-if="leadBook" class="md-shelf-cover-title line-clamp-3">{{ leadBook.title }}</span>
           <MdIcon v-else name="collections_bookmark" :size="36" />
         </div>
-        <span class="md-collection-badges" aria-hidden="true">
+        <span v-if="!selecting" class="md-collection-badges" aria-hidden="true">
           <span class="md-collection-badge"><span class="md-collection-badge-label">{{ t('{0} 册', { 0: books.length }) }}</span></span>
-          <span v-if="!selecting" class="md-collection-badge">
+          <span class="md-collection-badge">
             <MdIcon name="collections_bookmark" :size="14" />
             <span class="md-collection-badge-label">{{ t('系列') }}</span>
           </span>
         </span>
         <Transition name="md-select-badge">
-          <span v-if="selecting" class="md-cover-icon-badge md-select-badge" :class="{ 'is-selected': selected }" aria-hidden="true">
-            <MdIcon :name="selected ? 'check' : 'radio_button_unchecked'" />
+          <span v-if="selecting" class="md-select-badge" :class="{ 'is-selected': selected }" aria-hidden="true">
+            <MdIcon v-if="selected" name="check" />
           </span>
         </Transition>
         <span v-if="highlighted" class="md-collection-drop">{{ t('松开移入书库') }}</span>

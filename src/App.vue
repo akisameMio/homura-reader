@@ -1355,10 +1355,10 @@ function restoreSettingsFromHistory(event) {
 
 onMounted(async () => {
   window.addEventListener('popstate', restoreSettingsFromHistory);
-  let savedTheme = 'orchid';
+  let savedTheme = 'deep-purple';
   let savedMode = 'light';
   try {
-    savedTheme = localStorage.getItem('homura_theme_color') || 'orchid';
+    savedTheme = localStorage.getItem('homura_theme_color') || 'deep-purple';
     savedMode = localStorage.getItem('homura_surface_mode') || 'light';
   } catch (e) {}
 

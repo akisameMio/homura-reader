@@ -52,7 +52,7 @@ HOMURA 是本地优先、内容优先的 ACGN 阅读器。界面服务于「找�
 1. **沉浸但不神秘**：层级清楚，主要动作明确，随时知道当前位置与返回路径。
 2. **内容优先**：封面、书名、正文与漫画画面拥有最高视觉权重，控件不抢戏。
 3. **安静且可恢复**：可恢复错误写入 console，不打断阅读；**禁止**重新引入全局 toast、`alert`、`confirm` 或阻塞式弹窗。
-4. **跨表面一致**：10 套主题 × 白昼 / 夜间（含纯黑）以及阅读器羊皮纸 / 护眼绿纸面下都成立。
+4. **跨表面一致**：19 套主题 × 白昼 / 夜间（含纯黑）以及阅读器羊皮纸 / 护眼绿纸面下都成立。
 5. **桌面与触屏同源**：同一组件响应式适配，不维护两套互不一致的视觉语言。
 
 不可破坏的基线：
@@ -93,7 +93,7 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 夜间表面统一
 
 ### 2.3 主题与表面控制
 
-- **主题色**（`data-theme`）：`green / mint / cyan / blue / violet / orchid / sakura / red / amber / olive`（共 10 套）。
+- **主题色**（`data-theme`）：`red / pink / purple / deep-purple / indigo / blue / light-blue / cyan / teal / green / light-green / lime / yellow / amber / orange / deep-orange / brown / grey / blue-grey`（共 19 套）。
 - **表面模式**（`data-mode`）：`light / dark / auto`（跟随系统）；夜间支持纯黑开关（`data-black`）。
 - **阅读器纸面**（`.reader-surface[data-reader-mode]`）：`parchment`（羊皮纸）/ `green`（护眼绿）/ 跟随设置外观（`settings`）。
 - 组件**必须**通过 `theme.setThemeColor()`、`theme.setSurfaceMode()`、`theme.setPureBlackMode()`、`theme.setReaderSurfaceMode()` 切换，不得自行修改根节点或伪造局部主题。
@@ -459,7 +459,7 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 夜间表面统一
 - [ ] 主行动只有一个；其余操作使用 tonal / text / icon。
 - [ ] 图标按钮有 `title` 或 `aria-label`，命中区 `>=44px`；开关、选中项、菜单、抽屉具备正确 ARIA；无 `<div @click>` 伪按钮。
 - [ ] `390px`、`768px`、`899px`、`900px`、`1440px` 无横向溢出；手机底栏、FAB、sheet 与安全区互不遮挡。
-- [ ] Hover 只在 fine pointer 生效，触屏操作常显或可发现；10 套主题 × 白昼 / 夜间（含纯黑）及阅读器羊皮纸 / 护眼绿纸面文字与选中态可读。
+- [ ] Hover 只在 fine pointer 生效，触屏操作常显或可发现；19 套主题 × 白昼 / 夜间（含纯黑）及阅读器羊皮纸 / 护眼绿纸面文字与选中态可读。
 - [ ] `prefers-reduced-motion: reduce` 下动画正常收敛、无失效状态；重对象未进响应式深度代理。
 - [ ] 文案已通过 `useI18n()` 的 `t()` 接入 `src/locales/`。
 - [ ] `npm run typecheck` 与 `npm run build:vite` 通过，控制台无报错或 404；没有提交 `dist/`、`public/pdfjs/` 或构建产物。
@@ -471,7 +471,7 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 夜间表面统一
 | --- | --- |
 | 书架 / 卡片 | 空书架、筛选无结果、长标题、多选与拖入书库、390/1440 网格 |
 | 菜单 / sheet | 点击外部、`Esc`、关闭后焦点返回、手机拖拽双档位、背景滚动恢复 |
-| 主题 / 外观 | 10 套主题切换、白昼/夜间/跟随系统/纯黑、720ms reveal、原生标题栏同步 |
+| 主题 / 外观 | 19 套主题切换、白昼/夜间/跟随系统/纯黑、720ms reveal、原生标题栏同步 |
 | 阅读器 | LTR/RTL/竖排、单页/双页、翻页动画、进度恢复、工具栏自动隐藏 |
 | 导入 / 错误态 | 拖拽、文件选择、取消/重试、失败后界面可操作、console 记录可定位 |
 | Tauri / 窗口 | 启动不黑屏、全屏进出、标题栏随表面切换、macOS 内部滚动 |

@@ -30,7 +30,7 @@
       @cancel="closeSelection"
     />
   </Teleport>
-  <section ref="gridRef" class="md-shelf-grid relative" :aria-label="favoritesOnly ? t('收藏内容') : currentCollection ? t('书库：{0}', { 0: currentCollection.title }) : t('书架内容')" @contextmenu="onShelfContextMenu" @keydown="onShelfKeydown" @touchstart.passive="onBookTouchStart">
+  <section ref="gridRef" class="md-shelf-grid relative" :aria-label="favoritesOnly ? t('收藏内容') : currentCollection ? t('书库：{0}', { 0: currentCollection.title }) : t('书架内容')" @contextmenu="onShelfContextMenu" @keydown="onShelfKeydown" @pointerdown="onSwipePointerDown" @touchstart.passive="onBookTouchStart">
     <div
       v-if="!favoritesOnly && !currentCollection && featuredBooks.length"
       ref="featuredCell"
@@ -63,6 +63,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch, type PropType } from 'vue';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useShelfDialogs } from '../composables/useShelfDialogs.ts';
+import { useSwipeSelect } from '../composables/useSwipeSelect.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import { compareBookTitles, normalizeBookTitle } from '../services/bookTitles.ts';
 import { collectionPath } from '../services/collections.ts';
@@ -247,11 +248,25 @@ function navigateUp() {
 function openCollection(id: string, cover: HTMLElement | null = null, trigger: HTMLElement | null = null) {
   emit('open-collection', id, cover, trigger);
 }
+const { onPointerDown: onSwipePointerDown, cancelSwipeSelect } = useSwipeSelect({
+  enabled: () => selecting.value && !busy.value,
+  getItems: () => [
+    ...displayCollections.value.map(collection => ({ kind: 'collection' as const, id: collection.id })),
+    ...renderedBooks.value.map(book => ({ kind: 'book' as const, id: book.id }))
+  ],
+  getSelected: () => ({ bookIds: selectedIds.value, collectionIds: selectedCollectionIds.value }),
+  applySelected: next => {
+    selectedIds.value = next.bookIds;
+    selectedCollectionIds.value = next.collectionIds;
+  }
+});
+
 function clearSelection() { selectedIds.value = []; selectedCollectionIds.value = []; }
 function startSelection() {
   if (canSelect.value) selecting.value = true;
 }
 function closeSelection() {
+  cancelSwipeSelect();
   selecting.value = false;
   clearSelection();
 }
@@ -421,13 +436,12 @@ function onShelfKeydown(event: KeyboardEvent) {
 }
 
 function onBookTouchStart(event: TouchEvent) {
-  if (touchDrag.active || event.touches.length !== 1) return;
+  if (selecting.value || touchDrag.active || event.touches.length !== 1) return;
   const trigger = bookTrigger(event.target);
   if (!trigger) return;
 
   cancelTouchCandidate();
   const touch = event.touches[0];
-  if (selecting.value && !canTouchMoveBooks.value) return;
   if (!selecting.value && !hitsCover(trigger.cover, touch.clientX, touch.clientY)) return;
   touchContext = {
     trigger,

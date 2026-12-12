@@ -136,18 +136,13 @@ const iconStyle = computed(() => ({
   -webkit-user-select: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
+  font-optical-sizing: none;
+  text-rendering: geometricPrecision;
   font-variation-settings:
     'FILL' var(--md3-icon-fill, 0),
     'wght' 400,
     'GRAD' 0,
     'opsz' var(--md3-icon-opsz, 24);
-  transition: font-variation-settings 200ms cubic-bezier(0.2, 0, 0, 1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :where(.md3-icon) {
-    transition: none;
-  }
+  backface-visibility: hidden;
 }
 </style>

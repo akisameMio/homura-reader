@@ -183,3 +183,27 @@ test('底部导航栏样式默认悬浮胶囊，无效值忽略，合法切换�
     assert.equal(theme.mobileNavStyle, 'docked');
   }, { saved: { homura_mobile_nav_style: 'docked' } });
 });
+
+test('19 套 Material 主题均有明暗色阶，且旧主题名在启动脚本与 Store 中平滑迁移', async () => {
+  const { THEME_OPTIONS, normalizeThemeColor } = await import('../src/stores/theme.ts');
+  assert.equal(THEME_OPTIONS.length, 19);
+  for (const option of THEME_OPTIONS) {
+    assert.match(tokens, new RegExp(`\\[data-theme="${option.name}"\\]`));
+    assert.match(tokens, new RegExp(`\\[data-mode="dark"\\]\\[data-theme="${option.name}"\\]`));
+  }
+  assert.equal(normalizeThemeColor('orchid'), 'deep-purple');
+  assert.equal(normalizeThemeColor('violet'), 'indigo');
+  assert.equal(normalizeThemeColor('sakura'), 'pink');
+  assert.equal(normalizeThemeColor('mint'), 'teal');
+  assert.equal(normalizeThemeColor('olive'), 'lime');
+  assert.equal(normalizeThemeColor('unknown-theme'), 'deep-purple');
+
+  await fixture(({ theme, boot }) => {
+    boot();
+    assert.equal(document.documentElement.dataset.theme, 'deep-purple');
+    theme.setThemeColor('sakura');
+    assert.equal(theme.themeColor, 'pink');
+    assert.equal(document.documentElement.dataset.theme, 'pink');
+    assert.equal(localStorage.getItem('homura_theme_color'), 'pink');
+  }, { saved: { homura_theme_color: 'orchid' } });
+});

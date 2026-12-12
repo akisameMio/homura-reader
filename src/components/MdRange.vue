@@ -1,7 +1,13 @@
 <template>
   <div
     class="md-range"
-    :class="{ 'is-rtl': rtl, 'is-disabled': disabled, 'is-bubble': variant === 'bubble' }"
+    :class="{
+      'is-rtl': rtl,
+      'is-disabled': disabled,
+      'is-bubble': variant === 'bubble',
+      'is-discrete': isDiscrete,
+      'is-dragging': dragging
+    }"
     :style="{ '--md-range-progress': `${progress}%`, '--md-range-ratio': progress / 100 }"
   >
     <input
@@ -15,6 +21,10 @@
       :aria-label="ariaLabel || undefined"
       :aria-valuetext="ariaValueText || undefined"
       @input="onInput"
+      @pointerdown="onPointerDown"
+      @pointerup="onPointerEnd"
+      @pointercancel="onPointerEnd"
+      @blur="onPointerEnd"
     />
     <!-- 点阵胶囊轨道 + 竖条手柄；原生 input 透明覆盖，保留键盘与触控语义 -->
     <div class="md-range-track" aria-hidden="true">
@@ -28,15 +38,30 @@
           :style="{ left: `calc(20px + (100% - 40px) * ${tick.ratio})` }"
         ></span>
       </template>
+      <template v-else-if="isDiscrete">
+        <span
+          v-for="tick in ticks"
+          :key="tick.value"
+          class="md-range-stop"
+          :class="{
+            'is-filled': tick.value < currentValue - 1e-6,
+            'is-current': Math.abs(tick.value - currentValue) <= 1e-6
+          }"
+          :style="{ left: `calc(7px + (100% - 14px) * ${tick.ratio})` }"
+        ></span>
+      </template>
       <span class="md-range-thumb">
         <template v-if="variant === 'bubble'">{{ valueLabel || modelValue }}</template>
+      </span>
+      <span v-if="showValueIndicator && variant !== 'bubble'" class="md-range-indicator">
+        {{ valueLabel || modelValue }}
       </span>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 const props = defineProps({
   modelValue: { type: [Number, String], required: true },
@@ -46,6 +71,8 @@ const props = defineProps({
   disabled: { type: Boolean, default: false },
   rtl: { type: Boolean, default: false },
   variant: { type: String, default: 'dots' },
+  showTicks: { type: Boolean, default: false },
+  showValueIndicator: { type: Boolean, default: false },
   valueLabel: { type: String, default: '' },
   ariaLabel: { type: String, default: '' },
   ariaValueText: { type: String, default: '' }
@@ -60,10 +87,13 @@ function toNumber(value: number | string) {
 
 // 拖动时先更新本地值，让活动轨道紧跟手柄，不等父级下一帧回写。
 const currentValue = ref(toNumber(props.modelValue));
+const dragging = ref(false);
 
 watch(() => props.modelValue, value => {
   currentValue.value = toNumber(value);
 });
+
+const isDiscrete = computed(() => props.showTicks && props.variant !== 'bubble');
 
 const progress = computed(() => {
   const min = toNumber(props.min);
@@ -72,7 +102,7 @@ const progress = computed(() => {
   return Math.min(100, Math.max(0, ((currentValue.value - min) / (max - min)) * 100));
 });
 
-// 字号圆钮滑条按可取值打点；位置与手柄共用 20px 端点留白。
+// 按可取值生成离散刻度点；bubble 模式与 discrete 模式共用同一套刻度计算。
 const ticks = computed(() => {
   const min = toNumber(props.min);
   const max = toNumber(props.max);
@@ -85,9 +115,29 @@ const ticks = computed(() => {
   });
 });
 
+function detachWindowPointer() {
+  window.removeEventListener('pointerup', onPointerEnd);
+  window.removeEventListener('pointercancel', onPointerEnd);
+}
+
+function onPointerDown() {
+  if (props.disabled) return;
+  dragging.value = true;
+  detachWindowPointer();
+  window.addEventListener('pointerup', onPointerEnd, { once: true });
+  window.addEventListener('pointercancel', onPointerEnd, { once: true });
+}
+
+function onPointerEnd() {
+  dragging.value = false;
+  detachWindowPointer();
+}
+
 function onInput(event: Event) {
   const value = Number((event.target as HTMLInputElement).value);
   currentValue.value = value;
   emit('update:modelValue', value);
 }
+
+onBeforeUnmount(detachWindowPointer);
 </script>

@@ -13,7 +13,7 @@
 | 移动平台 | Android arm64-v8a / armeabi-v7a APK |
 | 核心链路 | 导入、原位置入库与智能存档、本地存档、恢复、书本详情、分页/滚动阅读、目录跳转、书签、进度记忆、多级书库、收藏、自定义封面、导入进度与失败重试、应用内更新、运行日志查看与导出均可用 |
 | 尚未完成 | 标签功能尚未实现 |
-| 质量保障 | 有 `node:test` + jsdom 单元测试（831 条）与 `vue-tsc` 类型检查；没有 ESLint 或 E2E，关键阅读流程仍需手动回归 |
+| 质量保障 | 有 `node:test` + jsdom 单元测试（832 条）与 `vue-tsc` 类型检查；没有 ESLint 或 E2E，关键阅读流程仍需手动回归 |
 | 许可 | MIT，完整条款见 [`LICENSE`](../LICENSE) |
 
 ## 功能概览
@@ -23,7 +23,7 @@
 - **多种阅读方式**：小说支持自动分页（含竖排与 EPUB 原书多栏精排）与长卷原书排版；漫画支持单页、双页、首页单排和上下条漫，提供 WebGL 卷页与长卷竖向进度条。
 - **本地进度记忆**：按书保存页码、阅读比例、方向、单双页、跟随原书排版、字号、字体（含独立西文字体与桌面系统字体）、行距、页边距和条漫尺寸，重开自动续读。
 - **导入进度与更新**：导入过程可取消、单本失败可重试，同名书会提示确认；支持原位置入库与智能阅读存档；应用内可检查、下载并安装新版本。
-- **Material Design 3 界面**：10 套主题色、白昼 / 夜间（支持纯黑）/ 跟随系统设置，阅读器另提供独立的羊皮纸 / 护眼绿纸面；桌面与窄屏分别适配，手机底栏支持悬浮胶囊与标准底栏切换。
+- **Material Design 3 界面**：19 套主题色、白昼 / 夜间（支持纯黑）/ 跟随系统设置，阅读器另提供独立的羊皮纸 / 护眼绿纸面；桌面与窄屏分别适配，手机底栏支持悬浮胶囊与标准底栏切换。
 - **多语言界面**：简体中文 / English / 日本語，阅读器、设置、书库与导入流程均已接入，切换即时生效并记忆选择。
 - **离线书库**：阅读与存储以本机为主，原文件、正文与封面不会上传。
 - **可选 WebDAV 同步**：默认关闭，仅向你指定的服务器同步进度、收藏与书库；各设备需自行导入相同原文件，排版设置保留在本机。
@@ -74,7 +74,7 @@
 
 ### 主题与表面
 
-10 套主题色：森系绿、薄荷青、海盐青、深海蓝、鸢尾紫、兰花紫（默认）、樱雾粉、落日赤陶、琥珀金、橄榄青。
+19 套主题色：红色、粉红、紫色、深紫（默认）、靛蓝、蓝色、浅蓝、青色、蓝绿、绿色、浅绿、青柠、黄色、琥珀、橙色、深橙、棕色、灰色、蓝灰。
 
 全局外观支持白昼、夜间（含纯黑偏好）与跟随系统设置；阅读器另提供独立的纸面模式：羊皮纸、护眼绿、冰川蓝或跟随设置外观。切换背景时会同步更新原生窗口标题栏和窗口底色。
 
@@ -144,12 +144,12 @@ homura-reader/
 │   │   ├── runtimeLogs.ts / runtimeLogExport.ts
 │   │   └── updates.ts / updateDownload.ts / external.ts / readerGestures.ts / archiveAccess.ts / sanitize.ts 等
 │   ├── locales/                # 界面文案：中文原文作 key，en / ja 覆盖
-│   ├── composables/            # 17 个：useImporter / useViewport / useShortcuts / useSheetDrag / useSheetSpring / useI18n /
+│   ├── composables/            # 18 个：useImporter / useViewport / useShortcuts / useSheetDrag / useSheetSpring / useI18n /
 │   │                           # useShelfDialogs / useScrollBounce / useDuplicateImport /
 │   │                           # useReaderBackDismiss / useAndroidBackExit / useSettingsTransition /
 │   │                           # useVolumeKeys / usePanelResizeTransition / useSpringExpand /
 │   │                           # useReaderChromeContrast / useVisibleBookCover
-│   └── components/             # 63 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
+│   └── components/             # 64 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
 │                               # ReaderModal、PaginatedView、WebtoonView、ReaderImagePreview、DesktopIsland、SettingsView 等
 ├── tests/                      # 103 个 .test.mjs（node:test + jsdom）
 ├── scripts/                    # check-dark-glow / free-dev-port / generate-icons / release-notes /
@@ -174,7 +174,7 @@ npm run build      # tauri build，Tauri 会先构建前端再打包安装包
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，831 条用例，覆盖解析、书名/作者排序与拼音搜索、同名识别、书库归属、目录分组、阅读手势、翻页几何、抽屉拖动、多语言、WebDAV 同步与阅读模式恢复 |
+| `npm test` | `node --experimental-strip-types --test tests/*.test.mjs`，832 条用例，覆盖解析、书名/作者排序与拼音搜索、同名识别、书库归属、目录分组、阅读手势、翻页几何、抽屉拖动、多语言、WebDAV 同步与阅读模式恢复 |
 | `npm run typecheck` | `vue-tsc --noEmit`，类型检查（当前 0 报错） |
 | `npm run dev:vite` | 只启动 Vite 开发服务器，端口固定为 `5173`，支持 HMR |
 | `npm run build:vite` | `check:dark-glow` + 构建前端到 `dist/`，是最快的构建验证 |
@@ -211,7 +211,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev pat
 开发和代码约束以仓库根目录的 [`AGENTS.md`](../AGENTS.md) 为准。提交前至少运行：
 
 ```bash
-npm test          # 单元测试（831 条）
+npm test          # 单元测试（832 条）
 npm run typecheck # vue-tsc 类型检查
 npm run build:vite
 ```
@@ -238,4 +238,4 @@ CI 只在推送 `v*` 标签或手动触发 `workflow_dispatch` 时运行，不�
 - 自定义书签仅保存在添加它的设备上。
 - 书架搜索支持书名、作者与拼音匹配，但标签筛选尚未实现。
 - macOS 安装包尚未签名/公证，首次启动需要手动放行。
-- 项目提供书名与作者检索、同名识别、书库归属、目录分组、手势判定、翻页几何、抽屉双档拖动、多语言词典、WebDAV 同步和阅读模式恢复等单元测试（`npm test`，831 条），配合 `npm run typecheck` 做类型检查；但没有 E2E、覆盖不到完整阅读流程，也没有 ESLint，改动后仍需执行构建并手动回归关键阅读流程。
+- 项目提供书名与作者检索、同名识别、书库归属、目录分组、手势判定、翻页几何、抽屉双档拖动、多语言词典、WebDAV 同步和阅读模式恢复等单元测试（`npm test`，832 条），配合 `npm run typecheck` 做类型检查；但没有 E2E、覆盖不到完整阅读流程，也没有 ESLint，改动后仍需执行构建并手动回归关键阅读流程。

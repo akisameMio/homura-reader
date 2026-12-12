@@ -6,31 +6,49 @@
 
 | seed | 名称 | primary | on-primary | primary-container | on-primary-container | secondary | secondary-container | on-secondary-container | tertiary | tertiary-container | on-tertiary-container |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| green | 森系绿 | #386A20 | #FFFFFF | #B8F397 | #042100 | #55624C | #D9E7CB | #131F0D | #386666 | #BBEBE8 | #002020 |
-| mint | 薄荷青 | #006A60 | #FFFFFF | #74F8E5 | #00201C | #4A635F | #CCE8E2 | #06201C | #456179 | #D0E4FF | #001D33 |
-| cyan | 海盐青 | #006874 | #FFFFFF | #9CEFF7 | #002023 | #486265 | #CBE7EA | #041F21 | #48627C | #D0E4FF | #001D34 |
-| blue | 深海蓝 | #0061A4 | #FFFFFF | #D1E4FF | #001D36 | #535F70 | #D7E3F7 | #101C2B | #6B5778 | #F2DAFF | #251431 |
-| violet | 鸢尾紫 | #4F5DA8 | #FFFFFF | #DFE0FF | #11184A | #5B5E72 | #E0E1F9 | #181A2C | #76546D | #FFD7F3 | #2D122A |
-| orchid | 兰花紫 | #7B4E9E | #FFFFFF | #F3DAFF | #2F0E4A | #685A71 | #F0DDF5 | #23182C | #7D5260 | #FFD8E4 | #31111D |
-| sakura | 樱雾粉 | #984061 | #FFFFFF | #FFD9E2 | #3E001D | #74565F | #FFD9E1 | #2B151C | #7C5635 | #FFDCC1 | #2E1500 |
-| red | 落日赤陶 | #9C4233 | #FFFFFF | #FFDAD4 | #410002 | #775650 | #FFDAD6 | #2C1512 | #705C2E | #F7DFA5 | #251A00 |
-| amber | 琥珀金 | #785900 | #FFFFFF | #FFDF9E | #261A00 | #6B5D3F | #F2E0BB | #231B04 | #4A6546 | #CCEBC3 | #05210A |
-| olive | 橄榄青 | #5D6100 | #FFFFFF | #E5EE8A | #1B1D00 | #60614B | #E6E6CF | #1C1D0C | #4B6078 | #D3E3FF | #041D34 |
+| red | 红色 | #AE2F25 | #FFFFFF | #FFD6D0 | #430000 | #775853 | #F7DCD7 | #321612 | #735D31 | #F3DFB9 | #2A1D00 |
+| pink | 粉红 | #AB2B4E | #FFFFFF | #FFD5DA | #410015 | #76575B | #F7DBDE | #32151A | #7B5835 | #FCDBBC | #311900 |
+| purple | 紫色 | #8C3B9B | #FFFFFF | #F8D2FF | #33073B | #6C596F | #EDDCF0 | #29172C | #835053 | #FFD5D7 | #3B0B13 |
+| deep-purple | 深紫 (默认) | #6C4AB2 | #FFFFFF | #E3DCFF | #240F48 | #625C76 | #E4DFF6 | #211A33 | #7E5066 | #FFD3E6 | #370C24 |
+| indigo | 靛蓝 | #485BAF | #FFFFFF | #D7E0FF | #10174D | #585F79 | #DBE2F9 | #171E35 | #755375 | #F5D5F5 | #310F32 |
+| blue | 蓝色 | #0066AD | #FFFFFF | #CBE5FF | #00203D | #4E6378 | #D3E5F8 | #0C2134 | #695780 | #E9D9FF | #27143B |
+| light-blue | 浅蓝 | #006A9C | #FFFFFF | #C4E7FF | #002236 | #4A6476 | #D1E6F6 | #062233 | #625983 | #E2DCFF | #22163F |
+| cyan | 青色 | #00707F | #FFFFFF | #AEEEFA | #00242A | #44676E | #CCE9EF | #00242A | #4E6087 | #D4E1FF | #0E1C42 |
+| teal | 蓝绿 | #007368 | #FFFFFF | #B0F0E6 | #002621 | #456863 | #CDEAE5 | #002621 | #396683 | #C4E7FF | #002236 |
+| green | 绿色 | #237629 | #FFFFFF | #C4EFC2 | #002803 | #526752 | #D7E9D6 | #102511 | #276C6F | #B8EDEF | #002527 |
+| light-green | 浅绿 | #477200 | #FFFFFF | #D0ECB8 | #142500 | #58664C | #DCE8D2 | #18240B | #2A6D66 | #B9EEE6 | #002622 |
+| lime | 青柠 | #626A00 | #FFFFFF | #DFE8AF | #1F2200 | #5F6348 | #E2E6CE | #1F2205 | #346D5A | #BEEEDC | #00261C |
+| yellow | 黄色 | #6F6500 | #FFFFFF | #EAE4AA | #242000 | #656246 | #E6E4CD | #242003 | #3D6C51 | #C4EDD3 | #002714 |
+| amber | 琥珀 | #7E5D00 | #FFFFFF | #F8DEA8 | #2A1D00 | #6B5F45 | #EDE2CC | #291D02 | #4C6A45 | #CFEBC9 | #072701 |
+| orange | 橙色 | #8F5300 | #FFFFFF | #FFD9B8 | #311900 | #725C48 | #F2DFCE | #2E1A05 | #5C6638 | #DDE7BF | #1C2300 |
+| deep-orange | 深橙 | #AD3207 | #FFFFFF | #FFD7CC | #3D0A00 | #765850 | #F7DCD5 | #32170F | #6F5F30 | #EEE1B9 | #281E00 |
+| brown | 棕色 | #7E594C | #FFFFFF | #F5DBD2 | #32170D | #715B53 | #F2DED7 | #2D1912 | #69603E | #E9E2C3 | #261F00 |
+| grey | 灰色 | #646361 | #FFFFFF | #E2E1DF | #201F1D | #61605E | #E4E3E1 | #201F1D | #5C6167 | #DDE2E8 | #1B2026 |
+| blue-grey | 蓝灰 | #4C6875 | #FFFFFF | #D2E5EE | #0A222D | #52636C | #D7E6ED | #11222A | #5D5D7A | #DEDFF9 | #1D1B36 |
 
 ## 2. 主题色 · 夜间（`html[data-mode="dark"][data-theme="x"]`）
 
 | seed | primary | on-primary | primary-container | on-primary-container | secondary | secondary-container | on-secondary-container | tertiary | tertiary-container | on-tertiary-container |
 |---|---|---|---|---|---|---|---|---|---|---|
-| green | #9CD67E | #0C3900 | #235100 | #B8F397 | #C0CCB4 | #3C4A33 | #D9E7CB | #A0CFCC | #1E4B49 | #BBEBE8 |
-| mint | #55DBCB | #003731 | #005047 | #74F8E5 | #B1CCC6 | #334B47 | #CCE8E2 | #ADCAE5 | #2D4960 | #D0E4FF |
-| cyan | #82D3DF | #00363D | #004F57 | #9CEFF7 | #B1CBCE | #314B4E | #CBE7EA | #B0C9E8 | #304964 | #D0E4FF |
-| blue | #A6C8FF | #003258 | #00497D | #D1E4FF | #BEC8DC | #3E4759 | #DAE2F9 | #DDBCEE | #543F5E | #F9D8FF |
-| violet | #BCC2FF | #1D2960 | #37458C | #DFE0FF | #C3C5DD | #434659 | #E0E1F9 | #E4BADB | #5D3B56 | #FFD7F3 |
-| orchid | #E2B6FD | #45205F | #5D347A | #F3DAFF | #D4C2DB | #504258 | #F0DDF5 | #EFB8C8 | #633B48 | #FFD8E4 |
-| sakura | #FFB1C8 | #5E1133 | #7B2949 | #FFD9E2 | #E3BDC6 | #5B3F47 | #FFD9E1 | #E7BE8C | #5E4218 | #FFDCC1 |
-| red | #FFB4A8 | #561F16 | #7B2E22 | #FFDAD4 | #E7BDB6 | #5B413C | #FFDAD6 | #E0C38C | #574500 | #F7DFA5 |
-| amber | #F5BE48 | #402D00 | #5B4300 | #FFDF9E | #D7C4A0 | #52452C | #F2E0BB | #B0CFA7 | #334D30 | #CCEBC3 |
-| olive | #D5D86D | #303300 | #464A00 | #E5EE8A | #C9C9B4 | #484835 | #E6E6CF | #B7C8E2 | #34485F | #D3E3FF |
+| red | #FFAB9F | #480705 | #6E221B | #FFDBD5 | #D8B8B3 | #553B37 | #F8DEDA | #D6C29A | #523F18 | #F5E2BF |
+| pink | #FFA8B5 | #47061A | #6D2033 | #FFDADE | #D8B7BB | #543A3E | #F7DDE0 | #DFBD9D | #593B1D | #FDDEC2 |
+| purple | #E9A9F5 | #380F3F | #592862 | #F9D7FF | #CDB9D0 | #4C3C4F | #EEDFF1 | #E7B6B7 | #5F3437 | #FFDADB |
+| deep-purple | #C8B7FF | #29164C | #453073 | #E6E0FF | #C2BDD7 | #433F55 | #E5E1F7 | #E2B5C9 | #5B3447 | #FFD8E9 |
+| indigo | #AFC1FF | #151D51 | #2C3979 | #DBE4FF | #B8C0DA | #3B4157 | #DDE4F9 | #D9B8D8 | #533654 | #F7D9F7 |
+| blue | #94CAFF | #002545 | #004272 | #D1E8FF | #AFC4D9 | #334456 | #D6E7F8 | #CCBBE3 | #493A5D | #EBDDFF |
+| light-blue | #84CEFF | #00273D | #004567 | #CBE9FF | #ABC5D7 | #2F4554 | #D4E8F6 | #C6BEE7 | #443C60 | #E6E0FF |
+| cyan | #7ED4E4 | #002A30 | #004953 | #B6F0FB | #A6C8CF | #29484E | #CFEAF0 | #B2C4EB | #334163 | #D9E5FF |
+| teal | #81D7CA | #002B26 | #004B43 | #B8F2E9 | #A7C9C3 | #2A4944 | #D0EBE6 | #A2CAE6 | #1F475F | #CBEAFF |
+| green | #99D798 | #002E04 | #0C4E13 | #CAF1C9 | #B3C8B2 | #364836 | #D9EAD9 | #98D0D2 | #094C4F | #BEF0F1 |
+| light-green | #ACD388 | #182A00 | #2D4A00 | #D5EEBF | #B9C6AD | #3B4731 | #DEE9D5 | #9AD1C9 | #0E4D47 | #BFF0E9 |
+| lime | #C2CD71 | #232700 | #3F4400 | #E3EBB7 | #C0C4A9 | #42452D | #E4E7D1 | #9FD1BE | #194D3D | #C4F0DF |
+| yellow | #D3C766 | #292500 | #484100 | #EDE7B3 | #C5C2A7 | #46432C | #E8E6D0 | #A6D0B6 | #234C35 | #CAEFD8 |
+| amber | #E6BE69 | #302100 | #523C00 | #FAE2B1 | #CCC0A6 | #4C412B | #EEE4CF | #B1CEAA | #304A2B | #D3EECD |
+| orange | #F9B471 | #371D00 | #5E3400 | #FFDEC0 | #D3BCA8 | #513E2D | #F3E1D1 | #C0CAA0 | #3F471F | #E0EAC4 |
+| deep-orange | #FFAC95 | #450D00 | #6E240E | #FFDCD1 | #D8B9B0 | #543B34 | #F7DED7 | #D2C49A | #4E4118 | #F1E4BF |
+| brown | #DDBCB0 | #361C13 | #54382E | #F7DFD6 | #D2BBB3 | #503D37 | #F3E0D9 | #CCC5A4 | #4A4224 | #ECE5C8 |
+| grey | #C5C4C2 | #252422 | #40403E | #E5E4E3 | #C2C1BE | #434240 | #E5E4E2 | #C0C5CB | #3F4348 | #E1E5EB |
+| blue-grey | #B0C8D4 | #112731 | #2D434E | #D7E8F0 | #B3C4CD | #36454C | #D9E7EE | #C0C1DD | #3F4057 | #E1E2FB |
 
 ## 3. 表面阶（`html[data-mode="x"]`）
 
@@ -147,7 +165,7 @@ Bottom sheet 的选型和完整契约见 [bottom-sheet-spec.md](./bottom-sheet-s
 | `.md-drawer-section` / `.md-drawer-group-head` | 抽屉分组与 label/value 行 |
 | `.md-drawer-list-item` / `.md-toc-page` | 目录列表与页码格；当前项使用 secondary-container 对 |
 | `.md-hit-target` | 把视觉更小的控件命中区补到至少 44px |
-| `.theme-swatch-grid` / `.theme-swatch-tile` | 10 套主题色板：可用宽度 `>=530px` 排成一行 10 列，不足时 5 列 × 2 行；约 44px 触控块，三阶切面圆点，选中态使用 primary 环与勾选 |
+| `.theme-swatch-grid` / `.theme-swatch-tile` | 19 套主题色板：可用宽度 `>=530px` 时自动换行，不足时按 5 列排列；约 44px 触控块，三阶切面圆点，选中态使用 primary 环与勾选 |
 | `.app-dvh` / `.safe-top` / `.safe-bottom` / `.mobile-tabbar` | 视口与安全区 |
 | `.card-remove-btn` | 卡片移除按钮：hover 显形，触屏常显 |
 | `.manga-page-img` | 漫画页滤镜 `var(--manga-filter)` + GPU 提升 |
@@ -161,7 +179,7 @@ Bottom sheet 的选型和完整契约见 [bottom-sheet-spec.md](./bottom-sheet-s
 
 | 文件 | 需要改的常量 |
 |---|---|
-| `src/assets/styles/tokens.css` | 10 套 `html[data-theme]` + 10 套 `html[data-mode="dark"][data-theme]` |
+| `src/assets/styles/tokens.css` | 19 套 `html[data-theme]` + 19 套 `html[data-mode="dark"][data-theme]` |
 | `src/stores/theme.ts` | `THEME_OPTIONS`（name / title / 三阶预览色）、`SURFACE_CANVAS`（`light` / `dark` / `black` 原生窗口画布色）、`SURFACE_MODE_OPTIONS` / `READER_SURFACE_MODE_OPTIONS` |
 | `src/components/ThemeSwatchGrid.vue` | 外观设置页的主题色板 |
 | `public/homura-boot.js` | 首帧恢复脚本里的 `canvases`（`{ light: '#F8FAFC', dark: '#0F1115' }` 与纯黑 `#000000`）与 `theme-color` meta |

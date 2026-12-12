@@ -251,13 +251,13 @@
       position: absolute;
       inset: 0;
       z-index: 3;
-      border: 2px solid transparent;
+      border: 2.5px solid transparent;
       border-radius: inherit;
+      background: transparent;
       pointer-events: none;
     }
 
-    .md-shelf-card:has(> .md-shelf-open:focus-visible) .md-shelf-cover::after,
-    .md-shelf-cover.is-selected::after {
+    .md-shelf-card:has(> .md-shelf-open:focus-visible) .md-shelf-cover::after {
       border-color: var(--md-primary);
     }
 
@@ -581,10 +581,9 @@
     }
     .md-library-text-button.is-drop-target { background: var(--md-primary-container); color: var(--md-on-primary-container); }
     .md-cover-icon-badge {
-      container-type: inline-size;
       display: grid;
       flex: none;
-      width: clamp(17px, 13%, 36px);
+      width: clamp(18px, 13%, 32px);
       aspect-ratio: 1;
       place-items: center;
       border-radius: 36%;
@@ -592,23 +591,59 @@
       color: var(--md-surface);
     }
     .md-cover-icon-badge .md3-icon {
-      width: 65cqi;
-      height: 65cqi;
-      font-size: 65cqi;
+      width: clamp(12px, 1.35vw, 18px);
+      height: clamp(12px, 1.35vw, 18px);
+      font-size: clamp(12px, 1.35vw, 18px);
     }
 
     .md-select-badge {
       position: absolute;
-      z-index: 2;
-      inset: 2.2% 3.2% auto auto;
+      z-index: 4;
+      inset: clamp(6px, 4.5%, 8px) auto auto clamp(6px, 4.5%, 8px);
+      display: grid;
+      place-items: center;
+      width: clamp(16px, 10.5%, 20px);
+      aspect-ratio: 1;
+      border-radius: 9999px;
+      border: 1.5px solid color-mix(in oklab, var(--md-on-surface) 32%, transparent);
+      background: color-mix(in oklab, var(--md-surface) 84%, transparent);
+      color: var(--md-on-primary);
+      box-shadow: 0 1px 3px color-mix(in oklab, var(--md-shadow-color) 18%, transparent);
       pointer-events: none;
     }
+    .md-select-badge .md3-icon {
+      width: clamp(11px, 1vw, 13px);
+      height: clamp(11px, 1vw, 13px);
+      font-size: clamp(11px, 1vw, 13px);
+    }
+    .md-select-badge.is-selected {
+      border-color: var(--md-primary);
+      background: var(--md-primary);
+      box-shadow: 0 2px 6px color-mix(in oklab, var(--md-primary) 38%, transparent);
+    }
 
+    .md-shelf-cover.is-selected {
+      box-shadow:
+        0 0 0 1px color-mix(in oklab, var(--md-primary) 26%, transparent),
+        0 4px 12px -4px color-mix(in oklab, var(--md-primary) 28%, transparent);
+    }
     .md-shelf-cover.is-selected::after {
-      box-shadow: inset 0 0 0 1px var(--md-surface);
+      border-color: var(--md-primary);
+      background: color-mix(in oklab, var(--md-primary) 12%, transparent);
     }
 
     @media (prefers-reduced-motion: no-preference) {
+      .md-shelf-cover::after {
+        transition:
+          border-color 180ms var(--md-ease-emphasized),
+          background-color 180ms var(--md-ease-emphasized);
+      }
+      .md-select-badge {
+        transition:
+          background-color 160ms var(--md-ease-emphasized),
+          border-color 160ms var(--md-ease-emphasized),
+          box-shadow 160ms var(--md-ease-emphasized);
+      }
       .md-shelf-card.is-selecting .md-shelf-cover {
         transition: box-shadow 200ms var(--md-ease-emphasized), transform 160ms var(--md-ease-spring);
       }
@@ -637,8 +672,12 @@
       }
     }
 
-    /* 触摸长按拖动时保持拖动光标 */
+    /* 触摸长按拖动时保持拖动光标；滑动多选时禁止误选页面文字 */
     .md-touch-dragging { cursor: grabbing; }
+    .md-swipe-selecting {
+      -webkit-user-select: none;
+      user-select: none;
+    }
     /* MD3 状态层：hover 8%，focus / pressed 10%，不做位移与悬浮投影。 */
     .md-card::after {
       content: '';

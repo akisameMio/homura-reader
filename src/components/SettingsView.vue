@@ -621,60 +621,23 @@
                 <h2 id="settings-text-heading">{{ t('文字与滚动') }}
                   <MdInfoHint :label="t('文字与滚动')">{{ t('每本书已有的阅读位置与排版记忆会继续保留。') }}</MdInfoHint>
                 </h2>
-                <div class="settings-list">
-                  <div class="settings-detail-font">
-                    <div class="settings-head">
-                      <span>{{ t('默认字号') }}</span>
-                      <b>{{ readerDefaults.fontSize }} px</b>
-                    </div>
-                    <div class="font-size-control">
-                      <MdIconButton
-                        type="button"
-                        class="settings-icon-button"
-                        :title="t('减小字号')"
-                        :aria-label="t('减小字号')"
-                        :disabled="readerDefaults.fontSize <= 14"
-                        @click="changeDefaultFont(-2)"
-                      >
-                        <MdIcon name="remove" />
-                      </MdIconButton>
-                      <MdRange
-                        class="settings-range settings-budget-range"
-                        :model-value="readerDefaults.fontSize"
-                        :min="14"
-                        :max="28"
-                        :step="2"
-                        :aria-label="t('默认字号')"
-                        :aria-value-text="`${readerDefaults.fontSize} px`"
-                        @update:model-value="setFontSize"
-                      />
-                      <MdIconButton
-                        type="button"
-                        class="settings-icon-button"
-                        :title="t('增大字号')"
-                        :aria-label="t('增大字号')"
-                        :disabled="readerDefaults.fontSize >= 28"
-                        @click="changeDefaultFont(2)"
-                      >
-                        <MdIcon name="add" />
-                      </MdIconButton>
-                    </div>
-                    <div class="settings-budget-presets" role="group" :aria-label="t('默认字号')">
-                      <button
-                        v-for="preset in DEFAULT_FONT_SIZE_PRESETS"
-                        :key="preset"
-                        type="button"
-                        class="settings-budget-chip"
-                        :class="{ 'is-selected': readerDefaults.fontSize === preset }"
-                        :aria-pressed="readerDefaults.fontSize === preset"
-                        @click="setFontSize(preset)"
-                      >
-                        {{ preset }} px
-                      </button>
-                    </div>
-                  </div>
+                <SettingsSliderCard
+                  glyph="Aa"
+                  :title="t('默认字号')"
+                  :value-text="`${readerDefaults.fontSize} px`"
+                  :model-value="readerDefaults.fontSize"
+                  :min="14"
+                  :max="28"
+                  :step="2"
+                  :decrease-label="t('减小字号')"
+                  :increase-label="t('增大字号')"
+                  :decrease-disabled="readerDefaults.fontSize <= 14"
+                  :increase-disabled="readerDefaults.fontSize >= 28"
+                  @update:model-value="setFontSize"
+                  @step="delta => changeDefaultFont(delta * 2)"
+                />
+                <div v-if="isAndroid" class="settings-list">
                   <MdSwitch
-                    v-if="isAndroid"
                     class="settings-list-row"
                     :model-value="settings.volumeKeysTurnPage"
                     :title="t('音量加键上一页、音量减键下一页')"
@@ -773,58 +736,22 @@
                       <b>{{ t('自动转存常读作品') }}</b>
                     </span>
                   </MdSwitch>
-                  <div class="settings-detail-font settings-budget-control">
-                    <div class="settings-head">
-                      <span>{{ t('自动转存预算') }}</span>
-                      <b>{{ smartStorageBudgetText }}</b>
-                    </div>
-                    <div class="font-size-control">
-                      <MdIconButton
-                        type="button"
-                        class="settings-icon-button"
-                        :title="t('减少转存预算')"
-                        :aria-label="t('减少转存预算')"
-                        :disabled="settings.smartStorageBudgetMb <= SMART_STORAGE_BUDGET_STOPS[0]"
-                        @click="stepSmartStorageBudget(-1)"
-                      >
-                        <MdIcon name="remove" />
-                      </MdIconButton>
-                      <MdRange
-                        class="settings-range settings-budget-range"
-                        :model-value="smartStorageBudgetIndex"
-                        :min="0"
-                        :max="SMART_STORAGE_BUDGET_STOPS.length - 1"
-                        :step="1"
-                        :aria-label="t('自动转存预算')"
-                        :aria-value-text="smartStorageBudgetText"
-                        @update:model-value="setSmartStorageBudgetIndex"
-                      />
-                      <MdIconButton
-                        type="button"
-                        class="settings-icon-button"
-                        :title="t('增加转存预算')"
-                        :aria-label="t('增加转存预算')"
-                        :disabled="settings.smartStorageBudgetMb >= SMART_STORAGE_BUDGET_STOPS[SMART_STORAGE_BUDGET_STOPS.length - 1]"
-                        @click="stepSmartStorageBudget(1)"
-                      >
-                        <MdIcon name="add" />
-                      </MdIconButton>
-                    </div>
-                    <div class="settings-budget-presets" role="group" :aria-label="t('自动转存预算')">
-                      <button
-                        v-for="preset in SMART_STORAGE_BUDGET_PRESETS"
-                        :key="preset"
-                        type="button"
-                        class="settings-budget-chip"
-                        :class="{ 'is-selected': settings.smartStorageBudgetMb === preset }"
-                        :aria-pressed="settings.smartStorageBudgetMb === preset"
-                        @click="settings.setSmartStorageBudget(preset)"
-                      >
-                        {{ formatSmartStorageBudget(preset) }}
-                      </button>
-                    </div>
-                  </div>
                 </div>
+                <SettingsSliderCard
+                  icon="database"
+                  :title="t('自动转存预算')"
+                  :value-text="smartStorageBudgetText"
+                  :model-value="smartStorageBudgetIndex"
+                  :min="0"
+                  :max="SMART_STORAGE_BUDGET_STOPS.length - 1"
+                  :step="1"
+                  :decrease-label="t('减少转存预算')"
+                  :increase-label="t('增加转存预算')"
+                  :decrease-disabled="settings.smartStorageBudgetMb <= SMART_STORAGE_BUDGET_STOPS[0]"
+                  :increase-disabled="settings.smartStorageBudgetMb >= SMART_STORAGE_BUDGET_STOPS[SMART_STORAGE_BUDGET_STOPS.length - 1]"
+                  @update:model-value="setSmartStorageBudgetIndex"
+                  @step="stepSmartStorageBudget"
+                />
               </section>
               <section v-if="diskSegments" class="settings-detail-group" aria-labelledby="settings-usage-heading">
                 <h2 id="settings-usage-heading">{{ t('本机用量') }}</h2>
@@ -1157,12 +1084,12 @@ import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
-import MdRange from './MdRange.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdSwitch from './MdSwitch.vue';
 import ThemeSwatchGrid from './ThemeSwatchGrid.vue';
 import SettingsInterfacePreview from './SettingsInterfacePreview.vue';
 import SettingsSelectRow from './SettingsSelectRow.vue';
+import SettingsSliderCard from './SettingsSliderCard.vue';
 import SyncSettings from './SyncSettings.vue';
 import RuntimeLogsSettings from './RuntimeLogsSettings.vue';
 import DesktopScrollbar from './DesktopScrollbar.vue';
@@ -1406,9 +1333,7 @@ function setFontSize(value: number | string) {
 }
 
 
-const DEFAULT_FONT_SIZE_PRESETS = [14, 16, 18, 20, 24] as const;
 const SMART_STORAGE_BUDGET_STOPS = [64, 128, 256, 512, 1024, 1536, 2048, 3072, 4096] as const;
-const SMART_STORAGE_BUDGET_PRESETS = [256, 512, 1024, 2048, 4096] as const;
 
 function formatSmartStorageBudget(mb: number) {
   if (mb >= 1024) {
@@ -2384,12 +2309,6 @@ onBeforeUnmount(() => {
   }
 }
 
-.font-size-control {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
 .settings-icon-button {
   display: grid;
   place-items: center;
@@ -2408,12 +2327,6 @@ onBeforeUnmount(() => {
   width: 20px;
   height: 20px;
   font-size: 20px;
-}
-
-.settings-range {
-  width: 100%;
-  min-width: 0;
-  flex: 1;
 }
 
 .settings-value-copy {
@@ -2857,6 +2770,10 @@ onBeforeUnmount(() => {
   margin-bottom: 28px;
 }
 
+.settings-detail-group > :is(.settings-list, .settings-slider-card) + :is(.settings-list, .settings-slider-card) {
+  margin-top: 12px;
+}
+
 .settings-detail-group > h2 {
   display: flex;
   align-items: center;
@@ -3210,75 +3127,7 @@ button.settings-list-row {
   font-size: 22px;
 }
 
-.settings-detail-font {
-  padding: var(--md-space-150) var(--md-space-250);
-}
 
-.settings-detail-font .settings-head {
-  align-items: center;
-  margin-bottom: 12px;
-  font-size: 16px;
-}
-
-.settings-detail-font .settings-head b {
-  font-size: 14px;
-  color: var(--md-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-.settings-budget-range :deep(.md-range-track) {
-  height: 12px;
-  background: var(--md-surface-highest);
-}
-
-.settings-budget-range :deep(.md-range-track::before) {
-  display: none;
-}
-
-.settings-budget-range :deep(.md-range-fill) {
-  background-image: none;
-}
-
-.settings-budget-range :deep(.md-range-thumb) {
-  height: 28px;
-}
-
-.settings-budget-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.settings-budget-chip {
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
-  border-radius: 999px;
-  background: var(--md-surface-low);
-  color: var(--md-on-surface-variant);
-  font-size: 12px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition:
-    background-color var(--md-duration-short) var(--md-ease-emphasized),
-    border-color var(--md-duration-short) var(--md-ease-emphasized),
-    color var(--md-duration-short) var(--md-ease-emphasized);
-}
-
-.settings-budget-chip.is-selected {
-  border-color: transparent;
-  background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
-  font-weight: 600;
-}
-
-@media (max-width: 899px) {
-  .settings-budget-chip {
-    min-height: 44px;
-  }
-}
 
 .settings-detail .settings-list-row > .settings-text-button {
   flex: none;
@@ -3637,9 +3486,6 @@ button.settings-list-row {
     gap: 12px;
   }
 
-  .settings-detail-font {
-    padding-inline: var(--md-space-200);
-  }
 
   .settings-import-diagram {
     gap: 10px;

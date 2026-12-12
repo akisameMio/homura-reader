@@ -137,7 +137,7 @@ footerClass?: string         // 固定底栏附加样式
 - **满帧手势与 Reduced Motion**
   - 拖拽、弹簧与形变仅操作 GPU 合成属性（`transform`、`opacity`、`clip-path`）并在 rAF 中直接更新 DOM style，严禁每帧写 Vue 响应式 `ref` 触发重渲染；重对象（`Animation`、timer、DOM ref）一律用 `shallowRef`，卸载时完整清理监听与动画。
   - 所有进出场、拖拽吸附、骨架屏与胶囊形变必须适配 `prefers-reduced-motion: reduce`，跳过过渡直接落位且不丢失焦点或滚动锁释放。
-- **十套主题与夜间零泛光**
+- **十九套主题与夜间零泛光**
   - 外壳、卡片、文字、遮罩全部使用 `--md-*` token 或 `color-mix(in oklab, ...)`，禁止新增硬编码 hex / `rgb()` / Tailwind 透明度修饰符（`bg-[var(--md-surface)]/92`）。
   - 投影统一使用 `var(--md-shadow-color-soft)`，遮罩统一使用 `var(--md-shadow-color)`，严禁把 `--md-on-surface` / `--md-on-surface-variant` 用作阴影或遮罩色，提交前必须通过 `npm run check:dark-glow`。
 

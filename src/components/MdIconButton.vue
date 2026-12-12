@@ -231,8 +231,9 @@ onBeforeUnmount(() => {
   background: var(--icon-button-background, transparent);
   box-shadow: var(--icon-button-shadow, none);
   pointer-events: none;
-  transform: scale(var(--icon-button-scale, 1));
+  transform: translate3d(0, 0, 0) scale(var(--icon-button-scale, 1));
   transform-origin: center;
+  backface-visibility: hidden;
 }
 
 .md-elastic-icon-button:disabled .md-icon-button-face {

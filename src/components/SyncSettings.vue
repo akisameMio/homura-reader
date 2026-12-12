@@ -149,7 +149,6 @@
       <h2 id="sync-remote-library-title">{{ t('远程书籍') }}<MdInfoHint :label="t('远程书籍')"><p>{{ t('直接将 WebDAV 目录中的 EPUB、CBZ、ZIP、PDF、TXT 与 Markdown 同步到书架，阅读时按需读取，不占用本地原文件空间。') }}</p></MdInfoHint></h2>
       <div class="sync-card remote-library-card">
         <div class="connection-card">
-          <MdIcon name="cloud" />
           <div class="connection-copy">
             <strong>{{ t('书架已同步 {0} 本云端作品', { 0: remoteShelfCount }) }}</strong>
             <span v-if="remoteBusy">{{ t('正在扫描远程书目…') }}</span>
@@ -166,66 +165,31 @@
             </button>
           </div>
         </div>
-        <div class="remote-cache-control">
-          <div class="remote-cache-head">
-            <span>{{ t('云端缓存上限') }}</span>
-            <b>{{ remoteCacheBudgetText }}</b>
-          </div>
-          <div class="remote-cache-slider">
-            <MdIconButton
-              type="button"
-              class="remote-cache-step"
-              :title="t('减少云端缓存上限')"
-              :aria-label="t('减少云端缓存上限')"
-              :disabled="remoteCacheBudgetMb <= REMOTE_CACHE_STOPS[0]"
-              @click="stepRemoteCacheBudget(-1)"
-            >
-              <MdIcon name="remove" />
-            </MdIconButton>
-            <MdRange
-              class="remote-cache-range"
-              :model-value="remoteCacheBudgetIndex"
-              :min="0"
-              :max="REMOTE_CACHE_STOPS.length - 1"
-              :step="1"
-              :aria-label="t('云端缓存上限')"
-              :aria-value-text="remoteCacheBudgetText"
-              @update:model-value="setRemoteCacheBudgetIndex"
-            />
-            <MdIconButton
-              type="button"
-              class="remote-cache-step"
-              :title="t('增加云端缓存上限')"
-              :aria-label="t('增加云端缓存上限')"
-              :disabled="remoteCacheBudgetMb >= REMOTE_CACHE_STOPS[REMOTE_CACHE_STOPS.length - 1]"
-              @click="stepRemoteCacheBudget(1)"
-            >
-              <MdIcon name="add" />
-            </MdIconButton>
-          </div>
-          <div class="remote-cache-footer">
-            <div class="remote-cache-presets" role="group" :aria-label="t('云端缓存上限')">
-              <button
-                v-for="preset in REMOTE_CACHE_PRESETS"
-                :key="preset"
-                type="button"
-                class="remote-cache-chip"
-                :class="{ 'is-selected': remoteCacheBudgetMb === preset }"
-                :aria-pressed="remoteCacheBudgetMb === preset"
-                @click="setRemoteCacheBudget(preset)"
-              >
-                {{ formatCacheBudget(preset) }}
-              </button>
-            </div>
-            <div class="remote-cache-usage">
-              <span aria-live="polite">{{ t('已缓存 {0}', { 0: remoteCacheUsedText }) }}</span>
-              <button v-if="remoteCacheUsedBytes > 0" type="button" class="md-text-button remote-cache-clear" :disabled="clearingRemoteCache" @click="clearRemoteCache">
-                {{ t('清空缓存') }}
-              </button>
-            </div>
-          </div>
-        </div>
       </div>
+      <SettingsSliderCard
+        icon="cloud"
+        :title="t('云端缓存上限')"
+        :value-text="remoteCacheBudgetText"
+        :model-value="remoteCacheBudgetIndex"
+        :min="0"
+        :max="REMOTE_CACHE_STOPS.length - 1"
+        :step="1"
+        :decrease-label="t('减少云端缓存上限')"
+        :increase-label="t('增加云端缓存上限')"
+        :decrease-disabled="remoteCacheBudgetMb <= REMOTE_CACHE_STOPS[0]"
+        :increase-disabled="remoteCacheBudgetMb >= REMOTE_CACHE_STOPS[REMOTE_CACHE_STOPS.length - 1]"
+        @update:model-value="setRemoteCacheBudgetIndex"
+        @step="stepRemoteCacheBudget"
+      >
+        <template #footer>
+          <div class="remote-cache-usage">
+            <span aria-live="polite">{{ t('已缓存 {0}', { 0: remoteCacheUsedText }) }}</span>
+            <button v-if="remoteCacheUsedBytes > 0" type="button" class="md-text-button remote-cache-clear" :disabled="clearingRemoteCache" @click="clearRemoteCache">
+              {{ t('清空缓存') }}
+            </button>
+          </div>
+        </template>
+      </SettingsSliderCard>
     </section>
 
     <WebDavBrowser v-if="sync.config.url" :trust="sync.trust" :url="sync.config.url" :username="sync.config.username"
@@ -269,16 +233,15 @@ import { useI18n } from '../composables/useI18n.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
-import MdRange from './MdRange.vue';
 import MdSwitch from './MdSwitch.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
+import SettingsSliderCard from './SettingsSliderCard.vue';
 import WebDavBrowser from './WebDavBrowser.vue';
 import { needsWebDavHttpApproval, normalizeWebDavUrl, WebDavError } from '../services/webdav.ts';
 import { WebDavBooksClient } from '../services/webdavBooks.ts';
 import { bytesToBase64, canUseNativeBridge } from '../services/nativeRuntime.ts';
 
 const REMOTE_CACHE_STOPS = [64, 128, 256, 512, 1024, 2048, 4096] as const;
-const REMOTE_CACHE_PRESETS = [128, 256, 512, 1024, 2048] as const;
 
 const sync = useSyncStore();
 const shelf = useShelfStore();
@@ -649,84 +612,6 @@ async function disconnect() {
 .remote-sync-error { color: var(--md-error) !important; }
 .remote-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
 .remote-library-card { overflow: hidden; }
-.remote-cache-control {
-  padding: 18px 24px 20px;
-  border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
-}
-.remote-cache-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
-  font-size: 15px;
-  font-weight: 500;
-}
-.remote-cache-head b {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--md-primary);
-  font-variant-numeric: tabular-nums;
-}
-.remote-cache-slider {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.remote-cache-step {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--md-on-surface-variant);
-  cursor: pointer;
-}
-.remote-cache-step .md3-icon { width: 20px; height: 20px; font-size: 20px; }
-.remote-cache-range { flex: 1; min-width: 0; }
-.remote-cache-range :deep(.md-range-track) { height: 12px; background: var(--md-surface-highest); }
-.remote-cache-range :deep(.md-range-track::before) { display: none; }
-.remote-cache-range :deep(.md-range-fill) { background-image: none; }
-.remote-cache-range :deep(.md-range-thumb) { height: 28px; }
-.remote-cache-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 14px;
-  margin-top: 10px;
-}
-.remote-cache-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.remote-cache-chip {
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
-  border-radius: 999px;
-  background: var(--md-surface-low);
-  color: var(--md-on-surface-variant);
-  font-size: 12px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition:
-    background-color var(--md-duration-short) var(--md-ease-emphasized),
-    border-color var(--md-duration-short) var(--md-ease-emphasized),
-    color var(--md-duration-short) var(--md-ease-emphasized);
-}
-.remote-cache-chip.is-selected {
-  border-color: transparent;
-  background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
-  font-weight: 600;
-}
 .remote-cache-usage {
   display: inline-flex;
   align-items: center;
@@ -743,6 +628,7 @@ async function disconnect() {
 
 .sync-settings { min-width: 0; }
 .sync-group { min-width: 0; margin-bottom: 28px; }
+.sync-group > :is(.sync-card, .settings-slider-card) + :is(.sync-card, .settings-slider-card) { margin-top: 12px; }
 .sync-group > h2 { display: flex; align-items: center; gap: 8px; margin: 0 16px 12px; color: var(--md-on-surface-variant); font-size: 13px; font-weight: 600; }
 .sync-card { min-width: 0; border-radius: 28px; background: var(--md-surface); color: var(--md-on-surface); }
 .sync-fields { overflow: hidden; padding: 0; border-radius: 24px; }
