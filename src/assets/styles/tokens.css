@@ -47,7 +47,7 @@
       --md-tertiary-container: #FFD5D7;
       --md-on-tertiary-container: #3B0B13;
     }
-    :root,
+    :where(:root),
     [data-theme="deep-purple"] {
       --md-primary: #6C4AB2;
       --md-on-primary: #FFFFFF;

@@ -37,9 +37,11 @@
           <span class="surface-mode-meta">
             <span class="surface-mode-meta-head">
               <span class="surface-mode-note">{{ t(option.label) }}</span>
-              <span v-if="selectedValue === option.value" class="surface-mode-check" aria-hidden="true">
-                <MdIcon name="check" />
-              </span>
+              <Transition name="surface-check">
+                <span v-if="selectedValue === option.value" class="surface-mode-check" aria-hidden="true">
+                  <MdIcon name="check" />
+                </span>
+              </Transition>
             </span>
             <span class="surface-mode-description">{{ optionDescription(option) }}</span>
           </span>
@@ -94,9 +96,11 @@
               <span v-if="isReader && option.value === 'settings'" class="surface-mode-badge">{{ t('跟随') }}</span>
             </template>
           </span>
-          <span v-if="selectedValue === option.value && !(cards && isReader)" class="surface-mode-check" aria-hidden="true">
-            <MdIcon name="check" />
-          </span>
+          <Transition name="surface-check">
+            <span v-if="selectedValue === option.value && !(cards && isReader)" class="surface-mode-check" aria-hidden="true">
+              <MdIcon name="check" />
+            </span>
+          </Transition>
         </span>
 
         <span class="surface-mode-meta">
@@ -105,9 +109,11 @@
               <MdIcon :name="option.icon" />
             </span>
             <span class="surface-mode-note">{{ t(option.label) }}</span>
-            <span v-if="cards && isReader && selectedValue === option.value" class="surface-mode-check" aria-hidden="true">
-              <MdIcon name="check" />
-            </span>
+            <Transition name="surface-check">
+              <span v-if="cards && isReader && selectedValue === option.value" class="surface-mode-check" aria-hidden="true">
+                <MdIcon name="check" />
+              </span>
+            </Transition>
           </span>
           <span v-if="cards && isReader" class="surface-mode-description">{{ optionDescription(option) }}</span>
         </span>
@@ -495,8 +501,33 @@ function selectFollowSurfaceMode(
   border-radius: 20px;
   background: var(--md-surface);
   transition:
-    border-color var(--md-duration-short) var(--md-ease-emphasized),
-    background-color var(--md-duration-short) var(--md-ease-emphasized);
+    border-color var(--md-duration-medium) var(--md-ease-emphasized),
+    background-color var(--md-duration-medium) var(--md-ease-emphasized),
+    transform 120ms var(--md-ease-emphasized);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .is-cards button.surface-mode-option:active {
+    transform: scale(0.98);
+  }
+
+  .surface-check-enter-active {
+    transition:
+      opacity 180ms var(--md-ease-emphasized),
+      transform 220ms var(--md-ease-emphasized);
+  }
+
+  .surface-check-leave-active {
+    transition:
+      opacity 120ms var(--md-ease-emphasized),
+      transform 140ms var(--md-ease-emphasized);
+  }
+
+  .surface-check-enter-from,
+  .surface-check-leave-to {
+    opacity: 0;
+    transform: scale(0.55);
+  }
 }
 
 .is-cards .surface-mode-option.is-selected {

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use tauri::{Manager, WindowEvent};
 
 mod android_proxy;
+mod backgrounds;
 mod chm_archive;
 mod cover_thumb;
 mod desktop_archive;
@@ -177,6 +178,9 @@ pub fn run() {
             chm_archive::chm_close,
             chm_archive::chm_clear_book,
             chm_archive::chm_clear_all,
+            backgrounds::save_background,
+            backgrounds::resolve_background,
+            backgrounds::delete_background,
             page_snapshot::capture_page_snapshot,
         ])
         .setup(|app| {

@@ -730,3 +730,17 @@ test('截屏遮罩擦除跳过整格 footer-side，只擦除历史按钮和剩�
   assert.equal(containsPoint(48, 763), true);
   assert.equal(containsPoint(830, 763), true);
 }));
+
+test('关闭自定义背景时等待淡出结束，避免把残影缓存为无背景纸面', () => fixture(async ({ stage }) => {
+  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 390, height: 800 });
+  let calls = 0;
+  window.__TAURI__ = { core: { invoke: async () => { calls++; return null; } } };
+  const layer = document.createElement('div');
+  layer.className = 'custom-background custom-background-fade-leave-active';
+  stage.append(layer);
+  assert.equal(await captureNativeStageSnapshot(stage), null);
+  assert.equal(calls, 0);
+  layer.remove();
+  await captureNativeStageSnapshot(stage);
+  assert.equal(calls, 1);
+}));

@@ -71,9 +71,9 @@
 | shadow-color-soft | shadow-color 52% + surface | 同 shadow-color（夜间不再变亮） |
 | manga-filter | none | brightness(0.92) |
 
-### 阅读器独立纸面 token（`.reader-surface[data-reader-mode="parchment|green"]`）
+### 阅读器独立纸面 token（`.reader-surface[data-reader-mode="parchment|green|blue"]`）
 
-全局 `warm` 表面已取消（历史 `warm` 偏好自动回落为 `light`），暖调与护眼纸面独立归属阅读器纸面模式（`homura_reader_surface_mode`：`parchment` / `green` / `settings`）：
+全局 `warm` 表面已取消（历史 `warm` 偏好自动回落为 `light`），暖调与护眼纸面独立归属阅读器纸面模式（`homura_reader_surface_mode`：`parchment` / `green` / `blue` / `settings`）：
 
 | token | parchment（羊皮纸） | green（护眼绿） |
 |---|---|---|
@@ -83,6 +83,8 @@
 | `--md-reader-ink-faint` | ink 42% + paper | ink 42% + paper |
 | `--md-reader-rule` | `#D3C09E`（`--md-parchment-rule`） | `#C4D4B7`（`--md-reader-green-rule`） |
 | `--manga-filter` | none | none |
+
+冰川蓝沿用同一组纸面与墨色变量，取值来自 `--md-reader-blue-*`。
 
 ### 书架装饰
 
@@ -172,6 +174,7 @@ Bottom sheet 的选型和完整契约见 [bottom-sheet-spec.md](./bottom-sheet-s
 | `.book-spine-shadow` | 双页中缝阴影（夜间单独加深） |
 | `.reader-gesture-layer` | 阅读手势层 `touch-action: none; overscroll-behavior: contain` |
 | `.surface-wipe` | 切换阅读模式时的整屏擦除层（z 9999） |
+| `.custom-background` | 主页和预览使用 `--md-surface-low`，阅读纸面使用 `--md-reader-paper`。底图与遮罩不接收手势，解码后淡入 220ms、淡出 180ms |
 | `.stage-buffer-layer` | 漫画双缓冲层，`will-change: transform, opacity` |
 | `.no-scrollbar` | 隐藏滚动条但可滚动 |
 

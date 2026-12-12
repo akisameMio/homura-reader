@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-backgrounds"
+description = "允许主窗口保存、定位和删除本机背景图"
+commands.allow = ["save_background", "resolve_background", "delete_background"]

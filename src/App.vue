@@ -17,6 +17,9 @@
     :inert="readerOpening || !!reader.currentBook || bookDetailOpen || collectionDetailOpen"
     @wheel="onLibraryWheel"
   >
+    <Transition name="custom-background-fade">
+      <div v-if="homeBackground" :key="homeBackground.assetId" class="custom-background" :style="homeBackground.style" aria-hidden="true"></div>
+    </Transition>
     <SideNav :active="activeNav" @nav="onRailNav" />
 
     <div
@@ -96,7 +99,7 @@
           <EmptyShelf v-else @pick-files="pickFiles" @pick-folder="openFolderPicker" />
         </main>
         <DesktopScrollbar :target="libraryScrollRef" />
-        <ShelfBackdrop v-if="activeNav === 'shelf'" />
+        <ShelfBackdrop v-if="activeNav === 'shelf' && !homeBackground" />
       </template>
     </div>
   </div>
@@ -269,6 +272,7 @@
 <script setup>
 import { ref, shallowRef, reactive, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useThemeStore } from './stores/theme.ts';
+import { useBackground } from './composables/useBackground.ts';
 import { useShelfStore } from './stores/shelf.ts';
 import { useReaderStore } from './stores/reader.ts';
 import { useSettingsStore } from './stores/settings.ts';
@@ -331,6 +335,7 @@ import { canUseNativePdf } from './services/nativeArchive.ts';
 const { t } = useI18n();
 
 const theme = useThemeStore();
+const { background: homeBackground } = useBackground(() => theme.homeBackground, () => theme.effectiveSurfaceMode === 'dark');
 const shelf = useShelfStore();
 const reader = useReaderStore();
 const settings = useSettingsStore();

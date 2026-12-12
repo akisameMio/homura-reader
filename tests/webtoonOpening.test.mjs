@@ -160,6 +160,7 @@ async function loadReaderModal(vue) {
       const match = specifier.match(/\/([^/]+)\.vue$/);
       return `const ${match[1]} = { render: () => null };`;
     }
+    if (specifier.startsWith('../')) return line.replace(specifier, new URL('../src/components/' + specifier, import.meta.url).href);
     return line;
   });
   const { code } = await transform(compiled, { loader: 'ts', format: 'esm', target: 'esnext' });

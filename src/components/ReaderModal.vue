@@ -8,7 +8,11 @@
   >
     <div ref="clipEl" class="reader-morph-clip">
       <div class="reader-morph-surround" aria-hidden="true"></div>
-      <div ref="surfaceEl" class="reader-morph-surface transition-colors duration-200" aria-hidden="true"></div>
+      <div ref="surfaceEl" class="reader-morph-surface transition-colors duration-200" aria-hidden="true">
+        <Transition name="custom-background-fade">
+          <div v-if="background && reader.layoutConfig.direction === 'vertical'" :key="background.assetId" class="custom-background" :style="background.style"></div>
+        </Transition>
+      </div>
       <div ref="contentEl" class="reader-morph-content flex flex-col">
         <div
           v-if="isCompact && !!reader.currentBook && !nativePredictiveBackSupported"
@@ -41,6 +45,7 @@
           :inert="ui.readerDrawerOpen"
         >
           <WebtoonView
+            :has-background="!!background"
             v-if="reader.layoutConfig.direction === 'vertical'"
             :key="'webtoon-' + reader.currentBook?.id"
             :opening="opening"
@@ -48,6 +53,7 @@
           />
           <template v-else>
             <PaginatedView
+              :background="background"
               :key="'paginated-' + reader.currentBook?.type + '-' + reader.currentBook?.id"
               :opening="opening"
               @first-frame="onFirstFrame"
@@ -161,6 +167,8 @@ import ReaderFontDrawer from './ReaderFontDrawer.vue';
 import ReaderImagePreview from './ReaderImagePreview.vue';
 import PaginatedView from './PaginatedView.vue';
 import WebtoonView from './WebtoonView.vue';
+import { useBackground } from '../composables/useBackground.ts';
+import { bookShelfCategory } from '../services/shelfSections.ts';
 import { useI18n } from '../composables/useI18n.ts';
 
 const props = defineProps({
@@ -187,6 +195,12 @@ const { t } = useI18n();
 const reader = useReaderStore();
 const ui = useUiStore();
 const theme = useThemeStore();
+const { background } = useBackground(() => {
+  const book = reader.currentBook;
+  const prefs = theme.readerBackground;
+  if (!book || !prefs || (prefs.novelOnly && bookShelfCategory(book) !== 'novel')) return;
+  return prefs;
+}, () => theme.effectiveSurfaceMode === 'dark');
 const { isCompact } = useViewport();
 const clipEl = shallowRef<HTMLElement | null>(null);
 const surfaceEl = shallowRef<HTMLElement | null>(null);

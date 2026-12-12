@@ -8,6 +8,7 @@
 import { NativeErrorCode, canUseNativeBridge, invokeNativeCommand, normalizeNativeError } from './nativeRuntime.ts';
 import { isAndroid } from './platform.ts';
 import type { ReaderFolio } from './readerLayout.ts';
+import type { BackgroundPaper } from './backgroundStorage.ts';
 
 export interface PageSnapshotTexture {
   kind: 'rgba' | 'bitmap';
@@ -88,6 +89,64 @@ function resolvePaperBackground(stage: HTMLElement): string {
   const bg = style?.backgroundColor?.trim();
   if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') return bg;
   return '#ffffff';
+}
+
+// WKWebView 没有 Canvas filter。降到每个标准差约一个像素，再沿两轴做高斯采样。
+function blurredPaper(image: HTMLImageElement, width: number, height: number, blur: number,
+  x: number, y: number, w: number, h: number) {
+  const canvas = document.createElement('canvas');
+  const temp = document.createElement('canvas');
+  canvas.width = temp.width = Math.max(1, Math.round(width / blur));
+  canvas.height = temp.height = Math.max(1, Math.round(height / blur));
+  const source = canvas.getContext('2d');
+  const pass = temp.getContext('2d');
+  if (!source || !pass) throw new Error('背景模糊画布不可用');
+  source.imageSmoothingQuality = 'high';
+  source.save();
+  source.scale(canvas.width / width, canvas.height / height);
+  source.drawImage(image, x, y, w, h);
+  source.restore();
+  const weights = [1, 14, 62, 102, 62, 14, 1];
+  pass.globalCompositeOperation = 'lighter';
+  for (const [i, weight] of weights.entries()) {
+    pass.globalAlpha = weight / 256;
+    pass.drawImage(canvas, i - 3, 0);
+  }
+  source.clearRect(0, 0, canvas.width, canvas.height);
+  source.globalCompositeOperation = 'lighter';
+  for (const [i, weight] of weights.entries()) {
+    source.globalAlpha = weight / 256;
+    source.drawImage(temp, 0, i - 3);
+  }
+  temp.width = temp.height = 0;
+  return canvas;
+}
+
+// 与静态背景层共用构图和实际可见度。以整张纸为坐标系，不能在每个擦除框内重新缩放。
+function drawPaper(
+  ctx: CanvasRenderingContext2D, stage: HTMLElement, width: number, height: number,
+  scale: number, background?: BackgroundPaper
+) {
+  ctx.fillStyle = resolvePaperBackground(stage);
+  ctx.fillRect(0, 0, width, height);
+  if (!background?.visibility) return;
+  const { image, fit, position, blur, visibility } = background;
+  const ratio = (fit === 'contain' ? Math.min : Math.max)(width / image.naturalWidth, height / image.naturalHeight);
+  const w = image.naturalWidth * ratio;
+  const h = image.naturalHeight * ratio;
+  ctx.save();
+  ctx.globalAlpha = visibility / 100;
+  const x = (width - w) / 2;
+  const y = position === 'top' ? 0 : (height - h) / 2;
+  if (blur && typeof ctx.filter !== 'string') {
+    const canvas = blurredPaper(image, width, height, blur, x, y, w, h);
+    ctx.drawImage(canvas, 0, 0, width, height);
+    canvas.width = canvas.height = 0;
+  } else {
+    if (blur) ctx.filter = `blur(${blur * scale}px)`;
+    ctx.drawImage(image, x, y, w, h);
+  }
+  ctx.restore();
 }
 
 function drawMangaImageContained(
@@ -173,7 +232,8 @@ function drawFoliosOnCanvas(
 export function captureMangaSnapshot(
   stage: HTMLElement,
   slotEl: HTMLElement,
-  pageNumbers?: SnapshotPageNumbers
+  pageNumbers?: SnapshotPageNumbers,
+  background?: BackgroundPaper
 ): PageSnapshotTexture | null {
   const stageW = Math.max(1, stage.clientWidth);
   const stageH = Math.max(1, stage.clientHeight);
@@ -201,8 +261,7 @@ export function captureMangaSnapshot(
   try {
     ctx.save();
     ctx.scale(outW / stageW, outH / stageH);
-    ctx.fillStyle = resolvePaperBackground(stage);
-    ctx.fillRect(0, 0, stageW, stageH);
+    drawPaper(ctx, stage, stageW, stageH, outW / stageW, background);
 
     const stageBounds = stage.getBoundingClientRect();
     const isDouble = imgs.length > 1;
@@ -349,6 +408,7 @@ const OVERLAY_ERASE_SELECTORS = [
   '.md-reader-footer-history',
   '.md-reader-footer-remaining',
   '.md-reader-footer-track',
+  '.md-reader-footer-thumb',
   '.md-reader-status'
 ] as const;
 
@@ -421,7 +481,16 @@ function collectVisibleContentRects(
     const flows = layer.querySelectorAll<HTMLElement>('.reader-page-flow');
     for (const flow of Array.from(flows)) {
       const local = toLocalStageRect(flow.getBoundingClientRect(), stageBounds, stageW, stageH, 0);
-      if (local) rects.push(local);
+      if (!local) continue;
+      // 桌面书眉可能伸入章标题的上半行距，只保护实际标题文字及其下方的正文。
+      const title = flow.querySelector('.reader-chapter:first-child > .reader-chapter-title');
+      if (title?.firstChild) {
+        const range = document.createRange();
+        range.selectNodeContents(title);
+        const text = range.getBoundingClientRect?.();
+        if (text?.height) local.top = Math.max(local.top, text.top - stageBounds.top - 1);
+      }
+      rects.push(local);
     }
   }
   return rects;
@@ -443,7 +512,7 @@ export function collectOverlayEraseRects(
       if (selector === '.reader-running-header' && el.classList.contains('is-hidden')) continue;
       if (selector === '.md-reader-footer-track' && el.classList.contains('is-hidden')) continue;
       if (!isElementVisuallyShown(el)) continue;
-      const pad = selector === '.md-reader-status' ? 12 : 3;
+      const pad = selector === '.md-reader-status' ? 12 : selector === '.md-reader-footer-thumb' ? 6 : 3;
       const local = toLocalStageRect(el.getBoundingClientRect(), stageBounds, stageW, stageH, pad);
       if (local) rawRects.push(local);
     }
@@ -586,7 +655,6 @@ function paintRgbaFolioOverride(
   stageBounds: { left: number; top: number },
   stageW: number,
   stageH: number,
-  paperRgb: [number, number, number],
   info: SnapshotPageNumbers
 ) {
   if (!info.folios.length) return;
@@ -615,8 +683,12 @@ function paintRgbaFolioOverride(
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
 
-    ctx.fillStyle = `rgb(${paperRgb[0]}, ${paperRgb[1]}, ${paperRgb[2]})`;
-    ctx.fillRect(0, 0, bandW, bandH);
+    const band = ctx.createImageData(bandW, bandH);
+    for (let row = 0; row < bandH; row++) {
+      const start = ((py0 + row) * texW + px0) * 4;
+      band.data.set(data.subarray(start, start + bandW * 4), row * bandW * 4);
+    }
+    ctx.putImageData(band, 0, 0);
     ctx.save();
     ctx.translate(texX0 - px0, texY0 - py0);
     ctx.scale(scaleX, scaleY);
@@ -644,11 +716,11 @@ export function cleanRgbaSnapshot(
   stageH: number,
   eraseRects: StageRect[],
   contentRects: StageRect[],
-  overridePageNumbers?: SnapshotPageNumbers
+  overridePageNumbers?: SnapshotPageNumbers,
+  background?: BackgroundPaper
 ) {
   if (!eraseRects.length && !overridePageNumbers) return;
-  const fallbackRgb = resolveFallbackPaperRgb(stage);
-  const paperRgb = samplePaperRgbFromRgba(
+  const paperRgb = background ? null : samplePaperRgbFromRgba(
     data,
     texW,
     texH,
@@ -656,13 +728,24 @@ export function cleanRgbaSnapshot(
     stageW,
     stageH,
     eraseRects.concat(contentRects),
-    fallbackRgb
+    resolveFallbackPaperRgb(stage)
   );
-  const [r, g, b] = paperRgb;
   const texX0 = uvRect[0] * texW;
   const texY0 = uvRect[1] * texH;
   const scaleX = ((uvRect[2] - uvRect[0]) * texW) / stageW;
   const scaleY = ((uvRect[3] - uvRect[1]) * texH) / stageH;
+
+  let paper: CanvasRenderingContext2D | null = null;
+  if (background && eraseRects.length) {
+    const canvas = document.createElement('canvas');
+    canvas.width = texW;
+    canvas.height = texH;
+    paper = canvas.getContext('2d', { willReadFrequently: true });
+    if (!paper) throw new Error('背景快照画布不可用');
+    paper.translate(texX0, texY0);
+    paper.scale(scaleX, scaleY);
+    drawPaper(paper, stage, stageW, stageH, scaleX, background);
+  }
 
   for (const rect of eraseRects) {
     const x0 = Math.max(0, Math.floor(texX0 + rect.left * scaleX));
@@ -670,6 +753,17 @@ export function cleanRgbaSnapshot(
     const x1 = Math.min(texW, Math.ceil(texX0 + rect.right * scaleX));
     const y1 = Math.min(texH, Math.ceil(texY0 + rect.bottom * scaleY));
     if (x1 <= x0 || y1 <= y0) continue;
+    if (paper) {
+      const patch = paper.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+      const stride = (x1 - x0) * 4;
+      for (let y = y0; y < y1; y++) {
+        const start = (y - y0) * stride;
+        data.set(patch.subarray(start, start + stride), (y * texW + x0) * 4);
+      }
+      continue;
+    }
+    if (!paperRgb) continue;
+    const [r, g, b] = paperRgb;
     for (let y = y0; y < y1; y++) {
       let offset = (y * texW + x0) * 4;
       const end = (y * texW + x1) * 4;
@@ -683,12 +777,13 @@ export function cleanRgbaSnapshot(
     }
   }
 
+  if (paper) paper.canvas.width = paper.canvas.height = 0;
   if (overridePageNumbers) {
-    paintRgbaFolioOverride(data, texW, texH, uvRect, stage, stageBounds, stageW, stageH, paperRgb, overridePageNumbers);
+    paintRgbaFolioOverride(data, texW, texH, uvRect, stage, stageBounds, stageW, stageH, overridePageNumbers);
   }
 }
 
-function cleanBitmapSnapshot(
+export function cleanBitmapSnapshot(
   image: HTMLImageElement | ImageBitmap,
   texW: number,
   texH: number,
@@ -697,7 +792,8 @@ function cleanBitmapSnapshot(
   stageW: number,
   stageH: number,
   eraseRects: StageRect[],
-  overridePageNumbers?: SnapshotPageNumbers
+  overridePageNumbers?: SnapshotPageNumbers,
+  background?: BackgroundPaper
 ): { image: HTMLCanvasElement; release: () => void } | null {
   if (!eraseRects.length && !overridePageNumbers) return null;
   try {
@@ -716,9 +812,20 @@ function cleanBitmapSnapshot(
     ctx.save();
     ctx.translate(texX0, texY0);
     ctx.scale(scaleX, scaleY);
-    ctx.fillStyle = resolvePaperBackground(stage);
-    for (const rect of eraseRects) {
-      ctx.fillRect(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+    if (background && eraseRects.length) {
+      ctx.save();
+      ctx.beginPath();
+      for (const rect of eraseRects) {
+        ctx.rect(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+      }
+      ctx.clip();
+      drawPaper(ctx, stage, stageW, stageH, scaleX, background);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = resolvePaperBackground(stage);
+      for (const rect of eraseRects) {
+        ctx.fillRect(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+      }
     }
     if (overridePageNumbers?.folios?.length) {
       drawFoliosOnCanvas(ctx, stage, stageW, stageH, overridePageNumbers);
@@ -747,6 +854,7 @@ export async function captureNativeStageSnapshot(
     maxDimension?: number;
     valid?: () => boolean;
     waitForPaint?: boolean;
+    background?: BackgroundPaper;
     overridePageNumbers?: { paper: HTMLElement; info: SnapshotPageNumbers };
   } = {}
 ): Promise<PageSnapshotTexture | null> {
@@ -754,6 +862,9 @@ export async function captureNativeStageSnapshot(
     && document.visibilityState !== 'hidden'
     && !document.querySelector('dialog[open], [data-reader-sheet-open], .reader-image-preview');
   if (!canUseNativeBridge() || nativeCaptureActive || !valid()) return null;
+  // 关闭背景后配置已清空，但离场图层仍可能出现在原生截屏里。
+  if (stage.querySelector('.custom-background-fade-enter-active, .custom-background-fade-leave-active')) return null;
+  if (options.background && stage.querySelector('.custom-background')?.getAnimations?.({ subtree: true }).length) return null;
   const bounds = stage.getBoundingClientRect();
   const width = bounds.width || stage.clientWidth;
   const height = bounds.height || stage.clientHeight;
@@ -768,7 +879,7 @@ export async function captureNativeStageSnapshot(
   const maxDimension = options.maxDimension ?? (isAndroid ? 1440 : 2048);
 
   // 直接从当前合成帧截屏，不在屏幕上隐藏任何浮动 UI（避免整页 UI 闪烁），
-  // 捕获完成后在离屏纹理中把浮动 UI 矩形擦除为纸面底色并按需重绘旧页页码。
+  // 捕获完成后在离屏纹理中把浮动 UI 矩形还原为纸面并按需重绘旧页页码。
   const overrideInfo = options.overridePageNumbers?.info;
   const { eraseRects, contentRects } = collectOverlayEraseRects(stage, bounds, width, height, Boolean(overrideInfo));
 
@@ -824,7 +935,8 @@ export async function captureNativeStageSnapshot(
         width,
         height,
         eraseRects,
-        overrideInfo
+        overrideInfo,
+        options.background
       );
       if (cleaned) {
         img.removeAttribute('src');
@@ -864,7 +976,8 @@ export async function captureNativeStageSnapshot(
         height,
         eraseRects,
         contentRects,
-        overrideInfo
+        overrideInfo,
+        options.background
       );
       return {
         kind: 'rgba',
@@ -893,7 +1006,8 @@ export async function captureNativeStageSnapshot(
       width,
       height,
       eraseRects,
-      overrideInfo
+      overrideInfo,
+      options.background
     );
     if (cleaned) {
       decoded.release();

@@ -32,7 +32,8 @@
       "assetProtocol": {
         "enable": true,
         "scope": [
-          "$APPCACHE/**"
+          "$APPCACHE/**",
+          "$APPDATA/homura-backgrounds/*.webp"
         ]
       }
     }

@@ -24,6 +24,9 @@
       :class="slot === 0 ? 'z-20' : 'z-10 pointer-events-none'"
       :style="slot === 0 ? 'opacity: 1; transform: translate3d(0,0,0);' : 'opacity: 0; transform: translate3d(0,0,0);'"
     >
+      <Transition name="custom-background-fade">
+        <div v-if="background" :key="background.assetId" class="custom-background" :style="background.style" aria-hidden="true"></div>
+      </Transition>
       <!-- Manga: 1P Single -->
       <template v-if="isManga">
         <div class="w-full h-full items-center justify-center overflow-hidden" :class="slotVMs[slot] && slotVMs[slot].mode === 'single' ? 'flex' : 'hidden'">
@@ -82,6 +85,7 @@
 
 import { shallowRef, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
 import { useReaderStore } from '../stores/reader.ts';
+import type { DecodedBackground } from '../composables/useBackground.ts';
 import { useThemeStore } from '../stores/theme.ts';
 import { useUiStore } from '../stores/ui.ts';
 import { useViewport } from '../composables/useViewport.ts';
@@ -116,7 +120,7 @@ interface SlotVM {
   total: number;
 }
 
-const props = defineProps({ opening: Boolean });
+const props = defineProps<{ opening?: boolean; background?: DecodedBackground }>();
 const emit = defineEmits<{
   'first-frame': [book: Book, ready: boolean, cover?: HTMLImageElement | null];
   'page-shown': [slot: HTMLElement | null];
@@ -523,6 +527,8 @@ function snapshotKey(index: number) {
     theme.surfaceMode,
     theme.effectiveSurfaceMode,
     ui.readerChromeEngaged,
+    theme.pureBlackMode,
+    snapshotGeneration,
     stage?.querySelector<HTMLElement>('.md-reader-footer-pages')?.dataset.pageCountVisible === 'true'
       ? reader.activePages.length
       : 0
@@ -574,7 +580,7 @@ async function resolveCurlSnapshot(options: {
 
   const snapGen = snapshotGeneration;
   if (isManga.value) {
-    const snap = captureMangaSnapshot(stage, slotEl, toSnapshotFolios(options.pageNumbers, options.forward));
+    const snap = captureMangaSnapshot(stage, slotEl, toSnapshotFolios(options.pageNumbers, options.forward), props.background);
     if (snap && options.valid() && snapshotGeneration === snapGen) {
       snapshotCache.set(key, snap);
       return { snapshot: snap, peelCurrent: false };
@@ -598,6 +604,7 @@ async function resolveCurlSnapshot(options: {
   const waitForPaint = performance.now() - lastStageVisualChangeAt < (isAndroid ? 80 : 34);
   const outgoingFolios = toSnapshotFolios(options.pageNumbers, true);
   const snap = await captureNativeStageSnapshot(stage, {
+    background: props.background,
     valid: () => options.valid() && snapshotGeneration === snapGen,
     waitForPaint,
     overridePageNumbers: options.overridePageNumbers && outgoingFolios
@@ -978,7 +985,7 @@ function prepareGestureTurn() {
           return true;
         }
       } else if (isManga.value) {
-        const snap = captureMangaSnapshot(pageStage.value!, stageEls[topSlot]!, toSnapshotFolios(pageNumbers, forward));
+        const snap = captureMangaSnapshot(pageStage.value!, stageEls[topSlot]!, toSnapshotFolios(pageNumbers, forward), props.background);
         if (snap) snapshotCache.set(snapshotKey(topIndex), snap);
         createController(false, snap, false);
       } else {
@@ -1148,6 +1155,7 @@ function scheduleIdlePreload() {
         const key = snapshotKey(startIndex);
         if (snapshotCache.has(key)) return;
         const snap = await captureNativeStageSnapshot(stage, {
+          background: props.background,
           valid: () => stillIdle() && snapshotGeneration === snapGen
         });
         if (snap && stillIdle() && snapshotGeneration === snapGen && key === snapshotKey(startIndex)) {
@@ -1597,6 +1605,8 @@ onMounted(() => {
       theme.surfaceMode,
       theme.effectiveSurfaceMode,
       reader.layoutConfig.direction,
+      theme.pureBlackMode,
+      props.background,
       reader.layoutConfig.spread
     ],
     invalidateSnapshots

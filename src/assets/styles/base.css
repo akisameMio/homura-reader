@@ -202,7 +202,6 @@
       padding-inline-start: var(--homura-sidenav-space);
       overflow-y: auto;
       overscroll-behavior-y: contain;
-      background: var(--md-surface-low);
       transition: padding-inline-start 240ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
@@ -392,7 +391,58 @@
     }
 
     .library-back-layer {
+      position: relative;
       background: var(--md-surface-low);
+    }
+
+    .custom-background,
+    .custom-background::before,
+    .custom-background::after {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+
+    .custom-background {
+      --background-paper: var(--md-surface-low);
+      z-index: 0;
+      overflow: hidden;
+      background: var(--background-paper);
+    }
+
+    .custom-background::before {
+      content: '';
+      background: var(--background-image) var(--background-position) / var(--background-fit) no-repeat;
+      filter: var(--background-filter);
+    }
+
+    .custom-background::after {
+      content: '';
+      background: color-mix(in oklab, var(--background-paper) var(--background-mask), transparent);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .custom-background,
+      .custom-background::after {
+        transition: background-color var(--md-duration-medium) var(--md-ease-emphasized);
+      }
+
+      .custom-background-fade-enter-active {
+        transition:
+          opacity 220ms var(--md-ease-emphasized, ease-out),
+          background-color var(--md-duration-medium) var(--md-ease-emphasized);
+      }
+
+      .custom-background-fade-leave-active {
+        transition:
+          opacity 180ms var(--md-ease-emphasized, ease-out),
+          background-color var(--md-duration-medium) var(--md-ease-emphasized);
+      }
+
+      .custom-background-fade-enter-from,
+      .custom-background-fade-leave-to {
+        opacity: 0;
+      }
     }
 
     /* 整页只做二维平移，避免 WebView 把书架合成层当纹理缩放 */

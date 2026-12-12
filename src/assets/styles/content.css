@@ -301,3 +301,20 @@
       text-combine-upright: all;
       color: var(--md-reader-ink-faint, var(--md-on-surface-variant));
     }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .md-reader-prose,
+      .md-reader-prose :is(h1, h2, h3, h4, h5, h6),
+      .md-reader-prose .reader-chapter-title,
+      .md-reader-prose .reader-chapter-num {
+        transition: color var(--md-duration-medium) var(--md-ease-emphasized);
+      }
+
+      .md-reader-prose blockquote,
+      .md-reader-prose th,
+      .md-reader-prose .reader-chapter-rule {
+        transition:
+          color var(--md-duration-medium) var(--md-ease-emphasized),
+          background-color var(--md-duration-medium) var(--md-ease-emphasized);
+      }
+    }

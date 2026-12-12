@@ -6,6 +6,7 @@
     "core:default",
     "allow-webdav-read",
     "allow-native-commands",
+    "allow-backgrounds",
     "core:app:allow-exit",
     "android-toast:default",
     "android-predictive-back:default",
@@ -23,6 +24,8 @@
       "identifier": "fs:scope",
       "deny": [
         "$APPDATA",
+        "$APPDATA/homura-backgrounds",
+        "$APPDATA/homura-backgrounds/**",
         "$APPDATA/homura-native-references.json",
         "$APPDATA/.homura-native-references.json.tmp",
         "$APPDATA/homura-webdav-credentials.json",

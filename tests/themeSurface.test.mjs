@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { createPinia, setActivePinia, disposePinia } from 'pinia';
+import { BACKGROUND_KEY } from '../src/services/backgroundStorage.ts';
 import { useThemeStore } from '../src/stores/theme.ts';
 
 const bootScript = readFileSync(new URL('../public/homura-boot.js', import.meta.url), 'utf8');
@@ -207,3 +208,48 @@ test('19 套 Material 主题均有明暗色阶，且旧主题名在启动脚本�
     assert.equal(localStorage.getItem('homura_theme_color'), 'pink');
   }, { saved: { homura_theme_color: 'orchid' } });
 });
+
+test('背景设置按主页和阅读页分别恢复，临时停用保留修订和构图，损坏配置回到默认值', async () => {
+  const key = 'homura_custom_bg_v1';
+  const homeId = 'web-' + 'a'.repeat(32);
+  const readerId = 'native-' + 'b'.repeat(32);
+  let saved = JSON.stringify({
+    home: { assetId: homeId, enabled: true, opacity: 23, novelOnly: true },
+    reader: { assetId: readerId, enabled: true, position: 'top' }
+  });
+  await fixture(({ theme }) => {
+    theme.updateBackground('reader', { enabled: false, opacity: 17, blur: 4 });
+    assert.equal(theme.homeBackground.opacity, 23);
+    assert.equal(theme.homeBackground.enabled, true);
+    saved = localStorage.getItem(key);
+    assert.equal(saved.includes('base64'), false);
+    assert.equal('novelOnly' in JSON.parse(saved).home, false);
+  }, { saved: { [key]: saved } });
+  await fixture(({ theme }) => {
+    assert.equal(theme.homeBackground.assetId, homeId);
+    assert.equal(theme.readerBackground.enabled, false);
+    assert.equal(theme.readerBackground.assetId, readerId);
+    assert.equal(theme.readerBackground.position, 'top');
+    assert.equal(theme.readerBackground.blur, 4);
+    assert.equal(theme.readerBackground.opacity, 17);
+    assert.equal(theme.readerBackground.novelOnly, true);
+  }, { saved: { [key]: saved } });
+  await fixture(({ theme }) => {
+    assert.equal(theme.homeBackground.assetId, null);
+    assert.equal(theme.readerBackground.enabled, false);
+  }, { saved: { [key]: '{' } });
+});
+
+test('旧标签页调整背景时保留其他页面的新修订，不恢复已删除的图片', () => fixture(({ theme }) => {
+  const key = BACKGROUND_KEY;
+  const readerId = 'web-' + 'c'.repeat(32);
+  window.localStorage.setItem(key, JSON.stringify({ reader: { assetId: readerId, enabled: true } }));
+  theme.updateBackground('home', { opacity: 35 });
+  const saved = JSON.parse(window.localStorage.getItem(key));
+  assert.equal(saved.home.assetId, null);
+  assert.equal(saved.reader.assetId, readerId);
+  assert.equal(theme.readerBackground.assetId, readerId);
+  window.localStorage.removeItem(key);
+  window.dispatchEvent(new window.StorageEvent('storage', { key }));
+  assert.equal(theme.readerBackground.assetId, null);
+}, { saved: { [BACKGROUND_KEY]: JSON.stringify({ home: { assetId: 'web-' + 'a'.repeat(32), enabled: true } }) } }));

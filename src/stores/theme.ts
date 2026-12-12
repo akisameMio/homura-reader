@@ -6,9 +6,14 @@
    ========================================================================== */
 
 import { defineStore } from 'pinia';
-import { computed, onScopeDispose, ref } from 'vue';
+import { computed, nextTick, onScopeDispose, ref } from 'vue';
 import { applyAndroidSystemBars } from '../services/androidSystemBars.ts';
 import { isAndroidTauri } from '../services/platform.ts';
+import {
+  BACKGROUND_KEY, acquireBackground, compressBackground, deleteBackground, normalizeBackground, readBackgrounds, saveBackground,
+  type BackgroundConfig, type BackgroundTarget
+} from '../services/backgroundStorage.ts';
+import { createMutationQueue } from '../services/mutationQueue.ts';
 
 // 原生窗口 / 浏览器地址栏底色，与 homura.css 的 --md-surface 保持一致
 const SURFACE_CANVAS = { light: '#F8FAFC', dark: '#0F1115', black: '#000000' };
@@ -179,6 +184,69 @@ function applyNativeWindowChrome(
 }
 
 export const useThemeStore = defineStore('theme', () => {
+  const saved = readBackgrounds();
+  const homeBackground = ref(saved.home);
+  const readerBackground = ref(saved.reader);
+  const backgroundQueue = createMutationQueue();
+  const backgroundBusy = ref(false);
+
+  function applyBackgrounds(config: ReturnType<typeof readBackgrounds>) {
+    homeBackground.value = config.home;
+    readerBackground.value = config.reader;
+  }
+
+  function onBackgroundStorage(event: StorageEvent) {
+    if (event.key === BACKGROUND_KEY || event.key === null) applyBackgrounds(readBackgrounds());
+  }
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', onBackgroundStorage);
+    onScopeDispose(() => window.removeEventListener('storage', onBackgroundStorage));
+  }
+
+  function commitBackground(target: BackgroundTarget, patch: Partial<BackgroundConfig>) {
+    // 编码期间其他标签页可能已换图或清空。只合并当前操作，回收本次实际替换的修订。
+    const latest = readBackgrounds();
+    const oldId = latest[target].assetId;
+    latest[target] = normalizeBackground(target, { ...latest[target], ...patch });
+    localStorage.setItem(BACKGROUND_KEY, JSON.stringify(latest));
+    applyBackgrounds(latest);
+    return oldId;
+  }
+
+  function updateBackground(target: BackgroundTarget, patch: Partial<Omit<BackgroundConfig, 'assetId'>>) {
+    try {
+      commitBackground(target, patch);
+    } catch (error) {
+      console.warn('[HOMURA] 背景设置保存失败', error);
+    }
+  }
+
+  function replaceBackground(target: BackgroundTarget, file: File | null) {
+    return backgroundQueue(async () => {
+      backgroundBusy.value = true;
+      try {
+        let oldId: string | null;
+        const assetId = file ? await saveBackground(await compressBackground(file)) : null;
+        const pending = assetId ? acquireBackground(assetId) : null;
+        try {
+          // 确认实际读取通道可以解码后再切换修订，避免写入成功却丢失旧背景。
+          if (pending) await pending.ready;
+          oldId = commitBackground(target, { assetId, enabled: !!assetId });
+        } catch (error) {
+          if (assetId) await deleteBackground(assetId);
+          throw error;
+        } finally {
+          if (pending) void nextTick(pending.release);
+        }
+        if (oldId && oldId !== homeBackground.value.assetId && oldId !== readerBackground.value.assetId) {
+          await deleteBackground(oldId).catch(error => console.warn('[HOMURA] 旧背景清理失败', error));
+        }
+      } finally {
+        backgroundBusy.value = false;
+      }
+    });
+  }
+
   const themeColor = ref(DEFAULT_THEME_COLOR);
   const surfaceMode = ref<SurfaceMode>('light');
   const readerSurfaceMode = ref<ReaderSurfaceMode>(readReaderSurfaceMode());
@@ -388,6 +456,11 @@ export const useThemeStore = defineStore('theme', () => {
   }
 
   return {
+    homeBackground,
+    readerBackground,
+    backgroundBusy,
+    updateBackground,
+    replaceBackground,
     themeColor,
     surfaceMode,
     readerSurfaceMode,

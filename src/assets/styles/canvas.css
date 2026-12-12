@@ -117,8 +117,8 @@
       background: linear-gradient(to left, color-mix(in oklab, var(--md-reader-cover-tint) 22%, transparent), transparent);
     }
 
-    .stage-buffer-layer.is-cover-pending > :not(.reader-cover-dimmer),
-    .stage-buffer-layer.is-cover-loading > :not(.reader-cover-dimmer) {
+    .stage-buffer-layer.is-cover-pending > :not(.reader-cover-dimmer, .custom-background),
+    .stage-buffer-layer.is-cover-loading > :not(.reader-cover-dimmer, .custom-background) {
       opacity: 0;
     }
 
@@ -336,7 +336,7 @@
     }
 
     /* 骨架屏 → 正文 交叉淡化过渡（220ms） */
-    .stage-buffer-layer.is-cover-revealing > :not(.reader-cover-dimmer) {
+    .stage-buffer-layer.is-cover-revealing > :not(.reader-cover-dimmer, .custom-background) {
       animation: md-reader-content-in 220ms cubic-bezier(0.2, 0, 0, 1) both;
     }
 
@@ -444,7 +444,7 @@
       .stage-buffer-layer.is-cover-loading.is-cover-loading-double::before,
       .stage-buffer-layer.is-cover-revealing::before,
       .stage-buffer-layer.is-cover-revealing::after,
-      .stage-buffer-layer.is-cover-revealing > :not(.reader-cover-dimmer),
+      .stage-buffer-layer.is-cover-revealing > :not(.reader-cover-dimmer, .custom-background),
       .webtoon-page.is-page-loading::before,
       .webtoon-page.is-page-loading::after,
       .webtoon-page.is-page-revealing > .manga-page-img {
@@ -526,6 +526,18 @@
        --reader-pad-x / --reader-pad-top / --reader-pad-bottom /
        --reader-gutter / --reader-page-width。
        ========================================================================== */
+    .reader-surface .custom-background {
+      --background-paper: var(--md-reader-paper);
+    }
+
+    .stage-buffer-layer > .custom-background {
+      z-index: -1;
+    }
+
+    .stage-buffer-layer > .custom-background ~ .reader-spread {
+      background: transparent;
+    }
+
     .reader-spread {
       display: flex;
       align-items: stretch;
@@ -536,6 +548,13 @@
       padding: var(--reader-pad-top, 96px) var(--reader-pad-x, 96px) var(--reader-pad-bottom, 96px);
       background: var(--md-reader-paper, var(--md-surface));
       overflow: hidden;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .stage-buffer-layer,
+      .reader-spread {
+        transition: background-color var(--md-duration-medium) var(--md-ease-emphasized);
+      }
     }
     .reader-page {
       display: flex;

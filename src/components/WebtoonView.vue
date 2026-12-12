@@ -42,7 +42,7 @@
       class="no-scrollbar w-full h-full overscroll-contain touch-pan-y py-4 px-3 sm:px-2"
       style="overflow-y: auto; scroll-padding-top: calc(3.5rem + env(safe-area-inset-top)); scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));"
     >
-      <div ref="novelContent" :style="novelContentStyle" class="mx-auto bg-[var(--md-reader-paper)] border-[0.5px] border-[var(--md-reader-rule)] rounded-[16px] p-5 sm:p-12 space-y-8">
+      <div ref="novelContent" :style="novelContentStyle" :class="{ 'bg-[var(--md-reader-paper)]': !hasBackground }" class="mx-auto border-[0.5px] border-[var(--md-reader-rule)] rounded-[16px] p-5 sm:p-12 space-y-8">
         <section
           v-for="p in reader.activePages"
           :key="p.pageNumber"
@@ -112,7 +112,7 @@ const NOVEL_SCROLL_WIDTHS: Record<string, string> = {
   narrow: 'min(100%, 1024px)'
 };
 
-const props = defineProps({ opening: Boolean });
+const props = defineProps({ hasBackground: Boolean, opening: Boolean });
 const emit = defineEmits<{ 'first-frame': [book: Book, ready: boolean, cover?: HTMLImageElement | null] }>();
 const reader = useReaderStore();
 const theme = useThemeStore();

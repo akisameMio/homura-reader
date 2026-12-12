@@ -155,6 +155,9 @@
     >
       <h3 class="reader-settings-group-label">{{ t('阅读纸面') }}<MdInfoHint :label="t('阅读纸面')">{{ t('只调整阅读纸面，应用外观仍沿用全局设置。') }}</MdInfoHint></h3>
       <SurfaceModePreview surface="reader" cards />
+      <div v-if="!isManga || !theme.readerBackground.novelOnly" class="reader-settings-bg-slot">
+        <BackgroundSettings quick />
+      </div>
       <h3 class="reader-settings-group-label">{{ t('翻页方式') }}</h3>
       <section class="reader-settings-card">
         <TransitionModePreview
@@ -203,11 +206,12 @@ import {
 import { isAndroid } from '../services/platform.ts';
 import { DEFAULT_READER_SETTINGS, useSettingsStore } from '../stores/settings.ts';
 import { defaultReadingDirectionForBook } from '../services/shelfSections.ts';
-import { TRANSITION_OPTIONS } from '../stores/theme.ts';
+import { TRANSITION_OPTIONS, useThemeStore } from '../stores/theme.ts';
 import { useUiStore } from '../stores/ui.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import { useSpringExpand } from '../composables/useSpringExpand.ts';
 import MobileBottomSheet from './MobileBottomSheet.vue';
+import BackgroundSettings from './BackgroundSettings.vue';
 import MdRange from './MdRange.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdSegmentedRow from './MdSegmentedRow.vue';
@@ -227,6 +231,7 @@ import { IMAGE_ENHANCE_ENABLED, probeImageEnhanceSupport } from '../services/ima
 const { t } = useI18n();
 
 const reader = useReaderStore();
+const theme = useThemeStore();
 const ui = useUiStore();
 const settings = useSettingsStore();
 const { isPhone, isCompact } = useViewport();
@@ -475,6 +480,10 @@ function selectTab(tab: SettingsTab) {
   color: var(--md-on-surface);
 }
 
+.reader-settings-bg-slot {
+  margin: 8px 0 14px;
+}
+
 .reader-settings-font { padding: 14px 16px; }
 .reader-settings-row-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .reader-settings-row-head h3 { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
@@ -621,6 +630,10 @@ function selectTab(tab: SettingsTab) {
   .reader-settings-card {
     margin-bottom: 12px;
     border-radius: 18px;
+  }
+
+  .reader-settings-bg-slot {
+    margin: 6px 0 12px;
   }
 
   .reader-settings-font {

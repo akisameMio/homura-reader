@@ -78,6 +78,7 @@ export default defineConfig(({ command }) => ({
   define: {
     __HOMURA_IMAGE_ENHANCE__: JSON.stringify(command === 'serve')
   },
+  optimizeDeps: { exclude: ['@jsquash/webp'] },
   plugins: [vue(), pdfjsAssets(), tailwindStatic()],
   base: './',
   clearScreen: false,

@@ -95,10 +95,12 @@ Error token 已在 `src/assets/styles/tokens.css` 的白昼 / 夜间表面统一
 
 - **主题色**（`data-theme`）：`red / pink / purple / deep-purple / indigo / blue / light-blue / cyan / teal / green / light-green / lime / yellow / amber / orange / deep-orange / brown / grey / blue-grey`（共 19 套）。
 - **表面模式**（`data-mode`）：`light / dark / auto`（跟随系统）；夜间支持纯黑开关（`data-black`）。
-- **阅读器纸面**（`.reader-surface[data-reader-mode]`）：`parchment`（羊皮纸）/ `green`（护眼绿）/ 跟随设置外观（`settings`）。
+- **阅读器纸面**（`.reader-surface[data-reader-mode]`）：`parchment`（羊皮纸）/ `green`（护眼绿）/ `blue`（冰川蓝）/ 跟随设置外观（`settings`）。
 - 组件**必须**通过 `theme.setThemeColor()`、`theme.setSurfaceMode()`、`theme.setPureBlackMode()`、`theme.setReaderSurfaceMode()` 切换，不得自行修改根节点或伪造局部主题。
 - 表面切换的圆形 reveal 动画（`SURFACE_REVEAL_DURATION = 720`）、原生窗口标题栏同步和 `html.surface-switching` 过渡抑制统一在 `src/stores/theme.ts` 维护，组件不得叠加冲突的全局 transition。
 - 应用设置页使用 `ThemeSwatchGrid.vue` 展示主题色，并由 `SettingsInterfacePreview.vue` / `TransitionModePreview.vue` 提供外观与翻页实时预览；阅读器设置使用 `SurfaceModePreview.vue` 展示阅读纸面。
+
+- 自定义背景通过 `BackgroundSettings.vue` 编辑，阅读抽屉复用其 `quick` 模式。静态层 `.custom-background` 位于主页外壳、长卷滚动区下方或分页的每个缓冲槽内。只对底图施加模糊，遮罩随表面色变化。
 
 ### 2.4 字体与字号密度
 

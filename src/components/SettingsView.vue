@@ -377,7 +377,11 @@
         } : undefined"
       >
         <div class="settings-transition-surround" aria-hidden="true"></div>
-        <div ref="surfaceRef" class="settings-transition-surface" aria-hidden="true"></div>
+        <div ref="surfaceRef" class="settings-transition-surface" aria-hidden="true">
+          <Transition name="custom-background-fade">
+            <div v-if="homeBackground" :key="homeBackground.assetId" class="custom-background" :style="homeBackground.style"></div>
+          </Transition>
+        </div>
         <div ref="detailRef" class="settings-page has-detail" :inert="returningDetail">
           <header
             class="settings-topbar md-topbar-fade"
@@ -492,6 +496,13 @@
                 <div class="settings-list settings-color-strip">
                   <ThemeSwatchGrid strip />
                 </div>
+              </section>
+              <section class="settings-detail-group" aria-labelledby="settings-background-heading">
+                <h2 id="settings-background-heading">
+                  <MdIcon name="collections_bookmark" />
+                  {{ t('自定义背景') }}
+                </h2>
+                <BackgroundSettings />
               </section>
             </template>
             <template v-else-if="activeSection === 'reading'">
@@ -1087,6 +1098,8 @@ import MobileBottomSheet from './MobileBottomSheet.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdSwitch from './MdSwitch.vue';
 import ThemeSwatchGrid from './ThemeSwatchGrid.vue';
+import { useBackground } from '../composables/useBackground.ts';
+import BackgroundSettings from './BackgroundSettings.vue';
 import SettingsInterfacePreview from './SettingsInterfacePreview.vue';
 import SettingsSelectRow from './SettingsSelectRow.vue';
 import SettingsSliderCard from './SettingsSliderCard.vue';
@@ -1101,6 +1114,7 @@ const logoUrl = import.meta.env.BASE_URL + 'favicon.png';
 const shelf = useShelfStore();
 const settings = useSettingsStore();
 const theme = useThemeStore();
+const { background: homeBackground } = useBackground(() => theme.homeBackground, () => theme.effectiveSurfaceMode === 'dark');
 const updates = useUpdateStore();
 const sync = useSyncStore();
 const runtimeLogs = useRuntimeLogStore();
@@ -1649,7 +1663,11 @@ function addDemoNovel() {
 
 function openUpdatePanel(event: MouseEvent, action: () => void) {
   const trigger = event.currentTarget as HTMLButtonElement;
-  trigger.focus({ preventScroll: true });
+  if (event.detail === 0) {
+    trigger.focus({ preventScroll: true });
+  } else if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+    document.activeElement.blur();
+  }
   action();
 }
 
@@ -1811,7 +1829,6 @@ onBeforeUnmount(() => {
   min-width: 0;
   flex: 1;
   color: var(--md-on-surface);
-  background: var(--md-surface-low);
 }
 
 .settings-topbar {
