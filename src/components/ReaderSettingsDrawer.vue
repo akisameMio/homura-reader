@@ -58,13 +58,15 @@
             <button type="button" class="reader-font-step" :disabled="config.fontSize <= NOVEL_FONT_MIN" :title="t('减小字号')" :aria-label="t('减小字号')" @click="reader.changeFontSize(-NOVEL_FONT_STEP)">A−</button>
             <MdRange
               class="reader-font-range"
-              variant="bubble"
               :model-value="config.fontSize"
               :min="NOVEL_FONT_MIN"
               :max="NOVEL_FONT_MAX"
               :step="NOVEL_FONT_STEP"
-              :value-label="String(config.fontSize)"
+              show-ticks
+              show-value-indicator
+              :value-label="`${config.fontSize} px`"
               :aria-label="t('小说字号滑块')"
+              :aria-value-text="`${config.fontSize} px`"
               @update:model-value="reader.setFontSize"
             />
             <button type="button" class="reader-font-step" :disabled="config.fontSize >= NOVEL_FONT_MAX" :title="t('增大字号')" :aria-label="t('增大字号')" @click="reader.changeFontSize(NOVEL_FONT_STEP)">A+</button>
@@ -451,7 +453,8 @@ function selectTab(tab: SettingsTab) {
 .reader-settings-scroll {
   position: absolute;
   inset: 0;
-  padding: 0 16px max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  padding: var(--md-sheet-topbar-height, 68px) 16px max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  scroll-padding-block: calc(var(--md-sheet-topbar-height, 68px) + 12px) 20px;
   overflow-anchor: none;
   scrollbar-width: none;
   -ms-overflow-style: none;
@@ -488,20 +491,10 @@ function selectTab(tab: SettingsTab) {
 .reader-settings-row-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .reader-settings-row-head h3 { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .reader-settings-row-head > span { color: var(--md-on-surface-variant); font-size: 12px; }
-.reader-font-control { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.reader-font-control { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .reader-font-range { min-width: 0; flex: 1; --md-range-halo: var(--md-surface); }
-.reader-font-range.is-bubble :deep(.md-range-tick) { display: none; }
-.reader-font-range.is-bubble :deep(.md-range-track) { background: var(--md-surface-highest); }
-.reader-font-range.is-bubble :deep(.md-range-thumb) {
-  background: var(--md-primary);
-  color: var(--md-on-primary);
-  box-shadow: 0 0 0 3px var(--md-surface);
-}
 :global(html[data-surface-material="frosted"]) .reader-font-range {
   --md-range-halo: transparent;
-}
-:global(html[data-surface-material="frosted"]) .reader-font-range.is-bubble :deep(.md-range-thumb) {
-  box-shadow: 0 0 0 3px var(--md-glass-sheet-card);
 }
 .reader-font-step {
   position: relative;
@@ -631,7 +624,8 @@ function selectTab(tab: SettingsTab) {
     padding: 4px 8px;
   }
   .reader-settings-scroll {
-    padding: 0 14px max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+    padding: var(--md-sheet-topbar-height, 70px) 14px max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+    scroll-padding-block: calc(var(--md-sheet-topbar-height, 70px) + 12px) 20px;
   }
   .reader-settings-card {
     margin-bottom: 12px;

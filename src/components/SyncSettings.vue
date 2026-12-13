@@ -19,7 +19,7 @@
           :aria-expanded="editorOpen" :disabled="editorBusy" @click="openEditor">{{ t(sync.config.url ? '编辑' : '绑定') }}</button>
       </div>
     </section>
-    <MobileBottomSheet :open="editorOpen" desktop-side tall :title="t('WebDAV 配置')"
+    <MobileBottomSheet :open="editorOpen" desktop-side reader-style tall :title="t('WebDAV 配置')"
       title-id="webdav-config-title" panel-id="webdav-config-sheet" :busy="editorBusy"
       @close="editorOpen = false" @cancel="editorOpen = false" @closed="finishEditor">
       <form id="webdav-connection-form" class="sync-form" @submit.prevent="save">
@@ -508,9 +508,10 @@ function revealField(event: FocusEvent) {
   const field = input.closest<HTMLElement>('.sync-field') || input;
   const bodyRect = body.getBoundingClientRect();
   const fieldRect = field.getBoundingClientRect();
+  const topInset = parseFloat(getComputedStyle(body).paddingTop) || 0;
   const pad = 12;
-  if (fieldRect.top < bodyRect.top + pad) {
-    body.scrollTop -= bodyRect.top + pad - fieldRect.top;
+  if (fieldRect.top < bodyRect.top + topInset + pad) {
+    body.scrollTop -= bodyRect.top + topInset + pad - fieldRect.top;
   } else if (fieldRect.bottom > bodyRect.bottom - pad) {
     body.scrollTop += fieldRect.bottom - (bodyRect.bottom - pad);
   }
@@ -631,10 +632,10 @@ async function disconnect() {
 .sync-group > :is(.sync-card, .settings-slider-card) + :is(.sync-card, .settings-slider-card) { margin-top: 12px; }
 .sync-group > h2 { display: flex; align-items: center; gap: 8px; margin: 0 16px 12px; color: var(--md-on-surface-variant); font-size: 13px; font-weight: 600; }
 .sync-card { min-width: 0; border-radius: 28px; background: var(--md-surface); color: var(--md-on-surface); }
-.sync-fields { overflow: hidden; padding: 0; border-radius: 24px; }
-.sync-trust { margin-top: 12px; }
-.sync-trust-warning { margin: 0; padding: 0 18px 12px; color: var(--md-on-surface-variant); font-size: 12px; }
-.sync-certificate { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 14px 8px 18px; }
+.sync-fields { overflow: hidden; padding: 0; border-radius: 20px; }
+.sync-trust { margin-top: 14px; border-radius: 20px; }
+.sync-trust-warning { margin: 0; padding: 0 16px 12px; color: var(--md-on-surface-variant); font-size: 12px; }
+.sync-certificate { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 14px 8px 16px; }
 .sync-certificate-copy { display: grid; flex: 1; min-width: 0; font-size: 13px; }
 .sync-certificate-copy span { overflow-wrap: anywhere; color: var(--md-on-surface-variant); }
 .sync-field {
@@ -645,20 +646,23 @@ async function disconnect() {
   gap: 12px;
   min-width: 0;
   min-height: 54px;
-  padding: 4px 18px;
+  padding: 4px 16px;
   transition: background-color var(--md-duration-short) var(--md-ease-emphasized);
 }
 .sync-field + .sync-field::before {
   content: '';
   position: absolute;
   top: 0;
-  right: 18px;
-  left: 18px;
+  right: 16px;
+  left: 16px;
   height: 1px;
   background: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
 }
 .sync-field:focus-within {
   background: color-mix(in oklab, var(--md-primary) 7%, var(--md-surface));
+}
+:global(html[data-surface-material="frosted"]) .sync-field:focus-within {
+  background: color-mix(in oklab, var(--md-primary) 9%, transparent);
 }
 .sync-field > label {
   font-size: 13px;
@@ -734,6 +738,9 @@ async function disconnect() {
   transition: opacity 160ms ease;
 }
 @media (max-width: 899px) {
+  .sync-fields,
+  .sync-trust { border-radius: 18px; }
+  .sync-trust { margin-top: 12px; }
   .sync-field { grid-template-columns: minmax(48px, 18%) minmax(0, 1fr); gap: 8px; min-height: 48px; padding: 2px 14px; }
   .sync-field + .sync-field::before { right: 14px; left: 14px; }
   .sync-input-wrap,

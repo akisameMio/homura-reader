@@ -136,12 +136,12 @@ export const READER_MARGIN_OPTIONS = [
   { value: 'wide', label: '宽' }
 ];
 
-const DESKTOP_PAD_RATIO = { narrow: 0.048, normal: 0.068, wide: 0.10 };
-const COMPACT_PAD = { narrow: 16, normal: 22, wide: 30 };
+const DESKTOP_PAD_RATIO = { narrow: 0.055, normal: 0.08, wide: 0.115 };
+const COMPACT_PAD = { narrow: 16, normal: 24, wide: 32 };
 
 const FOLIO_HEIGHT = 24;
-const TOP_CHROME = { compact: 104, desktop: 72 };
-const BOTTOM_CHROME = { compact: 72, desktop: 52 };
+const TOP_CHROME = { compact: 84, desktop: 78 };
+const BOTTOM_CHROME = { compact: 60, desktop: 56 };
 const DOUBLE_PAGE_MAX = 600;
 const SINGLE_PAGE_MAX = 640;
 
@@ -188,11 +188,12 @@ export function resolveReaderMetrics({ width, height, layout = {}, compact = fal
   const marginKey = (READER_MARGIN_OPTIONS.some((option) => option.value === layout.pageMargin)
     ? layout.pageMargin
     : 'normal') as 'narrow' | 'normal' | 'wide';
+  const fontSize = Math.max(12, Number(layout.fontSize) || 18);
 
   const padX = compact
     ? COMPACT_PAD[marginKey]
-    : clamp(Math.round(safeWidth * DESKTOP_PAD_RATIO[marginKey]), 20, 150);
-  const gutter = compact ? 24 : clamp(Math.round(safeWidth * 0.068), 44, 120);
+    : clamp(Math.round(safeWidth * DESKTOP_PAD_RATIO[marginKey]), 28, 160);
+  const gutter = compact ? 24 : clamp(Math.round(safeWidth * 0.052), 40, 88);
   const padTop = compact ? TOP_CHROME.compact : TOP_CHROME.desktop;
   const padBottom = compact ? BOTTOM_CHROME.compact : BOTTOM_CHROME.desktop;
 
@@ -201,8 +202,9 @@ export function resolveReaderMetrics({ width, height, layout = {}, compact = fal
   // 否则分页器按双栏算宽度、视图却只渲染一页，单页会被挤到右栏。
   const wantsDouble = Number(layout.spread) === 2 && !compact && safeWidth >= 768;
   const doubleWidth = (innerWidth - gutter) / 2;
-  // 双页在窄窗口会挤成细条，低于 300px 一栏就退回单页。
-  const isDouble = wantsDouble && doubleWidth >= 300;
+  // 双页在窄窗口或大字号下会挤成细条，每栏至少保留 300px 或 13 个字宽，不足时自动退回单页。
+  const minDoubleColumnWidth = Math.max(300, Math.round(fontSize * 13));
+  const isDouble = wantsDouble && doubleWidth >= minDoubleColumnWidth;
   const textWidth = isDouble
     ? Math.min(DOUBLE_PAGE_MAX, doubleWidth)
     : Math.min(SINGLE_PAGE_MAX, innerWidth);

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import {
   PREDICTIVE_BACK_PREVIEW_CAP,
+  buildSettingsSurroundClip,
   createSettingsTransition,
   measureSettingsTransition,
   scalePredictiveBackProgress
@@ -156,3 +157,18 @@ test('预见式返回拖动预览限制在可见收缩区间并保留提交收�
   assert.equal(scalePredictiveBackProgress(2.5), PREDICTIVE_BACK_PREVIEW_CAP);
   assert.equal(scalePredictiveBackProgress(0.5, 0.4), 0.4);
 });
+
+test('磨砂背景挖空路径根据卡片 inset 生成 evenodd 反向裁切并在销毁时清理', () => fixture(({ setup, clip }) => {
+  assert.equal(
+    buildSettingsSurroundClip('200px 580px 240px 20px'),
+    'polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 200px, 20px 200px, 20px calc(100% - 240px), calc(100% - 580px) calc(100% - 240px), calc(100% - 580px) 200px, 20px 200px, 0 200px)'
+  );
+  assert.equal(buildSettingsSurroundClip('200px 580px'), '');
+  const transition = setup(0);
+  assert.equal(
+    clip.style.getPropertyValue('--settings-anchor-surround-clip'),
+    'polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 200px, 20px 200px, 20px calc(100% - 240px), calc(100% - 580px) calc(100% - 240px), calc(100% - 580px) 200px, 20px 200px, 0 200px)'
+  );
+  transition.destroy();
+  assert.equal(clip.style.getPropertyValue('--settings-anchor-surround-clip'), '');
+}));

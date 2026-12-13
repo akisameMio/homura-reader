@@ -373,7 +373,8 @@
         :style="openingAnchor ? {
           '--settings-opening-clip': openingAnchor.clipPath,
           '--settings-opening-inset': openingAnchor.inset,
-          '--settings-opening-radius': openingAnchor.radius
+          '--settings-opening-radius': openingAnchor.radius,
+          '--settings-opening-surround-clip': buildSettingsSurroundClip(openingAnchor.inset)
         } : undefined"
       >
         <div class="settings-transition-surround" aria-hidden="true"></div>
@@ -501,6 +502,8 @@
                             :model-value="theme.glassConfig.translucency"
                             :min="0"
                             :max="100"
+                            show-value-indicator
+                            :value-label="theme.glassConfig.translucency + '%'"
                             :disabled="theme.surfaceMaterial !== 'frosted'"
                             :aria-label="t('磨砂通透度')"
                             :aria-value-text="theme.glassConfig.translucency + '%'"
@@ -516,6 +519,8 @@
                             :model-value="theme.glassConfig.blur"
                             :min="0"
                             :max="36"
+                            show-value-indicator
+                            :value-label="t('{0} px', { 0: theme.glassConfig.blur })"
                             :disabled="theme.surfaceMaterial !== 'frosted'"
                             :aria-label="t('磨砂模糊度')"
                             :aria-value-text="t('{0} px', { 0: theme.glassConfig.blur })"
@@ -531,6 +536,8 @@
                             :model-value="theme.glassConfig.saturation"
                             :min="100"
                             :max="220"
+                            show-value-indicator
+                            :value-label="theme.glassConfig.saturation + '%'"
                             :disabled="theme.surfaceMaterial !== 'frosted'"
                             :aria-label="t('透色饱和度')"
                             :aria-value-text="theme.glassConfig.saturation + '%'"
@@ -1187,7 +1194,7 @@ import {
 import { useUpdateStore } from '../stores/updates.ts';
 import { useSyncStore } from '../stores/sync.ts';
 import { useViewport } from '../composables/useViewport.ts';
-import { createSettingsTransition, measureSettingsTransition, scalePredictiveBackProgress, settingsSelectBackKey } from '../composables/useSettingsTransition.ts';
+import { buildSettingsSurroundClip, createSettingsTransition, measureSettingsTransition, scalePredictiveBackProgress, settingsSelectBackKey } from '../composables/useSettingsTransition.ts';
 import { readSettingsSection, sectionTitles, type SettingsSection } from '../services/settingsSectionHistory.ts';
 import { pageScrollMemory, restoreElementScrollTop } from '../services/pageScrollMemory.ts';
 import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
@@ -1664,8 +1671,10 @@ function onSectionPopState(event: PopStateEvent) {
   const section = readSettingsSection(event.state);
   if (section) {
     afterReturn = undefined;
-    if (section === activeSection.value) motion?.playTo(0, finishSectionMotion);
-    else {
+    if (section === activeSection.value) {
+      if (motion) motion.playTo(0, finishSectionMotion);
+      else detailSettled.value = true;
+    } else {
       motion?.destroy();
       motion = null;
       returningDetail.value = false;
@@ -1679,6 +1688,7 @@ function onSectionPopState(event: PopStateEvent) {
   selectBack.value?.();
   closeDataAction();
   if (motion) {
+    detailSettled.value = false;
     returningDetail.value = true;
     motion.playTo(1, finishSectionMotion, settleDuration);
     return;
@@ -1692,6 +1702,7 @@ function onSectionPopState(event: PopStateEvent) {
     const transition = startMotion(0);
     if (!transition) finishSectionMotion();
     else {
+      detailSettled.value = false;
       returningDetail.value = true;
       transition.playTo(1, finishSectionMotion, settleDuration);
     }
@@ -1732,12 +1743,19 @@ function onPredictiveBack(event: NativeBackEvent) {
   if (!readSettingsSection(window.history.state) || backRequestTimer !== undefined) return;
   if (event.phase === 'started') {
     backGestureActive = true;
-    gestureStartProgress = startMotion(0)?.pause() ?? 0;
+    const transition = startMotion(0);
+    if (transition) {
+      detailSettled.value = false;
+      gestureStartProgress = transition.pause();
+    } else {
+      gestureStartProgress = 0;
+    }
   } else if (event.phase === 'progressed' && backGestureActive) {
     motion?.seek(scalePredictiveBackProgress(event.progress ?? 0, gestureStartProgress));
   } else if (event.phase === 'cancelled') {
     backGestureActive = false;
-    motion?.playTo(0, finishSectionMotion);
+    if (motion) motion.playTo(0, finishSectionMotion);
+    else detailSettled.value = !!readSettingsSection(window.history.state);
   }
 }
 
@@ -1785,8 +1803,15 @@ function openUpdatePanel(event: MouseEvent, action: () => void) {
 function requestDataAction(kind: 'progress' | 'shelf', event: MouseEvent) {
   if (dataAction.value) return;
   const trigger = event.currentTarget as HTMLButtonElement;
-  dataTriggerRef.value = trigger;
-  trigger.focus({ preventScroll: true });
+  if (event.detail === 0) {
+    dataTriggerRef.value = trigger;
+    trigger.focus({ preventScroll: true });
+  } else {
+    dataTriggerRef.value = null;
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+      document.activeElement.blur();
+    }
+  }
   actionNote.value = '';
   dataAction.value = kind === 'shelf' ? {
     kind,
@@ -1843,9 +1868,9 @@ async function finishDataAction() {
   actionError.value = '';
   dataTriggerRef.value = null;
   await nextTick();
-  if (activeSection.value !== 'storage' || returningDetail.value || dataAction.value
+  if (!trigger || activeSection.value !== 'storage' || returningDetail.value || dataAction.value
     || document.querySelector('dialog[open], [data-reader-sheet-open]')) return;
-  const target = trigger?.isConnected && !trigger.disabled ? trigger : dataHeadingRef.value;
+  const target = trigger.isConnected && !trigger.disabled ? trigger : dataHeadingRef.value;
   target?.focus({ preventScroll: true });
 }
 
@@ -1995,13 +2020,50 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
+:global(html[data-surface-material="frosted"]:not([data-home-background])) .settings-transition-clip.is-morphing > .settings-transition-surround,
+:global(html[data-surface-material="frosted"]:not([data-home-background])) .settings-transition-layer.is-opening .settings-transition-surround {
+  inset: 0;
+  border-radius: 0;
+  outline: none;
+  clip-path: var(--settings-opening-surround-clip, var(--settings-anchor-surround-clip));
+}
+
+:global(html[data-surface-material="frosted"]:not([data-home-background])) .settings-transition-clip.is-morphing > .settings-transition-surface {
+  clip-path: none;
+}
+
+:global(html[data-android-webview]) .settings-transition-clip {
+  transform: translate3d(0px, 0px, 0px);
+  backface-visibility: hidden;
+  contain: layout paint;
+}
+
+:global(html[data-android-webview]) .settings-transition-layer:not(.is-opening) > .settings-transition-clip {
+  clip-path: inset(0px 0px 0px 0px round 0px);
+}
+
+:global(html[data-android-webview]) .settings-transition-surface {
+  transform: translate3d(0px, 0px, 0px);
+  backface-visibility: hidden;
+  contain: layout paint;
+}
+
 .settings-transition-clip > .settings-page {
   display: flex;
   flex-direction: column;
   overflow: hidden;
   background: transparent;
+}
+
+.settings-transition-layer.is-opening .settings-transition-clip > .settings-page {
   opacity: 0;
   visibility: hidden;
+}
+
+:global(html[data-android-webview]) .settings-transition-clip > .settings-page {
+  transform: translate3d(0px, 0px, 0px);
+  backface-visibility: hidden;
+  contain: paint;
 }
 
 .has-detail > .settings-topbar {
@@ -2047,11 +2109,6 @@ onBeforeUnmount(() => {
     width: 0;
     height: 0;
   }
-}
-
-.settings-transition-layer.is-settled .settings-transition-clip > .settings-page {
-  opacity: 1;
-  visibility: visible;
 }
 
 .settings-topbar-inner {

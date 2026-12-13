@@ -193,9 +193,8 @@ function drawFoliosOnCanvas(
   const fontFamily = sampleStyle?.fontFamily || view?.getComputedStyle(label).fontFamily || 'sans-serif';
   const color = sampleStyle?.color || stageStyle?.getPropertyValue('--md-reader-ink-faint').trim() || 'rgba(128,128,128,0.7)';
 
-  const padX = parseFloat(stageStyle?.getPropertyValue('--reader-pad-x') || '') || 0;
+  const gutter = parseFloat(stageStyle?.getPropertyValue('--reader-gutter') || '') || 0;
   const pageWidth = parseFloat(stageStyle?.getPropertyValue('--reader-page-width') || '') || stageW * 0.5;
-  // labelBounds 已包含 .md-reader-footer-pages 的 translateY(-4px)，不能重复偏移。
   const sampleBounds = sampleSpan !== label ? sampleSpan.getBoundingClientRect() : null;
   const rowCenterY = sampleBounds && sampleBounds.height > 0
     ? sampleBounds.top - stageBounds.top + sampleBounds.height / 2
@@ -220,9 +219,9 @@ function drawFoliosOnCanvas(
   for (const folio of pageNumbers.folios) {
     const text = pageNumbers.showTotal ? `${folio.pageNumber} / ${pageNumbers.total}` : String(folio.pageNumber);
     const x = folio.position === 'left'
-      ? padX + pageWidth / 2
+      ? stageW / 2 - gutter / 2 - pageWidth / 2
       : folio.position === 'right'
-        ? stageW - padX - pageWidth / 2
+        ? stageW / 2 + gutter / 2 + pageWidth / 2
         : stageW / 2;
     ctx.fillText(text, x, y);
   }

@@ -21,6 +21,8 @@
   opacity: var(--md-sheet-scrim-alpha, 1);
 }
 .md-mobile-sheet {
+  --md-sheet-surface: color-mix(in oklab, var(--md-surface-container) 65%, var(--md-surface-low));
+  --md-sheet-topbar-height: 92px;
   position: absolute;
   inset: auto 0 0;
   box-sizing: border-box;
@@ -34,9 +36,19 @@
   -webkit-user-select: none;
   user-select: none;
   border-radius: 28px 28px 0 0;
-  background: color-mix(in oklab, var(--md-surface-container) 65%, var(--md-surface-low));
+  background: var(--md-sheet-surface);
   color: var(--md-on-surface);
   box-shadow: 0 -12px 50px -28px var(--md-shadow-color-soft);
+}
+@media (max-width: 899px) {
+  .md-mobile-sheet {
+    --md-sheet-topbar-height: 100px;
+  }
+}
+html[data-android-webview] .md-mobile-sheet {
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 .md-mobile-sheet.is-sheet-expanded {
   max-height: calc(var(--md-sheet-viewport-height, 100dvh) - var(--homura-safe-top, env(safe-area-inset-top, 0px)) - 8px);
@@ -56,14 +68,63 @@
 .md-reader-sheet {
   pointer-events: auto;
 }
-.md-mobile-sheet.md-reader-sheet { z-index: 50; }
+.md-mobile-sheet.md-reader-sheet {
+  --md-sheet-topbar-height: 70px;
+  z-index: 50;
+}
 .md-drawer.md-reader-sheet {
-  background: color-mix(in oklab, var(--md-surface-container) 65%, var(--md-surface-low));
+  --md-sheet-surface: color-mix(in oklab, var(--md-surface-container) 65%, var(--md-surface-low));
+  --md-sheet-topbar-height: 68px;
+  background: var(--md-sheet-surface);
+}
+@media (min-width: 900px) {
+  html[data-window-controls="right"] .md-drawer.md-reader-sheet:not(.is-side-left) {
+    --md-sheet-topbar-height: calc(68px + var(--homura-window-titlebar-inset));
+  }
 }
 .md-mobile-sheet-dialog.is-keyboard-anchored .md-mobile-sheet {
   height: var(--md-sheet-anchored-height, 78dvh);
   max-height: calc(var(--md-sheet-anchored-layout-height, 100dvh) - var(--homura-safe-top, env(safe-area-inset-top, 0px)) - 8px);
   padding-bottom: var(--md-sheet-keyboard-overlap, 0px);
+}
+/* 面板顶栏悬浮于滚动内容之上，采用与主页顶栏一致的磨砂模糊淡出过渡；Android WebView 降级为线性渐变避免合成层抖动。 */
+.md-sheet-topbar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 12;
+  pointer-events: none;
+}
+.md-sheet-topbar > * {
+  pointer-events: auto;
+}
+.md-sheet-topbar::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 -14px;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--md-sheet-surface) 78%, transparent),
+    color-mix(in oklab, var(--md-sheet-surface) 38%, transparent) 66%,
+    transparent
+  );
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 52%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 52%, transparent 100%);
+}
+html[data-android-webview] .md-sheet-topbar::before {
+  background: linear-gradient(
+    to bottom,
+    var(--md-sheet-surface) 0%,
+    color-mix(in oklab, var(--md-sheet-surface) 88%, transparent) 68%,
+    transparent 100%
+  );
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 .md-mobile-sheet .md-drawer-header { padding-inline: 18px; }
 .md-mobile-sheet .md-drawer-heading { flex: 1; }
@@ -80,8 +141,8 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 18px 20px;
-  scroll-padding-block: 20px;
+  padding: var(--md-sheet-topbar-height, 92px) 18px 20px;
+  scroll-padding-block: calc(var(--md-sheet-topbar-height, 92px) + 12px) 20px;
   scrollbar-width: thin;
 }
 .md-mobile-sheet-body-shell:last-child > .md-mobile-sheet-body { padding-bottom: calc(20px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px))); }
@@ -286,6 +347,9 @@
   height: 100%;
   max-height: 100%;
   border-radius: 28px 0 0 28px;
+  box-shadow:
+    0 2px 8px -3px color-mix(in oklab, var(--md-shadow-color-soft) 26%, transparent),
+    0 24px 64px -34px color-mix(in oklab, var(--md-shadow-color-soft) 50%, transparent);
 }
 .md-mobile-sheet-dialog.is-desktop-side.is-side-left .md-mobile-sheet {
   inset: 0 auto 0 0;
@@ -295,31 +359,163 @@
   outline: none;
 }
 
-/* 磨砂玻璃界面材质激活时，阅读器抽屉外壳启用毛玻璃，内部卡片改为半透明承托避免双重模糊。 */
+/* 与阅读页抽屉对齐的侧边栏规格：紧凑头部、16px/14px 留白、20px/18px 卡片与 24px 移动端顶角。 */
+.md-mobile-sheet.is-reader-style {
+  --md-sheet-topbar-height: 68px;
+  border-radius: 24px 24px 0 0;
+}
+.md-mobile-sheet.is-reader-style .mobile-sheet-drag-zone.is-prominent {
+  height: 18px;
+}
+.md-mobile-sheet.is-reader-style .md-drawer-header.is-prominent {
+  min-height: 68px;
+  gap: 10px;
+  padding: 14px 16px;
+}
+.md-mobile-sheet.is-reader-style .md-drawer-header.is-prominent .md-drawer-title {
+  font-size: 17px;
+}
+.md-mobile-sheet.is-reader-style .md-drawer-header.is-prominent .md-icon-button {
+  position: relative;
+  width: 36px;
+  height: 36px;
+}
+.md-mobile-sheet.is-reader-style .md-drawer-header.is-prominent .md-icon-button::after {
+  position: absolute;
+  inset: -4px;
+  content: '';
+}
+.md-mobile-sheet.is-reader-style .md-drawer-header.is-prominent .md-icon-button .md3-icon {
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+.md-mobile-sheet.is-reader-style .md-mobile-sheet-body {
+  padding-inline: 16px;
+}
+.md-mobile-sheet.is-reader-style .md-mobile-sheet-footer {
+  padding: 10px 16px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+}
+.md-mobile-sheet.is-reader-style .md-mobile-sheet-label {
+  margin: 18px 12px 8px;
+}
+.md-mobile-sheet.is-reader-style .md-mobile-sheet-label:first-child {
+  margin-top: 2px;
+}
+.md-mobile-sheet.is-reader-style .md-mobile-sheet-card {
+  margin-bottom: 14px;
+  border-radius: 20px;
+}
+.md-mobile-sheet.is-reader-style .md-mobile-sheet-card:last-child {
+  margin-bottom: 0;
+}
+@media (min-width: 900px) {
+  .md-mobile-sheet-dialog.is-desktop-side .md-mobile-sheet.is-reader-style {
+    border-radius: 28px 0 0 28px;
+  }
+  .md-mobile-sheet-dialog.is-desktop-side.is-side-left .md-mobile-sheet.is-reader-style {
+    border-radius: 0 28px 28px 0;
+  }
+  html[data-window-controls="right"] .md-mobile-sheet-dialog.is-desktop-side:not(.is-side-left) .md-mobile-sheet.is-reader-style {
+    --md-sheet-topbar-height: calc(68px + var(--homura-window-titlebar-inset));
+  }
+  html[data-window-controls="right"] .md-mobile-sheet-dialog.is-desktop-side:not(.is-side-left) .md-mobile-sheet.is-reader-style .md-drawer-header.is-prominent {
+    padding-top: calc(14px + var(--homura-window-titlebar-inset));
+  }
+}
+@media (max-width: 899px) {
+  .md-mobile-sheet.is-reader-style {
+    --md-sheet-topbar-height: 70px;
+  }
+  .md-mobile-sheet.is-reader-style .md-drawer-header.is-prominent {
+    min-height: 52px;
+    gap: 8px;
+    padding: 4px 14px 10px;
+  }
+  .md-mobile-sheet.is-reader-style .md-drawer-header.is-prominent .md-drawer-title {
+    font-size: 16px;
+  }
+  .md-mobile-sheet.is-reader-style .md-drawer-header.is-prominent .md-icon-button {
+    width: 34px;
+    height: 34px;
+  }
+  .md-mobile-sheet.is-reader-style .md-drawer-header.is-prominent .md-icon-button .md3-icon {
+    width: 17px;
+    height: 17px;
+    font-size: 17px;
+  }
+  .md-mobile-sheet.is-reader-style .md-mobile-sheet-body {
+    padding-inline: 14px;
+  }
+  .md-mobile-sheet.is-reader-style .md-mobile-sheet-footer {
+    padding: 10px 14px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+  .md-mobile-sheet.is-reader-style .md-mobile-sheet-label {
+    margin: 14px 10px 6px;
+  }
+  .md-mobile-sheet.is-reader-style .md-mobile-sheet-label:first-child {
+    margin-top: 2px;
+  }
+  .md-mobile-sheet.is-reader-style .md-mobile-sheet-card {
+    margin-bottom: 12px;
+    border-radius: 18px;
+  }
+  .md-mobile-sheet.is-reader-style .md-mobile-sheet-card:last-child {
+    margin-bottom: 0;
+  }
+}
+
+/* 磨砂玻璃界面材质激活时，阅读器抽屉与同规格侧边栏外壳启用毛玻璃，内部卡片改为半透明承托避免双重模糊。 */
 html[data-surface-material="frosted"] .md-drawer.md-reader-sheet,
-html[data-surface-material="frosted"] .md-mobile-sheet.md-reader-sheet {
+html[data-surface-material="frosted"] .md-mobile-sheet.md-reader-sheet,
+html[data-surface-material="frosted"] .md-mobile-sheet.is-reader-style {
   background: var(--md-glass-sheet);
   -webkit-backdrop-filter: var(--md-glass-blur-sheet);
   backdrop-filter: var(--md-glass-blur-sheet);
 }
-html[data-surface-material="frosted"] .md-drawer.md-reader-sheet {
+html[data-surface-material="frosted"] :is(.md-reader-sheet, .md-mobile-sheet.is-reader-style) .md-sheet-topbar::before {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--md-sheet-surface) 30%, transparent),
+    color-mix(in oklab, var(--md-sheet-surface) 12%, transparent) 62%,
+    transparent
+  );
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+html[data-android-webview][data-surface-material="frosted"] :is(.md-reader-sheet, .md-mobile-sheet.is-reader-style) .md-sheet-topbar::before {
+  background: linear-gradient(
+    to bottom,
+    var(--md-glass-sheet) 0%,
+    color-mix(in oklab, var(--md-glass-sheet) 72%, transparent) 68%,
+    transparent 100%
+  );
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+html[data-surface-material="frosted"] .md-drawer.md-reader-sheet,
+html[data-surface-material="frosted"] .md-mobile-sheet-dialog.is-desktop-side .md-mobile-sheet.is-reader-style {
   box-shadow:
     inset 1px 0 0 var(--md-glass-border),
     0 2px 8px -3px color-mix(in oklab, var(--md-shadow-color-soft) 26%, transparent),
     0 24px 64px -34px color-mix(in oklab, var(--md-shadow-color-soft) 50%, transparent);
 }
-html[data-surface-material="frosted"] .md-drawer.md-reader-sheet.is-side-left {
+html[data-surface-material="frosted"] .md-drawer.md-reader-sheet.is-side-left,
+html[data-surface-material="frosted"] .md-mobile-sheet-dialog.is-desktop-side.is-side-left .md-mobile-sheet.is-reader-style {
   box-shadow:
     inset -1px 0 0 var(--md-glass-border),
     0 2px 8px -3px color-mix(in oklab, var(--md-shadow-color-soft) 26%, transparent),
     0 24px 64px -34px color-mix(in oklab, var(--md-shadow-color-soft) 50%, transparent);
 }
-html[data-surface-material="frosted"] .md-mobile-sheet.md-reader-sheet {
+html[data-surface-material="frosted"] .md-mobile-sheet.md-reader-sheet,
+html[data-surface-material="frosted"] .md-mobile-sheet-dialog:not(.is-desktop-side) .md-mobile-sheet.is-reader-style {
   box-shadow:
     inset 0 1px 0 var(--md-glass-border),
     0 -12px 50px -28px var(--md-shadow-color-soft);
 }
-html[data-surface-material="frosted"] .md-reader-sheet .md-drawer-header.is-prominent .md-icon-button {
+html[data-surface-material="frosted"] :is(.md-reader-sheet, .md-mobile-sheet.is-reader-style) .md-drawer-header.is-prominent .md-icon-button {
   --icon-button-background: var(--md-glass-sheet-card);
 }
 html[data-surface-material="frosted"] .md-reader-sheet .reader-drawer-tabs {
@@ -345,6 +541,13 @@ html[data-surface-material="frosted"] .md-reader-sheet :is(
   .reader-font-search,
   .reader-font-empty
 ) {
+  box-shadow: inset 0 0 0 1px var(--md-glass-outline);
+}
+html[data-surface-material="frosted"] .md-mobile-sheet.is-reader-style :is(
+  .md-mobile-sheet-card,
+  .sync-card
+) {
+  background: var(--md-glass-sheet-card);
   box-shadow: inset 0 0 0 1px var(--md-glass-outline);
 }
 html[data-surface-material="frosted"] .md-reader-sheet :is(

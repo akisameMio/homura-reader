@@ -132,12 +132,12 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, side, onC
     onDragProgress?.(null);
     const el = sheetRef.value;
     if (!el) return;
-    el.style.transition = '';
-    el.style.transform = '';
-    el.style.willChange = '';
-    el.style.userSelect = '';
+    if (el.style.transition) el.style.transition = '';
+    if (el.style.transform) el.style.transform = '';
+    if (el.style.willChange) el.style.willChange = '';
+    if (el.style.userSelect) el.style.userSelect = '';
     if (!keepHeight) {
-      el.style.height = '';
+      if (el.style.height) el.style.height = '';
       el.classList.remove('is-sheet-expanded');
     }
   }
@@ -208,8 +208,13 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, side, onC
       userSelect: el.style.userSelect
     };
     el.style.transition = 'none';
-    el.style.transform = 'translate3d(0, 0, 0)';
-    el.style.willChange = 'transform';
+    if (options.axis === 'y') {
+      // 打断上一轮高度过渡时立即冻结当前实测高度，避免快速连拖出现单帧高度跳变。
+      if (el.style.height) el.style.height = `${Math.round(startHeight)}px`;
+    } else {
+      el.style.transform = 'translate3d(0, 0, 0)';
+      el.style.willChange = 'transform';
+    }
     if (options.source === 'sheet') el.style.userSelect = 'none';
     if (options.axis === 'x') {
       try {
@@ -295,7 +300,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, side, onC
       drag.currentHeight = Math.min(drag.maxHeight, drag.startHeight - dy);
       applyHeight(el, drag.currentHeight);
       drag.offset = 0;
-      el.style.transform = 'translate3d(0, 0, 0)';
+      if (el.style.transform) el.style.transform = '';
       return;
     }
     const shrinkable = Math.max(0, drag.startHeight - drag.baseHeight);
@@ -303,7 +308,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, side, onC
     drag.currentHeight = drag.startHeight - shrink;
     if (shrink > 0) applyHeight(el, drag.currentHeight);
     drag.offset = Math.max(0, dy - shrink);
-    el.style.transform = `translate3d(0, ${drag.offset}px, 0)`;
+    el.style.transform = drag.offset > 0 ? `translate3d(0, ${drag.offset}px, 0)` : '';
   }
 
   function animateSideSettle(el: HTMLElement, fromOffset: number, width: number, velocityPxPerMs: number, shouldClose: boolean) {
@@ -366,19 +371,30 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, side, onC
     }
     const settleMs = prefersReducedMotion() ? 0 : SETTLE_MS;
     const targetHeight = activeDrag?.startHeight ?? el.offsetHeight;
-    el.style.transition = `height ${settleMs}ms ${EASE}, transform ${settleMs}ms ${EASE}`;
-    el.style.height = `${Math.round(targetHeight)}px`;
-    el.style.transform = 'translate3d(0, 0, 0)';
-    motionTimer = setTimeout(() => {
-      el.style.transition = '';
-      el.style.transform = '';
-      el.style.willChange = '';
-      el.style.userSelect = '';
+    const heightChanged = activeDrag ? Math.abs(activeDrag.currentHeight - targetHeight) > 0.5 : false;
+    const transformChanged = (activeDrag?.offset ?? 0) > 0.5 || !!el.style.transform;
+    const finish = () => {
+      motionTimer = null;
+      if (el.style.transition) el.style.transition = '';
+      if (el.style.transform) el.style.transform = '';
+      if (el.style.willChange) el.style.willChange = '';
+      if (el.style.userSelect) el.style.userSelect = '';
       if (targetHeight <= (activeDrag?.baseHeight ?? 0) + 1) {
         el.style.height = '';
         el.classList.remove('is-sheet-expanded');
       }
-    }, settleMs + 40);
+    };
+    if (settleMs === 0 || (!heightChanged && !transformChanged)) {
+      finish();
+      return;
+    }
+    const transitions: string[] = [];
+    if (heightChanged) transitions.push(`height ${settleMs}ms ${EASE}`);
+    if (transformChanged) transitions.push(`transform ${settleMs}ms ${EASE}`);
+    el.style.transition = transitions.join(', ');
+    if (heightChanged) el.style.height = `${Math.round(targetHeight)}px`;
+    if (transformChanged) el.style.transform = 'translate3d(0, 0, 0)';
+    motionTimer = setTimeout(finish, settleMs + 40);
   }
 
   function finishDrag() {
@@ -434,6 +450,7 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, side, onC
       return;
     }
 
+    const transformChanged = shouldClose || activeDrag.offset > 0.5 || !!el.style.transform;
     clearMotionTimer();
 
     let settled = false;
@@ -451,8 +468,8 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, side, onC
         return;
       }
       el.style.transition = '';
-      el.style.transform = '';
-      el.style.willChange = '';
+      if (el.style.transform) el.style.transform = '';
+      if (el.style.willChange) el.style.willChange = '';
       // 扩展档位保留内联高度与上限类名，默认档位交还给 CSS 按内容自适应
       el.classList.toggle('is-sheet-expanded', snapToExpanded);
       el.style.height = snapToExpanded ? `${Math.round(activeDrag.maxHeight)}px` : '';
@@ -462,15 +479,18 @@ export function useSheetDrag({ isCompact, canDrag = isCompact, isOpen, side, onC
       if (transitionEvent.propertyName === 'transform' || transitionEvent.propertyName === 'height') finish();
     };
 
-    if (settleMs === 0) {
+    if (settleMs === 0 || (!heightChanged && !transformChanged)) {
       finish();
       return;
     }
-    el.style.transition = `height ${heightChanged ? settleMs : 0}ms ${EASE}, transform ${settleMs}ms ${EASE}`;
+    const transitions: string[] = [];
+    if (heightChanged) transitions.push(`height ${settleMs}ms ${EASE}`);
+    if (transformChanged) transitions.push(`transform ${settleMs}ms ${EASE}`);
+    el.style.transition = transitions.join(', ');
     el.addEventListener('transitionend', onTransitionEnd);
     const frame = requestAnimationFrame(() => {
       if (heightChanged) el.style.height = `${Math.round(targetHeight)}px`;
-      el.style.transform = shouldClose ? 'translate3d(0, 100%, 0)' : 'translate3d(0, 0, 0)';
+      if (transformChanged) el.style.transform = shouldClose ? 'translate3d(0, 100%, 0)' : 'translate3d(0, 0, 0)';
     });
     detachSettle = () => {
       cancelAnimationFrame(frame);

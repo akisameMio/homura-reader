@@ -76,6 +76,30 @@ test('窄屏按单页几何，不给双页预留中缝', () => {
   });
   assert.equal(compact.isDouble, false);
   assert.ok(compact.textWidth <= 640);
+  assert.equal(compact.padX, 24);
+  assert.equal(compact.padTop, 84);
+  assert.equal(compact.padBottom, 60);
+});
+
+test('大字号在较窄桌面窗口自动退回单栏，宽屏下保持双栏并留足中缝与外边距', () => {
+  const tightLargeFont = resolveReaderMetrics({
+    width: 900,
+    height: 700,
+    layout: { spread: 2, fontSize: 28, pageMargin: 'normal', lineHeight: 'normal', fontFamily: 'song' },
+    compact: false
+  });
+  assert.equal(tightLargeFont.isDouble, false);
+  assert.equal(tightLargeFont.gutter, 0);
+
+  const wideLargeFont = resolveReaderMetrics({
+    width: 1280,
+    height: 800,
+    layout: { spread: 2, fontSize: 28, pageMargin: 'normal', lineHeight: 'normal', fontFamily: 'song' },
+    compact: false
+  });
+  assert.equal(wideLargeFont.isDouble, true);
+  assert.ok(wideLargeFont.textWidth >= 364);
+  assert.ok(wideLargeFont.gutter >= 40 && wideLargeFont.gutter <= 88);
 });
 
 test('已安装字体值支持安全校验、名称解析与带中文回退的 CSS 字体栈', async () => {

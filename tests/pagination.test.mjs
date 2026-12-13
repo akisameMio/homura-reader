@@ -273,8 +273,8 @@ test('竖排按纸面宽度切列，增量与同步分页一致且正文顺序�
   try {
     const paginator = createNovelPaginator(book, layout, measurer);
     assert.equal(measurer.style.writingMode, 'vertical-rl');
-    assert.equal(measurer.style.height, '510px');
-    assert.equal(measurer.style.width, '346px');
+    assert.equal(measurer.style.height, '542px');
+    assert.equal(measurer.style.width, '342px');
     paginator.paginateChapter(0);
     const pages = paginator.commitCache();
     const texts = pages.map(page => {
@@ -349,7 +349,7 @@ test('增量测量分页保持段落顺序且不丢正文', () => {
       return node.textContent;
     });
 
-    // 每屏 3 块（章首页 + 两个段落）：BOTTOM_CHROME.compact = 72 时可用高度 510
+    // 每屏 3 块（章首页 + 两个段落）：TOP_CHROME.compact = 84、BOTTOM_CHROME.compact = 60 时可用高度 542
     assert.deepEqual(texts, ['甲乙', '丙丁戊']);
     assert.deepEqual(pages.map(page => page.pageNumber), [1, 2]);
     // 章首页只注入到本章第一页，序号取标题里的「第一章」而不是书里的次序

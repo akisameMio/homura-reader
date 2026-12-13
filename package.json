@@ -7,11 +7,12 @@
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "check:dark-glow": "node scripts/check-dark-glow.mjs",
+    "check:auto-focus": "node scripts/check-auto-focus.mjs",
     "tauri": "tauri",
     "icons:generate": "node scripts/generate-icons.mjs",
     "dev:vite": "vite",
     "dev:clean": "node scripts/free-dev-port.mjs",
-    "build:vite": "npm run check:dark-glow && vite build",
+    "build:vite": "npm run check:dark-glow && npm run check:auto-focus && vite build",
     "dev": "tauri dev",
     "build": "tauri build",
     "android:sync-icons": "node scripts/sync-android-icons.mjs",

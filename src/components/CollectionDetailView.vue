@@ -4,14 +4,20 @@
       v-if="collection"
       ref="layerEl"
       class="collection-detail-layer"
-      :class="{ 'is-preparing': preparing, 'is-settled': settled, 'is-returning': returning }"
+      :class="{
+        'is-preparing': preparing,
+        'is-settled': settled,
+        'is-ghosts-revealed': ghostsRevealed,
+        'is-returning': returning
+      }"
       :inert="blocked || returning || !!pendingShelfDialog"
       aria-labelledby="collection-detail-title"
     >
-      <div ref="clipEl" class="collection-detail-clip">
-        <div class="collection-detail-surround" aria-hidden="true"></div>
-        <div ref="surfaceEl" class="collection-detail-surface" aria-hidden="true"></div>
-        <div ref="pageEl" class="collection-detail-page" data-app-scroll @pointerdown="onPagePointerDown">
+      <div ref="scrimEl" class="collection-detail-scrim" aria-hidden="true"></div>
+      <div ref="clipFrameEl" class="collection-detail-clip-frame">
+        <div ref="clipEl" class="collection-detail-clip">
+          <div ref="surfaceEl" class="collection-detail-surface" aria-hidden="true"></div>
+          <div ref="pageEl" class="collection-detail-page" data-app-scroll @pointerdown="onPagePointerDown">
           <div class="collection-detail-masthead">
             <div class="collection-detail-backdrop" aria-hidden="true">
               <template v-if="leadCoverUrl">
@@ -485,6 +491,7 @@
           </div>
         </div>
         <DesktopScrollbar :target="pageEl" :disabled="!settled || returning" />
+        </div>
       </div>
     </section>
   </Teleport>
@@ -536,12 +543,27 @@ import { useI18n } from '../composables/useI18n.ts';
 import { useShelfDialogs } from '../composables/useShelfDialogs.ts';
 import { useSwipeSelect } from '../composables/useSwipeSelect.ts';
 import { useViewport } from '../composables/useViewport.ts';
-import { createSettingsTransition, scalePredictiveBackProgress } from '../composables/useSettingsTransition.ts';
+import { scalePredictiveBackProgress } from '../composables/useSettingsTransition.ts';
+import {
+  DETAIL_CLOSE_DURATION,
+  DETAIL_CLOSE_EASE,
+  DETAIL_COVER_SHADOW_ANDROID,
+  DETAIL_COVER_SHADOW_DESKTOP,
+  DETAIL_GHOST_REVEAL_RATIO,
+  DETAIL_OPEN_DURATION,
+  DETAIL_OPEN_EASE,
+  createDetailFallbackTransition,
+  createDetailTransition,
+  isHeroCoverVisible,
+  measureDetailAnchor,
+  resolveDetailBackLayer,
+  type DetailTransitionController
+} from '../composables/useDetailTransition.ts';
 import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
 import { compareBookTitles, matchesBookQuery, normalizeBookTitle, sortShelfBooks } from '../services/bookTitles.ts';
 import { hasStoredBookCover, requestBookCover, retainBookCover } from '../services/bookCover.ts';
 import { availableCollectionName, collectionNameError } from '../services/collections.ts';
-import { formatBytes } from '../services/platform.ts';
+import { formatBytes, isAndroid } from '../services/platform.ts';
 import { resolveFontLabel } from '../services/readerLayout.ts';
 import { playSharedCoverFlight } from '../services/readerTransition.ts';
 import { resolveBookFormat } from '../services/utils.ts';
@@ -653,6 +675,8 @@ const moreMenuOpen = ref(false);
 const dragOverBack = ref(false);
 
 const layerEl = shallowRef<HTMLElement | null>(null);
+const scrimEl = shallowRef<HTMLElement | null>(null);
+const clipFrameEl = shallowRef<HTMLElement | null>(null);
 const clipEl = shallowRef<HTMLElement | null>(null);
 const surfaceEl = shallowRef<HTMLElement | null>(null);
 const pageEl = shallowRef<HTMLElement | null>(null);
@@ -666,20 +690,29 @@ const loadMoreSentinel = shallowRef<HTMLElement | null>(null);
 
 const preparing = ref(false);
 const settled = ref(false);
+const ghostsRevealed = ref(false);
 const returning = ref(false);
 const heldCover = shallowRef<string | null>(null);
 
 let origin: HTMLElement | null = null;
 let trigger: HTMLElement | null = null;
-let motion: ReturnType<typeof createSettingsTransition> = null;
+let motion: DetailTransitionController | null = null;
 let coverFlight: ReturnType<typeof playSharedCoverFlight> = null;
 let releaseFlightCover: (() => void) | undefined;
+let openFrameId = 0;
 let hiddenStackEl: HTMLElement | null = null;
 let releaseHeldCover: (() => void) | undefined;
 let afterReturn: (() => void) | undefined;
 let backRequested = false;
 let backTimer: number | undefined;
+let ghostRevealTimer: number | undefined;
 let gestureStart: number | null = null;
+
+function cancelOpenFrame() {
+  if (!openFrameId) return;
+  window.cancelAnimationFrame(openFrameId);
+  openFrameId = 0;
+}
 
 // 面包屑链路
 const breadcrumbs = computed(() => {
@@ -972,6 +1005,7 @@ function hideCardStack(cardCover: HTMLElement) {
 }
 
 function stopCoverFlight() {
+  cancelOpenFrame();
   coverFlight?.cancel();
   coverFlight = null;
   releaseFlightCover?.();
@@ -979,7 +1013,11 @@ function stopCoverFlight() {
   restoreHiddenStack();
 }
 
-function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | null) {
+function launchCoverFlight(
+  direction: 'open' | 'close',
+  targetRect?: DOMRect | null,
+  options?: { paused?: boolean; startTime?: number; duration?: number }
+) {
   stopCoverFlight();
   const layer = layerEl.value;
   const cardCover = origin?.isConnected ? origin : null;
@@ -998,8 +1036,14 @@ function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | n
       overlayDirection: 'out',
       fromRect,
       toRect,
-      duration: 380,
-      easing: 'cubic-bezier(0.55, 0, 0.65, 0.88)'
+      duration: options?.duration ?? DETAIL_OPEN_DURATION,
+      easing: DETAIL_OPEN_EASE,
+      shadowBox: isAndroid ? DETAIL_COVER_SHADOW_ANDROID : DETAIL_COVER_SHADOW_DESKTOP,
+      shadowOpacityFrom: 0,
+      shadowOpacityTo: 1,
+      placeholder: 'source',
+      paused: options?.paused,
+      startTime: options?.startTime
     });
     if (!flying) return;
     hideCardStack(cardCover);
@@ -1030,8 +1074,14 @@ function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | n
     overlayDirection: 'in',
     fromRect,
     toRect,
-    duration: 280,
-    easing: 'cubic-bezier(0.35, 0.12, 0.45, 1)'
+    duration: options?.duration ?? DETAIL_CLOSE_DURATION,
+    easing: DETAIL_CLOSE_EASE,
+    shadowBox: isAndroid ? DETAIL_COVER_SHADOW_ANDROID : DETAIL_COVER_SHADOW_DESKTOP,
+    shadowOpacityFrom: 1,
+    shadowOpacityTo: 0,
+    placeholder: 'target',
+    paused: options?.paused,
+    startTime: options?.startTime
   });
   if (!flying) return;
   hideCardStack(cardCover);
@@ -1053,33 +1103,34 @@ function readHistoryId(state: unknown = window.history.state) {
     ? state.homuraCollectionDetail : null;
 }
 
+function clearGhostRevealTimer() {
+  window.clearTimeout(ghostRevealTimer);
+  ghostRevealTimer = undefined;
+}
+
 function measure() {
-  const card = origin?.isConnected ? origin : null;
-  const rect = card?.getBoundingClientRect();
-  if (!card || !rect) return null;
-  const viewportWidth = document.documentElement.clientWidth;
-  const viewportHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
-  const x = Math.max(0, rect.left);
-  const y = Math.max(0, rect.top);
-  const endX = Math.min(viewportWidth, rect.right);
-  const endY = Math.min(viewportHeight, rect.bottom);
-  if (endX <= x || endY <= y) return null;
-  const radius = `${parseFloat(getComputedStyle(card).borderTopLeftRadius) || 0}px`;
-  const inset = `${y}px ${viewportWidth - endX}px ${viewportHeight - endY}px ${x}px`;
-  return {
-    inset,
-    radius,
-    clipPath: `inset(${inset} round ${radius})`,
-    transform: `translate3d(${x}px, ${y}px, 0px)`
-  };
+  return measureDetailAnchor(origin?.isConnected ? origin : null);
 }
 
 function finishMotion() {
-  motion?.destroy();
+  cancelOpenFrame();
+  clearGhostRevealTimer();
+  const transition = motion;
   motion = null;
+  const wasOpening = !!activeId.value && !returning.value;
   gestureStart = null;
   preparing.value = false;
-  settled.value = !!activeId.value && !returning.value;
+  settled.value = wasOpening;
+  ghostsRevealed.value = wasOpening;
+  if (wasOpening && transition) {
+    // 先让 Vue 落地可见态，再释放动画末帧，避免交接瞬间闪隐。
+    void nextTick(() => {
+      transition.destroy();
+      if (!props.blocked && activeId.value && !returning.value) backEl.value?.focus({ preventScroll: true });
+    });
+  } else {
+    transition?.destroy();
+  }
   if (!returning.value) return;
 
   stopCoverFlight();
@@ -1102,14 +1153,56 @@ function finishMotion() {
   else if (focusTarget?.isConnected) void nextTick(() => focusTarget.focus({ preventScroll: true }));
 }
 
-function startMotion(progress: 0 | 1, anchor = measure()) {
-  if (!motion && anchor && clipEl.value && surfaceEl.value && pageEl.value) {
-    motion = createSettingsTransition(clipEl.value, surfaceEl.value, pageEl.value, anchor, progress, finishMotion);
+function startMotion(progress: 0 | 1, anchor = measure(), opening = false) {
+  if (motion || !clipEl.value || !surfaceEl.value || !pageEl.value) return motion;
+  const backLayer = isCompact.value ? null : resolveDetailBackLayer(origin?.isConnected ? origin : null, isAndroid);
+  if (opening) {
+    if (!anchor) return null;
+    motion = createDetailTransition({
+      clip: clipEl.value,
+      clipFrame: clipFrameEl.value,
+      scrim: scrimEl.value,
+      surface: surfaceEl.value,
+      detail: pageEl.value,
+      backLayer,
+      anchor,
+      initialProgress: progress,
+      onInterrupted: finishMotion,
+      opening: true,
+      lowPower: isAndroid
+    });
+    return motion;
   }
+  const canMorphBack = !!anchor && isHeroCoverVisible(heroCoverEl.value);
+  motion = canMorphBack
+    ? createDetailTransition({
+        clip: clipEl.value,
+        clipFrame: clipFrameEl.value,
+        scrim: scrimEl.value,
+        surface: surfaceEl.value,
+        detail: pageEl.value,
+        backLayer,
+        anchor,
+        initialProgress: progress,
+        onInterrupted: finishMotion,
+        opening: false,
+        lowPower: isAndroid
+      })
+    : createDetailFallbackTransition({
+        clip: clipEl.value,
+        scrim: scrimEl.value,
+        backLayer,
+        initialProgress: progress,
+        onInterrupted: finishMotion,
+        lowPower: isAndroid
+      });
   return motion;
 }
 
 function enter(id: string, animate: boolean) {
+  cancelOpenFrame();
+  clearGhostRevealTimer();
+  ghostsRevealed.value = false;
   const anchor = measure();
   preparing.value = animate && !!anchor;
   settled.value = !preparing.value;
@@ -1123,13 +1216,28 @@ function enter(id: string, animate: boolean) {
   void nextTick(() => {
     if (activeId.value !== id || returning.value) return;
     const targetCoverRect = preparing.value ? heroCoverEl.value?.getBoundingClientRect() ?? null : null;
-    const opening = preparing.value ? startMotion(1, anchor) : null;
-    preparing.value = false;
+    const opening = preparing.value ? startMotion(1, anchor, true) : null;
     if (opening) {
-      opening.playTo(0, finishMotion);
-      launchCoverFlight('open', targetCoverRect);
-    } else settled.value = true;
-    if (!props.blocked) backEl.value?.focus({ preventScroll: true });
+      launchCoverFlight('open', targetCoverRect, { paused: true });
+      preparing.value = false;
+      // 等浏览器提交首帧布局与合成层后，再按同一时间轴同步拉起容器展开与封面飞行，避免首帧卡顿吞帧。
+      openFrameId = window.requestAnimationFrame(() => {
+        openFrameId = 0;
+        if (activeId.value !== id || returning.value || motion !== opening) return;
+        const syncStart = typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined;
+        opening.playTo(0, finishMotion, undefined, syncStart);
+        coverFlight?.play(syncStart);
+        ghostRevealTimer = window.setTimeout(() => {
+          ghostRevealTimer = undefined;
+          if (activeId.value === id && !returning.value) ghostsRevealed.value = true;
+        }, Math.round(DETAIL_OPEN_DURATION * DETAIL_GHOST_REVEAL_RATIO));
+      });
+    } else {
+      preparing.value = false;
+      settled.value = true;
+      ghostsRevealed.value = true;
+      if (!props.blocked) backEl.value?.focus({ preventScroll: true });
+    }
     observeLoadMore();
   });
 }
@@ -1176,16 +1284,26 @@ function openSubCollection(id: string) {
 
 function closeToCover() {
   if (!activeId.value || returning.value) return;
-  stopCoverFlight();
+  clearGhostRevealTimer();
+  ghostsRevealed.value = false;
+  const fromGesture = gestureStart !== null && !!motion;
+  if (!fromGesture) stopCoverFlight();
   moreMenuOpen.value = false;
   closeSelection();
   holdCover();
-  const shouldFlyBack = gestureStart === null;
   returning.value = true;
   const closing = startMotion(0);
   if (closing) {
-    closing.playTo(1, finishMotion, gestureStart === null ? undefined : 180);
-    if (shouldFlyBack) launchCoverFlight('close');
+    const currentProgress = fromGesture ? closing.pause() : 0;
+    const settleDuration = fromGesture
+      ? Math.max(220, Math.round(Math.max(0, 1 - currentProgress) * DETAIL_CLOSE_DURATION))
+      : undefined;
+    const syncStart = typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined;
+    closing.playTo(1, finishMotion, settleDuration, syncStart);
+    if (!closing.isFallback) {
+      if (fromGesture && coverFlight) coverFlight.playTo(1, settleDuration, syncStart);
+      else launchCoverFlight('close', undefined, { duration: settleDuration, startTime: syncStart });
+    }
   } else finishMotion();
 }
 
@@ -1252,6 +1370,7 @@ function restoreFromHistory() {
       returning.value = false;
       afterReturn = undefined;
       clearHeldCover();
+      ghostsRevealed.value = true;
       motion?.playTo(0, finishMotion);
     }
     return;
@@ -1275,12 +1394,31 @@ function onPredictiveBack(event: NativeBackEvent) {
   } else if (canUsePredictiveBack()) {
     if (event.phase === 'started') {
       moreMenuOpen.value = false;
-      gestureStart = startMotion(0)?.pause() ?? null;
+      clearGhostRevealTimer();
+      ghostsRevealed.value = false;
+      const started = startMotion(0);
+      gestureStart = started?.pause() ?? null;
+      if (started && !started.isFallback && gestureStart !== null) {
+        holdCover();
+        launchCoverFlight('close', undefined, { paused: true });
+        coverFlight?.seek(gestureStart);
+      }
     } else if (event.phase === 'progressed' && gestureStart !== null) {
-      motion?.seek(scalePredictiveBackProgress(event.progress ?? 0, gestureStart));
+      const nextProgress = scalePredictiveBackProgress(event.progress ?? 0, gestureStart);
+      motion?.seek(nextProgress);
+      coverFlight?.seek(nextProgress);
     } else if (event.phase === 'cancelled') {
+      const currentProgress = motion?.pause() ?? 0;
       gestureStart = null;
-      motion?.playTo(0, finishMotion);
+      ghostsRevealed.value = true;
+      const cancelDuration = Math.max(160, Math.round(currentProgress * DETAIL_OPEN_DURATION));
+      const syncStart = typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined;
+      motion?.playTo(0, () => {
+        stopCoverFlight();
+        clearHeldCover();
+        finishMotion();
+      }, cancelDuration, syncStart);
+      coverFlight?.playTo(0, cancelDuration, syncStart);
     }
   }
 }
@@ -1635,8 +1773,8 @@ watch([activeId, query, sortKey], () => {
   renderLimit.value = INITIAL_RENDER_LIMIT;
   void nextTick(observeLoadMore);
 });
-watch([renderedBooks, viewMode], ([list, mode]) => {
-  if (mode !== 'list') return;
+watch([renderedBooks, viewMode, settled], ([list, mode, isSettled]) => {
+  if (mode !== 'list' || !isSettled) return;
   for (const item of list.slice(0, 32)) requestBookCover(item);
 }, { immediate: true });
 watch(loadMoreSentinel, observeLoadMore, { flush: 'post' });
@@ -1657,6 +1795,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.clearTimeout(backTimer);
+  clearGhostRevealTimer();
   if (viewSwitchFrame) {
     window.cancelAnimationFrame(viewSwitchFrame);
     viewSwitchFrame = 0;
@@ -1681,18 +1820,21 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
 :global(html.collection-detail-scroll-locked) { overflow-y: hidden; scrollbar-gutter: auto; }
 .collection-detail-layer { position: fixed; inset: 0; z-index: 42; isolation: isolate; }
 .collection-detail-layer.is-preparing { visibility: hidden; }
-.collection-detail-clip, .collection-detail-surface, .collection-detail-page { position: absolute; inset: 0; }
-.collection-detail-surface { background: var(--md-surface-low); pointer-events: none; }
-.collection-detail-clip.is-morphing > .collection-detail-surface { clip-path: var(--settings-anchor-clip); }
-.collection-detail-surround { display: none; }
-.collection-detail-clip.is-morphing > .collection-detail-surround {
-  display: block;
+.collection-detail-scrim {
   position: absolute;
-  inset: var(--settings-anchor-inset);
-  border-radius: var(--settings-anchor-radius);
-  outline: 150vmax solid var(--md-surface-low);
+  inset: 0;
+  z-index: 0;
+  background: color-mix(in oklab, var(--md-shadow-color) 10%, transparent);
+  opacity: 0;
   pointer-events: none;
 }
+[data-mode="dark"] .collection-detail-scrim {
+  background: color-mix(in oklab, var(--md-shadow-color) 28%, transparent);
+}
+.collection-detail-clip-frame, .collection-detail-clip, .collection-detail-surface, .collection-detail-page { position: absolute; inset: 0; }
+.collection-detail-clip-frame { z-index: 1; }
+.collection-detail-layer:not(.is-settled) .collection-detail-clip { will-change: clip-path; }
+.collection-detail-surface { background: var(--md-surface-low); pointer-events: none; }
 
 .collection-detail-page {
   --collection-detail-gutter: 32px;
@@ -1729,20 +1871,24 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   inset: 0;
   z-index: -1;
   overflow: clip;
+  contain: paint;
   pointer-events: none;
 }
 
 .collection-detail-wash {
   position: absolute;
   z-index: -2;
-  inset: -12% -9% -4%;
-  width: 118%;
-  height: 116%;
+  inset: 0;
+  margin: auto;
+  width: 28%;
+  height: 28%;
   max-width: none;
   max-height: none;
   object-fit: cover;
   object-position: 50% 54%;
-  filter: blur(46px) saturate(1.3);
+  filter: blur(12px) saturate(1.3);
+  transform: scale(4.2) translateZ(0);
+  transform-origin: center center;
   opacity: 0.52;
   mask-image: linear-gradient(var(--md-shadow-color) 56%, transparent);
   -webkit-mask-image: linear-gradient(var(--md-shadow-color) 56%, transparent);
@@ -1760,7 +1906,7 @@ defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiv
   pointer-events: none;
 }
 html[data-platform="android"] .collection-detail-wash {
-  filter: blur(28px) saturate(1.2);
+  filter: blur(8px) saturate(1.2);
 }
 
 .collection-detail-expressive-shape {
@@ -2010,14 +2156,14 @@ html[data-platform="android"] .collection-detail-wash {
 .collection-detail-cover-ghost.is-back-2 {
   z-index: -2;
 }
-.collection-detail-layer.is-settled:not(.is-returning) .collection-detail-cover-ghost.is-back-1 {
+.collection-detail-layer:is(.is-settled, .is-ghosts-revealed):not(.is-returning) .collection-detail-cover-ghost.is-back-1 {
   opacity: 0.72;
   transform: translate(8px, 4px) rotate(3.2deg) scale(0.95);
   transition:
     opacity 260ms var(--md-ease-decelerate),
     transform 420ms var(--md-ease-expressive);
 }
-.collection-detail-layer.is-settled:not(.is-returning) .collection-detail-cover-ghost.is-back-2 {
+.collection-detail-layer:is(.is-settled, .is-ghosts-revealed):not(.is-returning) .collection-detail-cover-ghost.is-back-2 {
   opacity: 0.42;
   transform: translate(16px, 8px) rotate(6.4deg) scale(0.9);
   transition:
@@ -2026,6 +2172,7 @@ html[data-platform="android"] .collection-detail-wash {
 }
 
 .collection-detail-cover {
+  position: relative;
   display: grid;
   place-items: center;
   width: 100%;
@@ -2044,6 +2191,8 @@ html[data-platform="android"] .collection-detail-cover {
   box-shadow: 0 8px 22px -10px color-mix(in oklab, var(--md-shadow-color-soft) 38%, transparent);
 }
 .collection-detail-cover img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -2636,6 +2785,13 @@ html[data-platform="android"] .collection-detail-cover {
   background: var(--md-secondary-container);
   color: var(--md-on-secondary-container);
   box-shadow: 0 2px 8px -3px color-mix(in oklab, var(--md-shadow-color-soft) 26%, transparent);
+}
+.collection-detail-list-cover.is-flight-slot {
+  background: color-mix(in oklab, var(--md-surface-high) 52%, transparent);
+  box-shadow: none;
+}
+.collection-detail-list-cover.is-flight-slot > * {
+  opacity: 0;
 }
 .collection-detail-list-cover img {
   width: 100%;

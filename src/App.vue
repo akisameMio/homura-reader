@@ -23,7 +23,6 @@
     <SideNav :active="activeNav" @nav="onRailNav" />
 
     <div
-      ref="libraryColumnRef"
       class="library-main-column relative isolate flex-1 min-w-0 flex flex-col"
       :class="{ 'is-settings': activeNav === 'settings' }"
       :inert="bookDetailOpen || collectionDetailOpen"
@@ -98,7 +97,7 @@
           />
           <EmptyShelf v-else @pick-files="pickFiles" @pick-folder="openFolderPicker" />
         </main>
-        <DesktopScrollbar :target="libraryScrollRef" />
+        <DesktopScrollbar :target="libraryScrollRef" :disabled="bookDetailOpen || collectionDetailOpen" />
         <ShelfBackdrop v-if="activeNav === 'shelf' && !homeBackground" />
       </template>
     </div>
@@ -115,7 +114,6 @@
   />
   <BookDetailView
     ref="bookDetailRef"
-    :column="libraryColumnRef"
     :blocked="bookDetailLayerBlocked"
     :storage-blocked="importProgress.isRunning"
     :manage-storage-action="manageBookStorage"
@@ -351,7 +349,6 @@ const { pendingShelfDialog, askShelfDialog, resolveShelfDialog } = useShelfDialo
 const { isCompact } = useViewport();
 
 const measurerRef = ref(null);
-const libraryColumnRef = shallowRef(null);
 const libraryScrollRef = shallowRef(null);
 const settingsScrollRef = shallowRef(null);
 const libraryHeaderRef = shallowRef(null);

@@ -523,7 +523,8 @@
        磨砂玻璃界面材质（主页、设置页与无背景图时的莫奈氛围底色）
        ========================================================================== */
     html[data-surface-material="frosted"]:not([data-home-background]) .library-back-layer,
-    html[data-surface-material="frosted"]:not([data-home-background]) .settings-transition-surface {
+    html[data-surface-material="frosted"]:not([data-home-background]) .settings-transition-surface,
+    html[data-surface-material="frosted"]:not([data-home-background]) .settings-transition-surround {
       background:
         radial-gradient(64% 56% at 14% 12%, color-mix(in oklab, var(--md-primary-container) 54%, transparent) 0%, transparent 72%),
         radial-gradient(58% 52% at 88% 18%, color-mix(in oklab, var(--md-tertiary-container) 46%, transparent) 0%, transparent 70%),
@@ -532,7 +533,8 @@
     }
 
     html[data-mode="dark"][data-surface-material="frosted"]:not([data-home-background]) .library-back-layer,
-    html[data-mode="dark"][data-surface-material="frosted"]:not([data-home-background]) .settings-transition-surface {
+    html[data-mode="dark"][data-surface-material="frosted"]:not([data-home-background]) .settings-transition-surface,
+    html[data-mode="dark"][data-surface-material="frosted"]:not([data-home-background]) .settings-transition-surround {
       background:
         radial-gradient(64% 56% at 14% 12%, color-mix(in oklab, var(--md-primary-container) 34%, transparent) 0%, transparent 72%),
         radial-gradient(58% 52% at 88% 18%, color-mix(in oklab, var(--md-tertiary-container) 28%, transparent) 0%, transparent 70%),
@@ -604,14 +606,24 @@
       --md-segmented-bg: var(--md-glass-control);
     }
 
-    /* 详情页仅在共享元素转场落位后启用毛玻璃，避免展开/收起时透出底层概览卡片。 */
-    html[data-surface-material="frosted"] .settings-transition-layer.is-settled .settings-back-button {
+    /* 非安卓端详情页仅在共享元素转场落位后启用毛玻璃，避免展开/收起时透出底层概览卡片；
+       Android WebView 已关闭 backdrop-filter，全程保持一致卡片样式以避免落位和收起时的明暗跳变。 */
+    html[data-surface-material="frosted"] .settings-transition-layer.is-settled .settings-back-button,
+    html[data-android-webview][data-surface-material="frosted"] .settings-transition-layer .settings-back-button {
       --icon-button-background: var(--md-glass-surface-strong);
       -webkit-backdrop-filter: var(--md-glass-blur);
       backdrop-filter: var(--md-glass-blur);
     }
 
     html[data-surface-material="frosted"] .settings-transition-layer.is-settled :is(
+      .settings-detail-hero,
+      .settings-list,
+      .settings-slider-card,
+      .background-settings:not(.is-quick),
+      .sync-card,
+      .dav-browser
+    ),
+    html[data-android-webview][data-surface-material="frosted"] .settings-transition-layer :is(
       .settings-detail-hero,
       .settings-list,
       .settings-slider-card,
@@ -626,11 +638,17 @@
       --md-range-halo: transparent;
     }
 
-    html[data-surface-material="frosted"] .settings-transition-layer.is-settled .settings-slider-pill {
+    html[data-surface-material="frosted"] .settings-transition-layer.is-settled .settings-slider-pill,
+    html[data-android-webview][data-surface-material="frosted"] .settings-transition-layer .settings-slider-pill {
       background: var(--md-glass-control);
     }
 
     html[data-surface-material="frosted"] .settings-transition-layer.is-settled :is(
+      .bg-target-tabs.md-segmented,
+      .bg-align-control,
+      .glass-tint-control
+    ),
+    html[data-android-webview][data-surface-material="frosted"] .settings-transition-layer :is(
       .bg-target-tabs.md-segmented,
       .bg-align-control,
       .glass-tint-control

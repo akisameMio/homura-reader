@@ -83,28 +83,75 @@
       @pointerdown="onMobilePointerDown"
       @lostpointercapture="onMobilePointerUp"
     >
-      <span
-        v-if="!isDocked"
-        ref="mobileIndicatorRef"
-        class="mobile-nav-indicator"
-        :class="{ 'is-ready': mobileReady, 'is-pressed': indicatorPressed, 'is-dragging': indicatorDragging, 'is-animating': indicatorAnimating }"
-        aria-hidden="true"
-      ></span>
-      <button
-        v-for="item in navItems"
-        :key="item.key"
-        type="button"
-        class="mobile-nav-item"
-        :class="{ 'is-active': mobileHighlightKey === item.key }"
-        :title="t(item.label)"
-        :aria-current="active === item.key ? 'page' : undefined"
-        @click="onMobileItemClick($event, item.key)"
-      >
-        <span class="mobile-nav-icon">
-          <MdIcon :name="item.icon" :filled="mobileHighlightKey === item.key" />
-        </span>
-        <span class="mobile-nav-label">{{ t(item.label) }}</span>
-      </button>
+      <template v-if="!isDocked">
+        <span
+          ref="mobileIndicatorRef"
+          class="mobile-nav-indicator"
+          :class="{ 'is-ready': mobileReady, 'is-pressed': indicatorPressed, 'is-dragging': indicatorDragging, 'is-animating': indicatorAnimating }"
+          aria-hidden="true"
+        ></span>
+        <div
+          ref="mobileBaseLayerRef"
+          class="mobile-nav-visual-layer is-base"
+          aria-hidden="true"
+        >
+          <span
+            v-for="item in navItems"
+            :key="item.key"
+            class="mobile-nav-visual-item"
+          >
+            <span class="mobile-nav-icon">
+              <MdIcon :name="item.icon" :filled="false" />
+            </span>
+            <span class="mobile-nav-label">{{ t(item.label) }}</span>
+          </span>
+        </div>
+        <div
+          ref="mobileActiveLayerRef"
+          class="mobile-nav-visual-layer is-active-layer"
+          :class="{ 'is-ready': mobileReady }"
+          aria-hidden="true"
+        >
+          <span
+            v-for="item in navItems"
+            :key="item.key"
+            class="mobile-nav-visual-item"
+          >
+            <span class="mobile-nav-icon">
+              <MdIcon :name="item.icon" filled />
+            </span>
+            <span class="mobile-nav-label">{{ t(item.label) }}</span>
+          </span>
+        </div>
+        <button
+          v-for="item in navItems"
+          :key="item.key"
+          type="button"
+          class="mobile-nav-item"
+          :class="{ 'is-active': active === item.key }"
+          :aria-label="t(item.label)"
+          :title="t(item.label)"
+          :aria-current="active === item.key ? 'page' : undefined"
+          @click="onMobileItemClick($event, item.key)"
+        ></button>
+      </template>
+      <template v-else>
+        <button
+          v-for="item in navItems"
+          :key="item.key"
+          type="button"
+          class="mobile-nav-item"
+          :class="{ 'is-active': active === item.key }"
+          :title="t(item.label)"
+          :aria-current="active === item.key ? 'page' : undefined"
+          @click="onMobileItemClick($event, item.key)"
+        >
+          <span class="mobile-nav-icon">
+            <MdIcon :name="item.icon" :filled="active === item.key" />
+          </span>
+          <span class="mobile-nav-label">{{ t(item.label) }}</span>
+        </button>
+      </template>
     </nav>
   </Teleport>
 </template>
@@ -149,11 +196,12 @@ const desktopNavRef = shallowRef<HTMLElement | null>(null);
 const desktopIndicatorRef = shallowRef<HTMLElement | null>(null);
 const mobileNavRef = shallowRef<HTMLElement | null>(null);
 const mobileIndicatorRef = shallowRef<HTMLElement | null>(null);
+const mobileBaseLayerRef = shallowRef<HTMLElement | null>(null);
+const mobileActiveLayerRef = shallowRef<HTMLElement | null>(null);
 const mobileReady = ref(false);
 const indicatorDragging = ref(false);
 const indicatorPressed = ref(false);
 const indicatorAnimating = ref(false);
-const mobilePreviewIndex = ref<number | null>(null);
 
 let measureFrame = 0;
 
@@ -163,11 +211,6 @@ const navItems = [
   { key: 'favorite', label: '收藏', icon: 'star' },
   { key: 'settings', label: '设置', icon: 'settings' }
 ];
-
-const mobileHighlightKey = computed(() => {
-  const preview = mobilePreviewIndex.value;
-  return preview !== null ? navItems[preview]?.key ?? props.active : props.active;
-});
 
 const desktopActiveIndex = computed(() => navItems.findIndex(item => item.key === props.active));
 const desktopTravel = makeAxis(0, 460, 34 / (2 * Math.sqrt(460)));
@@ -255,7 +298,7 @@ const springs = {
   sy: { pos: 1, vel: 0, target: 1, stiffness: 54 }
 };
 
-let metrics = { tabCenters: [] as number[], minX: 0, maxX: 0, step: 1, pillWidth: 82 };
+let metrics = { tabCenters: [] as number[], minX: 0, maxX: 0, step: 1, pillWidth: 82, navWidth: 0, navHeight: 64 };
 let mobileActiveIndex = 0;
 let springRaf = 0;
 let springLastT = 0;
@@ -276,7 +319,9 @@ function measureMobileMetrics() {
     minX: centers[0],
     maxX: centers[centers.length - 1],
     step: centers.length > 1 ? centers[1] - centers[0] : 1,
-    pillWidth
+    pillWidth,
+    navWidth: nav.offsetWidth,
+    navHeight: nav.offsetHeight
   };
 }
 
@@ -292,6 +337,47 @@ function springStep(s: { pos: number; vel: number; target: number; stiffness: nu
   }
 }
 
+function updateMobileMaskClip(x: number, rise: number, stretchX: number, squashY: number) {
+  if (metrics.navWidth <= 0 || metrics.navHeight <= 0) return;
+  const cx = x + metrics.pillWidth / 2;
+  const cy = 4 + rise + 28;
+  const halfW = (metrics.pillWidth * stretchX) / 2;
+  const halfH = (56 * squashY) / 2;
+  const left = cx - halfW;
+  const right = cx + halfW;
+  const top = cy - halfH;
+  const bottom = cy + halfH;
+  const rx = Math.max(0, Math.min(halfW, 28 * stretchX));
+  const ry = Math.max(0, Math.min(halfH, 28 * squashY));
+
+  const activeLayer = mobileActiveLayerRef.value;
+  if (activeLayer) {
+    const activeClip = `inset(${top.toFixed(2)}px ${(metrics.navWidth - right).toFixed(2)}px ${(metrics.navHeight - bottom).toFixed(2)}px ${left.toFixed(2)}px round ${rx.toFixed(2)}px / ${ry.toFixed(2)}px)`;
+    activeLayer.style.clipPath = activeClip;
+    activeLayer.style.setProperty('-webkit-clip-path', activeClip);
+  }
+
+  const baseLayer = mobileBaseLayerRef.value;
+  if (baseLayer) {
+    const pad = 40;
+    const outerW = (metrics.navWidth + pad).toFixed(2);
+    const outerH = (metrics.navHeight + pad).toFixed(2);
+    const l = left.toFixed(2);
+    const r = right.toFixed(2);
+    const t = top.toFixed(2);
+    const b = bottom.toFixed(2);
+    const lRx = (left + rx).toFixed(2);
+    const rRx = (right - rx).toFixed(2);
+    const tRy = (top + ry).toFixed(2);
+    const bRy = (bottom - ry).toFixed(2);
+    const rxStr = rx.toFixed(2);
+    const ryStr = ry.toFixed(2);
+    const baseClip = `path(evenodd, "M -${pad} -${pad} H ${outerW} V ${outerH} H -${pad} Z M ${lRx} ${t} H ${rRx} A ${rxStr} ${ryStr} 0 0 1 ${r} ${tRy} V ${bRy} A ${rxStr} ${ryStr} 0 0 1 ${rRx} ${b} H ${lRx} A ${rxStr} ${ryStr} 0 0 1 ${l} ${bRy} V ${tRy} A ${rxStr} ${ryStr} 0 0 1 ${lRx} ${t} Z")`;
+    baseLayer.style.clipPath = baseClip;
+    baseLayer.style.setProperty('-webkit-clip-path', baseClip);
+  }
+}
+
 function renderMobileIndicator(settled = false) {
   const indicator = mobileIndicatorRef.value;
   if (!indicator) return;
@@ -299,6 +385,7 @@ function renderMobileIndicator(settled = false) {
   // 静止落位时退回二维 translate，避免 Android WebView 常驻合成层在后台被回收导致恢复首帧闪隐。
   if (settled && !indicatorPressed.value && !indicatorDragging.value) {
     indicator.style.transform = `translate(${x.toFixed(2)}px, 4px)`;
+    updateMobileMaskClip(x, 0, 1, 1);
     return;
   }
   const scaleX = springs.sx.pos;
@@ -310,6 +397,7 @@ function renderMobileIndicator(settled = false) {
   const rise = indicatorDragging.value ? -Math.max(0, squashY - 1) * 44 : 0;
   indicator.style.transform =
     `translate3d(${x.toFixed(2)}px, ${(4 + rise).toFixed(2)}px, 0) scale(${stretchX.toFixed(4)}, ${squashY.toFixed(4)})`;
+  updateMobileMaskClip(x, rise, stretchX, squashY);
 }
 
 function startSpringLoop() {
@@ -377,7 +465,7 @@ function fingerToIndicatorX(clientX: number) {
 
 function mobileSnapTo(i: number, mode: 'snap' | 'click') {
   mobileActiveIndex = i;
-  springs.x.stiffness = Math.max(110, MOBILE_STIFF * 2.4);
+  springs.x.stiffness = 220;
   springs.sx.stiffness = MOBILE_STIFF;
   springs.sy.stiffness = MOBILE_STIFF;
   if (mode === 'snap') {
@@ -446,7 +534,7 @@ function onMobilePointerMove(e: PointerEvent) {
     mobileDrag.dragging = true;
     indicatorDragging.value = true;
     activateHoldGlass();
-    springs.x.stiffness = 180;
+    springs.x.stiffness = 380;
     springs.sx.stiffness = 54;
     springs.sy.stiffness = 54;
   }
@@ -465,9 +553,8 @@ function onMobilePointerMove(e: PointerEvent) {
   const bulge = Math.sin(dist * Math.PI);
   springs.sx.target = 1.1 + bulge * 0.12;
   springs.sy.target = 1.24 - bulge * 0.06;
-  // 实时同步当前悬停槽位的图标高亮与触感反馈
+  // 越过槽位中心时触发触感反馈（视觉高亮由滑块实时蒙版裁切驱动）
   const nearest = mobileNearestIndexAt(clampedX);
-  mobilePreviewIndex.value = nearest;
   if (nearest !== mobileActiveIndex) {
     vibrateMobile(9);
     mobileActiveIndex = nearest;
@@ -497,7 +584,6 @@ function onMobilePointerUp(e: PointerEvent) {
     suppressNextMobileClick = true;
     select(navItems[targetIndex].key);
   }
-  mobilePreviewIndex.value = null;
   mobileDrag.dragging = false;
   interactingReleaseTimer = setTimeout(() => {
     interactingReleaseTimer = null;
@@ -533,7 +619,6 @@ function resetMobileFloatingState() {
   indicatorDragging.value = false;
   indicatorPressed.value = false;
   indicatorAnimating.value = false;
-  mobilePreviewIndex.value = null;
   mobileReady.value = false;
   suppressNextMobileClick = false;
   mobileNavRef.value?.classList.remove('is-interacting');
@@ -954,9 +1039,54 @@ onBeforeUnmount(() => {
     opacity: 1;
   }
 
+  /* 悬浮底栏双层蒙版：底层未选中（滑块区域挖空）+ 顶层主题色实心（按滑块轮廓裁切） */
+  .mobile-nav-visual-layer {
+    position: absolute;
+    inset: 0;
+    padding: 4px;
+    display: flex;
+    align-items: center;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .mobile-nav-visual-layer.is-base {
+    z-index: 1;
+    color: var(--md-on-surface-variant);
+  }
+
+  .mobile-nav-visual-layer.is-active-layer {
+    z-index: 2;
+    color: var(--md-primary);
+    opacity: 0;
+  }
+
+  .mobile-nav-visual-layer.is-active-layer.is-ready {
+    opacity: 1;
+  }
+
+  .mobile-nav-visual-item {
+    flex: 1;
+    min-width: 0;
+    height: 56px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .mobile-nav-visual-item .md3-icon {
+    width: 24px;
+    height: 24px;
+    font-size: 24px;
+  }
+
   .mobile-nav-item {
     position: relative;
-    z-index: 1;
+    z-index: 3;
     flex: 1;
     min-width: 0;
     height: 56px;
@@ -972,9 +1102,11 @@ onBeforeUnmount(() => {
     background: transparent;
     color: var(--md-on-surface-variant);
     touch-action: none; /* 槽位按钮上也不要让浏览器抢走按压手势 */
-    transition:
-      color 260ms cubic-bezier(0.22, 1, 0.36, 1),
-      transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .mobile-nav-item:focus-visible {
+    outline: 2px solid var(--md-primary);
+    outline-offset: -2px;
   }
 
   .mobile-nav-icon {
@@ -987,12 +1119,6 @@ onBeforeUnmount(() => {
     width: 24px;
     height: 24px;
     font-size: 24px;
-  }
-
-  .mobile-nav-item.is-active {
-    background: transparent;
-    color: var(--md-primary);
-    transform: translateY(-1px) scale(1.03);
   }
 
   /* ---------------- 手机：标准贴底 MD3 导航栏 ---------------- */

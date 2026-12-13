@@ -431,7 +431,7 @@ watch(() => props.open, open => {
 }
 
 @media (max-width: 899px) {
-  :global(.md-mobile-sheet-body.changelog-scroll) { padding: 0 16px 16px; }
+  :global(.md-mobile-sheet-body.changelog-scroll) { padding-inline: 16px; padding-bottom: 16px; }
   :global(.md-mobile-sheet-footer.changelog-foot) { padding: 4px 16px calc(14px + env(safe-area-inset-bottom)); }
 }
 

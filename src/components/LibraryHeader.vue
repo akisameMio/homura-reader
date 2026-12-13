@@ -155,6 +155,7 @@
   <MobileBottomSheet
     :open="filterOpen"
     desktop-side
+    reader-style
     auto-height
     panel-id="shelf-filter-sheet"
     :title="t('筛选与排序')"
@@ -701,7 +702,12 @@ html[data-macos-webkit] .library-pill-track.is-morphing .library-selection-field
 :global(.md-mobile-sheet-footer.shelf-filter-footer) {
   flex-direction: row;
   justify-content: flex-end;
-  padding: 8px 18px max(16px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  padding: 8px 16px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+}
+@media (max-width: 899px) {
+  :global(.md-mobile-sheet-footer.shelf-filter-footer) {
+    padding-inline: 14px;
+  }
 }
 :global(.md-mobile-sheet-footer.shelf-filter-footer) .shelf-filter-reset {
   width: auto;
@@ -724,6 +730,9 @@ html[data-macos-webkit] .library-pill-track.is-morphing .library-selection-field
   --md-segmented-color: var(--md-on-surface);
   --md-segmented-selected-bg: var(--md-secondary-container);
   --md-segmented-selected-color: var(--md-on-secondary-container);
+}
+:global(html[data-surface-material="frosted"]) .shelf-category-control {
+  --md-segmented-bg: var(--md-glass-control);
 }
 .shelf-category-control :deep(.md-segmented-option) {
   min-height: 38px;
@@ -751,12 +760,12 @@ html[data-macos-webkit] .library-pill-track.is-morphing .library-selection-field
   border-radius: 9999px;
 }
 .shelf-sort-options {
-  padding: 4px 8px;
+  padding: 6px;
 }
 .shelf-sort-options .shelf-sort-option {
   justify-content: space-between;
   min-height: 44px;
-  border-radius: 20px;
+  border-radius: 14px;
 }
 .shelf-sort-option:not(.is-active) {
   font-weight: 500;

@@ -20,12 +20,11 @@ const ERROR_SURFACE_DELAY_MS = 70;
 const OPEN_WATCHDOG_MS = 1500;
 const FULL_CLIP = 'inset(0px round 0px)';
 
-// 解析求解 OPEN_EASE (0.27, 0.68, 0.42, 1)，用于反缩放关键帧与无回流位置估算。
-function evalOpenEase(t: number) {
+function evalCubicBezier(t: number, x1: number, y1: number, x2: number, y2: number) {
   if (t <= 0) return 0;
   if (t >= 1) return 1;
-  const cx = 3 * 0.27;
-  const bx = 3 * (0.42 - 0.27) - cx;
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
   const ax = 1 - cx - bx;
   let s = t;
   for (let i = 0; i < 6; i++) {
@@ -34,10 +33,23 @@ function evalOpenEase(t: number) {
     const x = ((ax * s + bx) * s + cx) * s;
     s = Math.min(1, Math.max(0, s - (x - t) / dx));
   }
-  const cy = 3 * 0.68;
-  const by = 3 * (1 - 0.68) - cy;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
   const ay = 1 - cy - by;
   return ((ay * s + by) * s + cy) * s;
+}
+
+// 解析求解 OPEN_EASE (0.27, 0.68, 0.42, 1)，用于反缩放关键帧与无回流位置估算。
+function evalOpenEase(t: number) {
+  return evalCubicBezier(t, 0.27, 0.68, 0.42, 1);
+}
+
+function resolveBezierEvaluator(easing: string) {
+  const match = /^cubic-bezier\(\s*([\d.+-]+)\s*,\s*([\d.+-]+)\s*,\s*([\d.+-]+)\s*,\s*([\d.+-]+)\s*\)$/i.exec(easing.trim());
+  if (!match) return evalOpenEase;
+  const [, x1, y1, x2, y2] = match.map(Number);
+  if (![x1, y1, x2, y2].every(Number.isFinite)) return evalOpenEase;
+  return (t: number) => evalCubicBezier(t, x1, y1, x2, y2);
 }
 
 export function advanceReaderProgress(display: number, rendering: boolean, dt: number, trickle: boolean) {
@@ -233,8 +245,14 @@ export function playSharedCoverFlight({
   toRect,
   duration = 420,
   easing = OPEN_EASE,
-  shadowFilter = 'drop-shadow(0 8px 18px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent))',
-  shadowBox = '0 8px 22px color-mix(in oklab, var(--md-shadow-color-soft) 32%, transparent)',
+  shadowBox = '0 8px 22px -10px color-mix(in oklab, var(--md-shadow-color-soft) 38%, transparent)',
+  shadowFrom,
+  shadowTo,
+  shadowOpacityFrom,
+  shadowOpacityTo,
+  placeholder,
+  paused = false,
+  startTime,
   lowPower = isAndroid
 }: {
   source: HTMLElement;
@@ -249,6 +267,15 @@ export function playSharedCoverFlight({
   easing?: string;
   shadowFilter?: string;
   shadowBox?: string;
+  shadowFrom?: string;
+  shadowTo?: string;
+  filterFrom?: string;
+  filterTo?: string;
+  shadowOpacityFrom?: number;
+  shadowOpacityTo?: number;
+  placeholder?: 'source' | 'target';
+  paused?: boolean;
+  startTime?: number;
   lowPower?: boolean;
 }) {
   if (prefersReducedMotion() || typeof target.animate !== 'function') return null;
@@ -265,6 +292,22 @@ export function playSharedCoverFlight({
   const sourceRadius = parseFloat(getComputedStyle(source).borderTopLeftRadius) || 0;
   const targetRadius = parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0;
 
+  // 阴影改由独立静态层通过 opacity 淡入淡出，避免 WKWebView 逐帧重算 box-shadow/drop-shadow。
+  const isZeroShadow = (value?: string) => !!value && /\b0%\s*,\s*transparent\)/i.test(value);
+  const hasShadowFade = (typeof shadowOpacityFrom === 'number' && typeof shadowOpacityTo === 'number')
+    || !!(shadowFrom && shadowTo);
+  const resolvedOpacityFrom = typeof shadowOpacityFrom === 'number'
+    ? shadowOpacityFrom
+    : (shadowFrom && shadowTo ? (isZeroShadow(shadowFrom) ? 0 : 1) : 1);
+  const resolvedOpacityTo = typeof shadowOpacityTo === 'number'
+    ? shadowOpacityTo
+    : (shadowFrom && shadowTo ? (isZeroShadow(shadowTo) ? 0 : 1) : 1);
+  const resolvedShadowBox = (shadowTo && !isZeroShadow(shadowTo))
+    ? shadowTo
+    : (shadowFrom && !isZeroShadow(shadowFrom))
+      ? shadowFrom
+      : shadowBox;
+
   const flight = document.createElement('div');
   flight.className = 'book-detail-flying-cover';
   flight.setAttribute('aria-hidden', 'true');
@@ -276,15 +319,28 @@ export function playSharedCoverFlight({
     height: `${to.height}px`,
     zIndex: '2',
     pointerEvents: 'none',
-    willChange: 'transform',
-    ...(lowPower
-      ? { boxShadow: shadowBox, borderRadius: `${targetRadius}px`, overflow: 'hidden' }
-      : { filter: shadowFilter })
+    willChange: 'transform'
   });
+
+  const shadowLayer = document.createElement('div');
+  shadowLayer.className = 'book-detail-flying-shadow';
+  shadowLayer.setAttribute('aria-hidden', 'true');
+  Object.assign(shadowLayer.style, {
+    position: 'absolute',
+    inset: '0',
+    borderRadius: `${targetRadius}px`,
+    boxShadow: resolvedShadowBox,
+    opacity: String(resolvedOpacityFrom),
+    pointerEvents: 'none',
+    willChange: 'opacity',
+    zIndex: '0'
+  });
+  flight.append(shadowLayer);
 
   const face = (cloneElement ?? target).cloneNode(true) as HTMLElement;
   Object.assign(face.style, {
     position: 'relative',
+    zIndex: '1',
     width: '100%',
     height: '100%',
     aspectRatio: 'auto',
@@ -341,28 +397,40 @@ export function playSharedCoverFlight({
 
     if (overlayDirection === 'out') {
       overlayAnim = overlayHost.animate(
-        [{ opacity: 1 }, { opacity: 0 }],
-        {
-          duration: Math.min(160, Math.round(duration * 0.42)),
-          easing: 'cubic-bezier(0.3, 0, 0.8, 0.15)',
-          fill: 'both'
-        }
+        [
+          { opacity: 1, offset: 0, easing: 'cubic-bezier(0.3, 0, 0.8, 0.15)' },
+          { opacity: 0, offset: 0.42 },
+          { opacity: 0, offset: 1 }
+        ],
+        { duration, fill: 'both' }
       );
     } else {
-      const fadeDelay = Math.round(duration * 0.38);
       overlayAnim = overlayHost.animate(
-        [{ opacity: 0 }, { opacity: 1 }],
-        {
-          delay: fadeDelay,
-          duration: Math.max(120, duration - fadeDelay),
-          easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)',
-          fill: 'both'
-        }
+        [
+          { opacity: 0, offset: 0 },
+          { opacity: 0, offset: 0.38, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)' },
+          { opacity: 1, offset: 1 }
+        ],
+        { duration, fill: 'both' }
       );
     }
   }
 
-  flight.append(face);
+  if (lowPower) {
+    const faceClip = document.createElement('div');
+    Object.assign(faceClip.style, {
+      position: 'absolute',
+      inset: '0',
+      zIndex: '1',
+      borderRadius: `${targetRadius}px`,
+      overflow: 'hidden',
+      pointerEvents: 'none'
+    });
+    faceClip.append(face);
+    flight.append(faceClip);
+  } else {
+    flight.append(face);
+  }
   layer.append(flight);
 
   const sourceOpacity = source.style.opacity;
@@ -370,6 +438,7 @@ export function playSharedCoverFlight({
   const timing = { duration, easing, fill: 'both' } as const;
   let movement: Animation;
   let secondary: Animation | null = null;
+  let shadowAnim: Animation | null = null;
 
   if (lowPower) {
     const sx0 = from.width / to.width;
@@ -382,11 +451,12 @@ export function playSharedCoverFlight({
     } else {
       face.style.transformOrigin = 'center center';
       face.style.willChange = 'transform';
+      const evalEase = resolveBezierEvaluator(easing);
       const steps = 16;
       const flightFrames: Keyframe[] = [];
       const faceFrames: Keyframe[] = [];
       for (let i = 0; i <= steps; i++) {
-        const u = evalOpenEase(i / steps);
+        const u = evalEase(i / steps);
         const sx = sx0 + (1 - sx0) * u;
         const sy = sy0 + (1 - sy0) * u;
         const s = scale + (1 - scale) * u;
@@ -406,29 +476,104 @@ export function playSharedCoverFlight({
       { transform: `translate3d(${x}px, ${y}px, 0) scale(${scale})` },
       { transform: 'translate3d(0px, 0px, 0) scale(1)' }
     ], timing);
-    secondary = face.animate([
-      { clipPath: `inset(${clipY}px ${clipX}px round ${sourceRadius / scale}px)` },
-      { clipPath: `inset(0px 0px round ${targetRadius}px)` }
-    ], timing);
+    if (Math.max(clipX, clipY) < 1.5 && Math.abs(sourceRadius / scale - targetRadius) < 2) {
+      face.style.borderRadius = `${targetRadius}px`;
+      face.style.overflow = 'hidden';
+    } else {
+      secondary = face.animate([
+        { clipPath: `inset(${clipY}px ${clipX}px round ${sourceRadius / scale}px)` },
+        { clipPath: `inset(0px 0px round ${targetRadius}px)` }
+      ], timing);
+    }
   }
 
-  source.style.opacity = '0';
-  target.style.opacity = '0';
+  if (hasShadowFade && resolvedOpacityFrom !== resolvedOpacityTo) {
+    shadowAnim = shadowLayer.animate(
+      [{ opacity: resolvedOpacityFrom }, { opacity: resolvedOpacityTo }],
+      timing
+    );
+  }
+
+  const allAnims = [movement, secondary, shadowAnim, overlayAnim].filter((anim): anim is Animation => !!anim);
+  if (paused) {
+    for (const anim of allAnims) {
+      anim.pause();
+      anim.currentTime = 0;
+    }
+  } else if (typeof startTime === 'number') {
+    for (const anim of allAnims) {
+      anim.startTime = startTime;
+    }
+  }
+
+  if (placeholder === 'source') source.classList.add('is-flight-slot');
+  else source.style.opacity = '0';
+  if (placeholder === 'target') target.classList.add('is-flight-slot');
+  else target.style.opacity = '0';
 
   function finish() {
     if (!flight.isConnected) return;
     window.removeEventListener('resize', finish);
-    source.style.opacity = sourceOpacity;
-    target.style.opacity = targetOpacity;
+    if (placeholder === 'source') source.classList.remove('is-flight-slot');
+    else source.style.opacity = sourceOpacity;
+    if (placeholder === 'target') target.classList.remove('is-flight-slot');
+    else target.style.opacity = targetOpacity;
     flight.remove();
-    movement.cancel();
-    secondary?.cancel();
-    overlayAnim?.cancel();
+    for (const anim of allAnims) anim.cancel();
+  }
+
+  function seek(progress: number) {
+    if (!flight.isConnected) return;
+    const clamped = Math.max(0, Math.min(1, progress));
+    const time = clamped * duration;
+    for (const anim of allAnims) {
+      anim.pause();
+      anim.currentTime = time;
+    }
+  }
+
+  function play(syncStartTime?: number) {
+    if (!flight.isConnected) return;
+    const anchorTime = typeof syncStartTime === 'number'
+      ? syncStartTime
+      : (typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined);
+    for (const anim of allAnims) {
+      anim.playbackRate = 1;
+      anim.currentTime = 0;
+      anim.play();
+      if (typeof anchorTime === 'number') anim.startTime = anchorTime;
+    }
+  }
+
+  function playTo(target: 0 | 1, settleDuration?: number, syncStartTime?: number) {
+    if (!flight.isConnected) return;
+    const current = Math.max(0, Math.min(1, Number(movement.currentTime ?? 0) / duration));
+    const distance = target - current;
+    if (Math.abs(distance) < 0.001) {
+      seek(target);
+      finish();
+      return;
+    }
+    const runDuration = Math.max(1, settleDuration ?? Math.abs(distance) * duration);
+    const start = current * duration;
+    const rate = (target * duration - start) / runDuration;
+    const anchorTime = typeof syncStartTime === 'number'
+      ? syncStartTime
+      : (typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined);
+    for (const anim of allAnims) {
+      anim.playbackRate = rate;
+      anim.currentTime = start;
+      anim.play();
+      if (typeof anchorTime === 'number') anim.startTime = anchorTime - start / rate;
+    }
   }
 
   window.addEventListener('resize', finish, { once: true });
   return {
     finished: movement.finished.then(finish, () => {}),
+    seek,
+    play,
+    playTo,
     cancel: finish
   };
 }

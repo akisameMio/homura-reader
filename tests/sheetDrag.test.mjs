@@ -328,3 +328,45 @@ test('短内容未溢出时不触发上拉大档位，但仍可正常下拉关�
     assert.equal(context.closed, 1);
   } finally { context.cleanup(); }
 });
+
+test('紧凑端纵向拖拽全程不写入 willChange，仅高度变化时不触发 transform 过渡', async () => {
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = () => ({ matches: false });
+  const context = await mount();
+  try {
+    const plain = document.querySelector('#plain');
+    // 上拉展开但未到最大高度，验证落位仅过渡 height，且不写 willChange / 内联 transform
+    fireTouch(plain, 'touchstart', 100, 400);
+    fireTouch(plain, 'touchmove', 100, 200);
+    await nextFrame();
+    assert.equal(context.sheet.style.willChange, '');
+    assert.equal(context.sheet.style.transform, '');
+    fireTouch(plain, 'touchend', 100, 200);
+    assert.match(context.sheet.style.transition, /^height \d+ms /);
+    assert.doesNotMatch(context.sheet.style.transition, /transform/);
+    assert.equal(context.sheet.style.willChange, '');
+    await new Promise(resolve => setTimeout(resolve, 260));
+    assert.equal(context.sheet.style.height, '768px');
+    assert.equal(context.sheet.style.transition, '');
+    assert.equal(context.sheet.style.transform, '');
+    assert.equal(context.sheet.style.willChange, '');
+
+    // 下拉后取消（settleBack）同样不写入 willChange，并在落位后清空内联 transform 与 transition
+    fireTouch(plain, 'touchstart', 100, 200);
+    fireTouch(plain, 'touchmove', 100, 500);
+    await nextFrame();
+    assert.equal(context.sheet.style.willChange, '');
+    assert.match(context.sheet.style.transform, /translate3d\(0, \d+px, 0\)/);
+    fireTouch(plain, 'touchcancel', 100, 500);
+    assert.match(context.sheet.style.transition, /transform \d+ms /);
+    assert.equal(context.sheet.style.willChange, '');
+    await new Promise(resolve => setTimeout(resolve, 260));
+    assert.equal(context.sheet.style.transition, '');
+    assert.equal(context.sheet.style.transform, '');
+    assert.equal(context.sheet.style.willChange, '');
+    assert.equal(context.closed, 0);
+  } finally {
+    window.matchMedia = originalMatchMedia;
+    context.cleanup();
+  }
+});

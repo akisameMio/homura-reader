@@ -45,7 +45,7 @@
           v-if="visible"
           :id="panelId || undefined"
           ref="sheetRef"
-          :class="reader && !compact ? ['md-drawer', 'md-reader-sheet', { 'is-side-left': side === 'left' }] : ['md-mobile-sheet', { 'md-reader-sheet': reader, 'is-auto-height': autoHeight, 'is-tall-detent': tall }]"
+          :class="reader && !compact ? ['md-drawer', 'md-reader-sheet', { 'is-side-left': side === 'left' }] : ['md-mobile-sheet', { 'md-reader-sheet': reader, 'is-reader-style': readerStyle, 'is-auto-height': autoHeight, 'is-tall-detent': tall }]"
           :role="reader ? 'dialog' : undefined"
           :aria-modal="reader ? 'true' : undefined"
           :aria-labelledby="reader ? titleId : undefined"
@@ -54,29 +54,31 @@
           :inert="!open"
           :tabindex="-1"
         >
-          <ReaderDrawerHeader
-            :is-compact="handleVisible"
-            prominent
-            :inline-tabs="inlineTabs"
-            :title="title"
-            :title-id="titleId"
-            :close-label="t(closeLabel)"
-            :back-label="backLabel"
-            :close-disabled="busy"
-            @close="requestClose"
-            @back="emit('back')"
-            @drag-start="onDragStart"
-            @drag-move="onDragMove"
-            @drag-end="onDragEnd"
-            @drag-cancel="onDragCancel"
-          >
-            <template #status><slot name="status" /></template>
-          </ReaderDrawerHeader>
+          <div ref="topbarRef" class="md-sheet-topbar">
+            <ReaderDrawerHeader
+              :is-compact="handleVisible"
+              prominent
+              :inline-tabs="inlineTabs"
+              :title="title"
+              :title-id="titleId"
+              :close-label="t(closeLabel)"
+              :back-label="backLabel"
+              :close-disabled="busy"
+              @close="requestClose"
+              @back="emit('back')"
+              @drag-start="onDragStart"
+              @drag-move="onDragMove"
+              @drag-end="onDragEnd"
+              @drag-cancel="onDragCancel"
+            >
+              <template #status><slot name="status" /></template>
+            </ReaderDrawerHeader>
+          </div>
           <div class="md-mobile-sheet-body-shell">
             <DesktopScrollbar
               v-if="desktopSideMode"
               :target="scrollbarTarget"
-              :inset-top="4"
+              :inset-top="scrollbarInsetTop"
               :inset-bottom="10"
               :disabled="!open"
             />
@@ -124,6 +126,7 @@ const props = defineProps({
   desktopSide: { type: Boolean, default: false },
   side: { type: String as PropType<'left' | 'right'>, default: 'right' },
   reader: { type: Boolean, default: false },
+  readerStyle: { type: Boolean, default: false },
   inlineTabs: { type: Boolean, default: false },
   keyboardAnchored: { type: Boolean, default: false },
   autoHeight: { type: Boolean, default: false },
@@ -135,12 +138,15 @@ const emit = defineEmits(['close', 'back', 'cancel', 'opened', 'closed', 'panel-
 const layerRef = shallowRef<HTMLElement | null>(null);
 const dialogRef = computed(() => props.reader ? null : layerRef.value as HTMLDialogElement | null);
 const scrimRef = shallowRef<HTMLElement | null>(null);
+const topbarRef = shallowRef<HTMLElement | null>(null);
 const bodyRef = shallowRef<HTMLElement | null>(null);
 const visible = ref(false);
 const keyboardOpen = ref(false);
+const topbarHeight = ref(0);
 const viewport = useViewport();
 const compact = computed(() => !(props.desktopSide || props.reader) || viewport.isCompact.value);
 const desktopSideMode = computed(() => !compact.value && (props.desktopSide || props.reader));
+const scrollbarInsetTop = computed(() => (topbarHeight.value > 0 ? topbarHeight.value + 4 : 72));
 const scrollbarTarget = computed(() => props.scrollTarget === undefined ? bodyRef.value : props.scrollTarget);
 const dragEnabled = computed(() => props.draggable && !props.busy);
 const handleVisible = computed(() => compact.value && dragEnabled.value);
@@ -182,6 +188,23 @@ const { sheetRef, onDragStart, onDragMove, onDragEnd, onDragCancel, resetMotion 
   },
   onDragProgress
 });
+function syncTopbarHeight() {
+  const topbar = topbarRef.value;
+  const sheet = sheetRef.value;
+  if (!topbar || !sheet) return;
+  const height = Math.round(topbar.getBoundingClientRect().height || topbar.offsetHeight);
+  if (height <= 0) return;
+  if (topbarHeight.value !== height) topbarHeight.value = height;
+  sheet.style.setProperty('--md-sheet-topbar-height', `${height}px`);
+}
+watch([topbarRef, sheetRef, visible, compact, () => props.title, () => props.inlineTabs, () => props.backLabel], ([topbar], _prev, onCleanup) => {
+  if (!topbar || !visible.value) return;
+  syncTopbarHeight();
+  if (typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(syncTopbarHeight);
+  observer.observe(topbar);
+  onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
 watch([() => props.keyboardAnchored, () => props.resizePage, visible, compact], () => {
   if (!props.open || !visible.value) return;
   updateAnchoredHeight();
@@ -322,17 +345,17 @@ function onAfterLeave() {
 
 function measureAnchoredNaturalHeight(sheet: HTMLElement | null) {
   if (!sheet) return 0;
-  const header = sheet.querySelector<HTMLElement>('.md-drawer-header');
+  const topbar = topbarRef.value || sheet.querySelector<HTMLElement>('.md-drawer-header');
   const body = bodyRef.value;
   const footer = sheet.querySelector<HTMLElement>('.md-mobile-sheet-footer');
-  if (!header || !body) return 0;
-  // 测量内容本身，避免把键盘预留的弹性空间重复计入高度。
+  if (!topbar || !body) return 0;
+  // 测量内容本身，避免把键盘预留的弹性空间重复计入高度；body 顶内边距已包含浮动顶栏高度。
   const previousFlex = body.style.flex;
   body.style.flex = 'none';
   const bodyHeight = body.scrollHeight;
   body.style.flex = previousFlex;
   const footerHeight = footer?.offsetHeight || 0;
-  return header.offsetHeight + bodyHeight + footerHeight;
+  return Math.max(topbar.offsetHeight, bodyHeight) + footerHeight;
 }
 
 function updateAnchoredHeight() {
@@ -390,8 +413,9 @@ function syncViewport() {
     && focused.matches('input, textarea, [contenteditable="true"]')) {
     const bodyRect = body.getBoundingClientRect();
     const fieldRect = focused.getBoundingClientRect();
+    const topInset = parseFloat(getComputedStyle(body).paddingTop) || 0;
     if (fieldRect.bottom > bodyRect.bottom) body.scrollTop += fieldRect.bottom - bodyRect.bottom;
-    else if (fieldRect.top < bodyRect.top) body.scrollTop -= bodyRect.top - fieldRect.top;
+    else if (fieldRect.top < bodyRect.top + topInset) body.scrollTop -= bodyRect.top + topInset - fieldRect.top;
   }
 }
 

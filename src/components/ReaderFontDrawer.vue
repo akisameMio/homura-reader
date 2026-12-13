@@ -322,7 +322,8 @@ function focusSelectedFont() {
   selected.focus({ preventScroll: true });
   const bodyRect = body.getBoundingClientRect();
   const selectedRect = selected.getBoundingClientRect();
-  const top = selectedRect.top - bodyRect.top;
+  const topInset = parseFloat(getComputedStyle(body).paddingTop) || 0;
+  const top = selectedRect.top - (bodyRect.top + topInset);
   const bottom = selectedRect.bottom - bodyRect.bottom;
   if (top < 0) body.scrollTop += top;
   else if (bottom > 0) body.scrollTop += bottom;
@@ -403,7 +404,8 @@ function onFontMenuKeydown(event: KeyboardEvent) {
   font-size: 12px;
 }
 :global(.md-mobile-sheet-body.reader-font-body) {
-  padding: 0 16px 4px;
+  padding-inline: 16px;
+  padding-bottom: 4px;
 }
 .reader-font-default, .reader-font-list { overflow: hidden; border-radius: 20px; background: var(--md-surface); }
 .reader-font-item {
@@ -509,7 +511,8 @@ function onFontMenuKeydown(event: KeyboardEvent) {
     padding: 4px 8px;
   }
   :global(.md-mobile-sheet-body.reader-font-body) {
-    padding: 0 14px 4px;
+    padding-inline: 14px;
+    padding-bottom: 4px;
   }
   :global(.md-mobile-sheet-footer.reader-font-search-wrap) {
     padding: 10px 14px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));

@@ -150,41 +150,42 @@
 
         <ul v-if="filteredBookmarks.length" class="reader-bookmark-list" :aria-label="t('书签')">
           <li v-for="item in filteredBookmarks" :key="item.id" class="reader-toc-card reader-bookmark-item">
-            <div class="reader-bookmark-meta">
-              <span class="reader-bookmark-chapter" :title="item.chapterTitle">
-                <MdIcon name="bookmark" :size="14" class="reader-bookmark-icon" />
-                <span class="reader-bookmark-chapter-text">{{ item.chapterTitle }}</span>
-              </span>
-              <span class="reader-bookmark-pills">
-                <span class="reader-bookmark-pill">{{ t('第 {0} 页', { 0: item.pageNumber }) }}</span>
-                <time class="reader-bookmark-pill is-time">{{ formatBookmarkTime(item.createdAt, t) }}</time>
-              </span>
-            </div>
-            <div
-              v-if="item.excerpt"
-              class="reader-bookmark-paper"
-              :class="bookmarkPaperClass"
-              :data-mode="bookmarkPreviewMode"
-              :data-black="bookmarkPreviewBlack"
+            <button
+              type="button"
+              class="reader-bookmark-jump reader-bookmark-btn is-jump"
+              @click="jumpToBookmarkItem(item)"
             >
-              <p class="reader-bookmark-excerpt" :style="{ fontFamily: bookmarkFontStack }">{{ item.excerpt }}</p>
-              <span class="reader-bookmark-paper-fade" aria-hidden="true"></span>
-            </div>
-            <div class="reader-bookmark-actions">
-              <button
-                type="button"
-                class="reader-bookmark-btn is-delete"
-                @click="removeBookmarkItem(item.id)"
-              >{{ t('删除') }}</button>
-              <button
-                type="button"
-                class="reader-bookmark-btn is-jump"
-                @click="jumpToBookmarkItem(item)"
+              <span class="reader-bookmark-head">
+                <MdIcon name="bookmark" :filled="true" :size="16" class="reader-bookmark-icon" />
+                <span class="reader-bookmark-chapter-text" :title="item.chapterTitle">{{ item.chapterTitle }}</span>
+              </span>
+              <span
+                v-if="item.excerpt"
+                class="reader-bookmark-paper"
+                :class="bookmarkPaperClass"
+                :data-mode="bookmarkPreviewMode"
+                :data-black="bookmarkPreviewBlack"
               >
-                <span>{{ t('跳转') }}</span>
-                <MdIcon name="chevron_right" :size="15" />
-              </button>
-            </div>
+                <span class="reader-bookmark-excerpt" :style="{ fontFamily: bookmarkFontStack }">{{ item.excerpt }}</span>
+              </span>
+              <span class="reader-bookmark-foot">
+                <span class="reader-bookmark-meta-text">
+                  <span>{{ t('第 {0} 页', { 0: item.pageNumber }) }}</span>
+                  <span class="reader-bookmark-dot" aria-hidden="true">·</span>
+                  <time>{{ formatBookmarkTime(item.createdAt, t) }}</time>
+                </span>
+                <MdIcon name="chevron_right" :size="15" class="reader-bookmark-chevron" />
+              </span>
+            </button>
+            <button
+              type="button"
+              class="reader-bookmark-delete reader-bookmark-btn is-delete"
+              :title="t('删除')"
+              :aria-label="t('删除')"
+              @click.stop="removeBookmarkItem(item.id)"
+            >
+              <MdIcon name="delete" :size="15" />
+            </button>
           </li>
         </ul>
 
@@ -416,8 +417,10 @@ function scrollMangaPageIntoView(index: number, center = false) {
   if (!body) return;
   const top = mangaGridTop.value + Math.floor(index / mangaColumns.value) * MANGA_ROW_STRIDE;
   const height = tocViewportHeight(body);
-  if (center) body.scrollTop = Math.max(0, top - (height - MANGA_CELL_HEIGHT) / 2);
-  else if (top < body.scrollTop) body.scrollTop = top;
+  const topInset = parseFloat(getComputedStyle(body).paddingTop) || 0;
+  const visibleHeight = Math.max(MANGA_CELL_HEIGHT, height - topInset);
+  if (center) body.scrollTop = Math.max(0, top - topInset - (visibleHeight - MANGA_CELL_HEIGHT) / 2);
+  else if (top < body.scrollTop + topInset) body.scrollTop = Math.max(0, top - topInset);
   else if (top + MANGA_CELL_HEIGHT > body.scrollTop + height) body.scrollTop = top + MANGA_CELL_HEIGHT - height;
   virtualScrollTop.value = body.scrollTop;
   virtualViewportHeight.value = height;
@@ -693,12 +696,14 @@ async function scrollCurrentIntoView() {
     scrollMangaPageIntoView(reader.currentIndex, true);
     return;
   }
+  const topInset = parseFloat(getComputedStyle(body).paddingTop) || 0;
   if (activeTab.value === 'book' && isVirtualized.value) {
     const activeIdx = activeVirtualIndex.value;
     if (activeIdx < 0) return;
     const listOffset = getBookTreeOffset();
     const viewportH = tocViewportHeight(body);
-    const targetTop = listOffset + activeIdx * VIRTUAL_ITEM_HEIGHT - (viewportH - VIRTUAL_ITEM_HEIGHT) / 2;
+    const visibleHeight = Math.max(VIRTUAL_ITEM_HEIGHT, viewportH - topInset);
+    const targetTop = listOffset + activeIdx * VIRTUAL_ITEM_HEIGHT - topInset - (visibleHeight - VIRTUAL_ITEM_HEIGHT) / 2;
     body.scrollTop = Math.max(0, targetTop);
     virtualScrollTop.value = body.scrollTop;
     virtualViewportHeight.value = viewportH;
@@ -708,7 +713,8 @@ async function scrollCurrentIntoView() {
   if (!active) return;
   const bodyRect = body.getBoundingClientRect();
   const activeRect = active.getBoundingClientRect();
-  const offset = body.scrollTop + activeRect.top - bodyRect.top - (bodyRect.height - activeRect.height) / 2;
+  const visibleHeight = Math.max(activeRect.height, bodyRect.height - topInset);
+  const offset = body.scrollTop + activeRect.top - (bodyRect.top + topInset) - (visibleHeight - activeRect.height) / 2;
   body.scrollTop = Math.max(0, offset);
 }
 
@@ -835,7 +841,8 @@ function removeBookmarkItem(id: string) {
   font-size: 12px;
 }
 :global(.md-mobile-sheet-body.reader-toc-scroll:last-child) {
-  padding: 0 16px max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  padding-inline: 16px;
+  padding-bottom: max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 .reader-toc-root-wrap {
   position: relative;
@@ -983,29 +990,42 @@ function removeBookmarkItem(id: string) {
   background: color-mix(in oklab, var(--md-on-surface) 10%, transparent);
   color: var(--md-on-surface);
 }
-.reader-bookmark-list { display: flex; flex-direction: column; gap: 10px; }
+.reader-bookmark-list { display: flex; flex-direction: column; gap: 8px; }
 .reader-bookmark-item {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+}
+.reader-bookmark-jump {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 11px 13px 10px;
+  width: 100%;
+  padding: 12px 13px 11px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 160ms ease;
 }
-.reader-bookmark-meta {
+.reader-bookmark-jump:hover {
+  background: color-mix(in oklab, var(--md-on-surface) 4.5%, transparent);
+}
+.reader-bookmark-jump:active {
+  background: color-mix(in oklab, var(--md-on-surface) 8%, transparent);
+}
+.reader-bookmark-jump:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: -2px;
+}
+.reader-bookmark-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.reader-bookmark-chapter {
-  display: inline-flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
-  flex: 1;
-  color: var(--md-on-surface);
-  font-size: 12.5px;
-  font-weight: 650;
-  line-height: 1.35;
+  padding-inline-end: 30px;
 }
 .reader-bookmark-icon {
   flex: none;
@@ -1016,131 +1036,129 @@ function removeBookmarkItem(id: string) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.reader-bookmark-pills {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
-.reader-bookmark-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: var(--md-surface-low);
-  color: var(--md-on-surface-variant);
-  font-size: 10.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-.reader-bookmark-pill.is-time {
-  font-weight: 500;
+  color: var(--md-on-surface);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
 }
 .reader-bookmark-paper {
   --preview-paper: var(--md-surface-low);
   --preview-ink: var(--md-on-surface);
-  --preview-rule: color-mix(in oklab, var(--md-outline-variant) 68%, transparent);
-  --preview-guide: color-mix(in oklab, var(--md-outline) 28%, transparent);
-  position: relative;
-  padding: 10px 14px 12px;
-  overflow: hidden;
+  --preview-rule: color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
+  display: block;
+  padding: 9px 12px;
   border: 1px solid var(--preview-rule);
-  border-radius: 13px;
+  border-radius: 11px;
   background: var(--preview-paper);
   color: var(--preview-ink);
   transition: background-color 220ms ease, color 220ms ease, border-color 220ms ease;
 }
-.reader-bookmark-paper::before,
-.reader-bookmark-paper::after {
-  position: absolute;
-  top: 7px;
-  bottom: 7px;
-  width: 0;
-  border-left: 1px dashed var(--preview-guide);
-  opacity: 0.34;
-  pointer-events: none;
-  content: '';
+:global(html[data-surface-material="frosted"]) .reader-bookmark-paper.is-paper-settings {
+  --preview-paper: color-mix(in oklab, var(--md-on-surface) 4.5%, transparent);
+  --preview-rule: var(--md-glass-outline, color-mix(in oklab, var(--md-outline-variant) 34%, transparent));
 }
-.reader-bookmark-paper::before { left: 9px; }
-.reader-bookmark-paper::after { right: 9px; }
 .reader-bookmark-paper.is-paper-settings[data-mode="dark"][data-black="pure"] {
   --preview-paper: var(--md-canvas-black);
 }
 .reader-bookmark-paper.is-paper-parchment {
   --preview-paper: var(--md-parchment-paper);
   --preview-ink: var(--md-parchment-ink);
-  --preview-rule: color-mix(in oklab, var(--md-parchment-rule) 78%, transparent);
-  --preview-guide: color-mix(in oklab, var(--md-parchment-ink-soft) 34%, transparent);
+  --preview-rule: color-mix(in oklab, var(--md-parchment-rule) 52%, transparent);
 }
 .reader-bookmark-paper.is-paper-green {
   --preview-paper: var(--md-reader-green-paper);
   --preview-ink: var(--md-reader-green-ink);
-  --preview-rule: color-mix(in oklab, var(--md-reader-green-rule) 78%, transparent);
-  --preview-guide: color-mix(in oklab, var(--md-reader-green-ink-soft) 34%, transparent);
+  --preview-rule: color-mix(in oklab, var(--md-reader-green-rule) 52%, transparent);
 }
 .reader-bookmark-paper.is-paper-blue {
   --preview-paper: var(--md-reader-blue-paper);
   --preview-ink: var(--md-reader-blue-ink);
-  --preview-rule: color-mix(in oklab, var(--md-reader-blue-rule) 78%, transparent);
-  --preview-guide: color-mix(in oklab, var(--md-reader-blue-ink-soft) 34%, transparent);
+  --preview-rule: color-mix(in oklab, var(--md-reader-blue-rule) 52%, transparent);
 }
 .reader-bookmark-excerpt {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
-  font-size: 13px;
-  line-height: 1.62;
+  font-size: 12.5px;
+  line-height: 1.58;
   letter-spacing: 0.01em;
   text-indent: 2em;
   overflow-wrap: anywhere;
 }
-.reader-bookmark-paper-fade {
-  position: absolute;
-  inset: auto 0 0;
-  height: 16px;
-  pointer-events: none;
-  background: linear-gradient(to bottom, transparent, var(--preview-paper) 95%);
-}
-.reader-bookmark-actions {
+.reader-bookmark-foot {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--md-on-surface-variant);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
 }
-.reader-bookmark-btn {
+.reader-bookmark-meta-text {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  min-height: 26px;
-  padding: 0 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 160ms ease, color 160ms ease;
+  gap: 5px;
+  opacity: 0.85;
 }
-.reader-bookmark-btn.is-delete {
+.reader-bookmark-dot {
+  opacity: 0.6;
+}
+.reader-bookmark-chevron {
+  flex: none;
   color: var(--md-on-surface-variant);
+  opacity: 0.45;
+  transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms ease;
 }
-.reader-bookmark-btn.is-delete:hover {
+.reader-bookmark-delete {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  opacity: 0.68;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, opacity 160ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .reader-bookmark-delete {
+    opacity: 0;
+  }
+  .reader-bookmark-item:hover .reader-bookmark-delete,
+  .reader-bookmark-item:focus-within .reader-bookmark-delete {
+    opacity: 0.72;
+  }
+  .reader-bookmark-chevron {
+    opacity: 0;
+    transform: translateX(-2px);
+  }
+  .reader-bookmark-jump:hover .reader-bookmark-chevron,
+  .reader-bookmark-jump:focus-visible .reader-bookmark-chevron {
+    opacity: 0.82;
+    transform: translateX(1px);
+    color: var(--md-primary);
+  }
+}
+.reader-bookmark-delete:hover {
   background: color-mix(in oklab, var(--md-error) 12%, transparent);
   color: var(--md-error);
+  opacity: 1;
 }
-.reader-bookmark-btn.is-jump {
-  background: color-mix(in oklab, var(--md-primary-container) 62%, var(--md-surface-low));
-  color: var(--md-on-primary-container);
-}
-.reader-bookmark-btn.is-jump:hover {
-  background: var(--md-primary-container);
-}
-.reader-bookmark-btn:focus-visible,
+.reader-bookmark-delete:focus-visible,
 .reader-bookmark-search-clear:focus-visible {
   outline: 2px solid var(--md-primary);
   outline-offset: 2px;
+  opacity: 1;
 }
 .reader-bookmark-empty {
   display: flex;
@@ -1179,7 +1197,8 @@ function removeBookmarkItem(id: string) {
     padding: 4px 8px;
   }
   :global(.md-mobile-sheet-body.reader-toc-scroll:last-child) {
-    padding: 0 14px max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+    padding-inline: 14px;
+    padding-bottom: max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
   }
   .reader-toc-root-wrap { --toc-rail-step: 18px; }
   .reader-toc-summary { gap: 9px; padding: 9px 11px; border-radius: 14px; }
@@ -1190,19 +1209,21 @@ function removeBookmarkItem(id: string) {
   .reader-toc-bookmarks { gap: 8px; }
   .reader-bookmark-search { min-height: 38px; padding: 0 10px 0 12px; }
   .reader-bookmark-search-input { font-size: 12.5px; }
-  .reader-bookmark-list { gap: 8px; }
-  .reader-bookmark-item { padding: 10px 11px 9px; gap: 7px; }
-  .reader-bookmark-chapter { font-size: 12px; }
-  .reader-bookmark-paper { padding: 9px 12px 11px; border-radius: 12px; }
-  .reader-bookmark-paper::before { left: 8px; }
-  .reader-bookmark-paper::after { right: 8px; }
-  .reader-bookmark-excerpt { font-size: 12.5px; line-height: 1.56; }
-  .reader-bookmark-btn { min-height: 26px; padding: 0 9px; font-size: 11px; }
+  .reader-bookmark-list { gap: 7px; }
+  .reader-bookmark-jump { padding: 10px 11px 10px; gap: 7px; }
+  .reader-bookmark-head { padding-inline-end: 28px; }
+  .reader-bookmark-chapter-text { font-size: 12.5px; }
+  .reader-bookmark-paper { padding: 8px 11px; border-radius: 10px; }
+  .reader-bookmark-excerpt { font-size: 12px; line-height: 1.54; }
+  .reader-bookmark-delete { top: 5px; right: 6px; }
   .reader-bookmark-empty { padding: 30px 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
   :global(#reader-toc-drawer.is-side-left .has-inline-tabs),
   .reader-toc-list button,
-  .reader-toc-pages button { transition: none; }
+  .reader-toc-pages button,
+  .reader-bookmark-jump,
+  .reader-bookmark-delete,
+  .reader-bookmark-chevron { transition: none; transform: none; }
 }
 </style>

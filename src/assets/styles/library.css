@@ -242,6 +242,14 @@
       content-visibility: visible;
     }
 
+    .md-shelf-cover.is-flight-slot {
+      background: color-mix(in oklab, var(--md-surface-high) 52%, transparent);
+    }
+
+    .md-shelf-cover.is-flight-slot > * {
+      opacity: 0;
+    }
+
     .md-shelf-open:focus-visible {
       outline: none;
     }

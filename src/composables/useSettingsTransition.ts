@@ -17,6 +17,14 @@ const IDENTITY = 'translate3d(0px, 0px, 0px)';
 const SHAPE_EASE = 'cubic-bezier(0.35, 0.12, 0.45, 1)';
 const OPEN_SHAPE_EASE = 'cubic-bezier(0.55, 0, 0.65, 0.88)';
 
+export function buildSettingsSurroundClip(inset: string) {
+  const [top, right, bottom, left] = inset.trim().split(/\s+/);
+  if (!top || !right || !bottom || !left) return '';
+  const endX = `calc(100% - ${right})`;
+  const endY = `calc(100% - ${bottom})`;
+  return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 ${top}, ${left} ${top}, ${left} ${endY}, ${endX} ${endY}, ${endX} ${top}, ${left} ${top}, 0 ${top})`;
+}
+
 export function measureSettingsTransition(page: HTMLElement, card: HTMLElement | null) {
   const column = page.closest<HTMLElement>('[data-app-scroll]') ?? page;
   const bounds = column.getBoundingClientRect();
@@ -85,6 +93,7 @@ export function createSettingsTransition(
       clip.style.removeProperty('--settings-anchor-clip');
       clip.style.removeProperty('--settings-anchor-inset');
       clip.style.removeProperty('--settings-anchor-radius');
+      clip.style.removeProperty('--settings-anchor-surround-clip');
     }
   }
 
@@ -94,6 +103,7 @@ export function createSettingsTransition(
       clip.style.setProperty('--settings-anchor-clip', anchor.clipPath);
       clip.style.setProperty('--settings-anchor-inset', anchor.inset);
       clip.style.setProperty('--settings-anchor-radius', anchor.radius);
+      clip.style.setProperty('--settings-anchor-surround-clip', buildSettingsSurroundClip(anchor.inset));
       clip.classList.add('is-morphing');
     }
     // 让进场效果自身的第 0 帧对应挂载状态，避免合成线程先采样全屏末帧。

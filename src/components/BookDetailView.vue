@@ -14,10 +14,11 @@
       :inert="blocked || returning || readerOverlayLeaving || !!pendingShelfDialog"
       aria-labelledby="book-detail-title"
     >
-      <div ref="clipEl" class="book-detail-clip">
-        <div class="book-detail-surround" aria-hidden="true"></div>
-        <div ref="surfaceEl" class="book-detail-surface" aria-hidden="true"></div>
-        <div ref="pageEl" class="book-detail-page" data-app-scroll @pointerdown="onPagePointerDown">
+      <div ref="scrimEl" class="book-detail-scrim" aria-hidden="true"></div>
+      <div ref="clipFrameEl" class="book-detail-clip-frame">
+        <div ref="clipEl" class="book-detail-clip">
+          <div ref="surfaceEl" class="book-detail-surface" aria-hidden="true"></div>
+          <div ref="pageEl" class="book-detail-page" data-app-scroll @pointerdown="onPagePointerDown">
           <input
             ref="coverInput"
             type="file"
@@ -406,6 +407,7 @@
           </div>
         </div>
         <DesktopScrollbar :target="pageEl" :disabled="!settled || returning || readerOverlayLeaving" />
+        </div>
       </div>
     </section>
   </Teleport>
@@ -672,13 +674,27 @@ import { useShelfStore } from '../stores/shelf.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import { useShelfDialogs, type ShelfMoveOption } from '../composables/useShelfDialogs.ts';
 import { useViewport } from '../composables/useViewport.ts';
-import { createSettingsTransition, scalePredictiveBackProgress } from '../composables/useSettingsTransition.ts';
+import { scalePredictiveBackProgress } from '../composables/useSettingsTransition.ts';
+import {
+  DETAIL_CLOSE_DURATION,
+  DETAIL_CLOSE_EASE,
+  DETAIL_COVER_SHADOW_ANDROID,
+  DETAIL_COVER_SHADOW_DESKTOP,
+  DETAIL_OPEN_DURATION,
+  DETAIL_OPEN_EASE,
+  createDetailFallbackTransition,
+  createDetailTransition,
+  isHeroCoverVisible,
+  measureDetailAnchor,
+  resolveDetailBackLayer,
+  type DetailTransitionController
+} from '../composables/useDetailTransition.ts';
 import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
 import { compareBookTitles } from '../services/bookTitles.ts';
 import { hasCustomBookCover, requestBookCover, retainBookCover } from '../services/bookCover.ts';
 import { collectionPath } from '../services/collections.ts';
 import { canUseNativeImport } from '../services/nativeImport.ts';
-import { formatBytes } from '../services/platform.ts';
+import { formatBytes, isAndroid } from '../services/platform.ts';
 import { resolveFontLabel } from '../services/readerLayout.ts';
 import { playSharedCoverFlight } from '../services/readerTransition.ts';
 import { HomuraStore } from '../services/storage.ts';
@@ -704,7 +720,6 @@ import SystemDialog from './SystemDialog.vue';
 import TocTreeList from './TocTreeList.vue';
 
 const props = defineProps({
-  column: Object as PropType<HTMLElement | null>,
   blocked: Boolean,
   storageBlocked: Boolean,
   manageStorageAction: { type: Function as PropType<(id: string) => Promise<string | undefined>>, required: true }
@@ -722,6 +737,9 @@ const { pendingShelfDialog, askShelfDialog } = useShelfDialogs();
 const { isCompact } = useViewport();
 
 const entry = shallowRef<Book | null>(null);
+const preparing = ref(false);
+const settled = ref(false);
+const returning = ref(false);
 const book = computed(() => entry.value && (shelf.library.find(item => item.id === entry.value?.id) ?? entry.value));
 const heldCover = shallowRef<string | null>(null);
 const coverUrl = computed(() => heldCover.value || shelf.coverFor(book.value));
@@ -771,7 +789,8 @@ const readingDuration = computed(() => {
 const currentCollection = computed(() => shelf.collections.find(item => book.value && item.bookIds.includes(book.value.id)));
 const siblingBooks = computed(() => currentCollection.value ? shelf.booksInCollection(currentCollection.value.id) : []);
 
-watch(siblingBooks, list => {
+watch([siblingBooks, settled], ([list, isSettled]) => {
+  if (!isSettled) return;
   for (const item of list) requestBookCover(item);
 }, { immediate: true });
 
@@ -826,17 +845,34 @@ const savedLayoutChips = computed(() => {
 });
 
 const source = shallowRef<BookSource | null>(null);
-watch(book, (item, _, onCleanup) => {
+let loadedSourceBookId: string | null = null;
+watch(() => book.value?.id, id => {
+  if (loadedSourceBookId !== (id ?? null)) {
+    loadedSourceBookId = null;
+    source.value = null;
+  }
+});
+watch([book, settled], ([item, isSettled], _, onCleanup) => {
   let current = true;
   onCleanup(() => { current = false; });
-  source.value = null;
-  if (!item) return;
+  if (!item) {
+    loadedSourceBookId = null;
+    source.value = null;
+    return;
+  }
+  if (!isSettled || loadedSourceBookId === item.id) return;
   void HomuraStore.getSource(item.id).then(result => {
-    if (current) source.value = result as BookSource | null;
+    if (current) {
+      loadedSourceBookId = item.id;
+      source.value = result as BookSource | null;
+    }
   }, () => {
-    if (current) source.value = null;
+    if (current) {
+      loadedSourceBookId = item.id;
+      source.value = null;
+    }
   });
-});
+}, { immediate: true });
 
 const SYNOPSIS_COLLAPSED_LINES = 4;
 const epubPreview = shallowRef<EpubDetailPreview | null>(null);
@@ -935,25 +971,42 @@ watch([synopsisTextEl, () => epubPreview.value?.synopsis], ([text], _, onCleanup
   onCleanup(() => observer.disconnect());
 }, { flush: 'post' });
 
-watch([book, source], ([item, currentSource], _, onCleanup) => {
+watch([book, source, settled], ([item, currentSource, isSettled], _, onCleanup) => {
   let active = true;
   onCleanup(() => { active = false; });
-  finishSynopsisAnimation();
-  synopsisExpanded.value = false;
-  synopsisMeasured.value = false;
   if (!item || format.value !== 'epub' || item.remote) {
+    finishSynopsisAnimation();
+    synopsisExpanded.value = false;
+    synopsisMeasured.value = false;
     epubPreview.value = null;
     return;
   }
   const cached = getCachedEpubDetailPreview(item.id);
   if (cached) {
-    epubPreview.value = cached;
+    if (epubPreview.value !== cached) {
+      finishSynopsisAnimation();
+      synopsisExpanded.value = false;
+      synopsisMeasured.value = false;
+      epubPreview.value = cached;
+    }
     return;
   }
-  epubPreview.value = null;
-  if (!currentSource) return;
+  if (!isSettled || !currentSource) {
+    if (epubPreview.value !== null) {
+      finishSynopsisAnimation();
+      synopsisExpanded.value = false;
+      synopsisMeasured.value = false;
+      epubPreview.value = null;
+    }
+    return;
+  }
   void loadEpubDetailPreview(item.id, currentSource).then(result => {
-    if (active) epubPreview.value = result;
+    if (active) {
+      finishSynopsisAnimation();
+      synopsisExpanded.value = false;
+      synopsisMeasured.value = false;
+      epubPreview.value = result;
+    }
   }, () => {
     if (active) epubPreview.value = null;
   });
@@ -1011,6 +1064,8 @@ const metaItems = computed(() => {
 });
 
 const layerEl = shallowRef<HTMLElement | null>(null);
+const scrimEl = shallowRef<HTMLElement | null>(null);
+const clipFrameEl = shallowRef<HTMLElement | null>(null);
 const clipEl = shallowRef<HTMLElement | null>(null);
 const surfaceEl = shallowRef<HTMLElement | null>(null);
 const pageEl = shallowRef<HTMLElement | null>(null);
@@ -1020,9 +1075,7 @@ const moreMenuWrapEl = shallowRef<HTMLElement | null>(null);
 const moreBtnEl = shallowRef<HTMLButtonElement | null>(null);
 const coverInput = shallowRef<HTMLInputElement | null>(null);
 const editTitleEl = shallowRef<HTMLInputElement | null>(null);
-const preparing = ref(false);
-const settled = ref(false);
-const returning = ref(false);
+
 const readerOverlay = ref(false);
 const readerOverlayLeaving = ref(false);
 const busy = ref(false);
@@ -1040,14 +1093,21 @@ let trigger: HTMLElement | null = null;
 let readerOverlayWasOpen = false;
 let readerOverlayTrigger: HTMLElement | null = null;
 let readerOverlayTimer: number | undefined;
-let motion: ReturnType<typeof createSettingsTransition> = null;
+let motion: DetailTransitionController | null = null;
 let coverFlight: ReturnType<typeof playSharedCoverFlight> = null;
 let releaseFlightCover: (() => void) | undefined;
+let openFrameId = 0;
 let afterReturn: (() => void) | undefined;
 let backRequested = false;
 let backTimer: number | undefined;
 let gestureStart: number | null = null;
 let releaseHeldCover: (() => void) | undefined;
+
+function cancelOpenFrame() {
+  if (!openFrameId) return;
+  window.cancelAnimationFrame(openFrameId);
+  openFrameId = 0;
+}
 
 function holdCover() {
   if (!coverUrl.value || releaseHeldCover) return;
@@ -1067,41 +1127,28 @@ function readHistoryId(state: unknown = window.history.state) {
 }
 
 function measure() {
-  const card = origin?.isConnected ? origin : null;
-  const rect = card?.getBoundingClientRect();
-  if (!card || !rect) return null;
-  const viewportWidth = document.documentElement.clientWidth;
-  const viewportHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
-  const x = Math.max(0, rect.left);
-  const y = Math.max(0, rect.top);
-  const endX = Math.min(viewportWidth, rect.right);
-  const endY = Math.min(viewportHeight, rect.bottom);
-  if (endX <= x || endY <= y) return null;
-  const radius = `${parseFloat(getComputedStyle(card).borderTopLeftRadius) || 0}px`;
-  const inset = `${y}px ${viewportWidth - endX}px ${viewportHeight - endY}px ${x}px`;
-  return {
-    inset,
-    radius,
-    clipPath: `inset(${inset} round ${radius})`,
-    transform: `translate3d(${x}px, ${y}px, 0px)`
-  };
+  return measureDetailAnchor(origin?.isConnected ? origin : null);
 }
 
 function stopCoverFlight() {
+  cancelOpenFrame();
   coverFlight?.cancel();
   coverFlight = null;
   releaseFlightCover?.();
   releaseFlightCover = undefined;
 }
 
-function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | null) {
+function launchCoverFlight(
+  direction: 'open' | 'close',
+  targetRect?: DOMRect | null,
+  options?: { paused?: boolean; startTime?: number; duration?: number }
+) {
   stopCoverFlight();
   const layer = layerEl.value;
   const cardCover = origin?.isConnected ? origin : null;
   const detailCover = heroCoverEl.value;
   if (!layer || !cardCover || !detailCover) return;
 
-  // 与 createSettingsTransition 的展开（380ms，反向 SHAPE_EASE）与收起（280ms，SHAPE_EASE）完全同速同曲线。
   if (direction === 'open') {
     const fromRect = cardCover.getBoundingClientRect();
     const toRect = targetRect ?? detailCover.getBoundingClientRect();
@@ -1114,8 +1161,14 @@ function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | n
       overlayDirection: 'out',
       fromRect,
       toRect,
-      duration: 380,
-      easing: 'cubic-bezier(0.55, 0, 0.65, 0.88)'
+      duration: options?.duration ?? DETAIL_OPEN_DURATION,
+      easing: DETAIL_OPEN_EASE,
+      shadowBox: isAndroid ? DETAIL_COVER_SHADOW_ANDROID : DETAIL_COVER_SHADOW_DESKTOP,
+      shadowOpacityFrom: 0,
+      shadowOpacityTo: 1,
+      placeholder: 'source',
+      paused: options?.paused,
+      startTime: options?.startTime
     });
     if (!flying) return;
     const img = detailCover.querySelector('img');
@@ -1144,8 +1197,14 @@ function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | n
     overlayDirection: 'in',
     fromRect,
     toRect,
-    duration: 280,
-    easing: 'cubic-bezier(0.35, 0.12, 0.45, 1)'
+    duration: options?.duration ?? DETAIL_CLOSE_DURATION,
+    easing: DETAIL_CLOSE_EASE,
+    shadowBox: isAndroid ? DETAIL_COVER_SHADOW_ANDROID : DETAIL_COVER_SHADOW_DESKTOP,
+    shadowOpacityFrom: 1,
+    shadowOpacityTo: 0,
+    placeholder: 'target',
+    paused: options?.paused,
+    startTime: options?.startTime
   });
   if (!flying) return;
   const img = detailCover.querySelector('img');
@@ -1161,11 +1220,22 @@ function launchCoverFlight(direction: 'open' | 'close', targetRect?: DOMRect | n
 }
 
 function finishMotion() {
-  motion?.destroy();
+  cancelOpenFrame();
+  const transition = motion;
   motion = null;
+  const wasOpening = !!entry.value && !returning.value;
   gestureStart = null;
   preparing.value = false;
-  settled.value = !!entry.value && !returning.value;
+  settled.value = wasOpening;
+  if (wasOpening && transition) {
+    // 先让 Vue 落地可见态，再释放动画末帧，避免交接瞬间闪隐。
+    void nextTick(() => {
+      transition.destroy();
+      if (!props.blocked && entry.value && !returning.value) backEl.value?.focus({ preventScroll: true });
+    });
+  } else {
+    transition?.destroy();
+  }
   if (!returning.value) return;
 
   stopCoverFlight();
@@ -1189,14 +1259,55 @@ function finishMotion() {
   else if (focusTarget?.isConnected) void nextTick(() => focusTarget.focus({ preventScroll: true }));
 }
 
-function startMotion(progress: 0 | 1, anchor = measure()) {
-  if (!motion && anchor && clipEl.value && surfaceEl.value && pageEl.value) {
-    motion = createSettingsTransition(clipEl.value, surfaceEl.value, pageEl.value, anchor, progress, finishMotion);
+function startMotion(progress: 0 | 1, anchor = measure(), opening = false) {
+  if (motion || !clipEl.value || !surfaceEl.value || !pageEl.value) return motion;
+  const nested = !!document.querySelector('.collection-detail-layer');
+  const backLayer = isCompact.value ? null : resolveDetailBackLayer(origin?.isConnected ? origin : null, isAndroid, nested);
+  if (opening) {
+    if (!anchor) return null;
+    motion = createDetailTransition({
+      clip: clipEl.value,
+      clipFrame: clipFrameEl.value,
+      scrim: scrimEl.value,
+      surface: surfaceEl.value,
+      detail: pageEl.value,
+      backLayer,
+      anchor,
+      initialProgress: progress,
+      onInterrupted: finishMotion,
+      opening: true,
+      lowPower: isAndroid
+    });
+    return motion;
   }
+  const canMorphBack = !!anchor && isHeroCoverVisible(heroCoverEl.value);
+  motion = canMorphBack
+    ? createDetailTransition({
+        clip: clipEl.value,
+        clipFrame: clipFrameEl.value,
+        scrim: scrimEl.value,
+        surface: surfaceEl.value,
+        detail: pageEl.value,
+        backLayer,
+        anchor,
+        initialProgress: progress,
+        onInterrupted: finishMotion,
+        opening: false,
+        lowPower: isAndroid
+      })
+    : createDetailFallbackTransition({
+        clip: clipEl.value,
+        scrim: scrimEl.value,
+        backLayer,
+        initialProgress: progress,
+        onInterrupted: finishMotion,
+        lowPower: isAndroid
+      });
   return motion;
 }
 
 function enter(item: Book, animate: boolean) {
+  cancelOpenFrame();
   const anchor = measure();
   preparing.value = animate && !!anchor;
   settled.value = !preparing.value;
@@ -1211,15 +1322,25 @@ function enter(item: Book, animate: boolean) {
   emit('detail-change', true);
   void nextTick(() => {
     if (entry.value !== item || returning.value) return;
-    // 在容器变换给 pageEl 施加位移前先测量目标封面的最终落点，确保飞入精准对齐。
+    // 在容器变换前先测量目标封面的最终落点，确保飞入精准对齐。
     const targetCoverRect = preparing.value ? heroCoverEl.value?.getBoundingClientRect() ?? null : null;
-    const opening = preparing.value ? startMotion(1, anchor) : null;
-    preparing.value = false;
+    const opening = preparing.value ? startMotion(1, anchor, true) : null;
     if (opening) {
-      opening.playTo(0, finishMotion);
-      launchCoverFlight('open', targetCoverRect);
-    } else settled.value = true;
-    if (!props.blocked) backEl.value?.focus({ preventScroll: true });
+      launchCoverFlight('open', targetCoverRect, { paused: true });
+      preparing.value = false;
+      // 等浏览器提交首帧布局与合成层后，再按同一时间轴同步拉起容器展开与封面飞行，避免首帧卡顿吞帧。
+      openFrameId = window.requestAnimationFrame(() => {
+        openFrameId = 0;
+        if (entry.value !== item || returning.value || motion !== opening) return;
+        const syncStart = typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined;
+        opening.playTo(0, finishMotion, undefined, syncStart);
+        coverFlight?.play(syncStart);
+      });
+    } else {
+      preparing.value = false;
+      settled.value = true;
+      if (!props.blocked) backEl.value?.focus({ preventScroll: true });
+    }
   });
 }
 
@@ -1372,18 +1493,26 @@ function switchToBook(item: BookMetadata) {
 
 function closeToCover() {
   if (!entry.value || returning.value) return;
-  stopCoverFlight();
+  const fromGesture = gestureStart !== null && !!motion;
+  if (!fromGesture) stopCoverFlight();
   moreMenuOpen.value = false;
   editingInfo.value = false;
   editingCover.value = false;
   coverDragActive.value = false;
   holdCover();
-  const shouldFlyBack = gestureStart === null;
   returning.value = true;
   const closing = startMotion(0);
   if (closing) {
-    closing.playTo(1, finishMotion, gestureStart === null ? undefined : 180);
-    if (shouldFlyBack) launchCoverFlight('close');
+    const currentProgress = fromGesture ? closing.pause() : 0;
+    const settleDuration = fromGesture
+      ? Math.max(220, Math.round(Math.max(0, 1 - currentProgress) * DETAIL_CLOSE_DURATION))
+      : undefined;
+    const syncStart = typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined;
+    closing.playTo(1, finishMotion, settleDuration, syncStart);
+    if (!closing.isFallback) {
+      if (fromGesture && coverFlight) coverFlight.playTo(1, settleDuration, syncStart);
+      else launchCoverFlight('close', undefined, { duration: settleDuration, startTime: syncStart });
+    }
   } else finishMotion();
 }
 
@@ -1470,12 +1599,28 @@ function onPredictiveBack(event: NativeBackEvent) {
       editingInfo.value = false;
       editingCover.value = false;
       coverDragActive.value = false;
-      gestureStart = startMotion(0)?.pause() ?? null;
+      const started = startMotion(0);
+      gestureStart = started?.pause() ?? null;
+      if (started && !started.isFallback && gestureStart !== null) {
+        holdCover();
+        launchCoverFlight('close', undefined, { paused: true });
+        coverFlight?.seek(gestureStart);
+      }
     } else if (event.phase === 'progressed' && gestureStart !== null) {
-      motion?.seek(scalePredictiveBackProgress(event.progress ?? 0, gestureStart));
+      const nextProgress = scalePredictiveBackProgress(event.progress ?? 0, gestureStart);
+      motion?.seek(nextProgress);
+      coverFlight?.seek(nextProgress);
     } else if (event.phase === 'cancelled') {
+      const currentProgress = motion?.pause() ?? 0;
       gestureStart = null;
-      motion?.playTo(0, finishMotion);
+      const cancelDuration = Math.max(160, Math.round(currentProgress * DETAIL_OPEN_DURATION));
+      const syncStart = typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined;
+      motion?.playTo(0, () => {
+        stopCoverFlight();
+        clearHeldCover();
+        finishMotion();
+      }, cancelDuration, syncStart);
+      coverFlight?.playTo(0, cancelDuration, syncStart);
     }
   }
 }
@@ -1847,18 +1992,21 @@ defineExpose({ open, openFromReader, closeFromReader, closeToShelfFromReader, di
   }
 }
 .book-detail-layer.is-preparing { visibility: hidden; }
-.book-detail-clip, .book-detail-surface, .book-detail-page { position: absolute; inset: 0; }
-.book-detail-surface { background: var(--md-surface-low); pointer-events: none; }
-.book-detail-clip.is-morphing > .book-detail-surface { clip-path: var(--settings-anchor-clip); }
-.book-detail-surround { display: none; }
-.book-detail-clip.is-morphing > .book-detail-surround {
-  display: block;
+.book-detail-scrim {
   position: absolute;
-  inset: var(--settings-anchor-inset);
-  border-radius: var(--settings-anchor-radius);
-  outline: 150vmax solid var(--md-surface-low);
+  inset: 0;
+  z-index: 0;
+  background: color-mix(in oklab, var(--md-shadow-color) 10%, transparent);
+  opacity: 0;
   pointer-events: none;
 }
+[data-mode="dark"] .book-detail-scrim {
+  background: color-mix(in oklab, var(--md-shadow-color) 28%, transparent);
+}
+.book-detail-clip-frame, .book-detail-clip, .book-detail-surface, .book-detail-page { position: absolute; inset: 0; }
+.book-detail-clip-frame { z-index: 1; }
+.book-detail-layer:not(.is-settled) .book-detail-clip { will-change: clip-path; }
+.book-detail-surface { background: var(--md-surface-low); pointer-events: none; }
 
 .book-detail-page {
   --book-detail-gutter: 32px;
@@ -1894,21 +2042,25 @@ defineExpose({ open, openFromReader, closeFromReader, closeToShelfFromReader, di
   inset: 0;
   z-index: -1;
   overflow: clip;
+  contain: paint;
   pointer-events: none;
 }
 
-/* 有封面时沿用封面磨砂背景与底部柔和渐变遮罩 */
+/* 有封面时沿用封面磨砂背景：先在 1/4 尺寸上做轻量模糊再 GPU 放大，大幅降低 WKWebView 首帧光栅化开销 */
 .book-detail-wash {
   position: absolute;
   z-index: -2;
-  inset: -12% -9% -4%;
-  width: 118%;
-  height: 116%;
+  inset: 0;
+  margin: auto;
+  width: 28%;
+  height: 28%;
   max-width: none;
   max-height: none;
   object-fit: cover;
   object-position: 50% 54%;
-  filter: blur(46px) saturate(1.3);
+  filter: blur(12px) saturate(1.3);
+  transform: scale(4.2) translateZ(0);
+  transform-origin: center center;
   opacity: 0.52;
   mask-image: linear-gradient(var(--md-shadow-color) 56%, transparent);
   -webkit-mask-image: linear-gradient(var(--md-shadow-color) 56%, transparent);
@@ -2006,6 +2158,7 @@ defineExpose({ open, openFromReader, closeFromReader, closeToShelfFromReader, di
 }
 
 .book-detail-cover {
+  position: relative;
   display: grid;
   place-items: center;
   width: 100%;
@@ -2028,6 +2181,8 @@ defineExpose({ open, openFromReader, closeFromReader, closeToShelfFromReader, di
   }
 }
 .book-detail-cover img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -2977,7 +3132,7 @@ defineExpose({ open, openFromReader, closeFromReader, closeToShelfFromReader, di
 }
 
 html[data-platform="android"] .book-detail-wash {
-  filter: blur(28px) saturate(1.2);
+  filter: blur(8px) saturate(1.2);
 }
 
 html[data-platform="android"] .book-detail-cover {

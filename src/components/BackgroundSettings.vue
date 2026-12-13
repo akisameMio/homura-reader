@@ -93,6 +93,8 @@
                   </div>
                   <MdRange
                     :model-value="prefs.opacity"
+                    show-value-indicator
+                    :value-label="prefs.opacity + '%'"
                     :disabled="!prefs.enabled"
                     :aria-label="t('背景可见度')"
                     :aria-value-text="prefs.opacity + '%'"
@@ -200,6 +202,8 @@
               </div>
               <MdRange
                 :model-value="prefs.opacity"
+                show-value-indicator
+                :value-label="prefs.opacity + '%'"
                 :aria-label="t('背景可见度')"
                 :aria-value-text="prefs.opacity + '%'"
                 :disabled="!prefs.enabled"
@@ -214,6 +218,8 @@
               <MdRange
                 :model-value="prefs.blur"
                 :max="20"
+                show-value-indicator
+                :value-label="t('{0} px', { 0: prefs.blur })"
                 :aria-label="t('模糊度')"
                 :aria-value-text="t('{0} px', { 0: prefs.blur })"
                 :disabled="!prefs.enabled"

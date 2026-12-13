@@ -26,7 +26,7 @@
       @pointercancel="onPointerEnd"
       @blur="onPointerEnd"
     />
-    <!-- 点阵胶囊轨道 + 竖条手柄；原生 input 透明覆盖，保留键盘与触控语义 -->
+    <!-- 胶囊轨道 + 竖条手柄；原生 input 透明覆盖，保留键盘与触控语义 -->
     <div class="md-range-track" aria-hidden="true">
       <span class="md-range-fill"></span>
       <template v-if="variant === 'bubble'">
@@ -50,6 +50,7 @@
           :style="{ left: `calc(7px + (100% - 14px) * ${tick.ratio})` }"
         ></span>
       </template>
+      <span v-else class="md-range-end-stop" :class="{ 'is-hidden': progress >= 96 }"></span>
       <span class="md-range-thumb">
         <template v-if="variant === 'bubble'">{{ valueLabel || modelValue }}</template>
       </span>
@@ -70,7 +71,7 @@ const props = defineProps({
   step: { type: [Number, String], default: 1 },
   disabled: { type: Boolean, default: false },
   rtl: { type: Boolean, default: false },
-  variant: { type: String, default: 'dots' },
+  variant: { type: String, default: 'continuous' },
   showTicks: { type: Boolean, default: false },
   showValueIndicator: { type: Boolean, default: false },
   valueLabel: { type: String, default: '' },
