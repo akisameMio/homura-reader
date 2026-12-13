@@ -2,20 +2,37 @@
    HOMURA · 书本 / 系列详情页容器形变与共享元素过渡
    ----------------------------------------------------------------------------
    - 桌面端与移动端统一采用全视口覆盖 + 全屏景深遮罩（包含 SideNav）；
-   - 打开走正向强调缓出曲线、关闭走利落收束曲线，支持 Android 预见式返回；
+   - 打开 / 关闭由解析式临界阻尼弹簧预采样为 CSS linear() 缓动驱动 WAAPI，
+     兼具物理弹簧运动学与合成器线程流畅度，并支持 Android 预见式返回；
    - 详情内容原地微浮淡入，避免跟随入口坐标产生白板空洞与文字裁切；
    - 当主封面已滚动出视口或无可用锚点时，关闭自动降级为轻缩淡出。
    ========================================================================== */
 
 import { isAndroid } from '../services/platform.ts';
-import { prefersReducedMotion } from '../services/spring.ts';
+import {
+  createSpringLinearEasing,
+  prefersReducedMotion,
+  supportsLinearEasing
+} from '../services/spring.ts';
 
-export const DETAIL_OPEN_DURATION = 480;
-export const DETAIL_CLOSE_DURATION = 380;
+export const DETAIL_OPEN_SPRING = { stiffness: 260, damping: 1, samples: 32 } as const;
+export const DETAIL_CLOSE_SPRING = { stiffness: 400, damping: 1, samples: 32 } as const;
+const DETAIL_OPEN_CURVE = createSpringLinearEasing(DETAIL_OPEN_SPRING);
+const DETAIL_CLOSE_CURVE = createSpringLinearEasing(DETAIL_CLOSE_SPRING);
+
+export const DETAIL_OPEN_DURATION = DETAIL_OPEN_CURVE.duration;
+export const DETAIL_CLOSE_DURATION = DETAIL_CLOSE_CURVE.duration;
 export const DETAIL_FALLBACK_CLOSE_DURATION = 260;
-export const DETAIL_OPEN_EASE = 'cubic-bezier(0.2, 0.68, 0.18, 1)';
-export const DETAIL_CLOSE_EASE = 'cubic-bezier(0.25, 0.7, 0.15, 1)';
+export const DETAIL_OPEN_EASE = DETAIL_OPEN_CURVE.easing;
+export const DETAIL_CLOSE_EASE = DETAIL_CLOSE_CURVE.easing;
+export const DETAIL_OPEN_EASE_FALLBACK = 'cubic-bezier(0.2, 0.68, 0.18, 1)';
+export const DETAIL_CLOSE_EASE_FALLBACK = 'cubic-bezier(0.25, 0.7, 0.15, 1)';
 export const DETAIL_GHOST_REVEAL_RATIO = 0.62;
+
+export function resolveDetailEasing(easing: string, fallback: string): string {
+  if (!easing.trim().startsWith('linear(')) return easing;
+  return supportsLinearEasing() ? easing : fallback;
+}
 
 export const DETAIL_COVER_SHADOW_DESKTOP = [
   '0 2px 6px -2px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent)',
@@ -181,11 +198,18 @@ function createTimelineDriver(
   };
 }
 
+const GHOST_HIDDEN_TRANSFORM = 'translate3d(0px, 0px, 0px) rotate(0deg) scale(0.94)';
+const GHOST_PRESETS = [
+  { opacity: 0.72, transform: 'translate3d(8px, 4px, 0px) rotate(3.2deg) scale(0.95)', startOffset: 0.56 },
+  { opacity: 0.42, transform: 'translate3d(16px, 8px, 0px) rotate(6.4deg) scale(0.9)', startOffset: DETAIL_GHOST_REVEAL_RATIO }
+] as const;
+
 export function createDetailTransition({
   clip,
   scrim,
   surface,
   detail,
+  ghosts,
   anchor,
   initialProgress,
   onInterrupted,
@@ -196,6 +220,7 @@ export function createDetailTransition({
   scrim?: HTMLElement | null;
   surface: HTMLElement;
   detail: HTMLElement;
+  ghosts?: HTMLElement[] | null;
   backLayer?: HTMLElement | null;
   anchor: DetailAnchor;
   initialProgress: number;
@@ -206,6 +231,8 @@ export function createDetailTransition({
   if (prefersReducedMotion() || typeof clip.animate !== 'function'
     || !CSS.supports('clip-path', anchor.clipPath)) return null;
 
+  const openEase = resolveDetailEasing(DETAIL_OPEN_EASE, DETAIL_OPEN_EASE_FALLBACK);
+  const closeEase = resolveDetailEasing(DETAIL_CLOSE_EASE, DETAIL_CLOSE_EASE_FALLBACK);
   const animations: Animation[] = [];
   const add = (element: HTMLElement, frames: Keyframe[]) => {
     animations.push(element.animate(frames, { duration: TIMELINE, fill: 'both' }));
@@ -213,10 +240,10 @@ export function createDetailTransition({
 
   try {
     add(clip, opening ? [
-      { clipPath: anchor.clipPath, easing: DETAIL_OPEN_EASE, offset: 0 },
+      { clipPath: anchor.clipPath, easing: openEase, offset: 0 },
       { clipPath: FULL_CLIP, offset: 1 }
     ] : [
-      { clipPath: FULL_CLIP, easing: DETAIL_CLOSE_EASE, offset: 0 },
+      { clipPath: FULL_CLIP, easing: closeEase, offset: 0 },
       { clipPath: anchor.clipPath, offset: 1 }
     ]);
 
@@ -233,7 +260,7 @@ export function createDetailTransition({
 
     add(detail, opening ? [
       { opacity: 0, transform: 'translate3d(0px, 14px, 0px)', visibility: 'hidden', offset: 0 },
-      { opacity: 0, transform: 'translate3d(0px, 14px, 0px)', visibility: 'hidden', offset: 0.08, easing: DETAIL_OPEN_EASE },
+      { opacity: 0, transform: 'translate3d(0px, 14px, 0px)', visibility: 'hidden', offset: 0.08, easing: openEase },
       { opacity: 1, transform: IDENTITY, visibility: 'visible', offset: 0.62 },
       { opacity: 1, transform: IDENTITY, visibility: 'visible', offset: 1 }
     ] : [
@@ -254,6 +281,23 @@ export function createDetailTransition({
         { opacity: 0.9, offset: 0.45, easing: 'ease-out' },
         { opacity: 0, offset: 1 }
       ]);
+    }
+
+    if (ghosts?.length) {
+      for (let i = 0; i < ghosts.length && i < GHOST_PRESETS.length; i++) {
+        const ghost = ghosts[i];
+        const preset = GHOST_PRESETS[i];
+        if (!ghost || typeof ghost.animate !== 'function') continue;
+        add(ghost, opening ? [
+          { opacity: 0, transform: GHOST_HIDDEN_TRANSFORM, offset: 0 },
+          { opacity: 0, transform: GHOST_HIDDEN_TRANSFORM, offset: preset.startOffset, easing: openEase },
+          { opacity: preset.opacity, transform: preset.transform, offset: 1 }
+        ] : [
+          { opacity: preset.opacity, transform: preset.transform, offset: 0, easing: DETAIL_ACCELERATE_EASE },
+          { opacity: 0, transform: GHOST_HIDDEN_TRANSFORM, offset: 0.36 },
+          { opacity: 0, transform: GHOST_HIDDEN_TRANSFORM, offset: 1 }
+        ]);
+      }
     }
 
     const driver = createTimelineDriver(
@@ -286,13 +330,14 @@ export function createDetailFallbackTransition({
 }): DetailTransitionController | null {
   if (prefersReducedMotion() || typeof clip.animate !== 'function') return null;
 
+  const closeEase = resolveDetailEasing(DETAIL_CLOSE_EASE, DETAIL_CLOSE_EASE_FALLBACK);
   const animations: Animation[] = [];
   const previousOrigin = clip.style.transformOrigin;
 
   try {
     clip.style.transformOrigin = 'center center';
     animations.push(clip.animate([
-      { opacity: 1, transform: 'scale(1)', easing: DETAIL_CLOSE_EASE, offset: 0 },
+      { opacity: 1, transform: 'scale(1)', easing: closeEase, offset: 0 },
       { opacity: 0, transform: 'scale(0.97)', offset: 1 }
     ], { duration: TIMELINE, fill: 'both' }));
 

@@ -78,8 +78,8 @@ defineEmits<{
 <style scoped>
 .settings-slider-card {
   min-width: 0;
-  padding: 20px 24px;
-  border-radius: 28px;
+  padding: var(--settings-detail-card-padding-y, 16px) var(--settings-detail-card-padding-x, 18px);
+  border-radius: var(--settings-detail-card-radius, 20px);
   background: var(--md-surface);
   color: var(--md-on-surface);
 }
@@ -120,8 +120,8 @@ defineEmits<{
 
 .settings-slider-label {
   color: var(--md-on-surface-variant);
-  font-size: 14px;
-  font-weight: 450;
+  font-size: var(--settings-detail-row-title-size, 14px);
+  font-weight: 500;
   line-height: 1.4;
 }
 
@@ -198,7 +198,7 @@ defineEmits<{
 
 @container settings (max-width: 699px) {
   .settings-slider-card {
-    padding: 18px 20px;
+    padding: var(--settings-detail-card-padding-y, 16px) var(--settings-detail-card-padding-x, 16px);
   }
 }
 </style>

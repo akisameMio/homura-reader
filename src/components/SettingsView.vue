@@ -364,7 +364,6 @@
       v-if="activeSection"
       class="settings-transition-layer"
       :class="{ 'is-opening': openingAnchor, 'is-settled': detailSettled }"
-      :style="isCompact ? undefined : detailInsets"
       :aria-label="t(sectionTitles[activeSection])"
     >
       <div
@@ -384,10 +383,7 @@
           </Transition>
         </div>
         <div ref="detailRef" class="settings-page has-detail" :inert="returningDetail">
-          <header
-            class="settings-topbar md-topbar-fade"
-            :style="isCompact ? { paddingTop: 'env(safe-area-inset-top)' } : null"
-          >
+          <header class="settings-topbar md-topbar-fade">
             <div class="settings-topbar-inner">
               <MdIconButton
                 ref="backButtonRef"
@@ -407,7 +403,6 @@
             ref="detailScrollRef"
             class="settings-detail-scroll"
             :class="{ 'is-fixed-viewport': activeSection === 'logs' }"
-            :style="isCompact ? { paddingTop: 'calc(var(--settings-detail-topbar-height, 104px) + env(safe-area-inset-top, 0px))' } : null"
           >
           <div class="settings-detail">
             <template v-if="activeSection === 'appearance'">
@@ -422,10 +417,7 @@
                 </div>
               </div>
               <section class="settings-detail-group" aria-labelledby="settings-surface-heading">
-                <h2 id="settings-surface-heading">
-                  <MdIcon name="light_mode" />
-                  {{ t('表面模式') }}
-                </h2>
+                <h2 id="settings-surface-heading"><MdIcon name="light_mode" :size="16" class="settings-group-icon" />{{ t('表面模式') }}</h2>
                 <div class="settings-list" role="group" :aria-label="t('表面模式')">
                   <button
                     v-for="option in detailSurfaceOptions"
@@ -445,7 +437,7 @@
               </section>
               <section class="settings-detail-group" aria-labelledby="settings-black-heading">
                 <h2 id="settings-black-heading">
-                  <MdIcon name="contrast" />
+                  <MdIcon name="dark_mode" :size="16" class="settings-group-icon" />
                   {{ t('纯黑模式') }}
                   <MdInfoHint :label="t('纯黑模式')">{{ t('仅在夜间模式下生效，跟随系统时也会自动应用。') }}</MdInfoHint>
                 </h2>
@@ -468,7 +460,7 @@
               </section>
               <section class="settings-detail-group" aria-labelledby="settings-material-heading">
                 <h2 id="settings-material-heading">
-                  <MdIcon name="double_circle" />
+                  <MdIcon name="blur_on" :size="16" class="settings-group-icon" />
                   {{ t('界面材质') }}
                   <MdInfoHint :label="t('界面材质')">{{ t('界面材质独立于自定义背景生效；未设置背景图片时，磨砂玻璃会自动铺设柔和的莫奈流光底纹。') }}</MdInfoHint>
                 </h2>
@@ -571,10 +563,7 @@
                 </div>
               </section>
               <section v-if="isCompact" class="settings-detail-group" aria-labelledby="settings-mobile-nav-heading">
-                <h2 id="settings-mobile-nav-heading">
-                  <MdIcon name="dock_to_bottom" />
-                  {{ t('底部导航栏') }}
-                </h2>
+                <h2 id="settings-mobile-nav-heading"><MdIcon name="dock_to_bottom" :size="16" class="settings-group-icon" />{{ t('底部导航栏') }}</h2>
                 <div class="settings-list" role="group" :aria-label="t('底部导航栏')">
                   <button
                     v-for="option in mobileNavStyleOptions"
@@ -594,7 +583,7 @@
               </section>
               <section class="settings-detail-group" aria-labelledby="settings-colors-heading">
                 <h2 id="settings-colors-heading">
-                  <MdIcon name="palette" />
+                  <MdIcon name="palette" :size="16" class="settings-group-icon" />
                   {{ t('主题色彩') }}
                   <span class="settings-color-name">{{ t(themeLabel) }}</span>
                 </h2>
@@ -603,10 +592,7 @@
                 </div>
               </section>
               <section class="settings-detail-group" aria-labelledby="settings-background-heading">
-                <h2 id="settings-background-heading">
-                  <MdIcon name="collections_bookmark" />
-                  {{ t('自定义背景') }}
-                </h2>
+                <h2 id="settings-background-heading"><MdIcon name="wallpaper" :size="16" class="settings-group-icon" />{{ t('自定义背景') }}</h2>
                 <BackgroundSettings />
               </section>
             </template>
@@ -667,7 +653,9 @@
                 </div>
               </div>
               <section class="settings-detail-group" aria-labelledby="settings-layout-heading">
-                <h2 id="settings-layout-heading">{{ t('翻页与布局') }}
+                <h2 id="settings-layout-heading">
+                  <MdIcon name="auto_stories" :size="16" class="settings-group-icon" />
+                  {{ t('翻页与布局') }}
                   <MdInfoHint v-if="isScrollDefault" :label="t('翻页与布局')">{{ t('条漫模式沿用上次的分页方向与跨页布局，切回分页后生效。') }}</MdInfoHint>
                 </h2>
                 <div class="settings-list">
@@ -734,7 +722,9 @@
                 </div>
               </section>
               <section class="settings-detail-group" aria-labelledby="settings-text-heading">
-                <h2 id="settings-text-heading">{{ t('文字与滚动') }}
+                <h2 id="settings-text-heading">
+                  <MdIcon name="text_fields" :size="16" class="settings-group-icon" />
+                  {{ t('文字与滚动') }}
                   <MdInfoHint :label="t('文字与滚动')">{{ t('每本书已有的阅读位置与排版记忆会继续保留。') }}</MdInfoHint>
                 </h2>
                 <SettingsSliderCard
@@ -838,7 +828,9 @@
                 </template>
               </div>
               <section class="settings-detail-group" aria-labelledby="settings-smart-storage-heading">
-                <h2 id="settings-smart-storage-heading"><MdIcon name="tune" />{{ t('智能存储') }}
+                <h2 id="settings-smart-storage-heading">
+                  <MdIcon name="database" :size="16" class="settings-group-icon" />
+                  {{ t('智能存储') }}
                   <MdInfoHint :label="t('智能存储')">{{ t('仅在开启后使用。达到预算时，优先回收收益较低的自动存档。') }}</MdInfoHint>
                 </h2>
                 <div class="settings-list">
@@ -870,17 +862,15 @@
                 />
               </section>
               <section v-if="diskSegments" class="settings-detail-group" aria-labelledby="settings-usage-heading">
-                <h2 id="settings-usage-heading">{{ t('本机用量') }}</h2>
+                <h2 id="settings-usage-heading"><MdIcon name="hard_drive" :size="16" class="settings-group-icon" />{{ t('本机用量') }}</h2>
                 <div class="settings-list">
                   <div class="settings-list-row">
-                    <M3Shape name="cookie-4" icon="folder_open" :icon-size="20" tone="surface" class="settings-row-icon" />
                     <span class="settings-value-copy">
                       <b>{{ t('原始文件与缓存') }}</b>
                     </span>
                     <b class="settings-row-value">{{ storageNativeText }}</b>
                   </div>
                   <div class="settings-list-row">
-                    <M3Shape name="clover-4" icon="database" :icon-size="20" tone="surface" class="settings-row-icon" />
                     <span class="settings-value-copy">
                       <b>{{ t('WebView 本地数据') }}</b>
                     </span>
@@ -889,7 +879,9 @@
                 </div>
               </section>
               <section class="settings-detail-group" aria-labelledby="settings-data-heading">
-                <h2 id="settings-data-heading" ref="dataHeadingRef" tabindex="-1">{{ t('数据管理') }}
+                <h2 id="settings-data-heading" ref="dataHeadingRef" tabindex="-1">
+                  <MdIcon name="cleaning_services" :size="16" class="settings-group-icon" />
+                  {{ t('数据管理') }}
                   <MdInfoHint :label="t('数据管理')">{{ t('清空书架会删除应用内存档和阅读记录。外部原文件仍由你管理。') }}</MdInfoHint>
                 </h2>
                 <div class="settings-list">
@@ -948,52 +940,61 @@
                 </p>
               </div>
               <section class="settings-detail-group" aria-labelledby="settings-update-heading">
-                <h2 id="settings-update-heading">{{ t('版本与更新') }}</h2>
+                <h2 id="settings-update-heading"><MdIcon name="update" :size="16" class="settings-group-icon" />{{ t('版本与更新') }}</h2>
                 <div class="settings-list">
-                  <button type="button" class="settings-list-row" aria-haspopup="dialog"
-                    :aria-expanded="updates.updateDialogOpen" @click="openUpdatePanel($event, updates.handlePrimaryUpdateAction)">
-                    <M3Shape name="sunny" icon="update" :icon-size="20" tone="surface" class="settings-row-icon" />
+                  <div class="settings-list-row">
                     <span class="settings-value-copy">
-                      <b>{{ hasPendingInstall ? t('继续安装') : t('检查更新') }}</b>
+                      <b>{{ t('检查更新') }}</b>
+                      <span>{{ hasPendingInstall ? t('安装包已就绪') : t('手动检查') }}</span>
                     </span>
-                    <span class="settings-row-value">{{ hasPendingInstall ? t('安装包已就绪') : t('手动检查') }}</span>
-                    <MdIcon name="chevron_right" />
-                  </button>
-                  <button
-                    type="button"
-                    class="settings-list-row"
-                    aria-haspopup="dialog"
-                    :aria-expanded="updates.changelogOpen"
-                    @click="openUpdatePanel($event, updates.openChangelog)"
-                  >
-                    <M3Shape name="cookie-4" icon="article" :icon-size="20" tone="surface" class="settings-row-icon" />
+                    <button
+                      type="button"
+                      class="settings-text-button"
+                      aria-haspopup="dialog"
+                      :aria-expanded="updates.updateDialogOpen"
+                      @click="openUpdatePanel($event, updates.handlePrimaryUpdateAction)"
+                    >
+                      {{ hasPendingInstall ? t('继续安装') : t('立即检查') }}
+                    </button>
+                  </div>
+                  <div class="settings-list-row">
                     <span class="settings-value-copy">
                       <b>{{ t('更新日志') }}</b>
                     </span>
-                    <i v-if="hasNewRelease" class="about-log-new" :aria-label="t('有新版本')"></i>
-                    <MdIcon name="chevron_right" />
-                  </button>
+                    <button
+                      type="button"
+                      class="settings-text-button"
+                      aria-haspopup="dialog"
+                      :aria-expanded="updates.changelogOpen"
+                      @click="openUpdatePanel($event, updates.openChangelog)"
+                    >
+                      {{ t('查看') }}
+                      <i v-if="hasNewRelease" class="about-log-new" :aria-label="t('有新版本')"></i>
+                    </button>
+                  </div>
                 </div>
               </section>
               <section class="settings-detail-group" aria-labelledby="settings-open-source-heading">
-                <h2 id="settings-open-source-heading">{{ t('开源信息') }}</h2>
+                <h2 id="settings-open-source-heading"><MdIcon name="code" :size="16" class="settings-group-icon" />{{ t('开源信息') }}</h2>
                 <div class="settings-list">
-                  <button type="button" class="settings-list-row" @click="openRepository">
-                    <M3Shape name="gem" icon="open_in_new" :icon-size="20" tone="surface" class="settings-row-icon" />
+                  <div class="settings-list-row">
                     <span class="settings-value-copy">
                       <b>{{ t('开源仓库') }}</b>
+                      <span>GitHub</span>
                     </span>
-                    <span class="settings-row-value">GitHub</span>
-                    <MdIcon name="chevron_right" />
-                  </button>
-                  <button type="button" class="settings-list-row" @click="openLicense">
-                    <M3Shape name="clover-4" icon="info" :icon-size="20" tone="surface" class="settings-row-icon" />
+                    <button type="button" class="settings-text-button" @click="openRepository">
+                      {{ t('打开') }}
+                    </button>
+                  </div>
+                  <div class="settings-list-row">
                     <span class="settings-value-copy">
                       <b>{{ t('开源许可') }}</b>
+                      <span>MIT License</span>
                     </span>
-                    <span class="settings-row-value">MIT License</span>
-                    <MdIcon name="chevron_right" />
-                  </button>
+                    <button type="button" class="settings-text-button" @click="openLicense">
+                      {{ t('查看') }}
+                    </button>
+                  </div>
                 </div>
                 <p class="settings-detail-note">© Leo NING · AkisameRin</p>
                 <p v-if="aboutLinkError" class="settings-detail-note" role="alert">{{ aboutLinkError }}</p>
@@ -1035,7 +1036,9 @@
                 <p>{{ t('从文件夹到书库，保留你熟悉的整理方式。') }}</p>
               </div>
               <section class="settings-detail-group" aria-labelledby="settings-import-behavior-heading">
-                <h2 id="settings-import-behavior-heading">{{ t('导入行为') }}
+                <h2 id="settings-import-behavior-heading">
+                  <MdIcon name="upload_file" :size="16" class="settings-group-icon" />
+                  {{ t('导入行为') }}
                   <MdInfoHint :label="t('导入行为')">
                     <p>{{ t('关闭后直接导入作品；开启后，目录导入会先询问是否按目录创建一级书库。') }}</p>
                     <p>{{ t('偏好会自动保存，仅影响之后的导入。') }}</p>
@@ -1066,21 +1069,16 @@
               </section>
             </template>
             <template v-else-if="activeSection === 'debug'">
-              <div class="settings-detail-hero settings-detail-hero-heading">
-                <M3Shape name="cookie-7" icon="science" :icon-size="25" tone="primary" class="settings-detail-hero-icon" />
-                <h2>{{ t('调试与实验功能') }}</h2>
-              </div>
               <section class="settings-detail-group" aria-labelledby="settings-debug-general-heading">
-                <h2 id="settings-debug-general-heading">{{ t('更新与界面') }}</h2>
+                <h2 id="settings-debug-general-heading"><MdIcon name="bug_report" :size="16" class="settings-group-icon" />{{ t('更新与界面') }}</h2>
                 <div class="settings-list">
                   <MdSwitch
                     class="settings-list-row"
                     :model-value="settings.blockStartupUpdateCheck"
                     @update:model-value="settings.setBlockStartupUpdateCheck"
                   >
-                    <span class="settings-debug-switch-label">
-                      <M3Shape name="sunny" icon="update" :icon-size="20" tone="surface" class="settings-row-icon" />
-                      <span class="settings-value-copy"><b>{{ t('启动时屏蔽自动检查更新') }}</b></span>
+                    <span class="settings-value-copy">
+                      <b>{{ t('启动时屏蔽自动检查更新') }}</b>
                     </span>
                   </MdSwitch>
                   <MdSwitch
@@ -1088,26 +1086,31 @@
                     :model-value="settings.showFullscreenButton"
                     @update:model-value="settings.setShowFullscreenButton"
                   >
-                    <span class="settings-debug-switch-label">
-                      <M3Shape name="gem" icon="fullscreen" :icon-size="20" tone="surface" class="settings-row-icon" />
-                      <span class="settings-value-copy"><b>{{ t('显示全屏按钮') }}</b></span>
+                    <span class="settings-value-copy">
+                      <b>{{ t('显示全屏按钮') }}</b>
                     </span>
                   </MdSwitch>
                 </div>
               </section>
               <section class="settings-detail-group" aria-labelledby="settings-demo-heading">
-                <h2 id="settings-demo-heading">{{ t('示例内容') }}</h2>
+                <h2 id="settings-demo-heading"><MdIcon name="collections_bookmark" :size="16" class="settings-group-icon" />{{ t('示例内容') }}</h2>
                 <div class="settings-list">
-                  <button type="button" class="settings-list-row" @click="addDemoManga">
-                    <M3Shape name="cookie-4" icon="auto_stories" :icon-size="20" tone="surface" class="settings-row-icon" />
-                    <span class="settings-value-copy"><b>{{ t('添加示例漫画') }}</b></span>
-                    <MdIcon name="add" />
-                  </button>
-                  <button type="button" class="settings-list-row" @click="addDemoNovel">
-                    <M3Shape name="clover-4" icon="article" :icon-size="20" tone="surface" class="settings-row-icon" />
-                    <span class="settings-value-copy"><b>{{ t('添加示例小说') }}</b></span>
-                    <MdIcon name="add" />
-                  </button>
+                  <div class="settings-list-row">
+                    <span class="settings-value-copy">
+                      <b>{{ t('示例漫画') }}</b>
+                    </span>
+                    <button type="button" class="settings-text-button" @click="addDemoManga">
+                      {{ t('添加漫画') }}
+                    </button>
+                  </div>
+                  <div class="settings-list-row">
+                    <span class="settings-value-copy">
+                      <b>{{ t('示例小说') }}</b>
+                    </span>
+                    <button type="button" class="settings-text-button" @click="addDemoNovel">
+                      {{ t('添加小说') }}
+                    </button>
+                  </div>
                 </div>
                 <div role="status">
                   <p v-if="debugNote" class="settings-detail-note">{{ debugNote }}</p>
@@ -1198,7 +1201,6 @@ import { buildSettingsSurroundClip, createSettingsTransition, measureSettingsTra
 import { readSettingsSection, sectionTitles, type SettingsSection } from '../services/settingsSectionHistory.ts';
 import { pageScrollMemory, restoreElementScrollTop } from '../services/pageScrollMemory.ts';
 import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
-import M3Shape from './M3Shape.vue';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
@@ -1251,7 +1253,6 @@ const activeSection = ref<SettingsSection | null>(null);
 const openingAnchor = shallowRef<ReturnType<typeof measureSettingsTransition>['anchor']>(null);
 const detailSettled = ref(false);
 const returningDetail = ref(false);
-const detailInsets = shallowRef<{ left: string; right: string }>();
 const pageRef = shallowRef<HTMLElement | null>(null);
 const readingCardRef = shallowRef<HTMLElement | null>(null);
 const readingBodyRef = shallowRef<HTMLElement | null>(null);
@@ -1553,9 +1554,7 @@ function sectionTrigger(section: SettingsSection) {
 function measureSection(section: SettingsSection) {
   if (!pageRef.value) return;
   const card = sectionTrigger(section)?.closest<HTMLElement>('.settings-card') ?? null;
-  const geometry = measureSettingsTransition(pageRef.value, card);
-  detailInsets.value = geometry.insets;
-  anchor = geometry.anchor;
+  anchor = measureSettingsTransition(pageRef.value, card).anchor;
 }
 
 function finishSectionMotion() {
@@ -2066,13 +2065,22 @@ onBeforeUnmount(() => {
   contain: paint;
 }
 
+.has-detail {
+  --settings-detail-top-inset: max(
+    var(--homura-safe-top, 0px),
+    var(--homura-window-titlebar-inset, 0px),
+    var(--homura-win-header-offset, 0px)
+  );
+}
+
 .has-detail > .settings-topbar {
   position: absolute;
   inset: 0 0 auto;
+  padding-top: var(--settings-detail-top-inset);
 }
 
 .settings-detail-scroll {
-  --settings-detail-topbar-height: calc(104px + var(--homura-win-header-offset, 0px));
+  --settings-detail-topbar-height: calc(104px + var(--settings-detail-top-inset, 0px));
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -2930,10 +2938,10 @@ onBeforeUnmount(() => {
 
 .settings-detail-hero {
   min-width: 0;
-  padding: 30px;
-  margin-bottom: 30px;
+  padding: var(--settings-detail-hero-padding);
+  margin-bottom: var(--settings-detail-group-gap);
   overflow: hidden;
-  border-radius: 34px;
+  border-radius: var(--settings-detail-hero-radius);
   background: var(--md-surface);
 }
 
@@ -2942,7 +2950,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   align-items: center;
   gap: 52px;
-  min-height: 324px;
+  min-height: 300px;
 }
 
 .settings-surface-hero-preview {
@@ -2952,32 +2960,31 @@ onBeforeUnmount(() => {
 }
 
 .settings-detail-group {
-  margin-bottom: 28px;
+  margin-bottom: var(--settings-detail-group-gap);
 }
 
 .settings-detail-group > :is(.settings-list, .settings-slider-card) + :is(.settings-list, .settings-slider-card) {
-  margin-top: 12px;
+  margin-top: var(--settings-detail-stack-gap);
 }
 
 .settings-detail-group > h2 {
   display: flex;
   align-items: center;
-  gap: 11px;
-  margin: 0 18px 14px;
+  gap: 3px;
+  margin: 0 16px 10px;
   color: var(--md-on-surface-variant);
-  font-size: 16px;
-  font-weight: 650;
+  font-size: var(--settings-detail-section-title-size);
+  font-weight: 600;
 }
 
-.settings-detail-group > h2 > .md3-icon {
-  width: 21px;
-  height: 21px;
-  font-size: 21px;
+.settings-group-icon {
+  margin-inline-end: 3px;
+  color: var(--md-on-surface-variant);
 }
 
 .settings-list {
   min-width: 0;
-  border-radius: 28px;
+  border-radius: var(--settings-detail-card-radius);
   overflow: hidden;
   background: var(--md-surface);
 }
@@ -2992,8 +2999,8 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: var(--md-space-700);
-  padding: var(--md-space-150) var(--md-space-250);
+  min-height: var(--settings-detail-row-min-height);
+  padding: var(--settings-detail-row-padding-y) var(--settings-detail-row-padding-x);
   border: 0;
   background: transparent;
   color: var(--md-on-surface);
@@ -3009,12 +3016,12 @@ button.settings-list-row {
 }
 
 .settings-list-row .settings-value-copy b {
-  font-size: 16px;
+  font-size: var(--settings-detail-row-title-size);
   font-weight: 500;
 }
 
 .settings-list-row .settings-value-copy span {
-  font-size: 12px;
+  font-size: var(--settings-detail-row-desc-size);
 }
 
 .settings-list-row > .md3-icon {
@@ -3026,54 +3033,35 @@ button.settings-list-row {
 }
 
 .settings-list-row > .settings-row-check {
-  width: 27px;
-  height: 27px;
-  font-size: 27px;
+  width: var(--settings-detail-row-check-size);
+  height: var(--settings-detail-row-check-size);
+  font-size: var(--settings-detail-row-check-size);
   color: var(--md-primary);
 }
 
 .settings-row-value {
   flex: none;
   margin-left: auto;
-  font-size: 13px;
+  font-size: var(--settings-detail-row-value-size);
   font-weight: 500;
   color: var(--md-on-surface-variant);
   font-variant-numeric: tabular-nums;
 }
 
-.settings-row-icon {
-  flex: none;
-  width: 44px;
-  height: 44px;
-}
-
 .settings-detail-note {
-  margin: 12px 20px 0;
-  font-size: 12px;
+  margin: 10px 16px 0;
+  font-size: var(--settings-detail-row-desc-size);
   line-height: 1.7;
   color: var(--md-on-surface-variant);
 }
 
-
-.settings-list:has(.settings-surface-row) {
-  border-radius: 20px;
+.settings-detail :is(.settings-text-button, .settings-tonal-button) {
+  min-height: var(--settings-detail-action-height);
 }
 
 .settings-surface-row {
   min-height: 58px;
   gap: 14px;
-  padding: 10px 18px;
-}
-
-.settings-surface-row .settings-value-copy b {
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.settings-surface-row > .settings-row-check {
-  width: 20px;
-  height: 20px;
-  font-size: 20px;
 }
 
 .settings-glass-collapse {
@@ -3099,8 +3087,8 @@ button.settings-list-row {
 }
 
 .settings-glass-panel {
-  margin-top: 12px;
-  border-radius: 20px;
+  margin-top: var(--settings-detail-stack-gap);
+  border-radius: var(--settings-detail-card-radius);
   --md-range-halo: var(--md-surface);
   opacity: 0;
   transform: translate3d(0, -6px, 0);
@@ -3121,7 +3109,7 @@ button.settings-list-row {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 16px 18px;
+  padding: var(--settings-detail-card-padding-y) var(--settings-detail-card-padding-x);
 }
 
 .settings-glass-slider-item {
@@ -3151,7 +3139,10 @@ button.settings-list-row {
 }
 
 .settings-glass-tint-row {
-  padding: 10px 18px;
+  display: flex;
+  align-items: center;
+  min-height: var(--settings-detail-row-min-height);
+  padding: var(--settings-detail-row-padding-y) var(--settings-detail-row-padding-x);
 }
 
 .glass-tint-control {
@@ -3162,7 +3153,7 @@ button.settings-list-row {
 }
 
 .glass-tint-control :deep(.md-segmented-row-label) {
-  font-size: 13px;
+  font-size: var(--settings-detail-row-title-size);
   font-weight: 500;
 }
 
@@ -3188,7 +3179,7 @@ button.settings-list-row {
 }
 
 .settings-glass-reset {
-  min-height: 38px;
+  min-height: var(--settings-detail-action-height);
   padding-inline: 12px;
 }
 
@@ -3442,7 +3433,7 @@ button.settings-list-row {
 }
 
 .settings-storage-hero {
-  padding: 28px 36px;
+  padding: var(--settings-detail-hero-padding);
 }
 
 .settings-storage-hero-head {
@@ -3454,7 +3445,7 @@ button.settings-list-row {
 }
 
 .settings-storage-hero .storage-number {
-  font-size: 42px;
+  font-size: 40px;
 }
 
 .settings-storage-hero .storage-legend {
@@ -3462,33 +3453,8 @@ button.settings-list-row {
   gap: 24px;
 }
 
-.settings-detail-hero-heading {
-  display: flex;
-  align-items: center;
-  gap: var(--md-space-200);
-}
-
-.settings-detail-hero-heading h2 {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 650;
-  letter-spacing: -0.025em;
-}
-
-.settings-debug-switch-label {
-  display: flex;
-  align-items: center;
-  gap: var(--md-space-150);
-}
-
-.settings-detail-hero-icon {
-  flex: none;
-  width: 56px;
-  height: 56px;
-}
-
 .settings-about-hero {
-  padding: 32px;
+  padding: var(--settings-detail-hero-padding);
   text-align: center;
 }
 
@@ -3712,7 +3678,7 @@ button.settings-list-row {
 
 @container settings (max-width: 699px) {
   .settings-detail-scroll {
-    --settings-detail-topbar-height: calc(92px + var(--homura-win-header-offset, 0px));
+    --settings-detail-topbar-height: calc(92px + var(--settings-detail-top-inset, 0px));
   }
 
   .has-detail .settings-topbar-inner {
@@ -3734,12 +3700,13 @@ button.settings-list-row {
 
 
   .settings-detail {
+    --settings-detail-group-gap: 20px;
+    --settings-detail-hero-radius: 20px;
+    --settings-detail-card-radius: 18px;
+    --settings-detail-hero-padding: 20px 18px;
+    --settings-detail-card-padding-x: 16px;
+    --settings-detail-row-padding-x: 16px;
     padding: 8px 16px calc(24px + env(safe-area-inset-bottom));
-  }
-
-  .settings-detail-hero {
-    padding: 26px 20px;
-    border-radius: 28px;
   }
 
   .settings-hero-copy h2 {
@@ -3748,7 +3715,7 @@ button.settings-list-row {
 
   .settings-surface-hero {
     gap: 28px;
-    min-height: 296px;
+    min-height: 268px;
   }
 
   .settings-reading-hero {
@@ -3769,22 +3736,6 @@ button.settings-list-row {
     font-size: 19px;
   }
 
-  .settings-detail-group > h2 {
-    font-size: 15px;
-  }
-
-  .settings-list-row {
-    padding-inline: var(--md-space-200);
-  }
-
-  .settings-list-row .settings-value-copy b {
-    font-size: 15px;
-  }
-
-  .settings-list-row .settings-value-copy span {
-    font-size: 11px;
-  }
-
   .settings-row-value {
     font-size: 12px;
   }
@@ -3793,7 +3744,6 @@ button.settings-list-row {
     grid-template-columns: 1fr;
     gap: 12px;
   }
-
 
   .settings-import-diagram {
     gap: 10px;
@@ -3824,7 +3774,7 @@ button.settings-list-row {
 .settings-color-strip {
   container: theme-palette / inline-size;
   padding: 9px 16px;
-  border-radius: 20px;
+  border-radius: var(--settings-detail-card-radius);
 }
 
 @container settings (max-width: 599px) {
@@ -3851,13 +3801,6 @@ button.settings-list-row {
 
   .settings-surface-hero .settings-hero-copy h2 {
     margin-top: 14px;
-  }
-}
-
-@container settings (max-width: 599px) {
-  .settings-detail-hero-icon {
-    width: 50px;
-    height: 50px;
   }
 }
 </style>

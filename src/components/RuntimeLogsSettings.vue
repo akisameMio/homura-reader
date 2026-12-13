@@ -1,46 +1,48 @@
 <template>
   <div class="logs-settings">
-    <section class="logs-control-card" aria-labelledby="logs-status-heading">
-      <div class="logs-status-cluster">
-        <span
-          class="logs-status-dot"
-          :class="{ 'is-active': settings.runtimeLogCapture }"
-          aria-hidden="true"
-        ></span>
-        <h2 id="logs-status-heading" class="logs-status-title">
-          {{ settings.runtimeLogCapture ? t('记录中') : t('已暂停') }}
-        </h2>
-        <span class="logs-capacity-pill" :aria-label="t('{0} 条记录', { 0: runtimeLogs.entries.length })">
-          {{ runtimeLogs.entries.length }} / {{ RUNTIME_LOG_LIMIT }}
-        </span>
+    <section class="logs-group" aria-labelledby="logs-status-heading">
+      <h2 id="logs-status-heading">
+        <MdIcon name="settings" :size="16" class="logs-group-icon" />
+        {{ t('记录偏好') }}
         <MdInfoHint :label="t('记录偏好')">
           {{ t('启用捕获后，用户操作记录不受日志等级影响；等级控制控制台诊断信息。日志只保存在本机，不会随同步上传。') }}
         </MdInfoHint>
-      </div>
-
-      <div class="logs-control-cluster">
-        <div class="logs-level-control">
-          <SettingsSelectRow
-            :label="t('日志等级')"
-            :model-value="settings.runtimeLogLevel"
-            :options="logLevelOptions"
-            @update:model-value="settings.setRuntimeLogLevel"
-          />
+      </h2>
+      <div class="logs-control-card">
+        <div class="logs-status-row">
+          <div class="logs-status-cluster">
+            <span
+              class="logs-status-dot"
+              :class="{ 'is-active': settings.runtimeLogCapture }"
+              aria-hidden="true"
+            ></span>
+            <span class="logs-status-title">
+              {{ settings.runtimeLogCapture ? t('记录中') : t('已暂停') }}
+            </span>
+          </div>
+          <span class="logs-capacity-pill" :aria-label="t('{0} 条记录', { 0: runtimeLogs.entries.length })">
+            {{ runtimeLogs.entries.length }} / {{ RUNTIME_LOG_LIMIT }}
+          </span>
         </div>
-        <span class="logs-control-divider" aria-hidden="true"></span>
-        <div class="logs-capture-control">
-          <MdSwitch
-            :model-value="settings.runtimeLogCapture"
-            @update:model-value="settings.setRuntimeLogCapture"
-          >
-            <span class="logs-capture-label">{{ t('日志捕获') }}</span>
-          </MdSwitch>
-        </div>
+        <MdSwitch
+          class="logs-capture-row"
+          :model-value="settings.runtimeLogCapture"
+          @update:model-value="settings.setRuntimeLogCapture"
+        >
+          <span class="logs-capture-label">{{ t('日志捕获') }}</span>
+        </MdSwitch>
+        <SettingsSelectRow
+          :label="t('日志等级')"
+          :model-value="settings.runtimeLogLevel"
+          :options="logLevelOptions"
+          @update:model-value="settings.setRuntimeLogLevel"
+        />
       </div>
     </section>
 
-    <section class="logs-panel" aria-labelledby="logs-stream-heading">
-      <h2 id="logs-stream-heading" class="sr-only">{{ t('最近记录') }}</h2>
+    <section class="logs-group logs-stream-group" aria-labelledby="logs-stream-heading">
+      <h2 id="logs-stream-heading"><MdIcon name="history" :size="16" class="logs-group-icon" />{{ t('最近记录') }}</h2>
+      <div class="logs-panel">
 
       <div class="logs-toolbar">
         <div class="logs-filters" role="group" :aria-label="t('筛选日志等级')">
@@ -295,6 +297,7 @@
           </button>
         </div>
       </footer>
+      </div>
     </section>
   </div>
 </template>
@@ -669,33 +672,56 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--settings-detail-group-gap, 24px);
   min-width: 0;
 }
 
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
+.logs-group {
+  flex: none;
+  min-width: 0;
 }
 
-/* 顶部状态与偏好合一卡片 */
+.logs-group > h2 {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0 16px 10px;
+  color: var(--md-on-surface-variant);
+  font-size: var(--settings-detail-section-title-size, 13.5px);
+  font-weight: 600;
+}
+
+.logs-group-icon {
+  margin-inline-end: 3px;
+  color: var(--md-on-surface-variant);
+}
+
+.logs-stream-group {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 记录偏好分组卡：对齐普通设置列表行规格 */
 .logs-control-card {
-  flex: none;
+  min-width: 0;
+  border-radius: var(--settings-detail-card-radius, 20px);
+  overflow: hidden;
+  background: var(--md-surface);
+}
+
+.logs-control-card > :not(:first-child) {
+  border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
+}
+
+.logs-status-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 20px;
-  padding: 12px 20px;
-  border-radius: 22px;
-  background: var(--md-surface);
+  gap: 12px;
+  min-height: var(--settings-detail-row-min-height, 52px);
+  padding: var(--settings-detail-row-padding-y, 10px) var(--settings-detail-row-padding-x, 18px);
 }
 
 .logs-status-cluster {
@@ -730,81 +756,31 @@ onBeforeUnmount(() => {
 }
 
 .logs-status-title {
-  margin: 0;
-  font-size: 15.5px;
-  font-weight: 650;
-  letter-spacing: -0.015em;
+  font-size: var(--settings-detail-row-title-size, 14px);
+  font-weight: 500;
   color: var(--md-on-surface);
 }
 
 .logs-capacity-pill {
-  padding: 3px 9px;
+  padding: 4px 10px;
   border-radius: 999px;
   background: var(--md-surface-low);
   color: var(--md-on-surface-variant);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 550;
   font-variant-numeric: tabular-nums;
 }
 
-.logs-control-cluster {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-left: auto;
-}
-
-.logs-level-control {
-  flex: none;
-}
-
-.logs-level-control :deep(.settings-select-row) {
-  width: auto;
-  min-height: 38px;
-  padding: 4px 8px;
-  gap: 8px;
-  border-radius: 999px;
-}
-
-.logs-level-control :deep(.settings-select-label) {
-  flex: none;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--md-on-surface-variant);
-}
-
-.logs-level-control :deep(.settings-select-control) {
-  margin: 0;
-  padding: 4px 10px;
-  background: var(--md-surface-low);
-  font-size: 13px;
-  font-weight: 550;
-}
-
-.logs-level-control :deep(.settings-select-value) {
-  color: var(--md-on-surface);
-}
-
-.logs-control-divider {
-  width: 1px;
-  height: 20px;
-  background: color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
-}
-
-.logs-capture-control {
-  flex: none;
-}
-
-.logs-capture-control :deep(.md-switch-row) {
-  width: auto;
-  min-height: 38px;
-  gap: 10px;
+.logs-capture-row {
+  width: 100%;
+  min-height: var(--settings-detail-row-min-height, 52px);
+  padding: var(--settings-detail-row-padding-y, 10px) var(--settings-detail-row-padding-x, 18px);
 }
 
 .logs-capture-label {
-  font-size: 13px;
+  font-size: var(--settings-detail-row-title-size, 14px);
   font-weight: 500;
-  color: var(--md-on-surface-variant);
+  color: var(--md-on-surface);
 }
 
 /* 统一日志工作台面板：占满剩余视口高度，内部稳定滚动 */
@@ -814,7 +790,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  border-radius: 24px;
+  border-radius: var(--settings-detail-card-radius, 20px);
   overflow: hidden;
   background: var(--md-surface);
 }
@@ -826,7 +802,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px 14px;
-  padding: 12px 18px;
+  padding: 14px var(--settings-detail-card-padding-x, 18px);
   border-bottom: 1px solid color-mix(in oklab, var(--md-outline-variant) 60%, transparent);
 }
 
@@ -1080,11 +1056,11 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 7px 18px;
+  padding: 8px var(--settings-detail-row-padding-x, 18px);
   background: var(--md-surface-low);
   border-bottom: 1px solid color-mix(in oklab, var(--md-outline-variant) 45%, transparent);
   color: var(--md-on-surface-variant);
-  font-size: 11px;
+  font-size: var(--settings-detail-row-desc-size, 12px);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -1107,10 +1083,11 @@ onBeforeUnmount(() => {
 .logs-row {
   position: relative;
   display: grid;
-  grid-template-columns: 64px 44px minmax(0, 1fr) auto 28px;
+  grid-template-columns: 64px 44px minmax(0, 1fr) auto 32px;
   align-items: start;
-  gap: 10px;
-  padding: 10px 16px 10px 18px;
+  gap: 12px;
+  min-height: var(--settings-detail-row-min-height, 52px);
+  padding: 12px var(--settings-detail-row-padding-x, 18px);
   border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
   transition: background-color 120ms ease;
 }
@@ -1182,7 +1159,7 @@ onBeforeUnmount(() => {
 .logs-row-message {
   margin: 0;
   color: var(--md-on-surface);
-  font-size: 13px;
+  font-size: var(--settings-detail-row-title-size, 14px);
   font-weight: 450;
   line-height: 1.55;
 }
@@ -1351,12 +1328,12 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 12px;
-  min-height: 40px;
-  padding: 6px 18px;
+  min-height: 48px;
+  padding: 8px var(--settings-detail-row-padding-x, 18px);
   border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 50%, transparent);
   background: var(--md-surface);
   color: var(--md-on-surface-variant);
-  font-size: 11.5px;
+  font-size: var(--settings-detail-row-desc-size, 12px);
 }
 
 .logs-footer-summary {
@@ -1467,31 +1444,9 @@ onBeforeUnmount(() => {
 
 /* 窄屏与移动端适配 */
 @container settings (max-width: 699px) {
-  .logs-control-card {
-    padding: 12px 16px;
-    border-radius: 20px;
-  }
-
-  .logs-control-cluster {
-    width: 100%;
-    margin-left: 0;
-    justify-content: space-between;
-    padding-top: 8px;
-    border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 50%, transparent);
-  }
-
-  .logs-control-divider,
   .logs-toolbar-divider,
   .logs-search-shortcut {
     display: none;
-  }
-
-  .logs-panel {
-    border-radius: 20px;
-  }
-
-  .logs-toolbar {
-    padding: 12px 14px;
   }
 
   .logs-tools {
@@ -1515,14 +1470,10 @@ onBeforeUnmount(() => {
     min-height: 36px;
   }
 
-  .logs-day-head {
-    padding: 7px 14px;
-  }
-
   .logs-row {
     grid-template-columns: auto minmax(0, 1fr) 32px;
-    gap: 4px 8px;
-    padding: 10px 12px 10px 14px;
+    gap: 6px 10px;
+    padding: 12px var(--settings-detail-row-padding-x, 16px);
   }
 
   .logs-level-tag {
@@ -1554,10 +1505,6 @@ onBeforeUnmount(() => {
     grid-row: 2;
     justify-self: start;
     margin-top: 0;
-  }
-
-  .logs-footer {
-    padding: 6px 14px;
   }
 }
 </style>

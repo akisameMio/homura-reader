@@ -322,11 +322,11 @@ async function replace(file: File | null) {
 .background-settings {
   display: flex;
   flex-direction: column;
-  border-radius: 20px;
+  border-radius: var(--settings-detail-card-radius, 20px);
   overflow: hidden;
   background: var(--md-surface);
   color: var(--md-on-surface);
-  font-size: 13px;
+  font-size: var(--settings-detail-row-title-size, 14px);
   font-weight: 500;
   --md-range-halo: var(--md-surface);
 }
@@ -342,7 +342,7 @@ async function replace(file: File | null) {
   align-items: center;
   justify-content: space-between;
   gap: 10px 16px;
-  padding: 16px 18px 0;
+  padding: var(--settings-detail-card-padding-y, 16px) var(--settings-detail-card-padding-x, 18px) 0;
 }
 
 .bg-target-tabs.md-segmented {
@@ -378,7 +378,7 @@ async function replace(file: File | null) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
-  padding: 16px 18px 18px;
+  padding: var(--settings-detail-card-padding-y, 16px) var(--settings-detail-card-padding-x, 18px) 18px;
 }
 
 .bg-preview {
@@ -608,12 +608,12 @@ async function replace(file: File | null) {
 }
 
 .bg-pick-btn {
-  min-height: 40px;
+  min-height: var(--settings-detail-action-height, 40px);
   padding-inline: 16px;
 }
 
 .bg-clear-btn {
-  min-height: 40px;
+  min-height: var(--settings-detail-action-height, 40px);
   color: var(--md-on-surface-variant);
 }
 
@@ -658,16 +658,16 @@ async function replace(file: File | null) {
   position: relative;
   display: flex;
   align-items: center;
-  min-height: 52px;
-  padding: 6px 18px;
+  min-height: var(--settings-detail-row-min-height, 52px);
+  padding: var(--settings-detail-row-padding-y, 10px) var(--settings-detail-row-padding-x, 18px);
 }
 
 .bg-option-row + .bg-option-row::before {
   content: '';
   position: absolute;
   top: 0;
-  right: 18px;
-  left: 18px;
+  right: var(--settings-detail-row-padding-x, 18px);
+  left: var(--settings-detail-row-padding-x, 18px);
   height: 1px;
   background: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
 }
@@ -677,7 +677,7 @@ async function replace(file: File | null) {
 }
 
 .bg-align-row {
-  padding-block: 8px;
+  padding-block: var(--settings-detail-row-padding-y, 10px);
 }
 
 .bg-align-control {
@@ -688,7 +688,7 @@ async function replace(file: File | null) {
 }
 
 .bg-align-control :deep(.md-segmented-row-label) {
-  font-size: 13px;
+  font-size: var(--settings-detail-row-title-size, 14px);
   font-weight: 500;
 }
 

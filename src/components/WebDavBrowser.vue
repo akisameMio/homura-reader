@@ -186,27 +186,26 @@ async function read(entry: DavEntry) {
 </script>
 
 <style scoped>
-.dav-browser { min-width: 0; margin-bottom: 28px; padding: 24px; border-radius: 28px; background: var(--md-surface); color: var(--md-on-surface); }
-.dav-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.dav-heading h2 { margin: 0; font-size: 16px; font-weight: 600; }
-.dav-note { margin: 8px 0; color: var(--md-on-surface-variant); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
-.dav-path { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 16px 0 8px; }
-.dav-path span { min-width: 0; overflow-wrap: anywhere; font-size: 12px; color: var(--md-on-surface-variant); }
-.dav-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.dav-pagination span { font-size: 12px; color: var(--md-on-surface-variant); }
+.dav-browser { min-width: 0; margin-bottom: var(--settings-detail-group-gap, 24px); padding: var(--settings-detail-card-padding-y, 16px) var(--settings-detail-card-padding-x, 18px); border-radius: var(--settings-detail-card-radius, 20px); background: var(--md-surface); color: var(--md-on-surface); }
+.dav-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.dav-heading h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.dav-note { margin: 6px 0; color: var(--md-on-surface-variant); font-size: var(--settings-detail-row-desc-size, 12px); line-height: 1.65; overflow-wrap: anywhere; }
+.dav-path { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 14px 0 8px; }
+.dav-path span { min-width: 0; overflow-wrap: anywhere; font-size: var(--settings-detail-row-desc-size, 12px); color: var(--md-on-surface-variant); }
+.dav-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.dav-pagination span { font-size: var(--settings-detail-row-desc-size, 12px); color: var(--md-on-surface-variant); }
 .dav-list { margin: 0; padding: 0; list-style: none; }
-.dav-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; min-width: 0; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--md-outline-variant); }
-.dav-list li > .md3-icon { flex: none; width: 24px; height: 24px; font-size: 24px; color: var(--md-on-surface-variant); }
+.dav-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; min-width: 0; min-height: var(--settings-detail-row-min-height, 52px); align-items: center; gap: 12px; padding: var(--settings-detail-row-padding-y, 10px) 0; border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent); }
+.dav-list li > .md3-icon { flex: none; width: 22px; height: 22px; font-size: 22px; color: var(--md-on-surface-variant); }
 .dav-entry-copy { flex: 1; min-width: 0; }
-.dav-entry-copy strong { display: block; font-size: 13px; font-weight: 550; overflow-wrap: anywhere; }
-.dav-entry-copy span { display: block; margin-top: 4px; font-size: 11px; color: var(--md-on-surface-variant); }
+.dav-entry-copy strong { display: block; font-size: var(--settings-detail-row-title-size, 14px); font-weight: 500; overflow-wrap: anywhere; }
+.dav-entry-copy span { display: block; margin-top: 4px; font-size: var(--settings-detail-row-desc-size, 12px); color: var(--md-on-surface-variant); }
 .dav-entry-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .dav-list button { flex: none; }
-.dav-browser button { min-height: 44px; }
+.dav-browser button { min-height: var(--settings-detail-action-height, 40px); }
 .dav-empty { padding: 16px 0; }
 .dav-loading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; font-size: 13px; overflow-wrap: anywhere; }
 .dav-error { padding: 12px 16px; border-radius: 12px; background: var(--md-error-container); color: var(--md-on-error-container); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
-@media (max-width: 899px) { .dav-browser { padding: 20px; } }
 @container settings (max-width: 599px) {
   .dav-entry-actions { grid-column: 2 / -1; justify-content: flex-end; }
   .dav-list li { grid-template-columns: 24px minmax(0, 1fr); }

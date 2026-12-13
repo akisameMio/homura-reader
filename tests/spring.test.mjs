@@ -73,3 +73,38 @@ test('分段滑块继承松手速度，后台长帧后仍收敛并清空动画�
   assert.equal(queued.size, 0);
   stop();
 });
+
+test('createSpringLinearEasing 生成解析式弹簧 linear() 曲线并与 evalLinearEasing 吻合', async () => {
+  const {
+    createSpringLinearEasing,
+    evalLinearEasing,
+    evalSpringUnit
+  } = await import('../src/services/spring.ts');
+
+  // 临界阻尼单调无过冲
+  const critical = createSpringLinearEasing({ stiffness: 260, damping: 1, samples: 32 });
+  assert.ok(critical.easing.startsWith('linear(0, '));
+  assert.ok(critical.easing.endsWith(', 1)'));
+  assert.equal(critical.values.length, 33);
+  assert.ok(critical.duration >= 400 && critical.duration <= 520);
+  for (let i = 1; i < critical.values.length; i++) {
+    assert.ok(critical.values[i] >= critical.values[i - 1], '临界阻尼采样应单调不减');
+    assert.ok(critical.values[i] <= 1, '临界阻尼不应过冲超过 1');
+  }
+
+  // 解析器与生成器求值一致
+  for (const u of [0, 0.125, 0.25, 0.5, 0.77, 1]) {
+    const parsed = evalLinearEasing(critical.easing, u);
+    assert.notEqual(parsed, null);
+    assert.ok(Math.abs(parsed - critical.evaluate(u)) < 1e-6);
+  }
+
+  // 欠阻尼会产生过冲，过阻尼保持单调且收敛更慢
+  const under = createSpringLinearEasing({ stiffness: 320, damping: 0.65, samples: 32 });
+  assert.ok(under.values.some(v => v > 1), '欠阻尼弹簧应出现过冲');
+  assert.ok(evalSpringUnit(0.2, 260, 1.4) < evalSpringUnit(0.2, 260, 1));
+
+  // 支持带百分比 stop 的 CSS linear() 语法
+  assert.ok(Math.abs(evalLinearEasing('linear(0, 0.25 75%, 1)', 0.75) - 0.25) < 1e-6);
+  assert.ok(Math.abs(evalLinearEasing('linear(0, 0.25 75%, 1)', 0.375) - 0.125) < 1e-6);
+});

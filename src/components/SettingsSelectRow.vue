@@ -292,8 +292,8 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: var(--md-space-700);
-  padding: var(--md-space-150) var(--md-space-250);
+  min-height: var(--settings-detail-row-min-height, 52px);
+  padding: var(--settings-detail-row-padding-y, 10px) var(--settings-detail-row-padding-x, 18px);
   border: 0;
   background: transparent;
   color: var(--md-on-surface);
@@ -305,7 +305,7 @@ onBeforeUnmount(() => {
 .settings-select-label {
   flex: 1;
   min-width: 0;
-  font-size: 16px;
+  font-size: var(--settings-detail-row-title-size, 14px);
   font-weight: 500;
 }
 
@@ -514,14 +514,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 599px) {
-  .settings-select-row {
-    padding-inline: var(--md-space-200);
-  }
-
-  .settings-select-label {
-    font-size: 15px;
-  }
-
   .settings-select-control {
     font-size: 12px;
   }

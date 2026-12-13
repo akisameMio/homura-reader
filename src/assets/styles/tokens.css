@@ -725,6 +725,30 @@
     }
 
     /* ==========================================================================
+       3.3 Settings Detail Tokens — 设置二级页统一规格（桌面 / 移动端平衡档）
+       --------------------------------------------------------------------------
+       统一 8 个设置二级页面的容器圆角、分组节奏、列表行高、字号与动作控件高度。
+       ========================================================================== */
+    :root {
+      --settings-detail-group-gap: 24px;
+      --settings-detail-stack-gap: 12px;
+      --settings-detail-hero-radius: 24px;
+      --settings-detail-card-radius: 20px;
+      --settings-detail-hero-padding: 24px;
+      --settings-detail-card-padding-y: 16px;
+      --settings-detail-card-padding-x: 18px;
+      --settings-detail-section-title-size: 13.5px;
+      --settings-detail-row-min-height: 52px;
+      --settings-detail-row-padding-y: 10px;
+      --settings-detail-row-padding-x: 18px;
+      --settings-detail-row-title-size: 14px;
+      --settings-detail-row-desc-size: 12px;
+      --settings-detail-row-value-size: 13px;
+      --settings-detail-row-check-size: 20px;
+      --settings-detail-action-height: 40px;
+    }
+
+    /* ==========================================================================
        4. Legacy Aliases — 组件仍沿用旧变量名，统一映射到 MD3 tokens
        ========================================================================== */
     :root {

@@ -1,5 +1,9 @@
 import type { InjectionKey, ShallowRef } from 'vue';
-import { prefersReducedMotion } from '../services/spring.ts';
+import {
+  createSpringLinearEasing,
+  prefersReducedMotion,
+  supportsLinearEasing
+} from '../services/spring.ts';
 
 export const settingsSelectBackKey: InjectionKey<ShallowRef<(() => void) | null>> = Symbol('settings-select-back');
 
@@ -11,11 +15,26 @@ export function scalePredictiveBackProgress(progress: number, start = 0) {
   return start + (ceiling - start) * clamped;
 }
 
+export const SETTINGS_OPEN_SPRING = { stiffness: 260, damping: 1, samples: 32 } as const;
+export const SETTINGS_CLOSE_SPRING = { stiffness: 400, damping: 1, samples: 32 } as const;
+const SETTINGS_OPEN_CURVE = createSpringLinearEasing(SETTINGS_OPEN_SPRING);
+const SETTINGS_CLOSE_CURVE = createSpringLinearEasing(SETTINGS_CLOSE_SPRING);
+
+export const SETTINGS_OPEN_DURATION = SETTINGS_OPEN_CURVE.duration;
+export const SETTINGS_CLOSE_DURATION = SETTINGS_CLOSE_CURVE.duration;
+export const SETTINGS_OPEN_EASE = SETTINGS_OPEN_CURVE.easing;
+export const SETTINGS_CLOSE_EASE = SETTINGS_CLOSE_CURVE.easing;
+export const SETTINGS_OPEN_EASE_FALLBACK = 'cubic-bezier(0.55, 0, 0.65, 0.88)';
+export const SETTINGS_CLOSE_EASE_FALLBACK = 'cubic-bezier(0.35, 0.12, 0.45, 1)';
+
+export function resolveSettingsEasing(easing: string, fallback: string): string {
+  if (!easing.trim().startsWith('linear(')) return easing;
+  return supportsLinearEasing() ? easing : fallback;
+}
+
 const TIMELINE = 1000;
 const FULL_CLIP = 'inset(0px 0px 0px 0px round 0px)';
 const IDENTITY = 'translate3d(0px, 0px, 0px)';
-const SHAPE_EASE = 'cubic-bezier(0.35, 0.12, 0.45, 1)';
-const OPEN_SHAPE_EASE = 'cubic-bezier(0.55, 0, 0.65, 0.88)';
 
 export function buildSettingsSurroundClip(inset: string) {
   const [top, right, bottom, left] = inset.trim().split(/\s+/);
@@ -25,33 +44,25 @@ export function buildSettingsSurroundClip(inset: string) {
   return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 ${top}, ${left} ${top}, ${left} ${endY}, ${endX} ${endY}, ${endX} ${top}, ${left} ${top}, 0 ${top})`;
 }
 
-export function measureSettingsTransition(page: HTMLElement, card: HTMLElement | null) {
-  const column = page.closest<HTMLElement>('[data-app-scroll]') ?? page;
-  const bounds = column.getBoundingClientRect();
-  const insetHost = column.classList.contains('is-settings')
-    ? column
-    : column.querySelector<HTMLElement>('.library-scroll') ?? column;
-  const insetStart = parseFloat(getComputedStyle(insetHost).paddingLeft) || 0;
+export function measureSettingsTransition(_page: HTMLElement | null, card: HTMLElement | null) {
   const viewportWidth = document.documentElement.clientWidth;
-  const left = Math.max(0, bounds.left + insetStart);
-  const right = Math.min(viewportWidth, bounds.right);
-  const insets = { left: `${left}px`, right: `${viewportWidth - right}px` };
+  const viewportHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+  const insets = { left: '0px', right: '0px' };
   const rect = card?.getBoundingClientRect();
   if (!card || !rect) return { insets, anchor: null };
-  const x = Math.max(left, rect.left);
+  const x = Math.max(0, rect.left);
   const y = Math.max(0, rect.top);
-  const endX = Math.min(right, rect.right);
-  const viewportHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+  const endX = Math.min(viewportWidth, rect.right);
   const endY = Math.min(viewportHeight, rect.bottom);
   if (endX <= x || endY <= y) return { insets, anchor: null };
   const radius = `${parseFloat(getComputedStyle(card).borderTopLeftRadius) || 0}px`;
-  const inset = `${y}px ${right - endX}px ${viewportHeight - endY}px ${x - left}px`;
+  const inset = `${y}px ${viewportWidth - endX}px ${viewportHeight - endY}px ${x}px`;
   return {
     insets,
     anchor: {
       inset, radius,
       clipPath: `inset(${inset} round ${radius})`,
-      transform: `translate3d(${x - left}px, ${y}px, 0px)`
+      transform: `translate3d(${x}px, ${y}px, 0px)`
     }
   };
 }
@@ -67,6 +78,8 @@ export function createSettingsTransition(
 ) {
   if (prefersReducedMotion() || typeof clip.animate !== 'function'
     || !CSS.supports('clip-path', anchor.clipPath)) return null;
+  const openEase = resolveSettingsEasing(SETTINGS_OPEN_EASE, SETTINGS_OPEN_EASE_FALLBACK);
+  const closeEase = resolveSettingsEasing(SETTINGS_CLOSE_EASE, SETTINGS_CLOSE_EASE_FALLBACK);
   const animations: Animation[] = [];
   let settlement = 0;
   let disposed = false;
@@ -108,9 +121,9 @@ export function createSettingsTransition(
     }
     // 让进场效果自身的第 0 帧对应挂载状态，避免合成线程先采样全屏末帧。
     add(clip, opening ? [
-      { clipPath: anchor.clipPath, easing: OPEN_SHAPE_EASE, offset: 0 },
+      { clipPath: anchor.clipPath, easing: openEase, offset: 0 },
       { clipPath: FULL_CLIP, offset: 0.94 }, { clipPath: FULL_CLIP, offset: 1 }
-    ] : [{ clipPath: FULL_CLIP, easing: SHAPE_EASE }, { clipPath: anchor.clipPath }]);
+    ] : [{ clipPath: FULL_CLIP, easing: closeEase }, { clipPath: anchor.clipPath }]);
     add(surface, opening ? [
       { opacity: 0, offset: 0 }, { opacity: 1, offset: 0.35 }, { opacity: 1, offset: 1 }
     ] : [
@@ -125,11 +138,11 @@ export function createSettingsTransition(
       { opacity: 0.3, offset: 0.3 }, { opacity: 0, offset: 0.35 }, { opacity: 0, offset: 1 }
     ]);
     add(detail, opening ? [
-      { transform: anchor.transform, offset: 0, easing: OPEN_SHAPE_EASE },
+      { transform: anchor.transform, offset: 0, easing: openEase },
       { transform: IDENTITY, offset: 0.96 }, { transform: IDENTITY, offset: 1 }
     ] : [
       { transform: IDENTITY, offset: 0 },
-      { transform: IDENTITY, offset: 0.04, easing: SHAPE_EASE },
+      { transform: IDENTITY, offset: 0.04, easing: closeEase },
       { transform: anchor.transform, offset: 1 }
     ]);
   } catch {
@@ -164,7 +177,7 @@ export function createSettingsTransition(
         done();
         return;
       }
-      const duration = settleDuration ?? Math.abs(distance) * (target === 0 ? 380 : 280);
+      const duration = settleDuration ?? Math.abs(distance) * (target === 0 ? SETTINGS_OPEN_DURATION : SETTINGS_CLOSE_DURATION);
       const start = timelinePosition(position) * TIMELINE;
       const rate = (timelinePosition(target) * TIMELINE - start) / duration;
       try {

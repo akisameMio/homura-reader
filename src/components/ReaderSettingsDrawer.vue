@@ -560,7 +560,7 @@ function selectTab(tab: SettingsTab) {
   background: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
   content: '';
 }
-.reader-settings-group-label { display: flex; align-items: center; gap: 6px; margin: 18px 12px 8px; color: var(--md-on-surface-variant); font-size: 12px; font-weight: 600; }
+.reader-settings-group-label { display: flex; align-items: center; gap: 3px; margin: 18px 12px 8px; color: var(--md-on-surface-variant); font-size: 12px; font-weight: 600; }
 .reader-settings-group-label:first-child { margin-top: 2px; }
 .reader-settings-row { position: relative; padding: 10px 16px; }
 .reader-settings-segment-row { min-height: 48px; padding-block: 7px; }

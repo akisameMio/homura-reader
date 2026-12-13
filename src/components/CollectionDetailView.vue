@@ -7,7 +7,6 @@
       :class="{
         'is-preparing': preparing,
         'is-settled': settled,
-        'is-ghosts-revealed': ghostsRevealed,
         'is-returning': returning
       }"
       :inert="blocked || returning || !!pendingShelfDialog"
@@ -549,7 +548,6 @@ import {
   DETAIL_CLOSE_EASE,
   DETAIL_COVER_SHADOW_ANDROID,
   DETAIL_COVER_SHADOW_DESKTOP,
-  DETAIL_GHOST_REVEAL_RATIO,
   DETAIL_OPEN_DURATION,
   DETAIL_OPEN_EASE,
   createDetailFallbackTransition,
@@ -690,7 +688,6 @@ const loadMoreSentinel = shallowRef<HTMLElement | null>(null);
 
 const preparing = ref(false);
 const settled = ref(false);
-const ghostsRevealed = ref(false);
 const returning = ref(false);
 const heldCover = shallowRef<string | null>(null);
 
@@ -705,7 +702,6 @@ let releaseHeldCover: (() => void) | undefined;
 let afterReturn: (() => void) | undefined;
 let backRequested = false;
 let backTimer: number | undefined;
-let ghostRevealTimer: number | undefined;
 let gestureStart: number | null = null;
 
 function cancelOpenFrame() {
@@ -1103,9 +1099,8 @@ function readHistoryId(state: unknown = window.history.state) {
     ? state.homuraCollectionDetail : null;
 }
 
-function clearGhostRevealTimer() {
-  window.clearTimeout(ghostRevealTimer);
-  ghostRevealTimer = undefined;
+function collectGhostCovers(): HTMLElement[] {
+  return Array.from(layerEl.value?.querySelectorAll<HTMLElement>('.collection-detail-cover-ghost') ?? []);
 }
 
 function measure() {
@@ -1114,14 +1109,12 @@ function measure() {
 
 function finishMotion() {
   cancelOpenFrame();
-  clearGhostRevealTimer();
   const transition = motion;
   motion = null;
   const wasOpening = !!activeId.value && !returning.value;
   gestureStart = null;
   preparing.value = false;
   settled.value = wasOpening;
-  ghostsRevealed.value = wasOpening;
   if (wasOpening && transition) {
     // 先让 Vue 落地可见态，再释放动画末帧，避免交接瞬间闪隐。
     void nextTick(() => {
@@ -1156,6 +1149,7 @@ function finishMotion() {
 function startMotion(progress: 0 | 1, anchor = measure(), opening = false) {
   if (motion || !clipEl.value || !surfaceEl.value || !pageEl.value) return motion;
   const backLayer = isCompact.value ? null : resolveDetailBackLayer(origin?.isConnected ? origin : null, isAndroid);
+  const ghosts = collectGhostCovers();
   if (opening) {
     if (!anchor) return null;
     motion = createDetailTransition({
@@ -1164,6 +1158,7 @@ function startMotion(progress: 0 | 1, anchor = measure(), opening = false) {
       scrim: scrimEl.value,
       surface: surfaceEl.value,
       detail: pageEl.value,
+      ghosts,
       backLayer,
       anchor,
       initialProgress: progress,
@@ -1181,6 +1176,7 @@ function startMotion(progress: 0 | 1, anchor = measure(), opening = false) {
         scrim: scrimEl.value,
         surface: surfaceEl.value,
         detail: pageEl.value,
+        ghosts,
         backLayer,
         anchor,
         initialProgress: progress,
@@ -1201,8 +1197,6 @@ function startMotion(progress: 0 | 1, anchor = measure(), opening = false) {
 
 function enter(id: string, animate: boolean) {
   cancelOpenFrame();
-  clearGhostRevealTimer();
-  ghostsRevealed.value = false;
   const anchor = measure();
   preparing.value = animate && !!anchor;
   settled.value = !preparing.value;
@@ -1227,15 +1221,10 @@ function enter(id: string, animate: boolean) {
         const syncStart = typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined;
         opening.playTo(0, finishMotion, undefined, syncStart);
         coverFlight?.play(syncStart);
-        ghostRevealTimer = window.setTimeout(() => {
-          ghostRevealTimer = undefined;
-          if (activeId.value === id && !returning.value) ghostsRevealed.value = true;
-        }, Math.round(DETAIL_OPEN_DURATION * DETAIL_GHOST_REVEAL_RATIO));
       });
     } else {
       preparing.value = false;
       settled.value = true;
-      ghostsRevealed.value = true;
       if (!props.blocked) backEl.value?.focus({ preventScroll: true });
     }
     observeLoadMore();
@@ -1284,8 +1273,6 @@ function openSubCollection(id: string) {
 
 function closeToCover() {
   if (!activeId.value || returning.value) return;
-  clearGhostRevealTimer();
-  ghostsRevealed.value = false;
   const fromGesture = gestureStart !== null && !!motion;
   if (!fromGesture) stopCoverFlight();
   moreMenuOpen.value = false;
@@ -1370,7 +1357,6 @@ function restoreFromHistory() {
       returning.value = false;
       afterReturn = undefined;
       clearHeldCover();
-      ghostsRevealed.value = true;
       motion?.playTo(0, finishMotion);
     }
     return;
@@ -1394,8 +1380,6 @@ function onPredictiveBack(event: NativeBackEvent) {
   } else if (canUsePredictiveBack()) {
     if (event.phase === 'started') {
       moreMenuOpen.value = false;
-      clearGhostRevealTimer();
-      ghostsRevealed.value = false;
       const started = startMotion(0);
       gestureStart = started?.pause() ?? null;
       if (started && !started.isFallback && gestureStart !== null) {
@@ -1410,7 +1394,6 @@ function onPredictiveBack(event: NativeBackEvent) {
     } else if (event.phase === 'cancelled') {
       const currentProgress = motion?.pause() ?? 0;
       gestureStart = null;
-      ghostsRevealed.value = true;
       const cancelDuration = Math.max(160, Math.round(currentProgress * DETAIL_OPEN_DURATION));
       const syncStart = typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined;
       motion?.playTo(0, () => {
@@ -1795,7 +1778,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.clearTimeout(backTimer);
-  clearGhostRevealTimer();
   if (viewSwitchFrame) {
     window.cancelAnimationFrame(viewSwitchFrame);
     viewSwitchFrame = 0;
@@ -2156,14 +2138,14 @@ html[data-platform="android"] .collection-detail-wash {
 .collection-detail-cover-ghost.is-back-2 {
   z-index: -2;
 }
-.collection-detail-layer:is(.is-settled, .is-ghosts-revealed):not(.is-returning) .collection-detail-cover-ghost.is-back-1 {
+.collection-detail-layer.is-settled:not(.is-returning) .collection-detail-cover-ghost.is-back-1 {
   opacity: 0.72;
   transform: translate(8px, 4px) rotate(3.2deg) scale(0.95);
   transition:
     opacity 260ms var(--md-ease-decelerate),
     transform 420ms var(--md-ease-expressive);
 }
-.collection-detail-layer:is(.is-settled, .is-ghosts-revealed):not(.is-returning) .collection-detail-cover-ghost.is-back-2 {
+.collection-detail-layer.is-settled:not(.is-returning) .collection-detail-cover-ghost.is-back-2 {
   opacity: 0.42;
   transform: translate(16px, 8px) rotate(6.4deg) scale(0.9);
   transition:

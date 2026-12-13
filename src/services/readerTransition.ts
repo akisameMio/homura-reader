@@ -2,7 +2,12 @@
    HOMURA · 书架 → 阅读器共享封面
    ========================================================================== */
 
-import { prefersReducedMotion } from './spring.ts';
+import {
+  evalLinearStops,
+  parseLinearEasing,
+  prefersReducedMotion,
+  supportsLinearEasing
+} from './spring.ts';
 import { isAndroid } from './platform.ts';
 
 const OPEN_EASE = 'cubic-bezier(0.27, 0.68, 0.42, 1)';
@@ -44,12 +49,23 @@ function evalOpenEase(t: number) {
   return evalCubicBezier(t, 0.27, 0.68, 0.42, 1);
 }
 
-function resolveBezierEvaluator(easing: string) {
-  const match = /^cubic-bezier\(\s*([\d.+-]+)\s*,\s*([\d.+-]+)\s*,\s*([\d.+-]+)\s*,\s*([\d.+-]+)\s*\)$/i.exec(easing.trim());
+function resolveEasingEvaluator(easing: string) {
+  const trimmed = easing.trim();
+  if (trimmed === 'linear') return (t: number) => Math.max(0, Math.min(1, t));
+  if (trimmed.startsWith('linear(')) {
+    const stops = parseLinearEasing(trimmed);
+    if (stops) return (t: number) => evalLinearStops(stops, Math.max(0, Math.min(1, t)));
+  }
+  const match = /^cubic-bezier\(\s*([\d.+-]+)\s*,\s*([\d.+-]+)\s*,\s*([\d.+-]+)\s*,\s*([\d.+-]+)\s*\)$/i.exec(trimmed);
   if (!match) return evalOpenEase;
   const [, x1, y1, x2, y2] = match.map(Number);
   if (![x1, y1, x2, y2].every(Number.isFinite)) return evalOpenEase;
   return (t: number) => evalCubicBezier(t, x1, y1, x2, y2);
+}
+
+function resolveFlightEasing(easing: string) {
+  if (easing.trim().startsWith('linear(') && !supportsLinearEasing()) return OPEN_EASE;
+  return easing;
 }
 
 export function advanceReaderProgress(display: number, rendering: boolean, dt: number, trickle: boolean) {
@@ -435,7 +451,8 @@ export function playSharedCoverFlight({
 
   const sourceOpacity = source.style.opacity;
   const targetOpacity = target.style.opacity;
-  const timing = { duration, easing, fill: 'both' } as const;
+  const resolvedEasing = resolveFlightEasing(easing);
+  const timing = { duration, easing: resolvedEasing, fill: 'both' } as const;
   let movement: Animation;
   let secondary: Animation | null = null;
   let shadowAnim: Animation | null = null;
@@ -451,7 +468,7 @@ export function playSharedCoverFlight({
     } else {
       face.style.transformOrigin = 'center center';
       face.style.willChange = 'transform';
-      const evalEase = resolveBezierEvaluator(easing);
+      const evalEase = resolveEasingEvaluator(easing);
       const steps = 16;
       const flightFrames: Keyframe[] = [];
       const faceFrames: Keyframe[] = [];

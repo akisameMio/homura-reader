@@ -119,3 +119,202 @@ export function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return false;
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
+
+export interface SpringCurveSpec {
+  /** 弹簧刚度 k，越大越快。 */
+  stiffness: number;
+  /** 阻尼比 ζ，1 = 临界阻尼（无过冲）。默认 1。 */
+  damping?: number;
+  /** 收敛残差阈值，用于推导物理自然时长。默认 0.004。 */
+  epsilon?: number;
+  /** 预采样分段数（生成 samples + 1 个 stops）。默认 32。 */
+  samples?: number;
+}
+
+export interface SampledSpringCurve {
+  /** 物理自然收敛时长（毫秒）。 */
+  duration: number;
+  /** CSS / WAAPI `linear(...)` 缓动字符串。 */
+  easing: string;
+  /** 归一化进度 [0, 1] 上的采样值数组。 */
+  values: number[];
+  /** 在归一化进度 progress ∈ [0, 1] 处求值。 */
+  evaluate: (progress: number) => number;
+}
+
+export interface LinearStop {
+  output: number;
+  input: number;
+}
+
+/**
+ * 单位质量阻尼谐振子阶跃响应解析解（从 pos = 0, vel = 0 奔向 target = 1）。
+ * 覆盖临界阻尼（ζ = 1）、欠阻尼（0 < ζ < 1）与过阻尼（ζ > 1）。
+ */
+export function evalSpringUnit(tSeconds: number, stiffness: number, damping = 1): number {
+  if (tSeconds <= 0) return 0;
+  const omega0 = Math.sqrt(Math.max(1e-6, stiffness));
+  const zeta = Math.max(1e-4, damping);
+
+  if (Math.abs(zeta - 1) < 1e-4) {
+    const u = omega0 * tSeconds;
+    return 1 - (1 + u) * Math.exp(-u);
+  }
+
+  if (zeta < 1) {
+    const sqrtTerm = Math.sqrt(1 - zeta * zeta);
+    const omegaD = omega0 * sqrtTerm;
+    const decay = Math.exp(-zeta * omega0 * tSeconds);
+    return 1 - decay * (Math.cos(omegaD * tSeconds) + (zeta / sqrtTerm) * Math.sin(omegaD * tSeconds));
+  }
+
+  const root = Math.sqrt(zeta * zeta - 1);
+  const r1 = -omega0 * (zeta - root);
+  const r2 = -omega0 * (zeta + root);
+  return 1 - (r2 * Math.exp(r1 * tSeconds) - r1 * Math.exp(r2 * tSeconds)) / (r2 - r1);
+}
+
+/** 推导物理弹簧自然收敛时长（秒）。 */
+function computeSpringSettlingSeconds(stiffness: number, damping: number, epsilon: number): number {
+  const step = 0.002;
+  const maxSeconds = 4;
+  let lastUnsettled = step;
+  for (let t = step; t <= maxSeconds; t += step) {
+    const y = evalSpringUnit(t, stiffness, damping);
+    if (Math.abs(1 - y) > epsilon) {
+      lastUnsettled = t;
+    } else if (damping >= 1) {
+      // 临界 / 过阻尼单调收敛，首次进入阈值即可结束扫描
+      return t;
+    }
+  }
+  return Math.min(maxSeconds, lastUnsettled + step);
+}
+
+/**
+ * 将解析式物理弹簧预采样为 CSS / WAAPI `linear(...)` 缓动曲线，
+ * 让容器形变与封面飞行在合成器线程上跑出物理弹簧运动学。
+ */
+export function createSpringLinearEasing({
+  stiffness,
+  damping = 1,
+  epsilon = 0.004,
+  samples = 32
+}: SpringCurveSpec): SampledSpringCurve {
+  const count = Math.max(8, Math.round(samples));
+  const settlingSeconds = computeSpringSettlingSeconds(stiffness, damping, epsilon);
+  const duration = Math.max(16, Math.round(settlingSeconds * 1000));
+  const rawEnd = evalSpringUnit(settlingSeconds, stiffness, damping);
+  const norm = Math.abs(rawEnd) > 1e-6 ? 1 / rawEnd : 1;
+
+  const values: number[] = new Array(count + 1);
+  for (let i = 0; i <= count; i++) {
+    if (i === 0) {
+      values[i] = 0;
+    } else if (i === count) {
+      values[i] = 1;
+    } else {
+      const t = (i / count) * settlingSeconds;
+      const v = evalSpringUnit(t, stiffness, damping) * norm;
+      values[i] = Number(v.toFixed(4));
+    }
+  }
+
+  const easing = `linear(${values.map(v => String(v)).join(', ')})`;
+  const evaluate = (progress: number) => {
+    if (progress <= 0) return 0;
+    if (progress >= 1) return 1;
+    const scaled = progress * count;
+    const idx = Math.floor(scaled);
+    const frac = scaled - idx;
+    const a = values[idx] ?? 0;
+    const b = values[Math.min(count, idx + 1)] ?? 1;
+    return a + (b - a) * frac;
+  };
+
+  return { duration, easing, values, evaluate };
+}
+
+/** 解析 CSS `linear(...)` 缓动字符串为分段线性采样点。 */
+export function parseLinearEasing(easing: string): LinearStop[] | null {
+  const match = /^linear\(\s*([^)]+)\s*\)$/i.exec(easing.trim());
+  if (!match) return null;
+  const rawParts = match[1].split(',').map(part => part.trim()).filter(Boolean);
+  if (rawParts.length < 2) return null;
+
+  const stops: Array<{ output: number; input: number | null }> = [];
+  for (const part of rawParts) {
+    const tokens = part.split(/\s+/);
+    const output = Number(tokens[0]);
+    if (!Number.isFinite(output)) return null;
+    if (tokens.length === 1) {
+      stops.push({ output, input: null });
+    } else {
+      for (let i = 1; i < tokens.length; i++) {
+        if (!tokens[i].endsWith('%')) return null;
+        const pct = Number(tokens[i].slice(0, -1));
+        if (!Number.isFinite(pct)) return null;
+        stops.push({ output, input: pct / 100 });
+      }
+    }
+  }
+
+  if (stops[0].input === null) stops[0].input = 0;
+  if (stops[stops.length - 1].input === null) stops[stops.length - 1].input = 1;
+
+  // 保证单调不减并为缺省位置做线性插值（遵循 CSS Easing Level 2 规范）
+  let maxSoFar = stops[0].input;
+  for (let i = 1; i < stops.length; i++) {
+    if (stops[i].input !== null) {
+      if (stops[i].input! < maxSoFar) stops[i].input = maxSoFar;
+      else maxSoFar = stops[i].input!;
+    }
+  }
+
+  let runStart = -1;
+  for (let i = 0; i < stops.length; i++) {
+    if (stops[i].input === null) {
+      if (runStart === -1) runStart = i;
+    } else if (runStart !== -1) {
+      const prevInput = stops[runStart - 1].input!;
+      const nextInput = stops[i].input!;
+      const span = i - runStart + 1;
+      for (let j = runStart; j < i; j++) {
+        stops[j].input = prevInput + ((nextInput - prevInput) * (j - runStart + 1)) / span;
+      }
+      runStart = -1;
+    }
+  }
+
+  return stops as LinearStop[];
+}
+
+export function evalLinearStops(stops: LinearStop[], progress: number): number {
+  if (progress <= stops[0].input) return stops[0].output;
+  const last = stops[stops.length - 1];
+  if (progress >= last.input) return last.output;
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i];
+    const b = stops[i + 1];
+    if (progress <= b.input) {
+      const span = b.input - a.input;
+      if (span <= 1e-9) return b.output;
+      return a.output + (b.output - a.output) * ((progress - a.input) / span);
+    }
+  }
+  return last.output;
+}
+
+/** 在给定进度 progress ∈ [0, 1] 处求值 CSS `linear(...)` 缓动。 */
+export function evalLinearEasing(easing: string, progress: number): number | null {
+  const stops = parseLinearEasing(easing);
+  if (!stops) return null;
+  return evalLinearStops(stops, progress);
+}
+
+/** 检测当前 WebView / 浏览器是否支持 CSS `linear()` 缓动函数。 */
+export function supportsLinearEasing(): boolean {
+  return typeof CSS !== 'undefined'
+    && typeof CSS.supports === 'function'
+    && CSS.supports('animation-timing-function', 'linear(0, 1)');
+}

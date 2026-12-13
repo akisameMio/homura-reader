@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom';
 import {
   DETAIL_CLOSE_DURATION,
   DETAIL_CLOSE_EASE,
+  DETAIL_CLOSE_EASE_FALLBACK,
   DETAIL_COVER_FILTER_DESKTOP,
   DETAIL_COVER_FILTER_DESKTOP_ZERO,
   DETAIL_COVER_SHADOW_ANDROID,
@@ -13,6 +14,7 @@ import {
   DETAIL_FALLBACK_CLOSE_DURATION,
   DETAIL_OPEN_DURATION,
   DETAIL_OPEN_EASE,
+  DETAIL_OPEN_EASE_FALLBACK,
   createDetailFallbackTransition,
   createDetailTransition,
   isHeroCoverVisible,
@@ -379,6 +381,73 @@ test('playSharedCoverFlight 支持静态阴影层淡入淡出、暂停同步起�
     androidFlight.cancel();
     assert.equal(target.classList.contains('is-flight-slot'), false);
     assert.equal(source.style.opacity, '');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('详情页过渡使用预采样弹簧 linear()，支持后景叠层封面时间轴同步与旧端贝塞尔降级', () => {
+  assert.ok(DETAIL_OPEN_EASE.startsWith('linear('));
+  assert.ok(DETAIL_CLOSE_EASE.startsWith('linear('));
+
+  const ctx = setupDom();
+  try {
+    const anchor = measureDetailAnchor(ctx.card);
+    const ghost1 = ctx.document.createElement('div');
+    const ghost2 = ctx.document.createElement('div');
+    ghost1.animate = ctx.animate;
+    ghost2.animate = ctx.animate;
+
+    const opening = createDetailTransition({
+      clip: ctx.clip,
+      scrim: ctx.scrim,
+      surface: ctx.surface,
+      detail: ctx.detail,
+      ghosts: [ghost1, ghost2],
+      anchor,
+      initialProgress: 1,
+      onInterrupted: () => {},
+      opening: true
+    });
+    assert.equal(ctx.effects.length, 6);
+    assert.equal(ctx.effects[4].targetElement, ghost1);
+    assert.equal(ctx.effects[5].targetElement, ghost2);
+    assert.equal(ctx.effects[4].keyframes[1].easing, DETAIL_OPEN_EASE);
+    opening.playTo(0, () => {}, undefined, 5000);
+    assert.ok(ctx.effects.every(anim => anim.startTime === 5000));
+    opening.destroy();
+
+    // 不支持 CSS linear() 时自动降级到贝塞尔曲线
+    ctx.effects.length = 0;
+    globalThis.CSS = {
+      supports: (prop, value) => prop === 'clip-path' || (prop === 'animation-timing-function' && !String(value).startsWith('linear('))
+    };
+    const fallbackOpen = createDetailTransition({
+      clip: ctx.clip,
+      scrim: ctx.scrim,
+      surface: ctx.surface,
+      detail: ctx.detail,
+      anchor,
+      initialProgress: 1,
+      onInterrupted: () => {},
+      opening: true
+    });
+    assert.equal(ctx.effects[0].keyframes[0].easing, DETAIL_OPEN_EASE_FALLBACK);
+    fallbackOpen.destroy();
+
+    ctx.effects.length = 0;
+    const fallbackClose = createDetailTransition({
+      clip: ctx.clip,
+      scrim: ctx.scrim,
+      surface: ctx.surface,
+      detail: ctx.detail,
+      anchor,
+      initialProgress: 0,
+      onInterrupted: () => {},
+      opening: false
+    });
+    assert.equal(ctx.effects[0].keyframes[0].easing, DETAIL_CLOSE_EASE_FALLBACK);
+    fallbackClose.destroy();
   } finally {
     ctx.cleanup();
   }

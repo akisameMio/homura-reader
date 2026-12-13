@@ -1,7 +1,7 @@
 <template>
   <div class="sync-settings" :aria-busy="editorBusy || remoteBusy">
     <section class="sync-group">
-      <h2>{{ t('远程') }}<MdInfoHint :label="t('远程')">{{ t('移除连接不会删除本机作品或服务器上的同步记录。') }}</MdInfoHint></h2>
+      <h2><MdIcon name="cloud" :size="16" class="sync-group-icon" />{{ t('远程') }}<MdInfoHint :label="t('远程')">{{ t('移除连接不会删除本机作品或服务器上的同步记录。') }}</MdInfoHint></h2>
       <div class="sync-card connection-card">
         <MdIcon name="local_library" />
         <div class="connection-copy">
@@ -126,7 +126,7 @@
       </template>
     </MobileBottomSheet>
     <section class="sync-group" aria-labelledby="sync-options-title">
-      <h2 id="sync-options-title">{{ t('同步偏好') }}<MdInfoHint :label="t('同步偏好')"><p>{{ t('开启后，允许向此服务器发送进度、收藏与书库信息。') }}</p><p>{{ t('应用运行且网络可用时，自动同步已保存的更改。') }}</p><p>{{ t('开启远程书籍同步后，WebDAV 目录中的书籍会自动显示在书架上，按需加载封面与正文。') }}</p></MdInfoHint></h2>
+      <h2 id="sync-options-title"><MdIcon name="tune" :size="16" class="sync-group-icon" />{{ t('同步偏好') }}<MdInfoHint :label="t('同步偏好')"><p>{{ t('开启后，允许向此服务器发送进度、收藏与书库信息。') }}</p><p>{{ t('应用运行且网络可用时，自动同步已保存的更改。') }}</p><p>{{ t('开启远程书籍同步后，WebDAV 目录中的书籍会自动显示在书架上，按需加载封面与正文。') }}</p></MdInfoHint></h2>
       <div class="sync-card sync-options">
         <MdSwitch v-model="draft.syncRemoteBooks" :disabled="preferencesBusy || !sync.config.url" @update:model-value="savePreferences">
           <span class="sync-switch-copy">
@@ -146,7 +146,7 @@
       </div>
     </section>
     <section v-if="sync.config.url" class="sync-group" aria-labelledby="sync-remote-library-title">
-      <h2 id="sync-remote-library-title">{{ t('远程书籍') }}<MdInfoHint :label="t('远程书籍')"><p>{{ t('直接将 WebDAV 目录中的 EPUB、CBZ、ZIP、PDF、TXT 与 Markdown 同步到书架，阅读时按需读取，不占用本地原文件空间。') }}</p></MdInfoHint></h2>
+      <h2 id="sync-remote-library-title"><MdIcon name="local_library" :size="16" class="sync-group-icon" />{{ t('远程书籍') }}<MdInfoHint :label="t('远程书籍')"><p>{{ t('直接将 WebDAV 目录中的 EPUB、CBZ、ZIP、PDF、TXT 与 Markdown 同步到书架，阅读时按需读取，不占用本地原文件空间。') }}</p></MdInfoHint></h2>
       <div class="sync-card remote-library-card">
         <div class="connection-card">
           <div class="connection-copy">
@@ -198,7 +198,7 @@
     <p v-if="displayError && !editorOpen && (!sync.config.url || !sync.enabled)" class="sync-feedback is-error sync-standalone-error" role="alert">{{ t(displayError) }}</p>
 
     <section v-if="sync.config.url && sync.enabled" class="sync-group" aria-labelledby="sync-status-title">
-      <h2 id="sync-status-title">{{ t('同步状态') }}<MdInfoHint v-if="sync.remoteOnlyCount > 0" :label="t('同步状态')">{{ t('在本机导入对应作品后，才能应用远端记录。') }}</MdInfoHint></h2>
+      <h2 id="sync-status-title"><MdIcon name="sync" :size="16" class="sync-group-icon" />{{ t('同步状态') }}<MdInfoHint v-if="sync.remoteOnlyCount > 0" :label="t('同步状态')">{{ t('在本机导入对应作品后，才能应用远端记录。') }}</MdInfoHint></h2>
       <div class="sync-card sync-status" aria-live="polite">
         <div class="sync-status-heading">
           <div>
@@ -596,11 +596,11 @@ async function disconnect() {
 </script>
 
 <style scoped>
-.connection-card { display: flex; align-items: center; gap: 18px; padding: 22px 24px; }
-.connection-card > .md3-icon { width: 28px; height: 28px; font-size: 28px; color: var(--md-on-surface-variant); }
-.connection-copy { display: grid; gap: 8px; flex: 1; min-width: 0; }
-.connection-copy strong { font-size: 17px; overflow-wrap: anywhere; }
-.connection-copy > span { font-size: 13px; color: var(--md-on-surface-variant); }
+.connection-card { display: flex; align-items: center; gap: 16px; padding: var(--settings-detail-card-padding-y, 16px) var(--settings-detail-card-padding-x, 18px); }
+.connection-card > .md3-icon { width: 24px; height: 24px; font-size: 24px; color: var(--md-on-surface-variant); }
+.connection-copy { display: grid; gap: 4px; flex: 1; min-width: 0; }
+.connection-copy strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.connection-copy > span { font-size: var(--settings-detail-row-desc-size, 12px); color: var(--md-on-surface-variant); }
 .connection-error { color: var(--md-error); font-size: 13px; overflow-wrap: anywhere; }
 .connection-status-btn { display: inline-flex; align-items: center; justify-self: start; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--md-on-surface-variant); font: inherit; font-size: 13px; cursor: pointer; }
 .connection-status-btn:hover:not(:disabled) { color: var(--md-on-surface); }
@@ -628,12 +628,13 @@ async function disconnect() {
 .sync-form .sync-group > h2 { display: none; }
 
 .sync-settings { min-width: 0; }
-.sync-group { min-width: 0; margin-bottom: 28px; }
-.sync-group > :is(.sync-card, .settings-slider-card) + :is(.sync-card, .settings-slider-card) { margin-top: 12px; }
-.sync-group > h2 { display: flex; align-items: center; gap: 8px; margin: 0 16px 12px; color: var(--md-on-surface-variant); font-size: 13px; font-weight: 600; }
-.sync-card { min-width: 0; border-radius: 28px; background: var(--md-surface); color: var(--md-on-surface); }
-.sync-fields { overflow: hidden; padding: 0; border-radius: 20px; }
-.sync-trust { margin-top: 14px; border-radius: 20px; }
+.sync-group { min-width: 0; margin-bottom: var(--settings-detail-group-gap, 24px); }
+.sync-group > :is(.sync-card, .settings-slider-card) + :is(.sync-card, .settings-slider-card) { margin-top: var(--settings-detail-stack-gap, 12px); }
+.sync-group > h2 { display: flex; align-items: center; gap: 3px; margin: 0 16px 10px; color: var(--md-on-surface-variant); font-size: var(--settings-detail-section-title-size, 13.5px); font-weight: 600; }
+.sync-group-icon { margin-inline-end: 3px; color: var(--md-on-surface-variant); }
+.sync-card { min-width: 0; border-radius: var(--settings-detail-card-radius, 20px); background: var(--md-surface); color: var(--md-on-surface); }
+.sync-fields { overflow: hidden; padding: 0; border-radius: var(--settings-detail-card-radius, 20px); }
+.sync-trust { margin-top: 14px; border-radius: var(--settings-detail-card-radius, 20px); }
 .sync-trust-warning { margin: 0; padding: 0 16px 12px; color: var(--md-on-surface-variant); font-size: 12px; }
 .sync-certificate { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 14px 8px 16px; }
 .sync-certificate-copy { display: grid; flex: 1; min-width: 0; font-size: 13px; }
@@ -714,23 +715,23 @@ async function disconnect() {
 .sync-password-toggle :deep(.md3-icon) { width: 19px; height: 19px; font-size: 19px; }
 .sync-note { margin: 0; color: var(--md-on-surface-variant); font-size: 12px; font-weight: 400; line-height: 1.7; overflow-wrap: anywhere; }
 .sync-note, .sync-pending { font-variant-numeric: tabular-nums; }
-.sync-options > :deep(.md-switch-row) { min-height: var(--md-space-700); padding: var(--md-space-150) var(--md-space-250); }
-.sync-options > :deep(.md-switch-row + .md-switch-row) { border-top: 1px solid var(--md-outline-variant); }
-.sync-switch-copy { display: grid; gap: 6px; }
-.sync-switch-copy b { font-size: 13px; font-weight: 600; }
-.sync-status { padding: 24px; }
+.sync-options > :deep(.md-switch-row) { min-height: var(--settings-detail-row-min-height, 52px); padding: var(--settings-detail-row-padding-y, 10px) var(--settings-detail-row-padding-x, 18px); }
+.sync-options > :deep(.md-switch-row + .md-switch-row) { border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent); }
+.sync-switch-copy { display: grid; gap: 4px; }
+.sync-switch-copy b { font-size: var(--settings-detail-row-title-size, 14px); font-weight: 500; }
+.sync-status { padding: var(--settings-detail-card-padding-y, 16px) var(--settings-detail-card-padding-x, 18px); }
 .sync-status-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px 16px; }
-.sync-status-heading strong { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.sync-status-heading strong { display: block; margin-bottom: 4px; font-size: var(--settings-detail-row-title-size, 14px); font-weight: 600; }
 .sync-pending { padding: 6px 12px; border-radius: 999px; color: var(--md-on-secondary-container); background: var(--md-secondary-container); font-size: 11px; }
-.sync-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 24px 0; }
+.sync-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 20px 0; }
 .sync-stats div { min-width: 0; }
 .sync-stats dt { color: var(--md-on-surface-variant); font-size: 11px; line-height: 1.7; }
-.sync-stats dd { margin: 8px 0 0; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sync-stats dd { margin: 6px 0 0; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sync-feedback { display: flex; align-items: flex-start; gap: 10px; margin: 14px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--md-surface-high); color: var(--md-on-surface); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .sync-feedback > .md3-icon { flex: none; margin-top: 1px; }
 .sync-feedback.is-error { color: var(--md-on-error-container); background: var(--md-error-container); }
-.sync-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
-.sync-actions > button { min-height: 48px; }
+.sync-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.sync-actions > button { min-height: var(--settings-detail-action-height, 40px); }
 .sync-settings button.is-loading-action,
 .sync-settings button.is-loading-action:disabled {
   opacity: 0.78;
@@ -739,7 +740,7 @@ async function disconnect() {
 }
 @media (max-width: 899px) {
   .sync-fields,
-  .sync-trust { border-radius: 18px; }
+  .sync-trust { border-radius: var(--settings-detail-card-radius, 18px); }
   .sync-trust { margin-top: 12px; }
   .sync-field { grid-template-columns: minmax(48px, 18%) minmax(0, 1fr); gap: 8px; min-height: 48px; padding: 2px 14px; }
   .sync-field + .sync-field::before { right: 14px; left: 14px; }
@@ -749,8 +750,6 @@ async function disconnect() {
   .sync-input-wrap input.is-url { font-size: 16px; }
 }
 @container settings (max-width: 599px) {
-  .sync-status { padding: 20px; }
-  .sync-options > :deep(.md-switch-row) { padding-inline: var(--md-space-200); }
   .sync-stats { gap: 12px; }
   .sync-actions > button { flex: 1; }
 }
