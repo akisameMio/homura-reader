@@ -709,7 +709,7 @@ html[data-macos-webkit] .library-pill-track.is-morphing .library-selection-field
     padding-inline: 14px;
   }
 }
-:global(.md-mobile-sheet-footer.shelf-filter-footer) .shelf-filter-reset {
+.md-mobile-sheet-footer.shelf-filter-footer .shelf-filter-reset {
   width: auto;
   min-height: 44px;
   padding: 8px 14px;
@@ -717,7 +717,7 @@ html[data-macos-webkit] .library-pill-track.is-morphing .library-selection-field
   font-weight: 550;
   cursor: pointer;
 }
-:global(.md-mobile-sheet-footer.shelf-filter-footer) .shelf-filter-reset:disabled {
+.md-mobile-sheet-footer.shelf-filter-footer .shelf-filter-reset:disabled {
   cursor: default;
 }
 .shelf-category-card {
@@ -731,7 +731,7 @@ html[data-macos-webkit] .library-pill-track.is-morphing .library-selection-field
   --md-segmented-selected-bg: var(--md-secondary-container);
   --md-segmented-selected-color: var(--md-on-secondary-container);
 }
-:global(html[data-surface-material="frosted"]) .shelf-category-control {
+html[data-surface-material="frosted"] .shelf-category-control {
   --md-segmented-bg: var(--md-glass-control);
 }
 .shelf-category-control :deep(.md-segmented-option) {

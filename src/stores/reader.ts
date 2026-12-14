@@ -43,6 +43,7 @@ import { defaultReadingDirectionForBook } from '../services/shelfSections.ts';
 import { pageTurnTarget } from '../services/pageTurnGeometry.ts';
 import { scheduleSmartStorage } from '../services/smartStorageRuntime.ts';
 import { readSmartStorageConfig } from '../services/smartStorageSettings.ts';
+import { computeIdleCappedElapsed, READING_IDLE_TIMEOUT_MS } from '../services/readingStats.ts';
 import { SMART_STORAGE_DEFAULTS } from '../services/smartStorage.ts';
 import { canStoreManagedNovel } from '../services/managedBook.ts';
 import { hasEpubShadowContent } from '../services/epubColumns.ts';
@@ -132,25 +133,103 @@ export const useReaderStore = defineStore('reader', () => {
   const retiredSessions = new WeakSet<ReadingSession>();
   onScopeDispose(() => {
     if (activeSession || openingSession) closeReader();
+    clearReadingClock();
   });
   let deferOpeningPagination = false;
   const currentIndex = ref(0);
-  let readingClock: { bookId: string; since: number | null } | null = null;
+  interface ReadingClockState {
+    bookId: string;
+    since: number | null;
+    lastActivityAt: number;
+    idleTimer: ReturnType<typeof setTimeout> | null;
+    pausedByIdle: boolean;
+    lastPageIndex: number | null;
+    pendingPages: number;
+  }
+  let readingClock: ReadingClockState | null = null;
+
+  function clearReadingClock() {
+    if (readingClock?.idleTimer) clearTimeout(readingClock.idleTimer);
+    readingClock = null;
+  }
+
+  function armIdleTimer() {
+    if (!readingClock) return;
+    if (readingClock.idleTimer) clearTimeout(readingClock.idleTimer);
+    readingClock.idleTimer = null;
+    if (document.hidden || readingClock.since === null) return;
+    const targetBookId = readingClock.bookId;
+    readingClock.idleTimer = setTimeout(() => {
+      if (!readingClock || readingClock.bookId !== targetBookId) return;
+      readingClock.idleTimer = null;
+      if (readingClock.since !== null) {
+        const snapshot = progressSnapshot();
+        const shelf = useShelfStore();
+        void flushProgress(snapshot, shelf);
+        if (readingClock && readingClock.bookId === targetBookId) {
+          readingClock.since = null;
+          readingClock.pausedByIdle = true;
+        }
+      }
+    }, READING_IDLE_TIMEOUT_MS);
+  }
 
   function startReadingTime(book: Book) {
     if (book !== currentBook.value || readingClock?.bookId === book.id) return;
-    readingClock = { bookId: book.id, since: document.hidden ? null : performance.now() };
+    clearReadingClock();
+    const now = performance.now();
+    readingClock = {
+      bookId: book.id,
+      since: document.hidden ? null : now,
+      lastActivityAt: now,
+      idleTimer: null,
+      pausedByIdle: false,
+      lastPageIndex: currentIndex.value,
+      pendingPages: 0
+    };
+    armIdleTimer();
+  }
+
+  function noteReadingActivity() {
+    if (!readingClock || document.hidden) return;
+    const now = performance.now();
+    const wasIdle = readingClock.pausedByIdle && readingClock.since === null;
+    const shouldRearm = wasIdle || (now - readingClock.lastActivityAt >= 10_000);
+    readingClock.lastActivityAt = now;
+    if (wasIdle) {
+      readingClock.since = now;
+      readingClock.pausedByIdle = false;
+    }
+    if (shouldRearm) armIdleTimer();
   }
 
   function resumeReadingTime() {
-    if (readingClock?.since === null && !document.hidden) readingClock.since = performance.now();
+    if (!readingClock || document.hidden) return;
+    const now = performance.now();
+    readingClock.lastActivityAt = now;
+    readingClock.pausedByIdle = false;
+    if (readingClock.since === null) readingClock.since = now;
+    armIdleTimer();
   }
 
   function takeReadingTime(bookId: string) {
     if (!readingClock || readingClock.bookId !== bookId || readingClock.since === null) return 0;
-    const elapsed = Math.max(0, Math.floor(performance.now() - readingClock.since));
-    readingClock.since = document.hidden ? null : readingClock.since + elapsed;
+    const now = performance.now();
+    const elapsed = computeIdleCappedElapsed(
+      readingClock.since,
+      now,
+      readingClock.lastActivityAt,
+      READING_IDLE_TIMEOUT_MS
+    );
+    readingClock.since = document.hidden || readingClock.pausedByIdle ? null : now;
     return elapsed;
+  }
+
+  function takeReadingPages(bookId: string) {
+    if (!readingClock || readingClock.bookId !== bookId) return 0;
+    const pages = readingClock.pendingPages;
+    readingClock.pendingPages = 0;
+    return pages;
   }
 
   let smartReading: {
@@ -450,11 +529,21 @@ export const useReaderStore = defineStore('reader', () => {
       currentIndex: currentIndex.value,
       layoutConfig,
       paginationPending: paginationPending.value,
-      takeReadingTime
+      takeReadingTime,
+      takeReadingPages
     };
   }
 
   function touchProgress() {
+    noteReadingActivity();
+    if (readingClock && currentBook.value?.id === readingClock.bookId) {
+      const prevIdx = readingClock.lastPageIndex;
+      const currIdx = currentIndex.value;
+      if (prevIdx !== null && currIdx !== prevIdx && Math.abs(currIdx - prevIdx) <= 2) {
+        readingClock.pendingPages += 1;
+      }
+      readingClock.lastPageIndex = currIdx;
+    }
     if (smartReading && !smartReading.readingSent && currentIndex.value !== smartReading.startIndex) {
       smartReading.progressed = true;
       updateSmartReadingVisibility();
@@ -1010,6 +1099,7 @@ export const useReaderStore = defineStore('reader', () => {
         : collection ? shelf.booksInCollection(collection.id).map(item => item.id) : [];
       if (currentBook.value && currentBook.value.id !== id) {
         await flushProgress(progressSnapshot(), shelf);
+        clearReadingClock();
       }
       if (!isCurrent()) return false;
       resetRenderWork();
@@ -1131,7 +1221,7 @@ export const useReaderStore = defineStore('reader', () => {
     if (IMAGE_ENHANCE_ENABLED) clearImageEnhanceCache();
     activeNovelPaginationKey = '';
     void flushProgress(snapshot, shelf);
-    readingClock = null;
+    clearReadingClock();
     const closedSession = activeSession;
     activeSession = null;
     currentBook.value = null;
@@ -1721,8 +1811,10 @@ export const useReaderStore = defineStore('reader', () => {
     requestRender,
     touchProgress,
     startReadingTime,
+    noteReadingActivity,
     resumeReadingTime,
     takeReadingTime,
+    takeReadingPages,
     openBook,
     resumeOpeningPagination,
     pdfOutlineRevision,

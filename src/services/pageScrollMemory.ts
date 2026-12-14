@@ -17,7 +17,7 @@ export function clampScrollTop(top: number, scrollHeight: number, clientHeight: 
 
 export function resolveMainPageScrollKey(nav: string, collectionId?: string | null): string {
   if (nav === 'settings') return 'settings';
-  if (nav === 'recent') return 'recent';
+  if (nav === 'stats') return 'stats';
   if (nav === 'favorite') return 'favorite';
   return collectionId ? `collection:${collectionId}` : 'shelf';
 }

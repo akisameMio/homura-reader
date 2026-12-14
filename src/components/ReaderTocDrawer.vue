@@ -1053,7 +1053,7 @@ function removeBookmarkItem(id: string) {
   color: var(--preview-ink);
   transition: background-color 220ms ease, color 220ms ease, border-color 220ms ease;
 }
-:global(html[data-surface-material="frosted"]) .reader-bookmark-paper.is-paper-settings {
+html[data-surface-material="frosted"] .reader-bookmark-paper.is-paper-settings {
   --preview-paper: color-mix(in oklab, var(--md-on-surface) 4.5%, transparent);
   --preview-rule: var(--md-glass-outline, color-mix(in oklab, var(--md-outline-variant) 34%, transparent));
 }

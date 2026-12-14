@@ -16,60 +16,159 @@
       <slot name="status"></slot>
     </div>
     <div class="settings-grid">
-      <section class="settings-card settings-appearance" aria-labelledby="settings-appearance-title">
-        <div class="appearance-content">
+      <div class="settings-row-hero">
+        <section class="settings-card settings-appearance" aria-labelledby="settings-appearance-title">
           <div class="settings-card-head">
             <h2 id="settings-appearance-title">
               <MdIcon name="palette" />
               {{ t('外观') }}
             </h2>
-            <span>{{ t(themeLabel) }}</span>
+            <div class="settings-card-head-end">
+              <span>{{ t(themeLabel) }}</span>
+              <button
+                type="button"
+                class="settings-card-open"
+                :aria-label="t('更多外观设置')"
+                @click="openSection('appearance')"
+              >
+                <MdIcon name="chevron_right" :size="18" />
+              </button>
+            </div>
           </div>
-          <p class="settings-control-label">{{ t('表面模式') }}</p>
+          <div class="settings-appearance-preview" aria-hidden="true">
+            <div class="appearance-window">
+              <div class="appearance-rail">
+                <span class="appearance-rail-brand"></span>
+                <span class="appearance-rail-item is-active"><i></i></span>
+                <span class="appearance-rail-item"><i></i></span>
+                <span class="appearance-rail-item"><i></i></span>
+              </div>
+              <div class="appearance-canvas">
+                <div class="appearance-canvas-head">
+                  <i></i>
+                  <span class="appearance-canvas-pill"></span>
+                </div>
+                <div class="appearance-canvas-shelf">
+                  <span class="appearance-book is-a"></span>
+                  <span class="appearance-book is-b"></span>
+                  <span class="appearance-book is-c"></span>
+                </div>
+              </div>
+            </div>
+          </div>
           <MdSegmentedControl
             :model-value="theme.surfaceMode"
             :options="surfaceOptions"
             :aria-label="t('表面模式')"
             @update:model-value="setSurfaceMode"
           />
-        </div>
-        <div class="settings-appearance-preview" aria-hidden="true">
-          <div class="appearance-window">
-            <div class="appearance-rail">
-              <span class="appearance-rail-brand"></span>
-              <span class="appearance-rail-item is-active"><i></i></span>
-              <span class="appearance-rail-item"><i></i></span>
-              <span class="appearance-rail-item"><i></i></span>
-            </div>
-            <div class="appearance-canvas">
-              <div class="appearance-canvas-head">
-                <i></i>
-                <span class="appearance-canvas-pill"></span>
-              </div>
-              <div class="appearance-canvas-shelf">
-                <span class="appearance-book is-a"></span>
-                <span class="appearance-book is-b"></span>
-                <span class="appearance-book is-c"></span>
-              </div>
+        </section>
+        <section class="settings-card settings-storage" aria-labelledby="settings-storage-title">
+          <div class="settings-card-head">
+            <h2 id="settings-storage-title">
+              <MdIcon name="database" />
+              {{ t('存储与数据') }}
+            </h2>
+            <div class="settings-card-head-end">
+              <MdIconButton
+                type="button"
+                class="settings-icon-button"
+                :title="t('刷新存储用量')"
+                :aria-label="t('刷新存储用量')"
+                :disabled="storageLoading"
+                @click="refreshStorage"
+              >
+                <MdIcon name="update" />
+              </MdIconButton>
+              <button
+                type="button"
+                class="settings-card-open"
+                :aria-label="t('管理本机数据')"
+                @click="openSection('storage')"
+              >
+                <MdIcon name="chevron_right" :size="18" />
+              </button>
             </div>
           </div>
-        </div>
-        <button
-          type="button"
-          class="settings-card-open"
-          @click="openSection('appearance')"
-        >
-          <span>{{ t('更多外观设置') }}</span>
-          <MdIcon name="chevron_right" :size="20" />
-        </button>
-      </section>
+          <template v-if="diskSegments">
+            <div class="storage-summary">
+              <div>
+                <p class="settings-note">{{ t('HOMURA 占用') }}</p>
+                <strong class="storage-number">{{ formatBytes(diskSegments.appBytes) }}</strong>
+              </div>
+              <p class="settings-note">{{ t('共 {0}', { 0: storageTotalText }) }}</p>
+            </div>
+            <div
+              class="storage-stack"
+              :class="{ 'is-revealing': storageRevealing }"
+              role="img"
+              :aria-label="storageAriaLabel"
+            >
+              <i class="storage-seg storage-seg-app" :style="{ width: segmentWidth(diskSegments.appRatio) }"></i>
+              <i
+                class="storage-seg storage-seg-other"
+                :style="{ width: segmentWidth(diskSegments.otherRatio) }"
+              ></i>
+              <i class="storage-seg storage-seg-free" :style="{ width: segmentWidth(diskSegments.freeRatio) }"></i>
+            </div>
+            <div class="storage-legend">
+              <div>
+                <i class="storage-dot storage-seg-app"></i>
+                <span>HOMURA</span>
+                <b>{{ formatBytes(diskSegments.appBytes) }}</b>
+              </div>
+              <div>
+                <i class="storage-dot storage-seg-other"></i>
+                <span>{{ t('其他应用') }}</span>
+                <b>{{ formatBytes(diskSegments.otherBytes) }}</b>
+              </div>
+              <div>
+                <i class="storage-dot storage-seg-free"></i>
+                <span>{{ t('可用空间') }}</span>
+                <b>{{ formatBytes(diskSegments.freeBytes) }}</b>
+              </div>
+            </div>
+          </template>
+          <template v-else>
+            <div class="storage-summary">
+              <div>
+                <p class="settings-note">{{ nativeStorageEnabled ? t('WebView 本地数据') : t('浏览器本地数据') }}</p>
+                <strong class="storage-number">{{ storageUsageText }}</strong>
+              </div>
+              <p class="settings-note">{{ storageQuotaText }}</p>
+            </div>
+            <div
+              class="storage-bar"
+              :class="{ 'is-revealing': storageRevealing }"
+              role="progressbar"
+              :aria-label="t('本地存储用量')"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              :aria-valuenow="storagePercent"
+            >
+              <i :style="{ width: storageBarWidth }"></i>
+            </div>
+            <p v-if="nativeStorageEnabled" class="settings-note">{{ t('应用内存档保存在此设备，容量受可用空间限制。') }}</p>
+          </template>
+        </section>
+      </div>
       <section ref="readingCardRef" class="settings-card settings-reading" aria-labelledby="settings-reading-title">
         <div class="settings-card-head">
           <h2 id="settings-reading-title">
             <MdIcon name="auto_stories" />
             {{ t('阅读默认值') }}
           </h2>
-          <span>{{ t('首次打开作品时采用') }}</span>
+          <div class="settings-card-head-end">
+            <span>{{ t('首次打开作品时采用') }}</span>
+            <button
+              type="button"
+              class="settings-card-open"
+              :aria-label="t('更多阅读设置')"
+              @click="openSection('reading')"
+            >
+              <MdIcon name="chevron_right" :size="18" />
+            </button>
+          </div>
         </div>
         <div ref="readingBodyRef" class="settings-reading-body">
           <div
@@ -113,221 +212,149 @@
             </div>
           </div>
         </div>
-        <button
-          type="button"
-          class="settings-card-open"
-          @click="openSection('reading')"
-        >
-          <span>{{ t('更多阅读设置') }}</span>
-          <MdIcon name="chevron_right" :size="20" />
-        </button>
       </section>
-      <section class="settings-card settings-storage" aria-labelledby="settings-storage-title">
-        <div class="settings-card-head">
-          <h2 id="settings-storage-title">
-            <MdIcon name="database" />
-            {{ t('存储与数据') }}
-          </h2>
-          <MdIconButton
-            type="button"
-            class="settings-icon-button"
-            :title="t('刷新存储用量')"
-            :aria-label="t('刷新存储用量')"
-            :disabled="storageLoading"
-            @click="refreshStorage"
-          >
-            <MdIcon name="update" />
-          </MdIconButton>
-        </div>
-        <template v-if="diskSegments">
-          <div class="storage-summary">
-            <div>
-              <p class="settings-note">{{ t('HOMURA 占用') }}</p>
-              <strong class="storage-number">{{ formatBytes(diskSegments.appBytes) }}</strong>
-            </div>
-            <p class="settings-note">{{ t('共 {0}', { 0: storageTotalText }) }}</p>
-          </div>
-          <div
-            class="storage-stack"
-            :class="{ 'is-revealing': storageRevealing }"
-            role="img"
-            :aria-label="storageAriaLabel"
-          >
-            <i class="storage-seg storage-seg-app" :style="{ width: segmentWidth(diskSegments.appRatio) }"></i>
-            <i
-              class="storage-seg storage-seg-other"
-              :style="{ width: segmentWidth(diskSegments.otherRatio) }"
-            ></i>
-            <i class="storage-seg storage-seg-free" :style="{ width: segmentWidth(diskSegments.freeRatio) }"></i>
-          </div>
-          <div class="storage-legend">
-            <div>
-              <i class="storage-dot storage-seg-app"></i>
-              <span>HOMURA</span>
-              <b>{{ formatBytes(diskSegments.appBytes) }}</b>
-            </div>
-            <div>
-              <i class="storage-dot storage-seg-other"></i>
-              <span>{{ t('其他应用') }}</span>
-              <b>{{ formatBytes(diskSegments.otherBytes) }}</b>
-            </div>
-            <div>
-              <i class="storage-dot storage-seg-free"></i>
-              <span>{{ t('可用空间') }}</span>
-              <b>{{ formatBytes(diskSegments.freeBytes) }}</b>
+      <div class="settings-row-tiles">
+        <section class="settings-card settings-tile settings-sync" aria-labelledby="settings-sync-title">
+          <div class="settings-tile-top">
+            <span class="settings-tile-icon" aria-hidden="true">
+              <MdIcon name="cloud" :size="18" />
+            </span>
+            <div class="settings-card-head-end">
+              <span class="settings-badge" :class="{ 'is-muted': !sync.config.url || !sync.enabled }">{{ syncStatusBadge }}</span>
+              <button
+                type="button"
+                class="settings-card-open"
+                :aria-label="t('配置同步连接')"
+                @click="openSection('sync')"
+              >
+                <MdIcon name="chevron_right" :size="18" />
+              </button>
             </div>
           </div>
-        </template>
-        <template v-else>
-          <div class="storage-summary">
-            <div>
-              <p class="settings-note">{{ nativeStorageEnabled ? t('WebView 本地数据') : t('浏览器本地数据') }}</p>
-              <strong class="storage-number">{{ storageUsageText }}</strong>
-            </div>
-            <p class="settings-note">{{ storageQuotaText }}</p>
+          <h2 id="settings-sync-title" class="settings-tile-title">{{ t('WebDAV 同步') }}</h2>
+          <div class="settings-tile-foot">
+            <p class="settings-note">{{ syncCardNote }}</p>
           </div>
-          <div
-            class="storage-bar"
-            :class="{ 'is-revealing': storageRevealing }"
-            role="progressbar"
-            :aria-label="t('本地存储用量')"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            :aria-valuenow="storagePercent"
-          >
-            <i :style="{ width: storageBarWidth }"></i>
+        </section>
+        <section class="settings-card settings-tile settings-import" aria-labelledby="settings-import-title">
+          <div class="settings-tile-top">
+            <span class="settings-tile-icon" aria-hidden="true">
+              <MdIcon name="upload_file" :size="18" />
+            </span>
+            <button
+              type="button"
+              class="settings-card-open"
+              :aria-label="t('打开导入偏好')"
+              @click="openSection('import')"
+            >
+              <MdIcon name="chevron_right" :size="18" />
+            </button>
           </div>
-          <p v-if="nativeStorageEnabled" class="settings-note">{{ t('应用内存档保存在此设备，容量受可用空间限制。') }}</p>
-        </template>
-        <button
-          type="button"
-          class="settings-card-open"
-          @click="openSection('storage')"
-        >
-          <span>{{ t('管理本机数据') }}</span>
-          <MdIcon name="chevron_right" :size="20" />
-        </button>
-      </section>
-      <section class="settings-card settings-logs" aria-labelledby="settings-logs-title">
-        <div class="settings-card-head">
-          <h2 id="settings-logs-title">
-            <MdIcon name="history" />
-            {{ t('运行日志') }}
-          </h2>
-        </div>
-        <MdSwitch
-          :model-value="settings.runtimeLogCapture"
-          :title="t('记录应用运行期间的日志')"
-          @update:model-value="settings.setRuntimeLogCapture"
-        >
-          <span class="settings-value-copy">
-            <b>{{ t('日志捕获') }}</b>
-          </span>
-        </MdSwitch>
-        <div class="settings-log-summary">
-          <span>{{ logTotalText }}</span>
-          <span>{{ t('最近 300 条留在本机') }}</span>
-        </div>
-        <button
-          type="button"
-          class="settings-card-open"
-          @click="openSection('logs')"
-        >
-          <span>{{ t('查看运行日志') }}</span>
-          <MdIcon name="chevron_right" :size="20" />
-        </button>
-      </section>
-      <section class="settings-card settings-sync" aria-labelledby="settings-sync-title">
-        <div class="settings-card-head">
-          <h2 id="settings-sync-title"><MdIcon name="cloud" />{{ t('WebDAV 同步') }}</h2>
-          <span class="settings-badge" :class="{ 'is-muted': !sync.config.url || !sync.enabled }">{{ syncStatusBadge }}</span>
-        </div>
-        <p class="settings-note">{{ syncCardNote }}</p>
-        <button
-          type="button"
-          class="settings-card-open"
-          @click="openSection('sync')"
-        >
-          <span>{{ t('配置同步连接') }}</span>
-          <MdIcon name="chevron_right" :size="20" />
-        </button>
-      </section>
-      <section class="settings-card settings-import" aria-labelledby="settings-import-title">
-        <div class="settings-card-head">
-          <h2 id="settings-import-title">
-            <MdIcon name="upload_file" />
-            {{ t('导入偏好') }}
-          </h2>
-        </div>
-        <MdSwitch
-          :model-value="settings.importCollectionPrompt"
-          :title="t('导入多本作品时询问是否创建书库')"
-          @update:model-value="settings.setImportCollectionPrompt"
-        >
-          <span class="settings-value-copy">
-            <b>{{ t('导入时询问创建书库') }}</b>
-          </span>
-        </MdSwitch>
-        <button
-          type="button"
-          class="settings-card-open"
-          @click="openSection('import')"
-        >
-          <span>{{ t('打开导入偏好') }}</span>
-          <MdIcon name="chevron_right" :size="20" />
-        </button>
-      </section>
-      <section class="settings-card settings-language" aria-labelledby="settings-language-title">
-        <div class="settings-card-head">
-          <h2 id="settings-language-title">
-            <MdIcon name="language" />
-            {{ t('语言') }}
-          </h2>
-        </div>
-        <SettingsSelectRow
-          :label="t('界面语言')"
-          :model-value="locale"
-          :options="localeOptions"
-          @update:model-value="setLocale"
-        />
-        <p class="settings-note">{{ t('更改即时应用到整个应用，也会自动保存。') }}</p>
-      </section>
-      <section class="settings-card settings-debug" aria-labelledby="settings-debug-title">
-        <div class="settings-card-head">
-          <h2 id="settings-debug-title">
-            <MdIcon name="science" />
-            {{ t('调试') }}
-          </h2>
-        </div>
-        <p class="settings-note">{{ t('自动检查更新、全屏入口与示例内容。') }}</p>
-        <button
-          type="button"
-          class="settings-card-open"
-          @click="openSection('debug')"
-        >
-          <span>{{ t('打开调试设置') }}</span>
-          <MdIcon name="chevron_right" :size="20" />
-        </button>
-      </section>
-      <section class="settings-card settings-about" aria-labelledby="settings-about-title">
-        <div class="settings-card-head">
-          <h2 id="settings-about-title">
-            <MdIcon name="info" />
-            {{ t('关于 HOMURA') }}
-          </h2>
-          <span class="settings-badge">{{ t('MIT 开源') }}</span>
-        </div>
-        <div class="settings-about-body">
-          <div class="about-version">
-            <img :src="logoUrl" :alt="t('HOMURA 应用图标')" />
-            <div>
-              <h3>
-                HOMURA
-                <span>{{ appVersion }}</span>
-              </h3>
-              <p class="settings-note">{{ t('本地优先的 ACGN 阅读器') }}</p>
+          <h2 id="settings-import-title" class="settings-tile-title">{{ t('导入偏好') }}</h2>
+          <div class="settings-tile-foot">
+            <MdSwitch
+              :model-value="settings.importCollectionPrompt"
+              :title="t('导入多本作品时询问是否创建书库')"
+              @update:model-value="settings.setImportCollectionPrompt"
+            >
+              <span class="settings-value-copy">
+                <b>{{ t('导入时询问创建书库') }}</b>
+              </span>
+            </MdSwitch>
+          </div>
+        </section>
+        <section class="settings-card settings-tile settings-language" aria-labelledby="settings-language-title">
+          <div class="settings-tile-top">
+            <span class="settings-tile-icon" aria-hidden="true">
+              <MdIcon name="language" :size="18" />
+            </span>
+          </div>
+          <h2 id="settings-language-title" class="settings-tile-title">{{ t('语言') }}</h2>
+          <div class="settings-tile-foot">
+            <SettingsSelectRow
+              :label="t('界面语言')"
+              :model-value="locale"
+              :options="localeOptions"
+              @update:model-value="setLocale"
+            />
+          </div>
+        </section>
+      </div>
+      <div class="settings-row-bottom">
+        <section class="settings-card settings-tile settings-logs" aria-labelledby="settings-logs-title">
+          <div class="settings-tile-top">
+            <span class="settings-tile-icon" aria-hidden="true">
+              <MdIcon name="history" :size="18" />
+            </span>
+            <div class="settings-card-head-end">
+              <span class="settings-tile-meta">{{ logTotalText }}</span>
+              <button
+                type="button"
+                class="settings-card-open"
+                :aria-label="t('查看运行日志')"
+                @click="openSection('logs')"
+              >
+                <MdIcon name="chevron_right" :size="18" />
+              </button>
             </div>
           </div>
+          <h2 id="settings-logs-title" class="settings-tile-title">{{ t('运行日志') }}</h2>
+          <div class="settings-tile-foot">
+            <MdSwitch
+              :model-value="settings.runtimeLogCapture"
+              :title="t('记录应用运行期间的日志')"
+              @update:model-value="settings.setRuntimeLogCapture"
+            >
+              <span class="settings-value-copy">
+                <b>{{ t('日志捕获') }}</b>
+              </span>
+            </MdSwitch>
+          </div>
+        </section>
+        <section class="settings-card settings-tile settings-debug" aria-labelledby="settings-debug-title">
+          <div class="settings-tile-top">
+            <span class="settings-tile-icon" aria-hidden="true">
+              <MdIcon name="science" :size="18" />
+            </span>
+            <button
+              type="button"
+              class="settings-card-open"
+              :aria-label="t('打开调试设置')"
+              @click="openSection('debug')"
+            >
+              <MdIcon name="chevron_right" :size="18" />
+            </button>
+          </div>
+          <h2 id="settings-debug-title" class="settings-tile-title">{{ t('调试') }}</h2>
+          <div class="settings-tile-foot">
+            <p class="settings-note">{{ t('自动检查更新、全屏入口与示例内容。') }}</p>
+          </div>
+        </section>
+        <section class="settings-card settings-about" aria-labelledby="settings-about-title">
+          <div class="settings-about-top">
+            <div class="about-version">
+              <img :src="logoUrl" :alt="t('HOMURA 应用图标')" />
+              <div>
+                <h2 id="settings-about-title">
+                  HOMURA
+                  <span class="about-version-num">{{ appVersion }}</span>
+                </h2>
+                <p class="settings-note">{{ t('本地优先的 ACGN 阅读器') }}</p>
+              </div>
+            </div>
+            <div class="settings-card-head-end">
+              <span class="settings-badge">{{ t('MIT 开源') }}</span>
+              <button
+                type="button"
+                class="settings-card-open"
+                :aria-label="t('打开关于 HOMURA')"
+                @click="openSection('about')"
+              >
+                <MdIcon name="chevron_right" :size="18" />
+              </button>
+            </div>
+          </div>
+          <p v-if="aboutLinkError" class="settings-note" role="alert">{{ aboutLinkError }}</p>
           <div class="settings-card-actions">
             <button type="button" class="settings-tonal-button" aria-haspopup="dialog"
               :aria-expanded="updates.updateDialogOpen" @click="openUpdatePanel($event, updates.handlePrimaryUpdateAction)">{{ hasPendingInstall ? t('继续安装') : t('检查更新') }}</button>
@@ -346,17 +373,8 @@
               <MdIcon name="open_in_new" />
             </button>
           </div>
-        </div>
-        <p v-if="aboutLinkError" class="settings-note" role="alert">{{ aboutLinkError }}</p>
-        <button
-          type="button"
-          class="settings-card-open"
-          @click="openSection('about')"
-        >
-          <span>{{ t('打开关于 HOMURA') }}</span>
-          <MdIcon name="chevron_right" :size="20" />
-        </button>
-      </section>
+        </section>
+      </div>
     </div>
   </div>
   <Teleport to="body">
@@ -904,6 +922,23 @@
                   </div>
                   <div class="settings-list-row">
                     <span class="settings-value-copy">
+                      <b>{{ t('阅读统计日志') }}</b>
+                      <span>{{ statsDaysCount > 0 ? t('{0} 天阅读足迹，不含单书当前进度', { 0: statsDaysCount }) : t('暂无每日阅读记录') }}</span>
+                    </span>
+                    <button
+                      type="button"
+                      class="settings-text-button"
+                      aria-haspopup="dialog"
+                      :aria-expanded="dataActionOpen && dataAction?.kind === 'stats'"
+                      :aria-controls="dataAction?.kind === 'stats' ? 'settings-data-action' : undefined"
+                      :disabled="statsDaysCount === 0 || actionBusy"
+                      @click="requestDataAction('stats', $event)"
+                    >
+                      {{ t('清空统计') }}
+                    </button>
+                  </div>
+                  <div class="settings-list-row">
+                    <span class="settings-value-copy">
                       <b>{{ t('书架与应用内存档') }}</b>
                       <span>{{ t('{0} 部作品，删除后无法恢复', { 0: shelf.library.length }) }}</span>
                     </span>
@@ -1196,6 +1231,7 @@ import {
 } from '../stores/theme.ts';
 import { useUpdateStore } from '../stores/updates.ts';
 import { useSyncStore } from '../stores/sync.ts';
+import { useStatsStore } from '../stores/stats.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import { buildSettingsSurroundClip, createSettingsTransition, measureSettingsTransition, scalePredictiveBackProgress, settingsSelectBackKey } from '../composables/useSettingsTransition.ts';
 import { readSettingsSection, sectionTitles, type SettingsSection } from '../services/settingsSectionHistory.ts';
@@ -1229,7 +1265,11 @@ const theme = useThemeStore();
 const { background: homeBackground } = useBackground(() => theme.homeBackground, () => theme.effectiveSurfaceMode === 'dark');
 const updates = useUpdateStore();
 const sync = useSyncStore();
+const statsStore = useStatsStore();
 const runtimeLogs = useRuntimeLogStore();
+const statsDaysCount = computed(() => new Set(
+  statsStore.dailyEntries.filter(entry => entry.durationMs > 0 || entry.pages > 0).map(entry => entry.dateKey)
+).size);
 const { hasNewRelease, hasPendingInstall } = storeToRefs(updates);
 const appVersion = packageInfo.version;
 const { isCompact } = useViewport();
@@ -1387,7 +1427,7 @@ const storageLoading = ref(true);
 const actionNote = ref('');
 const actionError = ref('');
 const dataAction = shallowRef<{
-  kind: 'progress' | 'shelf';
+  kind: 'progress' | 'stats' | 'shelf';
   title: string;
   description: string;
   irreversibleNote?: string;
@@ -1519,7 +1559,8 @@ async function refreshStorage() {
   storageLoading.value = true;
   const [info, disk] = await Promise.all([
     HomuraStore.estimateStorage(),
-    readDiskStorageStats()
+    readDiskStorageStats(),
+    statsStore.load()
   ]);
   storageInfo.value = info;
   diskStats.value = disk;
@@ -1548,7 +1589,7 @@ function openLicense() {
 
 
 function sectionTrigger(section: SettingsSection) {
-  return pageRef.value?.querySelector<HTMLButtonElement>(`.settings-${section} > .settings-card-open`);
+  return pageRef.value?.querySelector<HTMLButtonElement>(`.settings-${section} .settings-card-open`);
 }
 
 function measureSection(section: SettingsSection) {
@@ -1800,7 +1841,7 @@ function openUpdatePanel(event: MouseEvent, action: () => void) {
   action();
 }
 
-function requestDataAction(kind: 'progress' | 'shelf', event: MouseEvent) {
+function requestDataAction(kind: 'progress' | 'stats' | 'shelf', event: MouseEvent) {
   if (dataAction.value) return;
   const trigger = event.currentTarget as HTMLButtonElement;
   if (event.detail === 0) {
@@ -1817,6 +1858,11 @@ function requestDataAction(kind: 'progress' | 'shelf', event: MouseEvent) {
     kind,
     title: t('清空书架与应用内存档？'),
     description: t('将删除 {0} 部作品、应用内存档与阅读记录。此操作无法撤销。', { 0: shelf.library.length })
+  } : kind === 'stats' ? {
+    kind,
+    title: t('清空阅读统计日志？'),
+    description: t('将清除所有按日记录的阅读趋势与热力图数据。书籍与当前阅读进度不会被删除。'),
+    irreversibleNote: t('此操作无法撤销')
   } : {
     kind,
     title: t('清空阅读进度？'),
@@ -1860,7 +1906,11 @@ async function finishDataAction() {
   dataCancelVisibility?.disconnect();
   dataCancelVisibility = null;
   if (dataActionPhase.value === 'completed') {
-    actionNote.value = action.kind === 'shelf' ? t('书架与应用内存档已清空') : t('阅读进度已清空');
+    actionNote.value = action.kind === 'shelf'
+      ? t('书架与应用内存档已清空')
+      : action.kind === 'stats'
+        ? t('阅读统计日志已清空')
+        : t('阅读进度已清空');
   }
   const trigger = dataTriggerRef.value;
   dataAction.value = null;
@@ -1882,6 +1932,7 @@ async function confirmDataAction() {
   let failure = '';
   try {
     if (action.kind === 'shelf') await shelf.clearShelf();
+    else if (action.kind === 'stats') await statsStore.clearLogs();
     else await shelf.clearProgress();
   } catch (error) {
     failure = error instanceof Error && error.message ? t(error.message) : t('清空失败，请重试');
@@ -2020,29 +2071,29 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
-:global(html[data-surface-material="frosted"]:not([data-home-background])) .settings-transition-clip.is-morphing > .settings-transition-surround,
-:global(html[data-surface-material="frosted"]:not([data-home-background])) .settings-transition-layer.is-opening .settings-transition-surround {
+html[data-surface-material="frosted"]:not([data-home-background]) .settings-transition-clip.is-morphing > .settings-transition-surround,
+html[data-surface-material="frosted"]:not([data-home-background]) .settings-transition-layer.is-opening .settings-transition-surround {
   inset: 0;
   border-radius: 0;
   outline: none;
   clip-path: var(--settings-opening-surround-clip, var(--settings-anchor-surround-clip));
 }
 
-:global(html[data-surface-material="frosted"]:not([data-home-background])) .settings-transition-clip.is-morphing > .settings-transition-surface {
+html[data-surface-material="frosted"]:not([data-home-background]) .settings-transition-clip.is-morphing > .settings-transition-surface {
   clip-path: none;
 }
 
-:global(html[data-android-webview]) .settings-transition-clip {
+html[data-android-webview] .settings-transition-clip {
   transform: translate3d(0px, 0px, 0px);
   backface-visibility: hidden;
   contain: layout paint;
 }
 
-:global(html[data-android-webview]) .settings-transition-layer:not(.is-opening) > .settings-transition-clip {
+html[data-android-webview] .settings-transition-layer:not(.is-opening) > .settings-transition-clip {
   clip-path: inset(0px 0px 0px 0px round 0px);
 }
 
-:global(html[data-android-webview]) .settings-transition-surface {
+html[data-android-webview] .settings-transition-surface {
   transform: translate3d(0px, 0px, 0px);
   backface-visibility: hidden;
   contain: layout paint;
@@ -2060,7 +2111,7 @@ onBeforeUnmount(() => {
   visibility: hidden;
 }
 
-:global(html[data-android-webview]) .settings-transition-clip > .settings-page {
+html[data-android-webview] .settings-transition-clip > .settings-page {
   transform: translate3d(0px, 0px, 0px);
   backface-visibility: hidden;
   contain: paint;
@@ -2122,10 +2173,10 @@ onBeforeUnmount(() => {
 
 .settings-topbar-inner {
   width: 100%;
-  max-width: 1480px;
-  min-height: 104px;
+  max-width: 1040px;
+  min-height: 96px;
   margin: auto;
-  padding: 24px 28px;
+  padding: 20px 28px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -2139,24 +2190,50 @@ onBeforeUnmount(() => {
 }
 
 .settings-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-  max-width: 1480px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 1040px;
   margin: auto;
-  padding: 12px 28px 36px;
+  padding: 4px 28px 36px;
+}
+
+.settings-row-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.settings-row-hero > .settings-card {
+  min-height: 204px;
+}
+
+.settings-row-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+
+.settings-row-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.55fr);
+  gap: 14px;
+  align-items: stretch;
 }
 
 .settings-card {
-  --settings-card-padding: 24px;
-  --settings-card-radius: 32px;
+  --settings-card-padding-y: 18px;
+  --settings-card-padding-x: 20px;
+  --settings-card-radius: 24px;
   position: relative;
   isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  padding: var(--settings-card-padding);
+  padding: var(--settings-card-padding-y) var(--settings-card-padding-x);
   border-radius: var(--settings-card-radius);
   background: var(--md-surface);
   box-shadow: 0 6px 10px -8px color-mix(in oklab, var(--md-shadow-color-soft) 18%, transparent), 0 14px 30px -16px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent);
@@ -2166,34 +2243,40 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 44px;
-  flex-wrap: wrap;
-  row-gap: 4px;
+  gap: 8px;
+  min-height: 28px;
+  flex-wrap: nowrap;
 }
 
 .settings-card-head h2 {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   margin: 0;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 650;
 }
 
 .settings-card-head h2 .md3-icon {
   flex: none;
-  width: 20px;
-  height: 20px;
-  font-size: 20px;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
   color: var(--md-on-surface-variant);
 }
 
+.settings-card-head-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
 .settings-card-head > span,
+.settings-card-head-end > span:not(.settings-badge),
 .settings-grid .settings-note,
 .settings-grid .settings-value-copy span,
-.settings-log-summary,
 .settings-control-label {
   color: var(--md-on-surface-variant);
   font-size: 12px;
@@ -2207,28 +2290,17 @@ onBeforeUnmount(() => {
   color: var(--md-on-surface-variant);
 }
 
-.settings-appearance {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(190px, 31%);
-  align-items: center;
-  column-gap: 24px;
-}
-
-.settings-appearance > .settings-card-open {
-  grid-column: 1 / -1;
-}
-
 .settings-appearance-preview {
   display: flex;
   align-items: flex-end;
+  flex: 1;
   width: 100%;
   min-width: 0;
-  height: 126px;
-  padding: 14px 14px 0;
+  min-height: 92px;
+  padding: 12px 14px 0;
   overflow: hidden;
   border: 1px solid color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
-  border-radius: 18px;
+  border-radius: 16px;
   background: var(--md-surface-container);
 }
 
@@ -2349,9 +2421,61 @@ onBeforeUnmount(() => {
   border-color: transparent;
 }
 
+.settings-tile {
+  min-height: 144px;
+  gap: 10px;
+}
+
+.settings-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.settings-tile-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--md-primary-container) 58%, var(--md-surface-container));
+  color: var(--md-primary);
+}
+
+.settings-tile-title {
+  margin: 2px 0 0;
+  font-size: 15.5px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.settings-tile-meta {
+  color: var(--md-on-surface-variant);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.settings-tile-foot {
+  margin-top: auto;
+}
+
+.settings-tile :deep(.md-switch-row) {
+  gap: 10px;
+}
+
+.settings-tile .settings-note {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .settings-language .settings-select-row {
   min-height: 44px;
-  padding: 6px 0;
+  padding: 4px 0;
 }
 
 .settings-language :deep(.settings-select-label) {
@@ -2359,29 +2483,16 @@ onBeforeUnmount(() => {
   font-weight: 550;
 }
 
-.settings-language .settings-note {
-  margin-top: auto;
-}
-
 .settings-grid .settings-note {
   margin: 0;
 }
 
-.settings-grid .settings-language .settings-note {
-  margin-top: auto;
+.settings-appearance :deep(.md-segmented) {
+  width: 100%;
+  max-width: none;
 }
-
-.appearance-content .settings-card-head {
-  margin-bottom: 12px;
-}
-
-.appearance-content :deep(.md-segmented) {
-  max-width: 520px;
-}
-
 
 .settings-reading {
-  grid-column: 1 / -1;
   container: reading / inline-size;
 }
 
@@ -2434,7 +2545,7 @@ onBeforeUnmount(() => {
 }
 
 .settings-reading :deep(.md-segmented-option),
-.appearance-content :deep(.md-segmented-option) {
+.settings-appearance :deep(.md-segmented-option) {
   min-height: 44px;
   gap: 4px;
   padding-inline: 6px;
@@ -2586,7 +2697,8 @@ onBeforeUnmount(() => {
 }
 
 .settings-storage .storage-number {
-  font-size: 26px;
+  font-size: 24px;
+  line-height: 1.2;
 }
 
 .settings-storage :is(.storage-stack, .storage-bar) {
@@ -2594,7 +2706,8 @@ onBeforeUnmount(() => {
 }
 
 .settings-storage .storage-legend {
-  gap: 4px;
+  margin-top: auto;
+  gap: 6px;
 }
 
 .settings-storage .storage-legend > div {
@@ -2677,60 +2790,83 @@ onBeforeUnmount(() => {
   flex: none;
 }
 
-.settings-card-head > .settings-badge {
+.settings-card-head > .settings-badge,
+.settings-card-head-end > .settings-badge {
   flex: none;
-  border-radius: 16px;
-  padding: 6px 9px;
-  font-size: 12px;
+  border-radius: 999px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.2;
   background: var(--md-primary-container);
   color: var(--md-on-primary-container);
 }
 
-.settings-card-head > .settings-badge.is-muted {
+.settings-card-head > .settings-badge.is-muted,
+.settings-card-head-end > .settings-badge.is-muted {
   background: var(--md-surface-high);
   color: var(--md-on-surface-variant);
 }
 
 .settings-about {
-  grid-column: 1 / -1;
+  min-height: 144px;
+  gap: 12px;
 }
 
-.settings-about-body {
+.settings-about-top {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 16px 24px;
+  gap: 10px;
+}
+
+.settings-about .settings-card-actions {
+  margin-top: auto;
+  gap: 4px;
+}
+
+.settings-about .settings-tonal-button {
+  padding-inline: 14px;
+}
+
+.settings-about .settings-text-button {
+  padding-inline: 8px;
 }
 
 .about-version {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
 }
 
 .about-version > img {
-  width: 44px;
-  height: 44px;
+  width: 38px;
+  height: 38px;
   flex: none;
-  border-radius: 13px;
+  border-radius: 11px;
 }
 
-.about-version h3 {
+.about-version h2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   margin: 0;
-  font-size: 17px;
-  letter-spacing: -0.025em;
+  font-size: 16px;
+  letter-spacing: -0.02em;
   font-weight: 650;
 }
 
-.about-version h3 span {
+.about-version-num {
   font-size: 12px;
   font-weight: 500;
+  color: var(--md-on-surface-variant);
   white-space: nowrap;
 }
 
 .about-version .settings-note {
-  margin-top: 5px;
+  margin-top: 3px;
 }
 
 .about-log-new {
@@ -2780,31 +2916,59 @@ onBeforeUnmount(() => {
 
 
 
-@container settings (max-width: 599px) {
-  .settings-grid {
+@container settings (max-width: 719px) {
+  .settings-row-hero {
     grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
-    padding: 8px 16px 24px;
+  }
+
+  .settings-row-hero > .settings-card {
+    min-height: 0;
+  }
+
+  .settings-row-tiles,
+  .settings-row-bottom {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .settings-language,
+  .settings-about {
+    grid-column: 1 / -1;
+    min-height: 0;
+  }
+}
+
+@container settings (max-width: 519px) {
+  .settings-grid {
+    gap: 12px;
+    padding: 6px 16px 24px;
+  }
+
+  .settings-row-hero,
+  .settings-row-tiles,
+  .settings-row-bottom {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
   }
 
   .settings-card {
-    --settings-card-padding: 16px;
-    --settings-card-radius: 28px;
+    --settings-card-padding-y: 16px;
+    --settings-card-padding-x: 16px;
+    --settings-card-radius: 20px;
+  }
+
+  .settings-tile,
+  .settings-about {
+    min-height: 0;
   }
 
   .settings-topbar-inner {
-    min-height: 88px;
-    padding: 18px 16px;
-  }
-
-  .settings-appearance {
-    grid-template-columns: minmax(0, 1fr);
+    min-height: 80px;
+    padding: 14px 16px;
   }
 
   .settings-appearance-preview {
     display: none;
   }
-
 }
 
 
@@ -2839,40 +3003,46 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 二级设置使用整页分组列表，首页卡片保留快捷控件。 */
+/* 二级设置使用整页分组列表，首页卡片保留快捷控件与右上角进入箭头。 */
 
 .settings-card-open {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 44px;
-  margin: auto 0 -8px;
-  padding-top: 4px;
-  color: var(--md-primary);
-  font-size: 13px;
-  font-weight: 550;
-  text-align: start;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-inline-end: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--md-on-surface-variant);
   cursor: pointer;
 }
 
 .settings-card-open .md3-icon {
   flex: none;
-  color: var(--md-on-surface-variant);
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  color: inherit;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .settings-card:has(> .settings-card-open) {
-    transition: scale 100ms var(--md-ease-emphasized);
+  .settings-card:has(.settings-card-open) {
+    transition:
+      background-color var(--md-duration-short) var(--md-ease-emphasized),
+      box-shadow var(--md-duration-short) var(--md-ease-emphasized),
+      scale 100ms var(--md-ease-emphasized);
   }
 
-  .settings-card:has(> .settings-card-open:active) {
+  .settings-card:has(.settings-card-open:active) {
     scale: 0.985;
     transition: none;
   }
 }
 
-/* 保留整卡入口，独立控件置于点击层上方。 */
+/* 保留整卡入口，独立控件置于点击层上方。注意外层头部分组不能建定位上下文。 */
 .settings-card-open::after {
   content: '';
   position: absolute;
@@ -2886,17 +3056,51 @@ onBeforeUnmount(() => {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .settings-card-open:hover .md3-icon {
+  .settings-storage .settings-icon-button {
+    width: 32px;
+    height: 32px;
+  }
+
+  .settings-reading :deep(.md-segmented-option),
+  .settings-appearance :deep(.md-segmented-option) {
+    min-height: 40px;
+  }
+
+  .settings-grid :deep(.md-switch-row) {
+    min-height: 38px;
+  }
+
+  .settings-language .settings-select-row {
+    min-height: 38px;
+    padding: 2px 0;
+  }
+
+  .settings-about :is(.settings-tonal-button, .settings-text-button) {
+    min-height: 36px;
+    padding-block: 6px;
+  }
+
+  :global(html:not([data-surface-material="frosted"])) .settings-card:has(.settings-card-open):hover {
+    background: color-mix(in oklab, var(--md-surface) 96%, var(--md-primary));
+    box-shadow:
+      inset 0 0 0 1px color-mix(in oklab, var(--md-primary) 18%, var(--md-outline-variant)),
+      0 6px 12px -8px color-mix(in oklab, var(--md-shadow-color-soft) 20%, transparent),
+      0 14px 28px -16px color-mix(in oklab, var(--md-shadow-color-soft) 26%, transparent);
+  }
+
+  .settings-card:has(.settings-card-open):hover .settings-card-open .md3-icon {
     color: var(--md-primary);
   }
 }
 
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .settings-card-open .md3-icon {
-    transition: transform var(--md-duration-short) var(--md-ease-emphasized);
+    transition:
+      color var(--md-duration-short) var(--md-ease-emphasized),
+      transform var(--md-duration-short) var(--md-ease-emphasized);
   }
 
-  .settings-card-open:hover .md3-icon {
+  .settings-card:has(.settings-card-open):hover .settings-card-open .md3-icon {
     transform: translateX(3px);
   }
 }
@@ -3781,12 +3985,6 @@ button.settings-list-row {
 @container settings (max-width: 599px) {
   .settings-color-strip {
     padding: 10px 12px;
-  }
-
-  .settings-about-body {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
   }
 
   .settings-surface-hero {

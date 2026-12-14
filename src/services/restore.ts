@@ -473,6 +473,7 @@ export async function restoreLibrary(): Promise<BookMetadata[] | null> {
       author: meta.author,
       favorite: !!meta.favorite,
       pageCount: meta.pageCount,
+      ...(typeof meta.addedAt === 'number' ? { addedAt: meta.addedAt } : {}),
       ...(typeof meta.hasCover === 'boolean' ? { hasCover: meta.hasCover, hasCustomCover: meta.hasCustomCover === true } : {}),
       cover: (meta.customCoverBlob || meta.coverBlob) ? URL.createObjectURL((meta.customCoverBlob || meta.coverBlob) as Blob) : null,
       coverBlob: meta.coverBlob || null,

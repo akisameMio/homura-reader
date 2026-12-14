@@ -95,6 +95,11 @@ export function measureDetailAnchor(card: HTMLElement | null): DetailAnchor | nu
   };
 }
 
+export function isCompactDetailAnchor(card: HTMLElement | null): boolean {
+  const rect = card?.getBoundingClientRect();
+  return !!rect && rect.width > 0 && rect.width < 96;
+}
+
 export function isHeroCoverVisible(heroCover: HTMLElement | null) {
   if (!heroCover?.isConnected) return false;
   const rect = heroCover.getBoundingClientRect();
@@ -213,7 +218,8 @@ export function createDetailTransition({
   anchor,
   initialProgress,
   onInterrupted,
-  opening = false
+  opening = false,
+  compactAnchor = false
 }: {
   clip: HTMLElement;
   clipFrame?: HTMLElement | null;
@@ -226,6 +232,7 @@ export function createDetailTransition({
   initialProgress: number;
   onInterrupted: () => void;
   opening?: boolean;
+  compactAnchor?: boolean;
   lowPower?: boolean;
 }): DetailTransitionController | null {
   if (prefersReducedMotion() || typeof clip.animate !== 'function'
@@ -251,6 +258,11 @@ export function createDetailTransition({
       { opacity: 0.18, easing: 'ease-out', offset: 0 },
       { opacity: 1, offset: 0.28 },
       { opacity: 1, offset: 1 }
+    ] : compactAnchor ? [
+      { opacity: 1, offset: 0, easing: DETAIL_ACCELERATE_EASE },
+      { opacity: 0.16, offset: 0.34, easing: 'ease-out' },
+      { opacity: 0, offset: 0.52 },
+      { opacity: 0, offset: 1 }
     ] : [
       { opacity: 1, offset: 0 },
       { opacity: 1, offset: 0.62, easing: 'ease-in' },
@@ -263,6 +275,10 @@ export function createDetailTransition({
       { opacity: 0, transform: 'translate3d(0px, 14px, 0px)', visibility: 'hidden', offset: 0.08, easing: openEase },
       { opacity: 1, transform: IDENTITY, visibility: 'visible', offset: 0.62 },
       { opacity: 1, transform: IDENTITY, visibility: 'visible', offset: 1 }
+    ] : compactAnchor ? [
+      { opacity: 1, transform: IDENTITY, offset: 0, easing: DETAIL_ACCELERATE_EASE },
+      { opacity: 0, transform: 'translate3d(0px, 6px, 0px)', offset: 0.28 },
+      { opacity: 0, transform: 'translate3d(0px, 6px, 0px)', offset: 1 }
     ] : [
       { opacity: 1, transform: IDENTITY, offset: 0 },
       { opacity: 1, transform: IDENTITY, offset: 0.04, easing: DETAIL_ACCELERATE_EASE },

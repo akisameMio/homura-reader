@@ -662,7 +662,7 @@ async function disconnect() {
 .sync-field:focus-within {
   background: color-mix(in oklab, var(--md-primary) 7%, var(--md-surface));
 }
-:global(html[data-surface-material="frosted"]) .sync-field:focus-within {
+html[data-surface-material="frosted"] .sync-field:focus-within {
   background: color-mix(in oklab, var(--md-primary) 9%, transparent);
 }
 .sync-field > label {

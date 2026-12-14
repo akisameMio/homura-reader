@@ -24,6 +24,7 @@ import { releaseUnusedReferences } from '../services/bookStorage.ts';
 import { nativeReferencesOf } from '../services/nativeReference.ts';
 import { forgetSmartReading } from '../services/smartStorageRuntime.ts';
 import { remoteRangeCache } from '../services/remoteRangeCache.ts';
+import { clearDailyReadingEntries } from '../services/readingStats.ts';
 import type { Book, BookMetadata, BookSource, Collection, ImportEntry, ReadingProgress } from '../types.ts';
 
 const HIDDEN_REMOTE_KEY = 'homura_hidden_remote_books';
@@ -370,7 +371,7 @@ export const useShelfStore = defineStore('shelf', () => {
       collections.value = [];
       activeCollectionId.value = null;
       error.value = '';
-      await Promise.allSettled([forgetSmartReading(), releaseUnusedReferences(tokens), remoteRangeCache.clear()]);
+      await Promise.allSettled([forgetSmartReading(), releaseUnusedReferences(tokens), remoteRangeCache.clear(), clearDailyReadingEntries()]);
     })).catch(err => {
       error.value = err.message || t('清空书架失败，请重试');
       console.warn('[HOMURA] 清空书架失败', err);

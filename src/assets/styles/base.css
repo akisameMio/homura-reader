@@ -157,16 +157,18 @@
       scroll-padding-block-start: var(--library-topbar-height);
     }
 
-    /* 桌面端书架与设置页只在内容区滚动，侧栏、顶栏和背景装饰留在外壳。 */
+    /* 桌面端书架、统计与设置页只在内容区滚动，侧栏、顶栏和背景装饰留在外壳。 */
     html:has(.has-contained-shelf-scroll),
-    html:has(.has-contained-settings-scroll) {
+    html:has(.has-contained-settings-scroll),
+    html:has(.has-contained-stats-scroll) {
       overflow-y: hidden;
       overscroll-behavior-y: none;
       scrollbar-gutter: auto;
     }
 
     .has-contained-shelf-scroll,
-    .has-contained-settings-scroll {
+    .has-contained-settings-scroll,
+    .has-contained-stats-scroll {
       --homura-sidenav-space: 252px;
       position: relative;
       flex: none;
@@ -176,13 +178,15 @@
     }
 
     .has-contained-shelf-scroll:has(> .sidenav.is-collapsed),
-    .has-contained-settings-scroll:has(> .sidenav.is-collapsed) {
+    .has-contained-settings-scroll:has(> .sidenav.is-collapsed),
+    .has-contained-stats-scroll:has(> .sidenav.is-collapsed) {
       --homura-sidenav-space: 108px;
     }
 
     /* 浮动侧栏脱离 flex 挤压，保持右侧滚动容器宽度与右边缘恒定，避免 WebKit 切换时滚动条亚像素抖动。 */
     .has-contained-shelf-scroll > .sidenav,
-    .has-contained-settings-scroll > .sidenav {
+    .has-contained-settings-scroll > .sidenav,
+    .has-contained-stats-scroll > .sidenav {
       position: absolute;
       inset: max(16px, var(--homura-window-titlebar-inset)) auto 16px 16px;
       height: auto;
@@ -190,13 +194,15 @@
     }
 
     .has-contained-shelf-scroll > .library-main-column,
-    .has-contained-settings-scroll > .library-main-column.is-settings {
+    .has-contained-settings-scroll > .library-main-column.is-settings,
+    .has-contained-stats-scroll > .library-main-column.is-stats {
       width: 100%;
       min-height: 0;
       overflow: hidden;
     }
 
-    .has-contained-settings-scroll .settings-scroll {
+    .has-contained-settings-scroll .settings-scroll,
+    .has-contained-stats-scroll .stats-scroll {
       width: 100%;
       min-height: 0;
       padding-inline-start: var(--homura-sidenav-space);
@@ -217,12 +223,14 @@
     }
 
     .has-contained-settings-scroll .settings-scroll,
+    .has-contained-stats-scroll .stats-scroll,
     .has-contained-shelf-scroll .library-scroll {
       scrollbar-width: none;
       -ms-overflow-style: none;
     }
 
     .has-contained-settings-scroll .settings-scroll::-webkit-scrollbar,
+    .has-contained-stats-scroll .stats-scroll::-webkit-scrollbar,
     .has-contained-shelf-scroll .library-scroll::-webkit-scrollbar {
       display: none;
       width: 0;
@@ -231,6 +239,7 @@
 
     @media (prefers-reduced-motion: reduce) {
       .has-contained-settings-scroll .settings-scroll,
+      .has-contained-stats-scroll .stats-scroll,
       .has-contained-shelf-scroll .library-scroll {
         transition: none;
       }
@@ -275,7 +284,8 @@
         min-height: 0;
       }
 
-      .settings-scroll {
+      .settings-scroll,
+      .stats-scroll {
         overflow-y: auto;
         overscroll-behavior-y: contain;
         -webkit-overflow-scrolling: touch;
@@ -614,6 +624,16 @@
         inset 0 0 0 1px var(--md-glass-border),
         0 6px 10px -8px color-mix(in oklab, var(--md-shadow-color-soft) 18%, transparent),
         0 14px 30px -16px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      html[data-surface-material="frosted"] .settings-card:has(.settings-card-open):hover {
+        background: color-mix(in oklab, var(--md-glass-surface) 92%, var(--md-primary));
+        box-shadow:
+          inset 0 0 0 1px color-mix(in oklab, var(--md-primary) 24%, var(--md-glass-border)),
+          0 6px 12px -8px color-mix(in oklab, var(--md-shadow-color-soft) 20%, transparent),
+          0 14px 30px -16px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent);
+      }
     }
 
     html[data-surface-material="frosted"] .settings-card .md-segmented {

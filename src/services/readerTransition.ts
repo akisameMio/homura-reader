@@ -312,7 +312,9 @@ export function playSharedCoverFlight({
   shadowTo,
   shadowOpacityFrom,
   shadowOpacityTo,
+  shadowFadeEnd,
   placeholder,
+  fadeOutOnLand = false,
   paused = false,
   startTime,
   lowPower = isAndroid
@@ -335,7 +337,9 @@ export function playSharedCoverFlight({
   filterTo?: string;
   shadowOpacityFrom?: number;
   shadowOpacityTo?: number;
+  shadowFadeEnd?: number;
   placeholder?: 'source' | 'target';
+  fadeOutOnLand?: boolean;
   paused?: boolean;
   startTime?: number;
   lowPower?: boolean;
@@ -502,6 +506,7 @@ export function playSharedCoverFlight({
   let movement: Animation;
   let secondary: Animation | null = null;
   let shadowAnim: Animation | null = null;
+  let landFadeAnim: Animation | null = null;
 
   if (lowPower) {
     const sx0 = from.width / to.width;
@@ -551,13 +556,28 @@ export function playSharedCoverFlight({
   }
 
   if (hasShadowFade && resolvedOpacityFrom !== resolvedOpacityTo) {
-    shadowAnim = shadowLayer.animate(
-      [{ opacity: resolvedOpacityFrom }, { opacity: resolvedOpacityTo }],
-      timing
+    const shadowFrames: Keyframe[] = typeof shadowFadeEnd === 'number' && shadowFadeEnd > 0 && shadowFadeEnd < 1
+      ? [
+          { opacity: resolvedOpacityFrom, offset: 0, easing: 'ease-out' },
+          { opacity: resolvedOpacityTo, offset: shadowFadeEnd },
+          { opacity: resolvedOpacityTo, offset: 1 }
+        ]
+      : [{ opacity: resolvedOpacityFrom }, { opacity: resolvedOpacityTo }];
+    shadowAnim = shadowLayer.animate(shadowFrames, timing);
+  }
+
+  if (fadeOutOnLand) {
+    landFadeAnim = flight.animate(
+      [
+        { opacity: 1, offset: 0 },
+        { opacity: 1, offset: 0.52, easing: 'ease-out' },
+        { opacity: 0, offset: 1 }
+      ],
+      { duration, fill: 'both' }
     );
   }
 
-  const allAnims = [movement, secondary, shadowAnim, overlayAnim].filter((anim): anim is Animation => !!anim);
+  const allAnims = [movement, secondary, shadowAnim, landFadeAnim, overlayAnim].filter((anim): anim is Animation => !!anim);
   if (paused) {
     for (const anim of allAnims) {
       anim.pause();
@@ -572,7 +592,7 @@ export function playSharedCoverFlight({
   if (placeholder === 'source') source.classList.add('is-flight-slot');
   else source.style.opacity = '0';
   if (placeholder === 'target') target.classList.add('is-flight-slot');
-  else target.style.opacity = '0';
+  else if (!fadeOutOnLand) target.style.opacity = '0';
 
   function finish() {
     if (!flight.isConnected) return;

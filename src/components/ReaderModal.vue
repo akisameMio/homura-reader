@@ -5,6 +5,11 @@
     :style="reader.currentBook && !hiddenUnderDetail ? undefined : { display: 'none' }"
     :data-reader-mode="theme.readerSurfaceMode"
     :inert="opening || ui.readerBookDetailOpen"
+    @pointerdown.passive="reader.noteReadingActivity()"
+    @pointermove.passive="reader.noteReadingActivity()"
+    @wheel.passive="reader.noteReadingActivity()"
+    @keydown.passive="reader.noteReadingActivity()"
+    @touchstart.passive="reader.noteReadingActivity()"
   >
     <div ref="clipEl" class="reader-morph-clip">
       <div class="reader-morph-surround" aria-hidden="true"></div>

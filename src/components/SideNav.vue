@@ -207,7 +207,7 @@ let measureFrame = 0;
 
 const navItems = [
   { key: 'shelf', label: '书架', icon: 'local_library' },
-  { key: 'recent', label: '最近', icon: 'history' },
+  { key: 'stats', label: '统计', icon: 'bar_chart' },
   { key: 'favorite', label: '收藏', icon: 'star' },
   { key: 'settings', label: '设置', icon: 'settings' }
 ];
@@ -1144,7 +1144,7 @@ onBeforeUnmount(() => {
     box-shadow: 0 -1px 0 color-mix(in oklab, var(--md-outline-variant) 36%, transparent);
   }
 
-  :global(html[data-surface-material="frosted"]) .mobile-nav.is-docked {
+  html[data-surface-material="frosted"] .mobile-nav.is-docked {
     background: var(--md-glass-surface-strong);
     -webkit-backdrop-filter: var(--md-glass-blur);
     backdrop-filter: var(--md-glass-blur);

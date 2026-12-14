@@ -496,11 +496,11 @@ html[data-platform="android"] .system-dialog::backdrop {
   opacity: 1;
 }
 
-:global(html[data-android-webview]) .system-dialog-header.is-frosted::before {
+html[data-android-webview] .system-dialog-header.is-frosted::before {
   display: none;
 }
 
-:global(html[data-android-webview]) .system-dialog-header::after {
+html[data-android-webview] .system-dialog-header::after {
   background: linear-gradient(
     to bottom,
     var(--system-dialog-surface) 0%,
@@ -765,11 +765,11 @@ html[data-platform="android"] .system-dialog::backdrop {
   opacity: 1;
 }
 
-:global(html[data-android-webview]) .system-dialog-footer.is-frosted::before {
+html[data-android-webview] .system-dialog-footer.is-frosted::before {
   display: none;
 }
 
-:global(html[data-android-webview]) .system-dialog-footer::after {
+html[data-android-webview] .system-dialog-footer::after {
   background: linear-gradient(
     to top,
     var(--system-dialog-surface) 0%,

@@ -482,8 +482,8 @@ defineExpose({ openDetails, primaryAction, runPrimaryAction, focusInitial });
   border-radius: 22px;
 }
 
-:global(html[data-surface-material="frosted"]) .update-card,
-:global(html[data-surface-material="frosted"]) .update-stage-card {
+html[data-surface-material="frosted"] .update-card,
+html[data-surface-material="frosted"] .update-stage-card {
   background: var(--md-glass-sheet-card);
 }
 
@@ -518,19 +518,19 @@ defineExpose({ openDetails, primaryAction, runPrimaryAction, focusInitial });
   background: color-mix(in oklab, var(--md-error-container) 36%, var(--md-surface));
 }
 
-:global(html[data-surface-material="frosted"]) .update-stage-card.is-latest {
+html[data-surface-material="frosted"] .update-stage-card.is-latest {
   background: color-mix(in oklab, var(--md-primary-container) 22%, var(--md-glass-sheet-card));
 }
 
-:global(html[data-surface-material="frosted"]) .update-stage-card.is-available {
+html[data-surface-material="frosted"] .update-stage-card.is-available {
   background: color-mix(in oklab, var(--md-primary-container) 28%, var(--md-glass-sheet-card));
 }
 
-:global(html[data-surface-material="frosted"]) .update-stage-card.is-downloaded {
+html[data-surface-material="frosted"] .update-stage-card.is-downloaded {
   background: color-mix(in oklab, var(--md-primary-container) 24%, var(--md-glass-sheet-card));
 }
 
-:global(html[data-surface-material="frosted"]) .update-stage-card.is-error {
+html[data-surface-material="frosted"] .update-stage-card.is-error {
   background: color-mix(in oklab, var(--md-error-container) 28%, var(--md-glass-sheet-card));
 }
 

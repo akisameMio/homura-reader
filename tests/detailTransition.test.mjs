@@ -17,6 +17,7 @@ import {
   DETAIL_OPEN_EASE_FALLBACK,
   createDetailFallbackTransition,
   createDetailTransition,
+  isCompactDetailAnchor,
   isHeroCoverVisible,
   measureDetailAnchor,
   resolveDetailBackLayer
@@ -448,6 +449,98 @@ test('详情页过渡使用预采样弹簧 linear()，支持后景叠层封面�
     });
     assert.equal(ctx.effects[0].keyframes[0].easing, DETAIL_CLOSE_EASE_FALLBACK);
     fallbackClose.destroy();
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('紧凑列表锚点关闭时提前淡出底板与阴影，无封面目标支持落地淡出交接', () => {
+  const ctx = setupDom();
+  try {
+    const compactCover = ctx.document.createElement('div');
+    compactCover.style.borderTopLeftRadius = '7px';
+    compactCover.getBoundingClientRect = () => ({ left: 660, right: 696, top: 420, bottom: 468, width: 36, height: 48 });
+    assert.equal(isCompactDetailAnchor(compactCover), true);
+    assert.equal(isCompactDetailAnchor(ctx.card), false);
+    assert.equal(isCompactDetailAnchor(null), false);
+
+    const anchor = measureDetailAnchor(compactCover);
+    assert.ok(anchor);
+    const closing = createDetailTransition({
+      clip: ctx.clip,
+      scrim: ctx.scrim,
+      surface: ctx.surface,
+      detail: ctx.detail,
+      anchor,
+      initialProgress: 0,
+      onInterrupted: () => {},
+      opening: false,
+      compactAnchor: true
+    });
+    assert.ok(closing);
+    assert.equal(ctx.effects[1].keyframes[2].offset, 0.52);
+    assert.equal(ctx.effects[1].keyframes[2].opacity, 0);
+    assert.equal(ctx.effects[2].keyframes[1].offset, 0.28);
+    assert.equal(ctx.effects[2].keyframes[1].opacity, 0);
+    closing.destroy();
+
+    ctx.effects.length = 0;
+    const source = ctx.document.createElement('div');
+    const createElementOrig = ctx.document.createElement.bind(ctx.document);
+    ctx.document.createElement = tag => {
+      const el = createElementOrig(tag);
+      el.animate = ctx.animate;
+      const cloneOrig = el.cloneNode.bind(el);
+      el.cloneNode = deep => {
+        const cloned = cloneOrig(deep);
+        cloned.animate = ctx.animate;
+        return cloned;
+      };
+      return el;
+    };
+    const origSourceClone = source.cloneNode.bind(source);
+    source.cloneNode = deep => {
+      const cloned = origSourceClone(deep);
+      cloned.animate = ctx.animate;
+      return cloned;
+    };
+    source.animate = ctx.animate;
+    compactCover.animate = ctx.animate;
+    ctx.document.body.append(source, compactCover);
+
+    const flight = playSharedCoverFlight({
+      source,
+      target: compactCover,
+      layer: ctx.layer,
+      cloneElement: source,
+      fromRect: new ctx.window.DOMRect(280, 120, 175, 258),
+      toRect: new ctx.window.DOMRect(660, 420, 36, 48),
+      duration: DETAIL_CLOSE_DURATION,
+      easing: DETAIL_CLOSE_EASE,
+      shadowBox: DETAIL_COVER_SHADOW_DESKTOP,
+      shadowOpacityFrom: 1,
+      shadowOpacityTo: 0,
+      shadowFadeEnd: 0.45,
+      fadeOutOnLand: true,
+      lowPower: false
+    });
+    assert.ok(flight);
+    assert.equal(compactCover.classList.contains('is-flight-slot'), false);
+    assert.equal(compactCover.style.opacity, '');
+
+    const shadowAnim = ctx.effects.find(anim => anim.targetElement.className === 'book-detail-flying-shadow');
+    assert.ok(shadowAnim);
+    assert.equal(shadowAnim.keyframes[1].offset, 0.45);
+    assert.equal(shadowAnim.keyframes[1].opacity, 0);
+
+    const landFadeAnim = ctx.effects.find(
+      anim => anim.targetElement.className === 'book-detail-flying-cover' && anim.keyframes.some(k => k.opacity === 0)
+    );
+    assert.ok(landFadeAnim);
+    assert.equal(landFadeAnim.keyframes[1].offset, 0.52);
+    assert.equal(landFadeAnim.keyframes[2].opacity, 0);
+
+    flight.cancel();
   } finally {
     ctx.cleanup();
   }

@@ -31,15 +31,6 @@
     />
   </Teleport>
   <section ref="gridRef" class="md-shelf-grid relative" :aria-label="favoritesOnly ? t('收藏内容') : currentCollection ? t('书库：{0}', { 0: currentCollection.title }) : t('书架内容')" @contextmenu="onShelfContextMenu" @keydown="onShelfKeydown" @pointerdown="onSwipePointerDown" @touchstart.passive="onBookTouchStart">
-    <div
-      v-if="!favoritesOnly && !currentCollection && featuredBooks.length"
-      ref="featuredCell"
-      class="md-featured-cell shelf-featured"
-      :class="{ 'is-collapsed': selecting }"
-      :inert="selecting"
-    >
-      <ContinueReading :books="featuredBooks" @open="openBook" />
-    </div>
     <CollectionCard v-for="collection in displayCollections" :key="collection.id" :collection="collection" :books="booksForCollection(collection)" :sort-key="sortKey" :touch-over="touchDrag.overId === collection.id" :selecting="selecting" :selected="selectedCollectionIds.includes(collection.id)" @open="openCollection" @toggle="toggleCollection" @move="moveDropped" />
     <BookCard v-for="book in renderedBooks" :key="book.id" :book="book" :progress="shelf.progressInfoFor(book.id) ?? undefined" :selecting="selecting" :selected="selectedIds.includes(book.id)" :dragging="touchDrag.active && touchDrag.ids.includes(book.id)" @open="openBook" @drag="onBookDrag" />
     <template v-if="!selecting">
@@ -68,9 +59,7 @@ import { useViewport } from '../composables/useViewport.ts';
 import { compareBookTitles, normalizeBookTitle } from '../services/bookTitles.ts';
 import { collectionPath } from '../services/collections.ts';
 import { groupShelfBooks } from '../services/shelfSections.ts';
-import { prefersReducedMotion } from '../services/spring.ts';
 import BookCard from './BookCard.vue';
-import ContinueReading from './ContinueReading.vue';
 import CollectionCard from './CollectionCard.vue';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
@@ -94,7 +83,7 @@ const props = defineProps({
 const emit = defineEmits(['open', 'detail', 'open-collection', 'browse']);
 const shelf = useShelfStore();
 const { askShelfDialog } = useShelfDialogs();
-const { isCompact, isTouch } = useViewport();
+const { isTouch } = useViewport();
 const selecting = ref(false);
 const selectedIds = ref<string[]>([]);
 const selectedCollectionIds = ref<string[]>([]);
@@ -103,14 +92,12 @@ const currentCollection = computed(() => props.favoritesOnly ? null : shelf.coll
 const backLabel = computed(() => currentCollection.value?.parentId ? t('返回上一级') : t('返回书架'));
 const groupedIds = computed(() => new Set(shelf.collections.flatMap(item => item.bookIds)));
 const displayBooks = computed(() => props.books.filter(book => props.favoritesOnly ? book.favorite : currentCollection.value ? currentCollection.value.bookIds.includes(book.id) : !groupedIds.value.has(book.id)));
-const featuredBooks = computed(() => currentCollection.value ? displayBooks.value : props.hasFilter ? props.books : shelf.library);
 const orderedBooks = computed(() => currentCollection.value ? displayBooks.value : groupShelfBooks(displayBooks.value).flatMap(section => section.books));
 const INITIAL_RENDER_LIMIT = 96;
 const RENDER_STEP = 96;
 const importPlaceholderCount = computed(() => Math.min(8, props.pendingImportCount));
 const renderLimit = ref(INITIAL_RENDER_LIMIT);
 const gridRef = shallowRef<HTMLElement | null>(null);
-const featuredCell = shallowRef<HTMLElement | null>(null);
 const loadMoreSentinel = shallowRef<HTMLElement | null>(null);
 const renderedBooks = computed(() => orderedBooks.value.length > renderLimit.value
   ? orderedBooks.value.slice(0, renderLimit.value)
@@ -124,50 +111,6 @@ const allSelected = computed(() => {
 });
 const selectionCount = computed(() => selectedIds.value.length + selectedCollectionIds.value.length);
 
-const FEATURED_FOLD_MS = 240;
-const shelfMoves = new Set<Animation>();
-let shelfMoveVersion = 0;
-
-function stopShelfMoves() {
-  for (const animation of shelfMoves) animation.cancel();
-  shelfMoves.clear();
-}
-
-watch(selecting, async collapsed => {
-  const version = ++shelfMoveVersion;
-  const cell = featuredCell.value;
-  if (!cell || isCompact.value || prefersReducedMotion()) {
-    stopShelfMoves();
-    return;
-  }
-
-  // 保留特色卡占三列的排布，收起时让其余卡片从原位置滑到重新排版后的位置。
-  const positions = Array.from(gridRef.value?.querySelectorAll<HTMLElement>(':scope > .md-shelf-card') ?? [],
-    card => ({ card, before: card.getBoundingClientRect() }));
-  if (collapsed) {
-    cell.style.setProperty('--featured-offset-x', `${cell.offsetLeft}px`);
-    cell.style.setProperty('--featured-offset-y', `${cell.offsetTop}px`);
-    cell.style.setProperty('--featured-width', `${cell.offsetWidth}px`);
-    cell.style.setProperty('--featured-height', `${cell.offsetHeight}px`);
-  }
-  stopShelfMoves();
-  await nextTick();
-  if (version !== shelfMoveVersion) return;
-
-  const moves = positions.filter(({ card }) => card.isConnected).map(({ card, before }) => {
-    const after = card.getBoundingClientRect();
-    return { card, x: before.left - after.left, y: before.top - after.top };
-  });
-  for (const { card, x, y } of moves) {
-    if (Math.abs(x) < .5 && Math.abs(y) < .5) continue;
-    const animation = card.animate([{ translate: `${x}px ${y}px` }, { translate: '0 0' }], {
-      duration: FEATURED_FOLD_MS,
-      easing: 'cubic-bezier(0.2, 0, 0, 1)'
-    });
-    shelfMoves.add(animation);
-    animation.onfinish = () => shelfMoves.delete(animation);
-  }
-});
 const emptyShelfHint = computed(() => {
   if (props.hasFilter) return t('没有符合条件的作品，换个关键词或筛选试试');
   if (props.favoritesOnly) return t('还没有收藏的书，在阅读器中点亮星星即可收藏');
@@ -723,8 +666,6 @@ onMounted(() => {
   nextTick(observeLoadMore);
 });
 onBeforeUnmount(() => {
-  shelfMoveVersion++;
-  stopShelfMoves();
   document.removeEventListener('click', onDocumentClick, true);
   loadMoreObserver?.disconnect();
   loadMoreObserver = null;
@@ -734,47 +675,6 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.shelf-featured {
-  display: grid;
-  min-width: 0;
-}
-.shelf-featured.is-collapsed {
-  display: none;
-}
-@media (min-width: 768px) {
-  .shelf-featured:not(:has(+ .md-shelf-card)) {
-    min-height: 188px;
-  }
-}
-@media (min-width: 900px) and (prefers-reduced-motion: no-preference) {
-  .shelf-featured {
-    clip-path: inset(-16px);
-    transform-origin: top center;
-    transition:
-      clip-path 240ms var(--md-ease-emphasized),
-      opacity 240ms var(--md-ease-emphasized),
-      transform 240ms var(--md-ease-emphasized);
-  }
-  .shelf-featured.is-collapsed {
-    position: absolute;
-    z-index: 2;
-    display: grid;
-    inset: var(--featured-offset-y) auto auto var(--featured-offset-x);
-    width: var(--featured-width);
-    height: var(--featured-height);
-    min-height: 0;
-    opacity: 0;
-    visibility: hidden;
-    clip-path: inset(0 0 100%);
-    transform: scale(.98);
-    transition:
-      clip-path 240ms var(--md-ease-emphasized),
-      opacity 240ms var(--md-ease-emphasized),
-      transform 240ms var(--md-ease-emphasized),
-      visibility 0s linear 240ms;
-  }
-}
-
 .shelf-import-placeholder {
   pointer-events: none;
   overflow-anchor: none;

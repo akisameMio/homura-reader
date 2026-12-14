@@ -23,22 +23,22 @@ describe('pageScrollMemory 会话滚动记忆', () => {
     memory.save('settings', -45);
     assert.deepEqual(memory.get('settings'), { top: 0 });
 
-    memory.save('recent', Number.NaN, -10);
-    assert.deepEqual(memory.get('recent'), { top: 0 });
+    memory.save('stats', Number.NaN, -10);
+    assert.deepEqual(memory.get('stats'), { top: 0 });
 
     memory.clear('shelf');
     assert.equal(memory.get('shelf'), null);
 
     memory.clearAll();
     assert.equal(memory.get('settings'), null);
-    assert.equal(memory.get('recent'), null);
+    assert.equal(memory.get('stats'), null);
   });
 
   it('按导航页与当前书库生成独立的滚动记忆键', () => {
     assert.equal(resolveMainPageScrollKey('shelf'), 'shelf');
     assert.equal(resolveMainPageScrollKey('shelf', null), 'shelf');
     assert.equal(resolveMainPageScrollKey('shelf', 'col_123'), 'collection:col_123');
-    assert.equal(resolveMainPageScrollKey('recent', 'col_123'), 'recent');
+    assert.equal(resolveMainPageScrollKey('stats', 'col_123'), 'stats');
     assert.equal(resolveMainPageScrollKey('favorite', 'col_123'), 'favorite');
     assert.equal(resolveMainPageScrollKey('settings', 'col_123'), 'settings');
   });

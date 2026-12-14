@@ -250,7 +250,7 @@ watch(() => props.open, open => {
   background: var(--md-surface);
 }
 
-:global(html[data-surface-material="frosted"]) .changelog-card {
+html[data-surface-material="frosted"] .changelog-card {
   background: var(--md-glass-sheet-card);
 }
 

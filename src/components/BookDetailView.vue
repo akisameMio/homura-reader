@@ -684,6 +684,7 @@ import {
   DETAIL_OPEN_EASE,
   createDetailFallbackTransition,
   createDetailTransition,
+  isCompactDetailAnchor,
   isHeroCoverVisible,
   measureDetailAnchor,
   resolveDetailBackLayer,
@@ -1189,6 +1190,8 @@ function launchCoverFlight(
   const toRect = cardCover.getBoundingClientRect();
   const viewportHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
   if (fromRect.bottom <= 0 || fromRect.top >= viewportHeight || !toRect.width || !toRect.height) return;
+  const compactTarget = isCompactDetailAnchor(cardCover);
+  const coverlessCompact = compactTarget && !cardCover.querySelector('img');
   const flying = playSharedCoverFlight({
     source: detailCover,
     target: cardCover,
@@ -1203,7 +1206,9 @@ function launchCoverFlight(
     shadowBox: isAndroid ? DETAIL_COVER_SHADOW_ANDROID : DETAIL_COVER_SHADOW_DESKTOP,
     shadowOpacityFrom: 1,
     shadowOpacityTo: 0,
-    placeholder: 'target',
+    shadowFadeEnd: compactTarget ? 0.45 : undefined,
+    placeholder: coverlessCompact ? undefined : 'target',
+    fadeOutOnLand: coverlessCompact,
     paused: options?.paused,
     startTime: options?.startTime
   });
@@ -1281,6 +1286,7 @@ function startMotion(progress: 0 | 1, anchor = measure(), opening = false) {
     });
     return motion;
   }
+  const activeOrigin = origin?.isConnected ? origin : null;
   const canMorphBack = !!anchor && isHeroCoverVisible(heroCoverEl.value);
   motion = canMorphBack
     ? createDetailTransition({
@@ -1294,6 +1300,7 @@ function startMotion(progress: 0 | 1, anchor = measure(), opening = false) {
         initialProgress: progress,
         onInterrupted: finishMotion,
         opening: false,
+        compactAnchor: isCompactDetailAnchor(activeOrigin),
         lowPower: isAndroid
       })
     : createDetailFallbackTransition({

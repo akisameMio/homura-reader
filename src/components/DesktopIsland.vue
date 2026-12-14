@@ -330,7 +330,7 @@ const activeSurface = computed(() => {
   if (pendingShelfDialog.value && !props.detailOpen) return 'shelf';
   if (menuOpen.value && importProgress.status === 'idle') return 'menu';
   if (importSurfaceOpen.value) return 'import';
-  if (updates.updateDialogOpen && props.activeNav !== 'settings') return 'update';
+  if (updates.updateDialogOpen && props.activeNav !== 'settings' && props.activeNav !== 'stats') return 'update';
   return null;
 });
 const surface = shallowRef(activeSurface.value);
@@ -374,6 +374,7 @@ const showProgressRing = computed(() => (
 const triggerWidth = computed(() => (showProgressRing.value ? 56 : 104));
 const showUpdateOrb = computed(() => (
   props.activeNav !== 'settings'
+  && props.activeNav !== 'stats'
   && updatePending.value
   && !surface.value
   && !importSurfaceOpen.value

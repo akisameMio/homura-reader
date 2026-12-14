@@ -12,7 +12,8 @@
       'is-under-reader': readerBackLayerActive,
       'has-contained-shelf-scroll': containedShelfScroll,
       'has-contained-settings-scroll': containedSettingsScroll,
-      'flex-1': !containedShelfScroll && !containedSettingsScroll
+      'has-contained-stats-scroll': containedStatsScroll,
+      'flex-1': !containedShelfScroll && !containedSettingsScroll && !containedStatsScroll
     }"
     :inert="readerOpening || !!reader.currentBook || bookDetailOpen || collectionDetailOpen"
     @wheel="onLibraryWheel"
@@ -24,7 +25,7 @@
 
     <div
       class="library-main-column relative isolate flex-1 min-w-0 flex flex-col"
-      :class="{ 'is-settings': activeNav === 'settings' }"
+      :class="{ 'is-settings': activeNav === 'settings', 'is-stats': activeNav === 'stats' }"
       :inert="bookDetailOpen || collectionDetailOpen"
       data-app-scroll
       @keydown.esc="onShelfEscape"
@@ -42,6 +43,25 @@
           </SettingsView>
         </div>
         <DesktopScrollbar :target="settingsScrollRef" :disabled="settingsDetailOpen" />
+      </template>
+      <template v-else-if="activeNav === 'stats'">
+        <div
+          ref="statsScrollRef"
+          class="stats-scroll relative isolate flex-1 min-h-0 w-full flex flex-col"
+          data-app-scroll
+        >
+          <StatsView
+            @open="openBookWithTransition"
+            @detail="openBookDetail"
+            @open-collection="openCollectionDetail"
+            @go-shelf="onRailNav('shelf')"
+          >
+            <template #status>
+              <ImportStatusBar v-if="isCompact && !isAndroid" @retry="retryFailedImport" />
+            </template>
+          </StatsView>
+        </div>
+        <DesktopScrollbar :target="statsScrollRef" :disabled="bookDetailOpen || collectionDetailOpen" />
       </template>
       <template v-else>
         <LibraryHeader
@@ -279,6 +299,7 @@ import { useReaderStore } from './stores/reader.ts';
 import { useSettingsStore } from './stores/settings.ts';
 import { useUiStore } from './stores/ui.ts';
 import { useUpdateStore } from './stores/updates.ts';
+import { useStatsStore } from './stores/stats.ts';
 import { useImportProgressStore } from './stores/importProgress.ts';
 import { fileAccept, canPickFolder, hasFileSystemAccess, isAndroid, isMacOSTauri, isWindowsTauri } from './services/platform.ts';
 import {
@@ -315,6 +336,7 @@ import CollectionDetailView from './components/CollectionDetailView.vue';
 import ShelfBackdrop from './components/ShelfBackdrop.vue';
 import EmptyShelf from './components/EmptyShelf.vue';
 import SettingsView from './components/SettingsView.vue';
+import StatsView from './components/StatsView.vue';
 import DragOverlay from './components/DragOverlay.vue';
 import ReaderModal from './components/ReaderModal.vue';
 import ReaderLoadingPage from './components/ReaderLoadingPage.vue';
@@ -345,6 +367,7 @@ const reader = useReaderStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 const updates = useUpdateStore();
+const statsStore = useStatsStore();
 const importProgress = useImportProgressStore();
 const importer = useImporter();
 const { pendingDuplicate, resolveImport } = useDuplicateImport();
@@ -354,6 +377,7 @@ const { isCompact } = useViewport();
 const measurerRef = ref(null);
 const libraryScrollRef = shallowRef(null);
 const settingsScrollRef = shallowRef(null);
+const statsScrollRef = shallowRef(null);
 const libraryHeaderRef = shallowRef(null);
 const bookShelfRef = shallowRef(null);
 const fileInput = ref(null);
@@ -362,8 +386,10 @@ const importMenuOpen = ref(false);
 const importMode = computed(() => settings.importInPlace ? 'reference' : 'copy');
 const shelfFilterOpen = ref(false);
 const activeNav = ref(readSettingsSection(window.history.state) ? 'settings' : 'shelf');
-const containedShelfScroll = computed(() => !isCompact.value && activeNav.value !== 'settings');
+const isStandalonePage = computed(() => activeNav.value === 'settings' || activeNav.value === 'stats');
+const containedShelfScroll = computed(() => !isCompact.value && !isStandalonePage.value);
 const containedSettingsScroll = computed(() => !isCompact.value && activeNav.value === 'settings');
+const containedStatsScroll = computed(() => !isCompact.value && activeNav.value === 'stats');
 const settingsViewRef = shallowRef(null);
 
 const hasWindowsTitlebar = isWindowsTauri && document.documentElement.dataset.windowControls === 'right';
@@ -392,13 +418,15 @@ const currentScrollKey = computed(() =>
 let scrollRestoreToken = 0;
 
 function scrollerForKey(key) {
-  return key === 'settings' ? settingsScrollRef.value : libraryScrollRef.value;
+  if (key === 'settings') return settingsScrollRef.value;
+  if (key === 'stats') return statsScrollRef.value;
+  return libraryScrollRef.value;
 }
 
 function savePageScroll(key) {
   const scroller = scrollerForKey(key);
   if (!scroller) return;
-  const renderLimit = key === 'settings' ? undefined : bookShelfRef.value?.getRenderLimit?.();
+  const renderLimit = key === 'settings' || key === 'stats' ? undefined : bookShelfRef.value?.getRenderLimit?.();
   pageScrollMemory.save(key, scroller.scrollTop, renderLimit);
 }
 
@@ -407,7 +435,7 @@ async function restorePageScroll(key) {
   const saved = pageScrollMemory.get(key);
   await nextTick();
   if (token !== scrollRestoreToken) return;
-  if (key !== 'settings' && saved?.renderLimit) {
+  if (key !== 'settings' && key !== 'stats' && saved?.renderLimit) {
     const currentLimit = bookShelfRef.value?.getRenderLimit?.() ?? 0;
     if (saved.renderLimit > currentLimit) {
       bookShelfRef.value?.ensureRenderLimit?.(saved.renderLimit);
@@ -425,16 +453,25 @@ watch(currentScrollKey, (nextKey, prevKey) => {
   void restorePageScroll(nextKey);
 }, { flush: 'pre' });
 
-// 桌面书架及桌面设置把滚动收进内容区后，侧栏不再有可滚动祖先；
+// 桌面书架、统计及设置把滚动收进内容区后，侧栏不再有可滚动祖先；
 // 指针停在侧栏或书架顶栏时把竖向滚轮转给对应内容区，避免出现滚不动的死区。
 function onLibraryWheel(event) {
-  if ((!containedShelfScroll.value && !containedSettingsScroll.value) || event.ctrlKey) return;
+  if ((!containedShelfScroll.value && !containedSettingsScroll.value && !containedStatsScroll.value) || event.ctrlKey) return;
   if (!event.deltaY || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-  const scroller = containedSettingsScroll.value ? settingsScrollRef.value : libraryScrollRef.value;
+  const scroller = containedSettingsScroll.value
+    ? settingsScrollRef.value
+    : containedStatsScroll.value
+      ? statsScrollRef.value
+      : libraryScrollRef.value;
   const target = event.target;
   if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 1) return;
   if (!(target instanceof Element)) return;
-  if (containedSettingsScroll.value ? target.closest('.settings-scroll') : target.closest('.library-scroll')) return;
+  const ownSelector = containedSettingsScroll.value
+    ? '.settings-scroll'
+    : containedStatsScroll.value
+      ? '.stats-scroll'
+      : '.library-scroll';
+  if (target.closest(ownSelector)) return;
   const sidebar = target.closest('.sidenav');
   if (sidebar && sidebar.scrollHeight > sidebar.clientHeight + 1) return;
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientHeight : 1;
@@ -900,7 +937,6 @@ const query = ref('');
 const shelfHomeRequest = ref(0);
 const libraryView = ref('shelf');
 const otherLibraryPreferences = reactive({
-  recent: { typeFilter: 'all', sortKey: 'progress' },
   favorite: { typeFilter: 'all', sortKey: 'title' }
 });
 const libraryPreferences = computed(() => otherLibraryPreferences[activeNav.value] ?? shelf);
@@ -909,7 +945,6 @@ const favoriteBooks = computed(() => shelf.library.filter(book => book.favorite)
 const activeCollection = computed(() => activeNav.value === 'shelf' ? shelf.collections.find(item => item.id === shelf.activeCollectionId) || null : null);
 const headerTitle = computed(() => {
   if (activeNav.value === 'favorite') return t('收藏');
-  if (activeNav.value === 'recent') return t('最近');
   return activeCollection.value?.title || t('书架');
 });
 const shelfSystemContentRef = shallowRef(null);
@@ -995,9 +1030,9 @@ async function closeSettingsUpdate() {
   }
 }
 const desktopIslandVisible = computed(() => (
-  (activeNav.value !== 'settings' && !bookDetailOpen.value && !collectionDetailOpen.value)
+  (!isStandalonePage.value && !bookDetailOpen.value && !collectionDetailOpen.value)
   || importProgress.status !== 'idle'
-  || (activeNav.value !== 'settings' && (updates.updateDialogOpen || updates.hasNewRelease || updates.hasPendingInstall))
+  || (!isStandalonePage.value && (updates.updateDialogOpen || updates.hasNewRelease || updates.hasPendingInstall))
   || !!pendingDuplicate.value
   || (!bookDetailOpen.value && !collectionDetailOpen.value && !!pendingShelfDialog.value)
 ));
@@ -1036,6 +1071,10 @@ const nativePredictiveBackSupported = useAndroidBackExit(reader, () => {
   if (collectionDetailRef.value?.dismissBack()) return true;
   if (activeNav.value === 'settings') {
     if (settingsViewRef.value?.dismissBack()) return true;
+    activeNav.value = 'shelf';
+    return true;
+  }
+  if (activeNav.value === 'stats') {
     activeNav.value = 'shelf';
     return true;
   }
@@ -1258,7 +1297,7 @@ function retryFailedImport() {
 }
 
 function onRailNav(key) {
-  if (!['shelf', 'recent', 'favorite', 'settings'].includes(key)) return;
+  if (!['shelf', 'stats', 'favorite', 'settings'].includes(key)) return;
   if (bookDetailRef.value?.leaveDetail(() => onRailNav(key))) return;
   if (collectionDetailRef.value?.leaveDetail(() => onRailNav(key))) return;
   if (activeNav.value === 'settings') {
@@ -1276,6 +1315,13 @@ function onRailNav(key) {
   shelfFilterOpen.value = false;
   activeNav.value = key;
   if (key === 'settings') return;
+  if (key === 'stats') {
+    if (isSameDestination) {
+      pageScrollMemory.save('stats', 0);
+      scrollAppToTop('smooth');
+    }
+    return;
+  }
   libraryView.value = key;
   shelfHomeRequest.value++;
   shelf.activeCollectionId = null;
@@ -1293,7 +1339,7 @@ function onFullscreenKeydown(e) {
   if (document.querySelector('dialog[open]')) return;
   // 书架页支持 Cmd/Ctrl + F 一键呼出搜索框
   if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f') {
-    if (!reader.currentBook && !readerOpening.value && !bookDetailOpen.value && !collectionDetailOpen.value && !bookShelfRef.value?.selecting && activeNav.value !== 'settings') {
+    if (!reader.currentBook && !readerOpening.value && !bookDetailOpen.value && !collectionDetailOpen.value && !bookShelfRef.value?.selecting && !isStandalonePage.value) {
       e.preventDefault();
       libraryHeaderRef.value?.openSearch?.();
     }
@@ -1353,7 +1399,7 @@ async function dismissStartupSplash(onRemoved) {
 function canPresentStartupUpdate() {
   return !readerOpening.value
     && !reader.currentBook
-    && activeNav.value !== 'settings'
+    && !isStandalonePage.value
     && !bookDetailOpen.value
     && !collectionDetailOpen.value
     && !shelfFilterOpen.value
@@ -1429,7 +1475,7 @@ onMounted(async () => {
 
   try {
     // 书架上一次导入的作品会从 IndexedDB 里恢复；第一次使用才放示例书
-    await shelf.loadLibrary();
+    await Promise.all([shelf.loadLibrary(), statsStore.load()]);
   } finally {
     await dismissStartupSplash(shelf.scheduleCoverOptimization);
   }

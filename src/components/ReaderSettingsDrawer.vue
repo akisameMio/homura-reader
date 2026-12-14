@@ -493,7 +493,7 @@ function selectTab(tab: SettingsTab) {
 .reader-settings-row-head > span { color: var(--md-on-surface-variant); font-size: 12px; }
 .reader-font-control { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .reader-font-range { min-width: 0; flex: 1; --md-range-halo: var(--md-surface); }
-:global(html[data-surface-material="frosted"]) .reader-font-range {
+html[data-surface-material="frosted"] .reader-font-range {
   --md-range-halo: transparent;
 }
 .reader-font-step {

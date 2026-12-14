@@ -423,12 +423,12 @@ onBeforeUnmount(() => closeImmediate());
   margin-top: 6px;
 }
 
-:global(html[data-mode="dark"]) .md-info-hint-card {
+html[data-mode="dark"] .md-info-hint-card {
   --hint-surface: var(--md-surface-high);
   --hint-border: color-mix(in oklab, var(--md-outline-variant) 68%, transparent);
 }
 
-:global(html[data-surface-material="frosted"]) .md-info-hint-card {
+html[data-surface-material="frosted"] .md-info-hint-card {
   --hint-surface: var(--md-glass-sheet);
   --hint-border: var(--md-glass-border);
   -webkit-backdrop-filter: var(--md-glass-blur-sheet);
