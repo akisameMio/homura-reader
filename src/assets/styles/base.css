@@ -311,12 +311,16 @@
 
     .reader-reveal-mask.is-opening {
       clip-path: inset(50%);
+      will-change: clip-path, transform, opacity;
+      transform: translateZ(0);
+      contain: layout style paint;
     }
 
     html[data-platform="android"] .reader-reveal-mask.is-opening {
       clip-path: none;
       opacity: 0;
       will-change: transform, opacity;
+      transform: none;
     }
 
     .reader-dismiss-layer {
@@ -364,8 +368,18 @@
       pointer-events: none;
     }
 
+    .reader-morph-clip.is-morphing {
+      will-change: clip-path;
+      contain: layout style paint;
+    }
+
     .reader-morph-clip.is-morphing > .reader-morph-surface {
       clip-path: var(--settings-anchor-clip);
+      will-change: opacity;
+    }
+
+    .reader-morph-clip.is-morphing > .reader-morph-content {
+      will-change: transform, opacity;
     }
 
     .reader-morph-surround {

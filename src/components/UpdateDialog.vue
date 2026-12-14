@@ -64,12 +64,7 @@ const liveUpdate = computed(() => ({
 }));
 const displayUpdate = shallowRef<typeof liveUpdate.value | null>(null);
 const isDownloading = computed(() => displayUpdate.value?.status === 'downloading');
-const sheetTitle = computed(() => {
-  if (isDownloading.value) return t('正在下载更新');
-  if (displayUpdate.value?.status === 'downloaded') return t('下载完成');
-  if (displayUpdate.value?.status === 'loading') return t('检查更新');
-  return t('软件更新');
-});
+const sheetTitle = computed(() => t('软件更新'));
 
 watch(() => props.open ? liveUpdate.value : null, update => {
   if (update) displayUpdate.value = update;

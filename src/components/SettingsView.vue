@@ -1645,7 +1645,7 @@ function clearBackRequest() {
 }
 
 function showPreviousSection() {
-  if (dataAction.value || !readSettingsSection(window.history.state) || backRequestTimer !== undefined) return;
+  if (dataAction.value || openingAnchor.value || returningDetail.value || !readSettingsSection(window.history.state) || backRequestTimer !== undefined) return;
   selectBack.value?.();
   try {
     window.history.back();
@@ -1710,7 +1710,7 @@ function onSectionPopState(event: PopStateEvent) {
 
 function leaveDetail(navigate: () => void) {
   if (!activeSection.value) return false;
-  if (dataAction.value) return true;
+  if (dataAction.value || openingAnchor.value || returningDetail.value) return true;
   afterReturn = navigate;
   showPreviousSection();
   return true;
@@ -1726,12 +1726,13 @@ function dismissBack() {
     return true;
   }
   if (!activeSection.value) return false;
+  if (openingAnchor.value || returningDetail.value) return true;
   showPreviousSection();
   return true;
 }
 
 function canUsePredictiveBack() {
-  return !!activeSection.value && !dataAction.value && !selectBack.value;
+  return !!activeSection.value && !openingAnchor.value && !returningDetail.value && !dataAction.value && !selectBack.value;
 }
 
 function onPredictiveBack(event: NativeBackEvent) {
@@ -1739,7 +1740,7 @@ function onPredictiveBack(event: NativeBackEvent) {
     dismissBack();
     return;
   }
-  if (!readSettingsSection(window.history.state) || backRequestTimer !== undefined) return;
+  if (!canUsePredictiveBack() || !readSettingsSection(window.history.state) || backRequestTimer !== undefined) return;
   if (event.phase === 'started') {
     backGestureActive = true;
     const transition = startMotion(0);
@@ -1751,7 +1752,7 @@ function onPredictiveBack(event: NativeBackEvent) {
     }
   } else if (event.phase === 'progressed' && backGestureActive) {
     motion?.seek(scalePredictiveBackProgress(event.progress ?? 0, gestureStartProgress));
-  } else if (event.phase === 'cancelled') {
+  } else if (event.phase === 'cancelled' && backGestureActive) {
     backGestureActive = false;
     if (motion) motion.playTo(0, finishSectionMotion);
     else detailSettled.value = !!readSettingsSection(window.history.state);

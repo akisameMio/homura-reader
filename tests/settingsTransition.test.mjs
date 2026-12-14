@@ -56,7 +56,7 @@ function fixture(run, { reduced = false, clipSupported = true, linearSupported =
 
   const [clip, surface, content] = Array.from({ length: 3 }, () => Object.assign(document.createElement('div'), { animate }));
   let interrupted = 0;
-  const setup = (progress, opening) => createSettingsTransition(clip, surface, content, measureSettingsTransition(page, card).anchor, progress, () => { interrupted++; }, opening);
+  const setup = (progress, opening, timing) => createSettingsTransition(clip, surface, content, measureSettingsTransition(page, card).anchor, progress, () => { interrupted++; }, opening, timing);
   return Promise.resolve(run({ page, card, clip, effects, setup, interrupted: () => interrupted })).finally(() => window.close());
 }
 
@@ -212,3 +212,23 @@ test('磨砂玻璃模式下二级设置页全程保持磨砂样式，不受 is-s
   assert.match(css, /html\[data-surface-material="frosted"\]\s+\.settings-transition-layer\s+\.settings-back-button/);
   assert.match(css, /html\[data-surface-material="frosted"\]\s+\.settings-transition-layer\s+:is\([\s\S]*?\.settings-list[\s\S]*?\)\s*\{\s*background:\s*var\(--md-glass-surface\)/);
 });
+
+test('支持注入独立弹簧曲线与时长（用于阅读器关书与设置页解耦）', () => fixture(({ setup, effects }) => {
+  const customOpenEase = 'linear(0, 0.5, 1)';
+  const customCloseEase = 'linear(0, 0.7, 1)';
+  const transition = setup(0, false, {
+    openDuration: 534,
+    closeDuration: 412,
+    openEase: customOpenEase,
+    closeEase: customCloseEase
+  });
+  assert.equal(effects[0].keyframes[0].easing, customCloseEase);
+  assert.equal(effects[3].keyframes[1].easing, customCloseEase);
+  transition.playTo(1, () => {});
+  assert.ok(Math.abs(1000 / effects[0].playbackRate - 412) < 0.01);
+  transition.pause();
+  transition.seek(1);
+  transition.playTo(0, () => {});
+  assert.ok(Math.abs(-1000 / effects[0].playbackRate - 534) < 0.01);
+  transition.destroy();
+}));

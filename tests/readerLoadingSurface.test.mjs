@@ -29,7 +29,19 @@ window.matchMedia = query => ({ matches: query.includes('prefers-reduced-motion'
 const { createApp, h, reactive, nextTick } = await import('vue');
 const { createPinia, disposePinia } = await import('pinia');
 const { useThemeStore } = await import('../src/stores/theme.ts');
-const { advanceReaderProgress, playReaderOpening, playShelfToReaderSplash, READER_OPEN_SPRINT_MS, sprintReaderProgress } = await import('../src/services/readerTransition.ts');
+const {
+  advanceReaderProgress,
+  playReaderOpening,
+  playShelfToReaderSplash,
+  READER_FLIGHT_DURATION,
+  READER_FLIGHT_EASE,
+  READER_FLIGHT_FAST_SETTLE_MS,
+  READER_OPEN_DURATION,
+  READER_OPEN_EASE,
+  READER_OPEN_EASE_FALLBACK,
+  READER_OPEN_SPRINT_MS,
+  sprintReaderProgress
+} = await import('../src/services/readerTransition.ts');
 const require = createRequire(import.meta.url);
 const source = await readFile(new URL('../src/components/ReaderLoadingPage.vue', import.meta.url), 'utf8');
 const tokens = await readFile(new URL('../src/assets/styles/tokens.css', import.meta.url), 'utf8');
@@ -302,8 +314,11 @@ test('飞行封面独占绘制，落位或取消时同步交还两端', async ()
       const flight = playShelfToReaderSplash(source, target, layer);
       assert.equal(source.style.opacity, '0');
       assert.equal(target.style.opacity, '0');
-      assert.equal(layer.querySelectorAll('.rlp-flying-cover').length, 1);
-      assert.equal(animations.at(-2).keyframes[1].transform, 'translate(0, 0) scale(1)');
+      const flying = layer.querySelector('.rlp-flying-cover');
+      assert.ok(flying);
+      assert.equal(flying.style.filter, '');
+      assert.ok(flying.querySelector('.rlp-flying-shadow'));
+      assert.equal(animations.at(-2).keyframes[1].transform, 'translate3d(0px, 0px, 0px) scale(1)');
       assert.equal(animations.at(-1).keyframes[1].clipPath, 'inset(0px 0px round 0px)');
       if (cancelled) flight.cancel();
       else animations.at(-2).finish();
@@ -596,6 +611,94 @@ test('Android 低开销揭幕：非共享分支无 clipPath 动画，共享分�
       globalThis.DOMRect = originalDOMRect;
       globalThis.getComputedStyle = originalGlobalComputedStyle;
       window.getComputedStyle = originalWindowComputedStyle;
+      mask.remove();
+      backdrop.remove();
+      underlay.remove();
+      face.remove();
+      shadow.remove();
+      meta.remove();
+    }
+  }
+});
+
+test('开书封面飞行与展开揭幕默认使用临界阻尼物理弹簧 linear() 曲线，旧端自动降级回贝塞尔', async () => {
+  reducedMotion = false;
+  const originalAnimate = window.HTMLElement.prototype.animate;
+  const originalCSS = globalThis.CSS;
+  const rect = (left, top, width, height) => new window.DOMRect(left, top, width, height);
+
+  assert.ok(READER_FLIGHT_EASE.startsWith('linear('));
+  assert.ok(READER_OPEN_EASE.startsWith('linear('));
+
+  for (const linearSupported of [true, false]) {
+    globalThis.CSS = { supports: (prop) => prop === 'animation-timing-function' && linearSupported };
+    const source = document.createElement('div');
+    const layer = document.createElement('div');
+    const target = document.createElement('div');
+    const mask = document.createElement('div');
+    const backdrop = document.createElement('div');
+    const underlay = document.createElement('div');
+    const face = document.createElement('div');
+    const shadow = document.createElement('div');
+    const meta = document.createElement('div');
+    layer.append(target);
+    document.body.append(source, layer, mask, backdrop, underlay, face, shadow, meta);
+    source.getBoundingClientRect = () => rect(20, 400, 90, 120);
+    target.getBoundingClientRect = () => rect(120, 180, 160, 220);
+    layer.getBoundingClientRect = () => rect(0, 0, 400, 800);
+    mask.getBoundingClientRect = () => rect(0, 0, 400, 800);
+    face.getBoundingClientRect = () => rect(120, 280, 160, 240);
+
+    const animations = [];
+    window.HTMLElement.prototype.animate = function (keyframes, timing) {
+      let finish;
+      const finished = new Promise(resolve => { finish = resolve; });
+      const anim = { element: this, keyframes, timing, finished, finish, cancel: finish };
+      animations.push(anim);
+      return anim;
+    };
+
+    try {
+      const flight = playShelfToReaderSplash(source, target, layer, false);
+      assert.ok(flight);
+      assert.equal(animations[0].timing.duration, READER_FLIGHT_DURATION);
+      assert.equal(animations[0].timing.easing, linearSupported ? READER_FLIGHT_EASE : READER_OPEN_EASE_FALLBACK);
+      flight.cancel();
+      await flight.finished;
+
+      animations.length = 0;
+      const opening = playReaderOpening({
+        backdrop,
+        underlay,
+        face,
+        shadow,
+        meta,
+        frame: { mask, cover: null, knownCover: false },
+        onExpand: () => {},
+        onFinish: () => {},
+        lowPower: false
+      });
+      assert.ok(opening);
+      animations[0].finish();
+      await new Promise(setImmediate);
+      await new Promise(setImmediate);
+      const maskAnim = animations.find(a => a.element === mask);
+      assert.ok(maskAnim);
+      assert.equal(maskAnim.timing.duration, READER_OPEN_DURATION);
+      assert.equal(maskAnim.timing.easing, linearSupported ? READER_OPEN_EASE : READER_OPEN_EASE_FALLBACK);
+      const faceFadeAnim = animations.find(a => a.element === face && a.keyframes.some(k => k.opacity === 0));
+      assert.ok(faceFadeAnim);
+      assert.equal(faceFadeAnim.timing.duration, READER_OPEN_DURATION * 0.55);
+      const shadowAnims = animations.filter(a => a.element === shadow);
+      assert.equal(shadowAnims.length, 1);
+      assert.equal(shadowAnims[0].keyframes[0].transform, undefined);
+      assert.ok(READER_FLIGHT_FAST_SETTLE_MS >= 270);
+      opening.cancel();
+    } finally {
+      window.HTMLElement.prototype.animate = originalAnimate;
+      globalThis.CSS = originalCSS;
+      source.remove();
+      layer.remove();
       mask.remove();
       backdrop.remove();
       underlay.remove();

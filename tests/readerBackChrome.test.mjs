@@ -314,3 +314,39 @@ test('快速甩动导致系统 BackEvent.progress 直接跳到 1 时仍保留回
   assert.equal(reader.currentBook, null);
   assert.equal(back.readerDismissing.value, false);
 }, { opening: false }));
+
+test('dismissToAnchor 播放标准书本关闭形变并执行自定义提交而不关闭阅读器保活状态', () => morphBackFixture(async ({
+  reader, back, clip, effects, finishEffects
+}) => {
+  const prevRaf = globalThis.requestAnimationFrame;
+  const rafQueue = [];
+  globalThis.requestAnimationFrame = cb => { rafQueue.push(cb); return rafQueue.length; };
+  const detailCover = document.createElement('div');
+  detailCover.style.borderTopLeftRadius = '18px';
+  detailCover.getBoundingClientRect = () => ({ left: 40, top: 80, right: 160, bottom: 250, width: 120, height: 170 });
+  document.body.append(detailCover);
+
+  try {
+    let committed = 0;
+    const started = back.dismissToAnchor(detailCover, () => { committed++; });
+    assert.equal(started, true);
+    assert.equal(back.readerDismissing.value, true);
+    assert.ok(clip.classList.contains('is-morphing'));
+    assert.equal(effects.length, 4);
+    // 1 帧 rAF 预热前动画处于暂停待发状态
+    assert.ok(effects.every(animation => animation.paused === true));
+    assert.equal(rafQueue.length, 1);
+
+    rafQueue.shift()(16);
+    assert.ok(effects.every(animation => animation.paused === false && animation.playbackRate > 0));
+    assert.equal(committed, 0);
+
+    await finishEffects();
+    assert.equal(committed, 1);
+    assert.equal(back.readerDismissing.value, false);
+    assert.ok(reader.currentBook, '只隐藏保活，不应清空 reader.currentBook');
+  } finally {
+    detailCover.remove();
+    globalThis.requestAnimationFrame = prevRaf;
+  }
+}, { opening: false }));

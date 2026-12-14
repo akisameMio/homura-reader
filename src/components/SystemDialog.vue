@@ -9,8 +9,19 @@
     @cancel.prevent="onCancelEvent"
     @click="onBackdropClick"
   >
-    <div ref="surfaceRef" class="system-dialog-surface" tabindex="-1" :style="surfaceStyle">
-      <header v-if="hasHeader" class="system-dialog-header" :class="{ 'has-back': !!backLabel }">
+    <div
+      ref="surfaceRef"
+      class="system-dialog-surface"
+      :class="{ 'has-header': hasHeader, 'has-footer': hasFooter }"
+      tabindex="-1"
+      :style="surfaceStyle"
+    >
+      <header
+        v-if="hasHeader"
+        ref="headerRef"
+        class="system-dialog-header"
+        :class="{ 'has-back': !!backLabel, 'is-frosted': hasTopOverflow }"
+      >
         <button
           v-if="backLabel"
           type="button"
@@ -23,15 +34,20 @@
           <MdIcon name="arrow_back" :size="20" />
         </button>
 
-        <M3Shape
-          v-if="icon"
-          class="system-dialog-hero-badge"
-          :name="resolvedShape"
-          :size="56"
-          :icon="icon"
-          :icon-size="24"
-          :tone="tone === 'danger' ? 'danger' : 'primary'"
-        />
+        <div v-if="icon" class="system-dialog-hero-badge-slot">
+          <Transition name="system-dialog-badge" type="transition">
+            <M3Shape
+              :key="`${resolvedShape}-${icon}-${tone}`"
+              class="system-dialog-hero-badge"
+              :class="{ 'is-breathing': busy && icon === 'update' }"
+              :name="resolvedShape"
+              :size="56"
+              :icon="icon"
+              :icon-size="24"
+              :tone="tone === 'danger' ? 'danger' : 'primary'"
+            />
+          </Transition>
+        </div>
 
         <h2 v-if="title" :id="titleId" class="system-dialog-title">{{ title }}</h2>
         <p v-if="subtitle" class="system-dialog-subtitle">{{ subtitle }}</p>
@@ -43,16 +59,25 @@
       <div class="system-dialog-body-shell">
         <DesktopScrollbar
           :target="bodyRef"
-          :inset-top="4"
-          :inset-bottom="6"
+          :inset-top="scrollbarInsetTop"
+          :inset-bottom="scrollbarInsetBottom"
           :disabled="!open"
         />
-        <div ref="bodyRef" class="system-dialog-body">
+        <div
+          ref="bodyRef"
+          class="system-dialog-body"
+          @scroll.passive="scheduleOverflowSync"
+        >
           <slot />
         </div>
       </div>
 
-      <footer v-if="hasFooter" class="system-dialog-footer">
+      <footer
+        v-if="hasFooter"
+        ref="footerRef"
+        class="system-dialog-footer"
+        :class="{ 'is-frosted': hasBottomOverflow }"
+      >
         <div v-if="$slots['footer-start']" class="system-dialog-footer-start">
           <slot name="footer-start" />
         </div>
@@ -136,14 +161,22 @@ const emit = defineEmits<{
 const slots = useSlots();
 const dialogRef = shallowRef<HTMLDialogElement | null>(null);
 const surfaceRef = shallowRef<HTMLElement | null>(null);
+const headerRef = shallowRef<HTMLElement | null>(null);
 const bodyRef = shallowRef<HTMLElement | null>(null);
+const footerRef = shallowRef<HTMLElement | null>(null);
 const cancelButtonRef = shallowRef<HTMLButtonElement | null>(null);
 const closing = ref(false);
+const headerHeight = ref(0);
+const footerHeight = ref(0);
+const hasTopOverflow = ref(false);
+const hasBottomOverflow = ref(false);
 let closeTimer = 0;
+let overflowSyncFrame = 0;
 let unregisterDialog: (() => void) | null = null;
+let chromeResizeObserver: ResizeObserver | null = null;
+let bodyMutationObserver: MutationObserver | null = null;
 
 const titleId = `system-dialog-title-${Math.random().toString(36).slice(2, 8)}`;
-const surfaceStyle = computed(() => ({ '--system-dialog-width': `${props.width}px` }));
 const resolvedShape = computed<M3ShapeName>(() => (
   props.shape || (props.tone === 'danger' ? 'soft-burst' : 'sunny')
 ));
@@ -153,10 +186,91 @@ const hasHeader = computed(() => (
 const hasFooter = computed(() => (
   !!props.cancelLabel || !!props.primaryAction || !!slots['footer-start'] || !!slots['footer-end']
 ));
+const surfaceStyle = computed(() => ({
+  '--system-dialog-width': `${props.width}px`,
+  ...(hasHeader.value && headerHeight.value > 0
+    ? { '--system-dialog-header-height': `${headerHeight.value}px` }
+    : {}),
+  ...(hasFooter.value && footerHeight.value > 0
+    ? { '--system-dialog-footer-height': `${footerHeight.value}px` }
+    : {})
+}));
+const scrollbarInsetTop = computed(() => (
+  hasHeader.value ? Math.max(20, headerHeight.value + 4) : 12
+));
+const scrollbarInsetBottom = computed(() => (
+  hasFooter.value ? Math.max(20, footerHeight.value + 4) : 12
+));
 
 function clearCloseTimer() {
   window.clearTimeout(closeTimer);
   closeTimer = 0;
+}
+
+function clearOverflowSyncFrame() {
+  if (overflowSyncFrame) {
+    window.cancelAnimationFrame(overflowSyncFrame);
+    overflowSyncFrame = 0;
+  }
+}
+
+function syncOverflowState() {
+  const el = bodyRef.value;
+  if (!el || !props.open) {
+    hasTopOverflow.value = false;
+    hasBottomOverflow.value = false;
+    return;
+  }
+  hasTopOverflow.value = el.scrollTop > 1;
+  hasBottomOverflow.value = el.scrollHeight - el.clientHeight - el.scrollTop > 1;
+}
+
+function scheduleOverflowSync() {
+  if (overflowSyncFrame) return;
+  overflowSyncFrame = window.requestAnimationFrame(() => {
+    overflowSyncFrame = 0;
+    syncOverflowState();
+  });
+}
+
+function measureChromeHeight(el: HTMLElement | null) {
+  if (!el) return 0;
+  return Math.round(el.offsetHeight || el.getBoundingClientRect().height || 0);
+}
+
+function syncChromeHeights() {
+  const nextHeader = hasHeader.value ? measureChromeHeight(headerRef.value) : 0;
+  const nextFooter = hasFooter.value ? measureChromeHeight(footerRef.value) : 0;
+  if (headerHeight.value !== nextHeader) headerHeight.value = nextHeader;
+  if (footerHeight.value !== nextFooter) footerHeight.value = nextFooter;
+  scheduleOverflowSync();
+}
+
+function disconnectChromeObserver() {
+  clearOverflowSyncFrame();
+  chromeResizeObserver?.disconnect();
+  chromeResizeObserver = null;
+  bodyMutationObserver?.disconnect();
+  bodyMutationObserver = null;
+}
+
+function connectChromeObserver() {
+  disconnectChromeObserver();
+  syncChromeHeights();
+  const header = headerRef.value;
+  const footer = footerRef.value;
+  const body = bodyRef.value;
+  if (typeof ResizeObserver !== 'undefined' && (header || footer || body)) {
+    chromeResizeObserver = new ResizeObserver(syncChromeHeights);
+    if (header) chromeResizeObserver.observe(header);
+    if (footer) chromeResizeObserver.observe(footer);
+    if (body) chromeResizeObserver.observe(body);
+  }
+  if (typeof MutationObserver !== 'undefined' && body) {
+    bodyMutationObserver = new MutationObserver(scheduleOverflowSync);
+    bodyMutationObserver.observe(body, { childList: true, subtree: true, characterData: true });
+  }
+  scheduleOverflowSync();
 }
 
 function releaseRegistration() {
@@ -183,6 +297,7 @@ function openNativeDialog() {
       surfaceRef.value?.focus({ preventScroll: true });
     }
   }
+  connectChromeObserver();
 }
 
 function closeNativeDialog() {
@@ -214,8 +329,20 @@ function closeNativeDialog() {
 watch(() => props.open, async () => {
   await nextTick();
   if (props.open) openNativeDialog();
-  else closeNativeDialog();
+  else {
+    disconnectChromeObserver();
+    closeNativeDialog();
+  }
 }, { immediate: true });
+
+watch(
+  [headerRef, footerRef, hasHeader, hasFooter, () => props.title, () => props.subtitle, () => props.icon],
+  () => {
+    if (!props.open) return;
+    connectChromeObserver();
+  },
+  { flush: 'post' }
+);
 
 function requestClose() {
   if (props.closeDisabled) return;
@@ -238,6 +365,7 @@ function onBackdropClick(event: MouseEvent) {
 
 onBeforeUnmount(() => {
   clearCloseTimer();
+  disconnectChromeObserver();
   const el = dialogRef.value;
   if (el?.open) el.close();
   releaseRegistration();
@@ -277,13 +405,18 @@ html[data-platform="android"] .system-dialog::backdrop {
 }
 
 .system-dialog-surface {
+  --system-dialog-surface: color-mix(in oklab, var(--md-surface-container) 78%, var(--md-surface-low));
+  --system-dialog-header-height: 132px;
+  --system-dialog-footer-height: 80px;
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   width: min(var(--system-dialog-width, 416px), calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
   overflow: hidden;
   border-radius: 28px;
-  background: color-mix(in oklab, var(--md-surface-container) 78%, var(--md-surface-low));
+  background: var(--system-dialog-surface);
   color: var(--md-on-surface);
   box-shadow:
     0 2px 6px -2px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent),
@@ -308,15 +441,72 @@ html[data-platform="android"] .system-dialog::backdrop {
     0 20px 46px -14px var(--md-shadow-color-soft);
 }
 
-/* Material 3 Expressive 居中徽章式头部 */
+/* Material 3 Expressive 悬浮磨砂头部：仅在上方有滚动溢出时激活，避免短弹窗出现边缘串色 */
 .system-dialog-header {
-  position: relative;
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 12;
   display: flex;
-  flex: none;
   flex-direction: column;
   align-items: center;
   text-align: center;
   padding: 28px 24px 16px;
+  pointer-events: none;
+}
+
+/* 毛玻璃层向内缩进（大于模糊半径），避免 WebKit 越过弹窗外框把外部深灰遮罩吸进左右/顶部边缘 */
+.system-dialog-header::before {
+  content: '';
+  position: absolute;
+  inset: 14px 16px -16px;
+  z-index: -2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms var(--md-ease-decelerate);
+}
+
+.system-dialog-header.is-frosted::before {
+  opacity: 1;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 54%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 54%, transparent 100%);
+}
+
+/* 纯色渐变遮帘铺满整个顶栏宽度，无 backdrop-filter，零边缘串色 */
+.system-dialog-header::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 -18px;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    to bottom,
+    var(--system-dialog-surface) 0%,
+    var(--system-dialog-surface) 24%,
+    color-mix(in oklab, var(--system-dialog-surface) 80%, transparent) 52%,
+    color-mix(in oklab, var(--system-dialog-surface) 38%, transparent) 78%,
+    transparent 100%
+  );
+  transition: opacity 180ms var(--md-ease-decelerate);
+}
+
+.system-dialog-header.is-frosted::after {
+  opacity: 1;
+}
+
+:global(html[data-android-webview]) .system-dialog-header.is-frosted::before {
+  display: none;
+}
+
+:global(html[data-android-webview]) .system-dialog-header::after {
+  background: linear-gradient(
+    to bottom,
+    var(--system-dialog-surface) 0%,
+    color-mix(in oklab, var(--system-dialog-surface) 88%, transparent) 68%,
+    transparent 100%
+  );
 }
 
 .system-dialog-header.has-back {
@@ -336,6 +526,7 @@ html[data-platform="android"] .system-dialog::backdrop {
   border-radius: 999px;
   background: transparent;
   color: var(--md-on-surface-variant);
+  pointer-events: auto;
   cursor: pointer;
   transition:
     background-color 160ms var(--md-ease-decelerate),
@@ -364,8 +555,44 @@ html[data-platform="android"] .system-dialog::backdrop {
   transform: scale(0.92);
 }
 
-.system-dialog-hero-badge {
+.system-dialog-hero-badge-slot {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
   margin-bottom: 14px;
+}
+
+.system-dialog-hero-badge {
+  grid-area: 1 / 1;
+}
+
+.system-dialog-hero-badge.is-breathing {
+  animation: system-dialog-badge-breathe 2.2s ease-in-out infinite;
+}
+
+.system-dialog-badge-enter-active {
+  transition:
+    opacity 180ms var(--md-ease-decelerate),
+    transform 240ms var(--md-ease-expressive);
+}
+
+.system-dialog-badge-leave-active {
+  animation: none !important;
+  pointer-events: none;
+  transition:
+    opacity 120ms var(--md-ease-accelerate),
+    transform 120ms var(--md-ease-accelerate);
+}
+
+.system-dialog-badge-enter-from {
+  opacity: 0;
+  transform: scale(0.82);
+}
+
+.system-dialog-badge-leave-to {
+  opacity: 0;
+  transform: scale(0.86);
 }
 
 .system-dialog-title {
@@ -406,9 +633,19 @@ html[data-platform="android"] .system-dialog::backdrop {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 24px 6px;
+  padding: 24px 24px 24px;
   scrollbar-width: none;
   -ms-overflow-style: none;
+}
+
+.system-dialog-surface.has-header .system-dialog-body {
+  padding-top: var(--system-dialog-header-height);
+  scroll-padding-top: calc(var(--system-dialog-header-height) + 8px);
+}
+
+.system-dialog-surface.has-footer .system-dialog-body {
+  padding-bottom: calc(var(--system-dialog-footer-height) + 4px);
+  scroll-padding-bottom: calc(var(--system-dialog-footer-height) + 12px);
 }
 
 .system-dialog-body::-webkit-scrollbar {
@@ -473,14 +710,72 @@ html[data-platform="android"] .system-dialog::backdrop {
   outline-offset: -3px;
 }
 
-/* Material 3 Expressive 右对齐底部操作区 */
+/* Material 3 Expressive 悬浮磨砂底栏：仅在下方有滚动溢出时激活，避免短弹窗出现边缘串色 */
 .system-dialog-footer {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 12;
   display: flex;
-  flex: none;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
   padding: 18px 24px 22px;
+  pointer-events: none;
+}
+
+/* 毛玻璃层向内缩进（大于模糊半径），避免 WebKit 越过弹窗外框把外部深灰遮罩吸进左右/底部边缘 */
+.system-dialog-footer::before {
+  content: '';
+  position: absolute;
+  inset: -16px 16px 14px;
+  z-index: -2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms var(--md-ease-decelerate);
+}
+
+.system-dialog-footer.is-frosted::before {
+  opacity: 1;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  -webkit-mask-image: linear-gradient(to top, #000 56%, transparent 100%);
+  mask-image: linear-gradient(to top, #000 56%, transparent 100%);
+}
+
+/* 纯色渐变遮帘铺满整个底栏宽度，无 backdrop-filter，零边缘串色 */
+.system-dialog-footer::after {
+  content: '';
+  position: absolute;
+  inset: -18px 0 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    to top,
+    var(--system-dialog-surface) 0%,
+    var(--system-dialog-surface) 24%,
+    color-mix(in oklab, var(--system-dialog-surface) 80%, transparent) 52%,
+    color-mix(in oklab, var(--system-dialog-surface) 38%, transparent) 78%,
+    transparent 100%
+  );
+  transition: opacity 180ms var(--md-ease-decelerate);
+}
+
+.system-dialog-footer.is-frosted::after {
+  opacity: 1;
+}
+
+:global(html[data-android-webview]) .system-dialog-footer.is-frosted::before {
+  display: none;
+}
+
+:global(html[data-android-webview]) .system-dialog-footer::after {
+  background: linear-gradient(
+    to top,
+    var(--system-dialog-surface) 0%,
+    color-mix(in oklab, var(--system-dialog-surface) 88%, transparent) 68%,
+    transparent 100%
+  );
 }
 
 .system-dialog-footer-start {
@@ -489,6 +784,7 @@ html[data-platform="android"] .system-dialog::backdrop {
   gap: 4px;
   min-width: 0;
   margin-inline-end: auto;
+  pointer-events: auto;
 }
 
 .system-dialog-footer-end {
@@ -496,6 +792,7 @@ html[data-platform="android"] .system-dialog::backdrop {
   flex: none;
   align-items: center;
   gap: 8px;
+  pointer-events: auto;
 }
 
 .system-dialog-text-btn,
@@ -564,8 +861,9 @@ html[data-platform="android"] .system-dialog::backdrop {
   transition:
     border-radius 240ms var(--md-ease-expressive),
     transform 200ms var(--md-ease-expressive),
-    background-color 160ms var(--md-ease-decelerate),
-    opacity 160ms var(--md-ease-decelerate);
+    background-color 220ms var(--md-ease-decelerate),
+    color 220ms var(--md-ease-decelerate),
+    opacity 220ms var(--md-ease-decelerate);
 }
 
 .system-dialog-action.is-primary {
@@ -642,11 +940,19 @@ html[data-platform="android"] .system-dialog::backdrop {
   to { opacity: 0; }
 }
 
+@keyframes system-dialog-badge-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.045); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .system-dialog::backdrop,
   .system-dialog.is-closing::backdrop,
   .system-dialog-surface,
   .system-dialog.is-closing .system-dialog-surface,
+  .system-dialog-hero-badge.is-breathing,
+  .system-dialog-badge-enter-active,
+  .system-dialog-badge-leave-active,
   .system-dialog-back,
   .system-dialog-text-btn,
   .system-dialog-action {

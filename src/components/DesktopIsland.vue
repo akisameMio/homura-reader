@@ -366,9 +366,6 @@ const surfaceTitle = computed(() => {
     if (importStatus.value === 'cancelled') return t('导入已停止');
     return t('导入结果');
   }
-  if (updateStatus.value === 'downloading') return t('正在下载更新');
-  if (updateStatus.value === 'downloaded') return t('下载完成');
-  if (updateStatus.value === 'loading') return t('检查更新');
   return t('软件更新');
 });
 const showProgressRing = computed(() => (

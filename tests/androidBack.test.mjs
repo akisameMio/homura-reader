@@ -464,3 +464,93 @@ test('Android 原生插件守卫主线程调度、预见式返回优先级与压
   assert.match(archivePlugin, /ensurePdfPageFile/);
   assert.match(archivePlugin, /schedulePdfPrefetch/);
 });
+
+test('展开锁定或异步注销窗口期内漏进的陈旧预测手势绝不误触「再按一次退出」', async () => {
+  let nativeHandler = null;
+  let toasts = 0;
+  let movedToBackground = 0;
+  let dismissCalls = 0;
+  let hasOverlay = false;
+  window.__TAURI__ = {
+    app: {
+      onBackButtonPress: async () => ({ unregister: async () => {} }),
+      exit: async () => {}
+    },
+    core: {
+      Channel: class { constructor(handler) { this.handler = handler; } },
+      async invoke(command, args) {
+        if (command.endsWith('|supported')) return { supported: true };
+        if ((command.endsWith('|enable') || command.endsWith('|disable')) && args?.handler) {
+          nativeHandler = args.handler.handler;
+        }
+        if (command === 'plugin:android-toast|show') toasts++;
+        if (command === 'plugin:android-predictive-back|moveToBackground') {
+          movedToBackground++;
+          return { moved: true };
+        }
+      }
+    }
+  };
+  const { createApp, h, reactive, ref } = await import('vue');
+  const { useAndroidBackExit } = await import('../src/composables/useAndroidBackExit.ts');
+  const reader = reactive({ currentBook: null });
+  const detailReady = ref(false);
+  const detailPhases = [];
+  const app = createApp({
+    setup() {
+      useAndroidBackExit(reader, () => {
+        dismissCalls++;
+        return hasOverlay;
+      }, {
+        enabled: () => detailReady.value,
+        handle: event => detailPhases.push(event.phase)
+      });
+      return () => h('div');
+    }
+  });
+  app.mount('#app');
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    await tick();
+    // 1. 详情页展开未落定或退场异步注销窗口期内，陈旧的 started -> progressed -> invoked 不能触发退出提示
+    nativeHandler({ phase: 'started' });
+    nativeHandler({ phase: 'progressed', progress: 0.35 });
+    nativeHandler({ phase: 'invoked' });
+    assert.deepEqual(detailPhases, []);
+    assert.equal(dismissCalls, 1);
+    assert.equal(toasts, 0);
+    assert.equal(movedToBackground, 0);
+
+    // 2. 下层仍有浮层时，陈旧手势 invoked 仍可安全交给 dismissOverlay 消费
+    hasOverlay = true;
+    nativeHandler({ phase: 'started' });
+    nativeHandler({ phase: 'invoked' });
+    assert.equal(dismissCalls, 2);
+    assert.equal(toasts, 0);
+
+    // 3. 回到主页后真正的兜底返回（无 started 阶段）仍正常触发「再按一次退出」与退回后台
+    hasOverlay = false;
+    nativeHandler({ phase: 'invoked' });
+    assert.equal(toasts, 1);
+    assert.equal(movedToBackground, 0);
+    nativeHandler({ phase: 'invoked' });
+    await tick();
+    assert.equal(movedToBackground, 1);
+  } finally {
+    app.unmount();
+  }
+});
+
+test('书库详情、书本详情与设置二级页在展开落定前均锁定返回手势', () => {
+  const srcRoot = new URL('../src/components/', import.meta.url);
+  const collectionSrc = readFileSync(new URL('CollectionDetailView.vue', srcRoot), 'utf8');
+  const bookSrc = readFileSync(new URL('BookDetailView.vue', srcRoot), 'utf8');
+  const settingsSrc = readFileSync(new URL('SettingsView.vue', srcRoot), 'utf8');
+
+  assert.match(collectionSrc, /function canUsePredictiveBack\(\)\s*\{\s*return !!activeId\.value && settled\.value && !preparing\.value/);
+  assert.match(collectionSrc, /preparing\.value \|\| !settled\.value \|\| returning\.value/);
+  assert.match(bookSrc, /function canUsePredictiveBack\(\)\s*\{\s*return !!entry\.value && settled\.value && !preparing\.value/);
+  assert.match(bookSrc, /preparing\.value \|\| !settled\.value \|\| returning\.value/);
+  assert.match(settingsSrc, /function canUsePredictiveBack\(\)\s*\{\s*return !!activeSection\.value && !openingAnchor\.value && !returningDetail\.value/);
+  assert.match(settingsSrc, /if \(openingAnchor\.value \|\| returningDetail\.value\) return true;/);
+});

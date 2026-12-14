@@ -19,6 +19,7 @@ export function useShortcuts(
   const ui = useUiStore();
 
   function onKeydown(e: KeyboardEvent) {
+    if (e.defaultPrevented) return;
     if (opening()) {
       if (e.key === 'Escape') {
         e.preventDefault();

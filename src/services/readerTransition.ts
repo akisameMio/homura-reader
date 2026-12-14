@@ -3,6 +3,7 @@
    ========================================================================== */
 
 import {
+  createSpringLinearEasing,
   evalLinearStops,
   parseLinearEasing,
   prefersReducedMotion,
@@ -10,15 +11,28 @@ import {
 } from './spring.ts';
 import { isAndroid } from './platform.ts';
 
-const OPEN_EASE = 'cubic-bezier(0.27, 0.68, 0.42, 1)';
+export const READER_FLIGHT_SPRING = { stiffness: 140, damping: 1, epsilon: 0.01, samples: 32 } as const;
+export const READER_OPEN_SPRING = { stiffness: 155, damping: 1, epsilon: 0.01, samples: 32 } as const;
+export const READER_CLOSE_SPRING = { stiffness: 260, damping: 1, epsilon: 0.01, samples: 32 } as const;
+const READER_FLIGHT_CURVE = createSpringLinearEasing(READER_FLIGHT_SPRING);
+const READER_OPEN_CURVE = createSpringLinearEasing(READER_OPEN_SPRING);
+const READER_CLOSE_CURVE = createSpringLinearEasing(READER_CLOSE_SPRING);
+
+export const READER_FLIGHT_DURATION = READER_FLIGHT_CURVE.duration;
+export const READER_OPEN_DURATION = READER_OPEN_CURVE.duration;
+export const READER_CLOSE_DURATION = READER_CLOSE_CURVE.duration;
+export const READER_FLIGHT_EASE = READER_FLIGHT_CURVE.easing;
+export const READER_OPEN_EASE = READER_OPEN_CURVE.easing;
+export const READER_CLOSE_EASE = READER_CLOSE_CURVE.easing;
+export const READER_OPEN_EASE_FALLBACK = 'cubic-bezier(0.27, 0.68, 0.42, 1)';
+export const READER_CLOSE_EASE_FALLBACK = 'cubic-bezier(0.35, 0.12, 0.45, 1)';
 const EXIT_EASE = 'cubic-bezier(0.4, 0, 0.2, 1)';
-const SHELF_FLIGHT_MS = 610;
 export const READER_BACKDROP_ENTER_MS = 140;
 export const READER_ERROR_SETTLE_MS = 220;
 export const READER_OPEN_SPRINT_MS = 105;
 export const READER_OPEN_FAST_MS = 80;
 export const READER_OPEN_CLEAR_MS = 108;
-const EXPAND_MS = 450;
+export const READER_FLIGHT_FAST_SETTLE_MS = 280;
 const ERROR_COVER_EXIT_MS = 180;
 const ERROR_SURFACE_ENTER_MS = 240;
 const ERROR_SURFACE_DELAY_MS = 70;
@@ -44,8 +58,8 @@ function evalCubicBezier(t: number, x1: number, y1: number, x2: number, y2: numb
   return ((ay * s + by) * s + cy) * s;
 }
 
-// 解析求解 OPEN_EASE (0.27, 0.68, 0.42, 1)，用于反缩放关键帧与无回流位置估算。
-function evalOpenEase(t: number) {
+// 解析求解 READER_OPEN_EASE_FALLBACK (0.27, 0.68, 0.42, 1)，用于降级时的反缩放关键帧与无回流位置估算。
+function evalOpenEaseFallback(t: number) {
   return evalCubicBezier(t, 0.27, 0.68, 0.42, 1);
 }
 
@@ -57,15 +71,19 @@ function resolveEasingEvaluator(easing: string) {
     if (stops) return (t: number) => evalLinearStops(stops, Math.max(0, Math.min(1, t)));
   }
   const match = /^cubic-bezier\(\s*([\d.+-]+)\s*,\s*([\d.+-]+)\s*,\s*([\d.+-]+)\s*,\s*([\d.+-]+)\s*\)$/i.exec(trimmed);
-  if (!match) return evalOpenEase;
+  if (!match) return evalOpenEaseFallback;
   const [, x1, y1, x2, y2] = match.map(Number);
-  if (![x1, y1, x2, y2].every(Number.isFinite)) return evalOpenEase;
+  if (![x1, y1, x2, y2].every(Number.isFinite)) return evalOpenEaseFallback;
   return (t: number) => evalCubicBezier(t, x1, y1, x2, y2);
 }
 
+export function resolveReaderEasing(easing: string, fallback = READER_OPEN_EASE_FALLBACK): string {
+  if (!easing.trim().startsWith('linear(')) return easing;
+  return supportsLinearEasing() ? easing : fallback;
+}
+
 function resolveFlightEasing(easing: string) {
-  if (easing.trim().startsWith('linear(') && !supportsLinearEasing()) return OPEN_EASE;
-  return easing;
+  return resolveReaderEasing(easing, READER_OPEN_EASE_FALLBACK);
 }
 
 export function advanceReaderProgress(display: number, rendering: boolean, dt: number, trickle: boolean) {
@@ -158,16 +176,39 @@ export function playShelfToReaderSplash(source: HTMLElement, target: HTMLElement
     willChange: 'transform',
     ...(lowPower
       ? { boxShadow: 'var(--rlp-flight-box-shadow)', borderRadius: `${targetRadius}px`, overflow: 'hidden' }
-      : { filter: 'var(--rlp-flight-shadow)' })
+      : {})
   });
+  // 桌面端改用静态阴影层，避免 WKWebView 在飞行期间每帧重算 filter: drop-shadow。
+  if (!lowPower) {
+    const shadowLayer = document.createElement('div');
+    shadowLayer.className = 'rlp-flying-shadow';
+    shadowLayer.setAttribute('aria-hidden', 'true');
+    Object.assign(shadowLayer.style, {
+      position: 'absolute',
+      inset: '0',
+      borderRadius: `${targetRadius}px`,
+      boxShadow: 'var(--rlp-flight-box-shadow)',
+      pointerEvents: 'none',
+      zIndex: '0'
+    });
+    flight.append(shadowLayer);
+  }
   const face = target.cloneNode(true) as HTMLElement;
-  Object.assign(face.style, { width: '100%', height: '100%', borderRadius: '0' });
+  Object.assign(face.style, {
+    position: 'relative',
+    zIndex: '1',
+    width: '100%',
+    height: '100%',
+    borderRadius: '0'
+  });
   flight.append(face);
   layer.append(flight);
 
   const sourceOpacity = source.style.opacity;
   const targetOpacity = target.style.opacity;
-  const timing = { duration: SHELF_FLIGHT_MS, easing: OPEN_EASE, fill: 'both' } as const;
+  const flightEase = resolveReaderEasing(READER_FLIGHT_EASE);
+  const evalFlightEase = resolveEasingEvaluator(flightEase);
+  const timing = { duration: READER_FLIGHT_DURATION, easing: flightEase, fill: 'both' } as const;
   let movement: Animation;
   let secondary: Animation | null = null;
   let sampledEase = false;
@@ -188,7 +229,7 @@ export function playShelfToReaderSplash(source: HTMLElement, target: HTMLElement
       const flightFrames: Keyframe[] = [];
       const faceFrames: Keyframe[] = [];
       for (let i = 0; i <= steps; i++) {
-        const u = evalOpenEase(i / steps);
+        const u = evalFlightEase(i / steps);
         const sx = sx0 + (1 - sx0) * u;
         const sy = sy0 + (1 - sy0) * u;
         const s = scale + (1 - scale) * u;
@@ -199,19 +240,24 @@ export function playShelfToReaderSplash(source: HTMLElement, target: HTMLElement
           transform: `scale(${s / sx}, ${s / sy})`
         });
       }
-      const sampledTiming = { duration: SHELF_FLIGHT_MS, easing: 'linear', fill: 'both' } as const;
+      const sampledTiming = { duration: READER_FLIGHT_DURATION, easing: 'linear', fill: 'both' } as const;
       movement = flight.animate(flightFrames, sampledTiming);
       secondary = face.animate(faceFrames, sampledTiming);
     }
   } else {
     movement = flight.animate([
-      { transform: `translate(${x}px, ${y}px) scale(${scale})` },
-      { transform: 'translate(0, 0) scale(1)' }
+      { transform: `translate3d(${x}px, ${y}px, 0px) scale(${scale})` },
+      { transform: 'translate3d(0px, 0px, 0px) scale(1)' }
     ], timing);
-    secondary = face.animate([
-      { clipPath: `inset(${clipY}px ${clipX}px round ${sourceRadius / scale}px)` },
-      { clipPath: `inset(0px 0px round ${targetRadius}px)` }
-    ], timing);
+    if (Math.max(clipX, clipY) < 1.5 && Math.abs(sourceRadius / scale - targetRadius) < 2) {
+      face.style.borderRadius = `${targetRadius}px`;
+      face.style.overflow = 'hidden';
+    } else {
+      secondary = face.animate([
+        { clipPath: `inset(${clipY}px ${clipX}px round ${sourceRadius / scale}px)` },
+        { clipPath: `inset(0px 0px round ${targetRadius}px)` }
+      ], timing);
+    }
   }
   source.style.opacity = '0';
   target.style.opacity = '0';
@@ -236,7 +282,7 @@ export function playShelfToReaderSplash(source: HTMLElement, target: HTMLElement
     get bottom() {
       const progress = movement.effect?.getComputedTiming?.().progress;
       if (typeof progress === 'number' && Number.isFinite(progress)) {
-        const eased = sampledEase ? evalOpenEase(progress) : progress;
+        const eased = sampledEase ? evalFlightEase(progress) : progress;
         return fromBottom + (toBottom - fromBottom) * eased;
       }
       return flight.isConnected ? flight.getBoundingClientRect().bottom : toBottom;
@@ -260,7 +306,7 @@ export function playSharedCoverFlight({
   fromRect,
   toRect,
   duration = 420,
-  easing = OPEN_EASE,
+  easing = READER_OPEN_EASE,
   shadowBox = '0 8px 22px -10px color-mix(in oklab, var(--md-shadow-color-soft) 38%, transparent)',
   shadowFrom,
   shadowTo,
@@ -677,8 +723,10 @@ export function playReaderOpening({
     restore.push(() => element.style.setProperty(property, original));
   }
 
-  function animate(element: HTMLElement, keyframes: Keyframe[], duration = EXPAND_MS) {
-    const animation = element.animate(keyframes, { duration: forced ? 0 : duration, easing: OPEN_EASE, fill: 'both' });
+  const openEase = resolveReaderEasing(READER_OPEN_EASE);
+
+  function animate(element: HTMLElement, keyframes: Keyframe[], duration = READER_OPEN_DURATION) {
+    const animation = element.animate(keyframes, { duration: forced ? 0 : duration, easing: openEase, fill: 'both' });
     animation.finished.catch(() => {});
     animations.push(animation);
     return animation;
@@ -770,7 +818,7 @@ export function playReaderOpening({
         setStyle(shared.target, 'opacity', '0');
         setStyle(mask, 'clip-path', 'none');
         setStyle(mask, 'opacity', '1');
-        animate(backdrop, [{ opacity: 1 }, { opacity: 0 }], EXPAND_MS * 0.65);
+        animate(backdrop, [{ opacity: 1 }, { opacity: 0 }], READER_OPEN_DURATION * 0.65);
         animate(face, [
           { transform: 'translate3d(0px, 0px, 0px) scale(1, 1)' },
           { transform: `translate3d(${to.left - from.left}px, ${to.top - from.top}px, 0px) scale(${to.width / from.width}, ${to.height / from.height})` }
@@ -782,7 +830,7 @@ export function playReaderOpening({
             { clipPath: endClip }
           ]);
         }
-        animate(shadow, [{ opacity: 1 }, { opacity: 0 }], Math.round(EXPAND_MS * 0.35));
+        animate(shadow, [{ opacity: 1 }, { opacity: 0 }], Math.round(READER_OPEN_DURATION * 0.35));
       } else {
         const originX = from.left + from.width / 2 - bounds.left;
         const originY = from.top + from.height / 2 - bounds.top;
@@ -791,23 +839,23 @@ export function playReaderOpening({
         setStyle(backdrop, 'visibility', 'hidden');
         setStyle(underlay, 'visibility', 'visible');
         const tint = underlay.firstElementChild;
-        if (tint instanceof HTMLElement) animate(tint, [{ opacity: 1 }, { opacity: 0 }], Math.round(EXPAND_MS * 0.55));
+        if (tint instanceof HTMLElement) animate(tint, [{ opacity: 1 }, { opacity: 0 }], Math.round(READER_OPEN_DURATION * 0.55));
         animate(mask, [
           { transform: 'translate3d(0px, 0px, 0px) scale(0.92)' },
           { transform: 'translate3d(0px, 0px, 0px) scale(1)' }
-        ], Math.round(EXPAND_MS * 0.85));
-        animate(mask, [{ opacity: 0 }, { opacity: 1 }], Math.round(EXPAND_MS * 0.55));
+        ], Math.round(READER_OPEN_DURATION * 0.85));
+        animate(mask, [{ opacity: 0 }, { opacity: 1 }], Math.round(READER_OPEN_DURATION * 0.55));
         animate(face, [
           { transform: 'translate3d(0px, 0px, 0px) scale(1)' },
           { transform: 'translate3d(0px, 0px, 0px) scale(1.16)' }
-        ], Math.round(EXPAND_MS * 0.5));
-        animate(face, [{ opacity: 1 }, { opacity: 0 }], Math.round(EXPAND_MS * 0.42));
-        animate(shadow, [{ opacity: 1 }, { opacity: 0 }], Math.round(EXPAND_MS * 0.35));
+        ], Math.round(READER_OPEN_DURATION * 0.5));
+        animate(face, [{ opacity: 1 }, { opacity: 0 }], Math.round(READER_OPEN_DURATION * 0.52));
+        animate(shadow, [{ opacity: 1 }, { opacity: 0 }], Math.round(READER_OPEN_DURATION * 0.35));
       }
     } else {
       const movement = [
-        { transform: 'translate(0px, 0px) scale(1, 1)' },
-        { transform: `translate(${to.left - from.left}px, ${to.top - from.top}px) scale(${to.width / from.width}, ${to.height / from.height})` }
+        { transform: 'translate3d(0px, 0px, 0px) scale(1, 1)' },
+        { transform: `translate3d(${to.left - from.left}px, ${to.top - from.top}px, 0px) scale(${to.width / from.width}, ${to.height / from.height})` }
       ];
       const crop = [
         { clipPath: `inset(0px round ${radius}px)` },
@@ -827,7 +875,7 @@ export function playReaderOpening({
         // 展开时只绘制加载封面。真实首屏仍留在原来的阅读层和位置。
         setStyle(shared.target, 'opacity', '0');
         setStyle(mask, 'clip-path', FULL_CLIP);
-        animate(backdrop, [{ opacity: 1 }, { opacity: 0 }], EXPAND_MS * 0.65);
+        animate(backdrop, [{ opacity: 1 }, { opacity: 0 }], READER_OPEN_DURATION * 0.65);
       } else {
         animate(mask, [
           { clipPath: clipFrom(from, bounds, radius) },
@@ -836,15 +884,15 @@ export function playReaderOpening({
         setStyle(backdrop, 'visibility', 'hidden');
         setStyle(underlay, 'visibility', 'visible');
         const tint = underlay.firstElementChild;
-        if (tint instanceof HTMLElement) animate(tint, [{ opacity: 1 }, { opacity: 0 }], EXPAND_MS * 0.55);
-        animate(face, [{ opacity: 1 }, { opacity: 0 }], EXPAND_MS * 0.45);
+        if (tint instanceof HTMLElement) animate(tint, [{ opacity: 1 }, { opacity: 0 }], READER_OPEN_DURATION * 0.55);
+        animate(face, [{ opacity: 1 }, { opacity: 0 }], READER_OPEN_DURATION * 0.55);
       }
 
       setStyle(face, 'border-radius', '0px');
       animate(face, movement);
-      animate(face, crop);
-      animate(shadow, movement);
-      animate(shadow, [{ opacity: 1 }, { opacity: 0 }], EXPAND_MS * 0.55);
+      if (radius > 0 || endLocalRadius > 0) animate(face, crop);
+      // 阴影仅原地淡出，避免 WKWebView 把 box-shadow 放大近 10 倍造成全屏瓦片重绘掉帧。
+      animate(shadow, [{ opacity: 1 }, { opacity: 0 }], Math.round(READER_OPEN_DURATION * 0.35));
     }
     await Promise.all(animations.slice(start).map(animation => animation.finished));
     if (lowPower && shared && copy && !paint.signal.aborted) {
@@ -968,7 +1016,7 @@ export function playReaderErrorReveal({
     animate(errorSurface, [
       { opacity: 0, transform: 'translate3d(0px, 10px, 0px) scale(0.96)' },
       { opacity: 1, transform: 'translate3d(0px, 0px, 0px) scale(1)' }
-    ], { duration: ERROR_SURFACE_ENTER_MS, delay: ERROR_SURFACE_DELAY_MS, easing: OPEN_EASE });
+    ], { duration: ERROR_SURFACE_ENTER_MS, delay: ERROR_SURFACE_DELAY_MS, easing: resolveReaderEasing(READER_OPEN_EASE) });
 
     await Promise.all(animations.slice(start).map(animation => animation.finished));
     await waitForOpeningPaint(paint.signal);

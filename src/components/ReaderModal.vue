@@ -2,7 +2,7 @@
   <!-- Reader Fullscreen Modal · 沉浸式：工具栏浮在画布上，默认自动隐藏 -->
   <div
     class="reader-dismiss-layer reader-surface fixed inset-0 z-50 flex flex-col"
-    :style="reader.currentBook ? undefined : { display: 'none' }"
+    :style="reader.currentBook && !hiddenUnderDetail ? undefined : { display: 'none' }"
     :data-reader-mode="theme.readerSurfaceMode"
     :inert="opening || ui.readerBookDetailOpen"
   >
@@ -173,6 +173,7 @@ import { useI18n } from '../composables/useI18n.ts';
 
 const props = defineProps({
   opening: Boolean,
+  hiddenUnderDetail: Boolean,
   nativePredictiveBackSupported: Boolean,
   resolveExitAnchor: Function as PropType<(bookId: string) => HTMLElement | null>,
   settleOpening: Function as PropType<() => boolean>
@@ -223,6 +224,7 @@ const {
   onPointerCancel: onBackPointerCancel,
   onPointerLostCapture: onBackPointerLostCapture,
   dismissWithPredictiveBack,
+  dismissToAnchor,
   readerDismissing
 } = useReaderBackDismiss(reader, ui, isOpening, cancelOpening, {
   getClipEl: () => clipEl.value,
@@ -435,9 +437,9 @@ function setReaderScrollLock(locked: boolean) {
   html.style.removeProperty('--homura-reader-fab-offset');
 }
 
-// 确认退出时即恢复书架标题栏，与退场动画同帧开始；取消返回手势仍保留阅读配色。
-watch([() => !!reader.currentBook, readerDismissing], ([active, dismissing]) => {
-  theme.setReaderActive(active && !dismissing);
+// 确认退出或隐藏保活在详情页下方时即恢复书架标题栏，与退场动画同帧开始；取消返回手势仍保留阅读配色。
+watch([() => !!reader.currentBook, readerDismissing, () => props.hiddenUnderDetail], ([active, dismissing, hidden]) => {
+  theme.setReaderActive(active && !dismissing && !hidden);
 }, { immediate: true, flush: 'sync' });
 
 // 加载首帧即收起根滚动条，飞行落点与揭幕后的视口共用同一宽度。
@@ -460,4 +462,5 @@ onBeforeUnmount(() => {
 
 useShortcuts(reader, viewportRef, dismissWithPredictiveBack, isOpening, cancelOpening, coverSlide);
 useVolumeKeys(reader, ui, isOpening);
+defineExpose({ dismissToAnchor });
 </script>

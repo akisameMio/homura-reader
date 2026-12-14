@@ -1273,8 +1273,15 @@ function openSubCollection(id: string) {
 
 function closeToCover() {
   if (!activeId.value || returning.value) return;
+  cancelOpenFrame();
   const fromGesture = gestureStart !== null && !!motion;
-  if (!fromGesture) stopCoverFlight();
+  if (!fromGesture) {
+    stopCoverFlight();
+    if (motion) {
+      motion.destroy();
+      motion = null;
+    }
+  }
   moreMenuOpen.value = false;
   closeSelection();
   holdCover();
@@ -1304,7 +1311,7 @@ function dismissBack() {
     closeSelection();
     return true;
   }
-  if (props.blocked || busy.value || returning.value || backRequested || pendingShelfDialog.value) return true;
+  if (props.blocked || busy.value || preparing.value || !settled.value || returning.value || backRequested || pendingShelfDialog.value) return true;
   if (readHistoryId() === activeId.value) {
     backRequested = true;
     try { window.history.back(); } catch (error) {
@@ -1340,7 +1347,7 @@ function dismissBack() {
 
 function leaveDetail(navigate: () => void) {
   if (!activeId.value) return false;
-  if (busy.value || pendingShelfDialog.value) return true;
+  if (busy.value || preparing.value || !settled.value || returning.value || pendingShelfDialog.value) return true;
   moreMenuOpen.value = false;
   closeSelection();
   afterReturn = navigate;
@@ -1370,7 +1377,7 @@ function restoreFromHistory() {
 }
 
 function canUsePredictiveBack() {
-  return !!activeId.value && !collection.value?.parentId && !props.blocked && !busy.value
+  return !!activeId.value && settled.value && !preparing.value && !collection.value?.parentId && !props.blocked && !busy.value
     && !pendingShelfDialog.value && !backRequested && !returning.value && !selecting.value && !moreMenuOpen.value;
 }
 
@@ -1391,7 +1398,7 @@ function onPredictiveBack(event: NativeBackEvent) {
       const nextProgress = scalePredictiveBackProgress(event.progress ?? 0, gestureStart);
       motion?.seek(nextProgress);
       coverFlight?.seek(nextProgress);
-    } else if (event.phase === 'cancelled') {
+    } else if (event.phase === 'cancelled' && gestureStart !== null) {
       const currentProgress = motion?.pause() ?? 0;
       gestureStart = null;
       const cancelDuration = Math.max(160, Math.round(currentProgress * DETAIL_OPEN_DURATION));

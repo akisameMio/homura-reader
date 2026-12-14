@@ -727,6 +727,7 @@ const props = defineProps({
 const emit = defineEmits<{
   'detail-change': [open: boolean];
   'close-reader-detail': [];
+  'resume-reader': [id: string, cover: HTMLElement | null];
   'back-to-shelf': [];
   'deleted-book': [id: string];
   read: [id: string, cover: HTMLElement | null, options?: { targetSourcePath?: string; targetFragment?: string }];
@@ -1420,39 +1421,44 @@ function finishReaderOverlayClose() {
 
 function closeFromReader(immediate = false) {
   if (!readerOverlay.value) return false;
-  if (readerOverlayLeaving.value) {
-    if (immediate) finishReaderOverlayClose();
-    return true;
-  }
   moreMenuOpen.value = false;
   editingInfo.value = false;
   editingCover.value = false;
   coverDragActive.value = false;
-  const reduceMotion = typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (immediate || reduceMotion) {
+  if (immediate) {
     finishReaderOverlayClose();
     return true;
   }
-  readerOverlayLeaving.value = true;
-  readerOverlayTimer = window.setTimeout(finishReaderOverlayClose, 185);
+  // 非立即关闭（如 Esc / 系统返回）联动阅读器标准恢复开书动画，不再走旧淡出。
+  emit('resume-reader', book.value?.id ?? '', heroCoverEl.value);
   return true;
 }
 
-function closeToShelfFromReader() {
+function closeToShelfFromReader(targetOrigin?: HTMLElement | null) {
   if (!readerOverlay.value || busy.value || pendingShelfDialog.value) return false;
   const hadShelfDetail = readerOverlayWasOpen;
   const currentId = entry.value?.id;
+  if (targetOrigin !== undefined) origin = targetOrigin;
+  else if (origin && !origin.isConnected) origin = null;
+  window.clearTimeout(readerOverlayTimer);
+  readerOverlayTimer = undefined;
+  readerOverlay.value = false;
+  readerOverlayLeaving.value = false;
   readerOverlayWasOpen = false;
-  if (hadShelfDetail) {
-    if (currentId && readHistoryId() === currentId) {
-      const state = { ...window.history.state };
-      delete state.homuraBookDetail;
-      try { window.history.replaceState(state, ''); } catch {}
-    }
-    emit('detail-change', false);
+  readerOverlayTrigger = null;
+  moreMenuOpen.value = false;
+  editingInfo.value = false;
+  editingCover.value = false;
+  coverDragActive.value = false;
+  if (hadShelfDetail && currentId && readHistoryId() === currentId) {
+    const state = { ...window.history.state };
+    delete state.homuraBookDetail;
+    try { window.history.replaceState(state, ''); } catch {}
   }
-  return closeFromReader();
+  emit('close-reader-detail');
+  // 统一复用标准书本详情页关闭动画（容器弹簧回缩 + 共享封面飞回书架卡片）。
+  closeToCover();
+  return true;
 }
 
 function onBackButtonClick() {
@@ -1493,8 +1499,15 @@ function switchToBook(item: BookMetadata) {
 
 function closeToCover() {
   if (!entry.value || returning.value) return;
+  cancelOpenFrame();
   const fromGesture = gestureStart !== null && !!motion;
-  if (!fromGesture) stopCoverFlight();
+  if (!fromGesture) {
+    stopCoverFlight();
+    if (motion) {
+      motion.destroy();
+      motion = null;
+    }
+  }
   moreMenuOpen.value = false;
   editingInfo.value = false;
   editingCover.value = false;
@@ -1534,7 +1547,7 @@ function dismissBack() {
     if (busy.value || pendingShelfDialog.value) return true;
     return closeFromReader();
   }
-  if (props.blocked || busy.value || returning.value || backRequested || pendingShelfDialog.value) return true;
+  if (props.blocked || busy.value || preparing.value || !settled.value || returning.value || backRequested || pendingShelfDialog.value) return true;
   if (readHistoryId() === entry.value.id) {
     backRequested = true;
     try { window.history.back(); } catch (error) {
@@ -1557,7 +1570,7 @@ function dismissBack() {
 
 function leaveDetail(navigate: () => void) {
   if (!entry.value) return false;
-  if (busy.value || pendingShelfDialog.value) return true;
+  if (busy.value || preparing.value || !settled.value || returning.value || pendingShelfDialog.value) return true;
   moreMenuOpen.value = false;
   editingInfo.value = false;
   editingCover.value = false;
@@ -1587,7 +1600,8 @@ function restoreFromHistory() {
 }
 
 function canUsePredictiveBack() {
-  return !!entry.value && !props.blocked && !busy.value && !pendingShelfDialog.value && !backRequested && !returning.value;
+  return !!entry.value && settled.value && !preparing.value && !readerOverlay.value && !readerOverlayLeaving.value
+    && !props.blocked && !busy.value && !pendingShelfDialog.value && !backRequested && !returning.value;
 }
 
 function onPredictiveBack(event: NativeBackEvent) {
@@ -1610,7 +1624,7 @@ function onPredictiveBack(event: NativeBackEvent) {
       const nextProgress = scalePredictiveBackProgress(event.progress ?? 0, gestureStart);
       motion?.seek(nextProgress);
       coverFlight?.seek(nextProgress);
-    } else if (event.phase === 'cancelled') {
+    } else if (event.phase === 'cancelled' && gestureStart !== null) {
       const currentProgress = motion?.pause() ?? 0;
       gestureStart = null;
       const cancelDuration = Math.max(160, Math.round(currentProgress * DETAIL_OPEN_DURATION));
@@ -1651,8 +1665,10 @@ function onKeydown(event: KeyboardEvent) {
     return;
   }
   if (readerOverlay.value) {
-    if (!busy.value && !readerOverlayLeaving.value && !pendingShelfDialog.value && closeFromReader()) {
+    if (!busy.value && !readerOverlayLeaving.value && !pendingShelfDialog.value) {
       event.preventDefault();
+      event.stopImmediatePropagation();
+      onBackButtonClick();
     }
     return;
   }
@@ -1957,39 +1973,26 @@ onBeforeUnmount(() => {
   motion?.destroy();
   clearHeldCover();
 });
-defineExpose({ open, openFromReader, closeFromReader, closeToShelfFromReader, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiveBack });
+defineExpose({
+  open,
+  openFromReader,
+  closeFromReader,
+  closeToShelfFromReader,
+  dismissBack,
+  leaveDetail,
+  canUsePredictiveBack,
+  onPredictiveBack,
+  getHeroCoverEl: () => heroCoverEl.value,
+  getCurrentBookId: () => book.value?.id ?? null
+});
 </script>
 
 <style scoped>
 :global(html.book-detail-scroll-locked) { overflow-y: hidden; scrollbar-gutter: auto; }
 .book-detail-layer { position: fixed; inset: 0; z-index: 44; isolation: isolate; }
+/* 阅读器切入书本详情页时详情页垫在阅读器下方（z-48 < 阅读器 z-50），由阅读器走标准关书弹簧回缩至封面。 */
 .book-detail-layer.is-over-reader {
-  z-index: 54;
-  animation: book-detail-reader-enter 260ms var(--md-ease-emphasized) both;
-}
-.book-detail-layer.is-over-reader.is-reader-leaving {
-  pointer-events: none;
-  animation: book-detail-reader-leave 180ms var(--md-ease-accelerate) both;
-}
-@keyframes book-detail-reader-enter {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 18px, 0) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-@keyframes book-detail-reader-leave {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.985);
-  }
+  z-index: 48;
 }
 .book-detail-layer.is-preparing { visibility: hidden; }
 .book-detail-scrim {

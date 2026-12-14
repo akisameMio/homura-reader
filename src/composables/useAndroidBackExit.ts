@@ -54,6 +54,7 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
   let gestureHandler: PredictiveHandler | null = null;
   let gestureStarted = false;
   let gestureInterrupted = false;
+  let gestureStale = false;
   let backListener: BackListener = null;
   let backListenerPending = false;
   let backListenerRetries = 0;
@@ -188,6 +189,7 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
       gestureStarted = true;
       gestureInterrupted = hasActiveSheetDialog();
       gestureHandler = gestureInterrupted ? null : currentPredictiveHandler();
+      gestureStale = !gestureInterrupted && !gestureHandler;
     }
     const handler = gestureStarted ? gestureHandler : currentPredictiveHandler();
     if (event.phase === 'invoked' && dismissActiveSheetDialog()) {
@@ -201,6 +203,9 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
       if (reader.currentBook) {
         lastBackAt = 0;
         readerBackHandler.value?.();
+      } else if (gestureStale) {
+        // 异步注销窗口期内漏进来的旧预测手势，最多尝试关掉下层浮层，绝不误触发「再按一次退出」。
+        if (dismissOverlay && dismissOverlay()) lastBackAt = 0;
       } else if (!handler) {
         onBackButtonPress();
       }
@@ -208,6 +213,7 @@ export function useAndroidBackExit(reader: ReaderStore, dismissOverlay: () => bo
     if (event.phase === 'invoked' || event.phase === 'cancelled') {
       gestureStarted = false;
       gestureInterrupted = false;
+      gestureStale = false;
       gestureHandler = null;
       syncNativeRegistration();
     }

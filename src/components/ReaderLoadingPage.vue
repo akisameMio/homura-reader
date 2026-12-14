@@ -60,7 +60,7 @@ import { prefersReducedMotion } from '../services/spring.ts';
 import { retainBookCover } from '../services/bookCover.ts';
 import {
   advanceReaderProgress, playReaderErrorReveal, playReaderOpening, playShelfToReaderSplash, sprintReaderProgress,
-  READER_BACKDROP_ENTER_MS, READER_ERROR_SETTLE_MS, READER_OPEN_CLEAR_MS, READER_OPEN_FAST_MS, READER_OPEN_SPRINT_MS,
+  READER_BACKDROP_ENTER_MS, READER_ERROR_SETTLE_MS, READER_FLIGHT_FAST_SETTLE_MS, READER_OPEN_CLEAR_MS, READER_OPEN_FAST_MS, READER_OPEN_SPRINT_MS,
   type ReaderOpeningFrame
 } from '../services/readerTransition.ts';
 import { useI18n } from '../composables/useI18n.ts';
@@ -316,8 +316,8 @@ watch(() => [props.visible, props.reveal, props.phase] as const, ([visible, reve
     motion.value = 'sprint';
     sprintAt = performance.now();
     sprintFrom = displayProgress;
-    // 首屏秒开时，封面可在进度冲刺和文案退场期间继续飞行。
-    flight?.settleWithin(READER_OPEN_SPRINT_MS + READER_OPEN_CLEAR_MS);
+    // 首屏秒开时为封面起飞保留最低可读时长，避免倍速压缩过狠导致起飞一闪而过。
+    flight?.settleWithin(Math.max(READER_FLIGHT_FAST_SETTLE_MS, READER_OPEN_SPRINT_MS + READER_OPEN_CLEAR_MS));
   } else if (shown.value) {
     hide();
   }

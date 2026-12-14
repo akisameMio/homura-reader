@@ -1,62 +1,212 @@
 <template>
-  <section ref="panelRef" class="update-island-content" :class="{ 'is-island': desktop }" tabindex="-1" :aria-busy="status === 'loading' || status === 'downloading'">
-    <div v-if="status === 'available' || status === 'latest'" class="md-mobile-sheet-card">
-      <div class="md-mobile-sheet-row">
-        <span class="md-mobile-sheet-icon is-accent"><MdIcon :name="status === 'latest' ? 'check' : 'update'" /></span>
-        <span class="md-mobile-sheet-copy">
-          <b>{{ status === 'available' && release ? t('发现新版本 {0}', { 0: release.version }) : t('已是最新版本') }}</b>
-          <small>{{ t('当前版本 v{0}', { 0: currentVersion }) }}<template v-if="release?.dateLabel"> · {{ release.dateLabel }}</template></small>
-        </span>
-      </div>
-    </div>
-    <template v-if="status === 'loading'">
-      <div class="md-mobile-sheet-card md-mobile-sheet-notice" role="status">
-        <span class="update-spinner" aria-hidden="true"></span>
-        <span class="md-mobile-sheet-copy">{{ t('正在连接 GitHub Releases') }}</span>
-      </div>
-    </template>
-    <template v-else-if="status === 'available' && release">
-      <p class="md-mobile-sheet-label">{{ t('本次更新') }}</p>
-      <div class="md-mobile-sheet-card is-padded">
-        <ul v-if="summaryItems.length" class="mobile-update-notes"><li v-for="item in summaryItems" :key="item">{{ item }}</li></ul>
-        <p v-else class="md-mobile-sheet-hint">{{ t('该版本没有提供可展示的更新摘要。') }}</p>
-      </div>
-      <div class="md-mobile-sheet-card">
-        <div class="md-mobile-sheet-row">
-          <span class="md-mobile-sheet-icon"><MdIcon name="download" /></span>
-          <span class="md-mobile-sheet-copy"><b>{{ t(packageInfo.label) }}</b><small>{{ t(packageInfo.note) }}</small></span>
-        </div>
-        <button v-if="!desktop" type="button" class="md-mobile-sheet-row" @click="openDetails">
-          <span class="md-mobile-sheet-copy"><b>{{ t('查看完整更新说明') }}</b></span><MdIcon name="chevron_right" />
-        </button>
-      </div>
-    </template>
-    <template v-else-if="status === 'downloading'">
-      <div class="md-mobile-sheet-card is-padded">
-        <b class="update-download-file">{{ download.fileName || t('正在下载 v{0}', { 0: release?.version || currentVersion }) }}</b>
-        <div class="update-progress-meta"><b>{{ downloadPercentLabel }}</b><span>{{ downloadSizeLabel }}</span></div>
-        <div class="update-track" role="progressbar" :aria-label="t('更新下载进度')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(downloadPercent * 10) / 10">
-          <i :style="{ transform: `scaleX(${downloadPercent / 100})` }"></i>
+  <section
+    ref="panelRef"
+    class="update-island-content"
+    :class="{ 'is-island': desktop }"
+    tabindex="-1"
+    :aria-busy="status === 'loading' || status === 'downloading'"
+  >
+    <div class="update-stage-wrap">
+      <Transition name="update-stage" type="transition">
+      <!-- 检查中：等高静态舞台卡 + 底部 MD3 不确定线性进度条，切到结果时高度平稳不跳动 -->
+      <div v-if="status === 'loading'" key="loading" class="update-stack" role="status">
+        <div class="update-stage-card is-loading">
+          <div class="update-latest-top">
+            <span class="update-stage-emblem is-primary" aria-hidden="true">
+              <MdIcon name="cloud" :size="20" />
+            </span>
+            <div class="update-stage-copy">
+              <b class="update-stage-title">{{ t('正在检查更新') }}</b>
+              <p class="update-stage-sub">{{ t('正在连接 GitHub Releases') }}</p>
+            </div>
+          </div>
+          <div class="update-linear-progress" aria-hidden="true">
+            <span class="update-linear-bar is-primary-seg"></span>
+            <span class="update-linear-bar is-secondary-seg"></span>
+          </div>
         </div>
       </div>
-    </template>
-    <template v-else-if="status === 'downloaded'">
-      <div class="md-mobile-sheet-card md-mobile-sheet-notice">
-        <MdIcon name="info" /><span class="md-mobile-sheet-copy"><b>{{ t('v{0} 已准备就绪', { 0: download.version }) }}</b><small>{{ installWarning }}</small></span>
+
+      <!-- 已是最新：大号等宽版本号 + 语义胶囊 + GitHub 外链 -->
+      <div v-else-if="status === 'latest'" key="latest" class="update-stack">
+        <article class="update-stage-card is-latest">
+          <div class="update-latest-top">
+            <span class="update-stage-emblem is-primary" aria-hidden="true">
+              <MdIcon name="check" :size="20" />
+            </span>
+            <div class="update-stage-copy">
+              <div class="update-version-row">
+                <strong class="update-version-code">v{{ normalizedCurrentVersion }}</strong>
+                <span class="update-status-pill is-primary">{{ t('已是最新版本') }}</span>
+              </div>
+              <p class="update-stage-meta">
+                {{ latestMeta }}
+              </p>
+            </div>
+            <button
+              type="button"
+              class="update-external-btn"
+              :title="t('在 GitHub 查看此版本')"
+              :aria-label="t('在 GitHub 查看此版本')"
+              @click="openReleasePage(release?.htmlUrl || RELEASES_PAGE_URL)"
+            >
+              <MdIcon name="open_in_new" :size="17" />
+            </button>
+          </div>
+        </article>
       </div>
-      <p class="md-mobile-sheet-label">{{ t('文件位置') }}</p>
-      <div class="md-mobile-sheet-card is-padded md-mobile-sheet-hint">{{ download.path }}</div>
-    </template>
-    <div v-else-if="status === 'error' || status === 'download-error'" class="md-mobile-sheet-card md-mobile-sheet-notice is-danger" role="alert">
-      <MdIcon name="error" /><span class="md-mobile-sheet-copy"><b>{{ status === 'download-error' ? t('下载没有完成') : t('暂时无法检查更新') }}</b><small>{{ t(errorMessage) }}</small></span>
+
+      <!-- 发现新版本：版本跃迁舞台卡 + 分类亮点卡 + 紧凑安装包信息条 -->
+      <div v-else-if="status === 'available' && release" key="available" class="update-stack">
+        <article class="update-stage-card is-available">
+          <div class="update-available-head">
+            <span class="update-status-pill is-primary">{{ t('有新版本') }}</span>
+            <button
+              v-if="release.htmlUrl"
+              type="button"
+              class="update-external-btn"
+              :title="t('在 GitHub 查看此版本')"
+              :aria-label="t('在 GitHub 查看此版本')"
+              @click="openDetails"
+            >
+              <MdIcon name="open_in_new" :size="17" />
+            </button>
+          </div>
+
+          <div class="update-version-leap" :aria-label="t('发现新版本 {0}', { 0: release.version })">
+            <span class="update-version-from">v{{ normalizedCurrentVersion }}</span>
+            <MdIcon name="chevron_right" :size="16" class="update-version-arrow" />
+            <strong class="update-version-to">{{ release.tag || `v${release.version}` }}</strong>
+          </div>
+
+          <p v-if="availableMeta" class="update-stage-meta">{{ availableMeta }}</p>
+        </article>
+
+        <section class="update-card update-notes-card">
+          <header class="update-card-header">
+            <h3>{{ t('本次更新') }}</h3>
+            <span v-if="release.notes.itemCount > 0" class="update-card-count">{{ release.notes.itemCount }}</span>
+          </header>
+
+          <ul v-if="highlightItems.length" class="update-highlight-list">
+            <li v-for="(entry, index) in highlightItems" :key="`${entry.group}-${index}`" class="update-highlight-item">
+              <span
+                class="update-highlight-icon"
+                :class="`is-${entry.tone}`"
+                :title="t(entry.group)"
+                aria-hidden="true"
+              >
+                <MdIcon :name="entry.icon" :size="13" />
+              </span>
+              <span class="update-highlight-text">{{ entry.text }}</span>
+            </li>
+          </ul>
+          <p v-else class="update-empty-hint">{{ t('该版本没有提供可展示的更新摘要。') }}</p>
+
+          <p v-if="remainingNotesCount > 0" class="update-notes-more">
+            {{ t('其余 {0} 项可在完整说明中查看', { 0: remainingNotesCount }) }}
+          </p>
+        </section>
+
+        <div class="update-card update-package-card">
+          <div class="update-package-row">
+            <span class="update-package-icon" aria-hidden="true">
+              <MdIcon :name="packagePlatformIcon" :size="18" />
+            </span>
+            <span class="update-package-copy">
+              <b>{{ t(String(packageInfo.label || '')) }}</b>
+              <small>{{ t(String(packageInfo.note || '')) }}</small>
+            </span>
+            <span v-if="packageSizeLabel" class="update-size-chip">{{ packageSizeLabel }}</span>
+          </div>
+
+          <button v-if="!desktop" type="button" class="update-action-row" @click="openDetails">
+            <span>{{ t('查看完整更新说明') }}</span>
+            <MdIcon name="chevron_right" :size="18" />
+          </button>
+        </div>
+      </div>
+
+      <!-- 正在下载：大号等宽百分比 + Expressive 加粗圆角进度轨 -->
+      <div v-else-if="status === 'downloading'" key="downloading" class="update-stack">
+        <article class="update-stage-card is-downloading">
+          <div class="update-download-top">
+            <div class="update-download-label-group">
+              <span class="update-status-pill is-primary">{{ t('正在下载更新') }}</span>
+              <span class="update-download-ver">v{{ release?.version || normalizedCurrentVersion }}</span>
+            </div>
+            <strong class="update-percent-hero">{{ downloadPercentLabel }}</strong>
+          </div>
+
+          <div
+            class="update-track"
+            role="progressbar"
+            :aria-label="t('更新下载进度')"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="Math.round(downloadPercent * 10) / 10"
+          >
+            <i class="update-track-fill" :style="{ transform: `scaleX(${downloadPercent / 100})` }"></i>
+          </div>
+
+          <div class="update-download-foot">
+            <span class="update-download-file">{{ download.fileName || t('正在下载 v{0}', { 0: release?.version || normalizedCurrentVersion }) }}</span>
+            <span class="update-download-size">{{ downloadSizeLabel }}</span>
+          </div>
+        </article>
+      </div>
+
+      <!-- 下载完成：就绪状态舞台卡 + 紧凑等宽文件路径条 -->
+      <div v-else-if="status === 'downloaded'" key="downloaded" class="update-stack">
+        <article class="update-stage-card is-downloaded">
+          <div class="update-latest-top">
+            <span class="update-stage-emblem is-primary" aria-hidden="true">
+              <MdIcon name="check_circle" :size="20" />
+            </span>
+            <div class="update-stage-copy">
+              <b class="update-stage-title">{{ t('v{0} 已准备就绪', { 0: download.version }) }}</b>
+              <p class="update-stage-sub">{{ installWarning }}</p>
+            </div>
+          </div>
+        </article>
+
+        <div v-if="download.path" class="update-card update-path-card">
+          <div class="update-path-head">
+            <MdIcon name="folder_open" :size="15" />
+            <span>{{ t('文件位置') }}</span>
+          </div>
+          <code class="update-path-code">{{ download.path }}</code>
+        </div>
+      </div>
+
+      <!-- 检查或下载出错：柔和语义错误舞台卡 + GitHub 入口 -->
+      <div v-else-if="status === 'error' || status === 'download-error'" key="error" class="update-stack">
+        <article class="update-stage-card is-error" role="alert">
+          <div class="update-latest-top">
+            <span class="update-stage-emblem is-danger" aria-hidden="true">
+              <MdIcon name="error" :size="20" />
+            </span>
+            <div class="update-stage-copy">
+              <b class="update-stage-title">{{ status === 'download-error' ? t('下载没有完成') : t('暂时无法检查更新') }}</b>
+              <p class="update-stage-sub">{{ t(errorMessage) }}</p>
+            </div>
+          </div>
+        </article>
+
+        <div v-if="status === 'error'" class="update-card update-package-card">
+          <button type="button" class="update-action-row is-standalone" @click="openReleasePage(RELEASES_PAGE_URL)">
+            <span>{{ t('在 GitHub 查看全部发布') }}</span>
+            <MdIcon name="open_in_new" :size="16" />
+          </button>
+        </div>
+      </div>
+      </Transition>
     </div>
-    <p v-if="downloadError && (status === 'available' || status === 'downloaded')" class="md-mobile-sheet-field-error" role="alert">{{ t(downloadErrorMessage) }}</p>
-    <div v-if="status === 'error'" class="md-mobile-sheet-card">
-      <button type="button" class="md-mobile-sheet-row" @click="openReleasePage(RELEASES_PAGE_URL)">
-        <span class="md-mobile-sheet-copy"><b>{{ t('在 GitHub 查看全部发布') }}</b></span><MdIcon name="chevron_right" />
-      </button>
-    </div>
-    <p v-if="linkError" class="md-mobile-sheet-field-error" role="alert">{{ linkError }}</p>
+
+    <p v-if="downloadError && (status === 'available' || status === 'downloaded')" class="update-inline-error" role="alert">
+      {{ t(downloadErrorMessage) }}
+    </p>
+    <p v-if="linkError" class="update-inline-error" role="alert">{{ linkError }}</p>
   </section>
 </template>
 
@@ -71,6 +221,21 @@ import MdIcon from './MdIcon.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
 const { t } = useI18n();
+
+type GroupTone = 'primary' | 'tertiary' | 'secondary' | 'neutral';
+
+const GROUP_META: Record<string, { icon: string; tone: GroupTone }> = {
+  新增: { icon: 'add', tone: 'primary' },
+  修复: { icon: 'bug_report', tone: 'tertiary' },
+  改进: { icon: 'tune', tone: 'secondary' },
+  重构: { icon: 'code', tone: 'secondary' },
+  文档: { icon: 'article', tone: 'neutral' },
+  构建: { icon: 'settings', tone: 'neutral' },
+  其他: { icon: 'info', tone: 'neutral' },
+  更新: { icon: 'info', tone: 'neutral' }
+};
+
+const MAX_HIGHLIGHTS = 4;
 
 const props = defineProps({
   desktop: { type: Boolean, default: false },
@@ -101,6 +266,57 @@ const emit = defineEmits(['close', 'retry', 'changelog', 'download', 'cancel-dow
 const linkError = ref('');
 const panelRef = shallowRef<HTMLElement | null>(null);
 
+const normalizedCurrentVersion = computed(() => String(props.currentVersion || '').replace(/^v/i, ''));
+
+const latestMeta = computed(() => {
+  const parts: string[] = [t('当前版本')];
+  if (props.release?.dateLabel) parts.push(props.release.dateLabel);
+  return parts.join(' · ');
+});
+
+const availableMeta = computed(() => {
+  const release = props.release;
+  if (!release) return '';
+  const parts: string[] = [];
+  if (release.dateLabel) parts.push(release.dateLabel);
+  if (release.notes.itemCount > 0) parts.push(t('{0} 项更新', { 0: release.notes.itemCount }));
+  return parts.join(' · ');
+});
+
+const highlightItems = computed(() => {
+  const release = props.release;
+  if (!release) return [];
+  const items: Array<{ group: string; icon: string; tone: GroupTone; text: string }> = [];
+  for (const group of release.notes.groups) {
+    const meta = GROUP_META[group.title] || { icon: 'info', tone: 'neutral' as const };
+    for (const text of group.items) {
+      items.push({ group: group.title, icon: meta.icon, tone: meta.tone, text });
+      if (items.length >= MAX_HIGHLIGHTS) return items;
+    }
+  }
+  if (items.length === 0 && release.notes.intro) {
+    items.push({ group: '更新', icon: 'info', tone: 'neutral', text: release.notes.intro });
+  }
+  return items;
+});
+
+const remainingNotesCount = computed(() => {
+  const total = props.release?.notes.itemCount ?? 0;
+  return total > highlightItems.value.length ? total - highlightItems.value.length : 0;
+});
+
+const packagePlatformIcon = computed(() => {
+  const platform = String(props.packageInfo?.platform || '');
+  if (platform === 'macos' || platform === 'windows' || platform === 'linux') return 'desktop_windows';
+  return 'download';
+});
+
+const packageSizeLabel = computed(() => {
+  const asset = props.packageInfo?.asset as { size?: unknown } | null | undefined;
+  const size = Number(asset?.size) || 0;
+  return size > 0 ? formatBytes(size) : '';
+});
+
 const downloadErrorMessage = computed(() => getDownloadErrorMessage(props.downloadError));
 const errorMessage = computed(() => (
   props.status === 'download-error'
@@ -116,7 +332,7 @@ const downloadPercentLabel = computed(() => (
 ));
 const downloadSizeLabel = computed(() => {
   const total = Number(props.download.totalBytes) || Number(props.download.size) || 0;
-  if (!total) return t(props.packageInfo.note);
+  if (!total) return t(String(props.packageInfo.note || ''));
   const done = Number(props.download.downloadedBytes) || 0;
   return `${formatBytes(done)} / ${formatBytes(total)}`;
 });
@@ -126,17 +342,6 @@ const installWarning = computed(() => {
   if (platform === 'macos') return t('打开 DMG 后，将 HOMURA 拖入“应用程序”');
   if (platform === 'linux') return t('将交由系统软件中心处理安装包');
   return t('将使用系统默认程序打开安装包');
-});
-const summaryItems = computed(() => {
-  if (!props.release) return [];
-  const items = props.release.notes.groups
-    .flatMap((group: { items: string[] }) => group.items)
-    .slice(0, 4);
-  return items.length > 0
-    ? items
-    : props.release.notes.intro
-      ? [props.release.notes.intro]
-      : [];
 });
 const primaryAction = computed(() => {
   if (props.status === 'loading') {
@@ -251,16 +456,537 @@ defineExpose({ openDetails, primaryAction, runPrimaryAction, focusInitial });
 </script>
 
 <style scoped>
-.update-island-content { font-variant-numeric: tabular-nums; }
-.update-download-file { font-size: 13px; overflow-wrap: anywhere; }
+.update-island-content {
+  font-variant-numeric: tabular-nums;
+}
+
+.update-island-content:focus,
+.update-island-content:focus-visible {
+  outline: none;
+}
+
+.update-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.update-card,
+.update-stage-card {
+  border-radius: 20px;
+  background: var(--md-surface);
+}
+
+.update-stage-card {
+  padding: 18px;
+  border-radius: 22px;
+}
+
+:global(html[data-surface-material="frosted"]) .update-card,
+:global(html[data-surface-material="frosted"]) .update-stage-card {
+  background: var(--md-glass-sheet-card);
+}
+
+/* 语义柔和容器底色（MD3 Expressive 状态舞台） */
+.update-stage-card.is-loading {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 92px;
+  padding-bottom: 22px;
+}
+
+.update-stage-card.is-latest {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 92px;
+  background: color-mix(in oklab, var(--md-primary-container) 26%, var(--md-surface));
+}
+
+.update-stage-card.is-available {
+  background: color-mix(in oklab, var(--md-primary-container) 34%, var(--md-surface));
+}
+
+.update-stage-card.is-downloaded {
+  background: color-mix(in oklab, var(--md-primary-container) 30%, var(--md-surface));
+}
+
+.update-stage-card.is-error {
+  background: color-mix(in oklab, var(--md-error-container) 36%, var(--md-surface));
+}
+
+:global(html[data-surface-material="frosted"]) .update-stage-card.is-latest {
+  background: color-mix(in oklab, var(--md-primary-container) 22%, var(--md-glass-sheet-card));
+}
+
+:global(html[data-surface-material="frosted"]) .update-stage-card.is-available {
+  background: color-mix(in oklab, var(--md-primary-container) 28%, var(--md-glass-sheet-card));
+}
+
+:global(html[data-surface-material="frosted"]) .update-stage-card.is-downloaded {
+  background: color-mix(in oklab, var(--md-primary-container) 24%, var(--md-glass-sheet-card));
+}
+
+:global(html[data-surface-material="frosted"]) .update-stage-card.is-error {
+  background: color-mix(in oklab, var(--md-error-container) 28%, var(--md-glass-sheet-card));
+}
+
+/* 退进卡片 22px 圆角安全区内的 MD3 不确定线性进度条 */
+.update-linear-progress {
+  position: absolute;
+  inset: auto 18px 8px;
+  height: 3px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--md-primary) 14%, transparent);
+}
+
+.update-linear-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--md-primary);
+  transform-origin: left center;
+  will-change: transform;
+}
+
+.update-linear-bar.is-primary-seg {
+  animation: update-linear-primary 1.8s cubic-bezier(0.65, 0.815, 0.735, 0.395) infinite;
+}
+
+.update-linear-bar.is-secondary-seg {
+  animation: update-linear-secondary 1.8s cubic-bezier(0.165, 0.84, 0.44, 1) 0.9s infinite;
+}
+
+/* 通用舞台顶部行 */
+.update-latest-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.update-stage-emblem {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 14px;
+}
+
+.update-stage-emblem.is-primary {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.update-stage-emblem.is-danger {
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+
+.update-stage-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.update-stage-title {
+  font-size: 14.5px;
+  font-weight: 680;
+  line-height: 1.35;
+  color: var(--md-on-surface);
+  overflow-wrap: anywhere;
+}
+
+.update-stage-sub {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--md-on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+.update-version-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-version-code {
+  font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 17px;
+  font-weight: 720;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--md-on-surface);
+}
+
+.update-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.update-status-pill.is-primary {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.update-stage-meta {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--md-on-surface-variant);
+}
+
+/* 与 ChangelogSheet 同款的悬停外链按钮 */
+.update-external-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  margin: -3px -5px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  opacity: 0.72;
+  cursor: pointer;
+  transition:
+    opacity 160ms var(--md-ease-decelerate),
+    background-color 160ms var(--md-ease-decelerate),
+    color 160ms var(--md-ease-decelerate),
+    transform 200ms var(--md-ease-expressive);
+}
+
+.update-external-btn:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+
+.update-external-btn:active {
+  transform: scale(0.92);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .update-external-btn {
+    opacity: 0.45;
+  }
+
+  .update-stage-card:hover .update-external-btn,
+  .update-external-btn:hover,
+  .update-external-btn:focus-visible {
+    opacity: 1;
+  }
+
+  .update-external-btn:hover {
+    background: color-mix(in oklab, var(--md-on-surface) 8%, transparent);
+    color: var(--md-on-surface);
+  }
+}
+
+/* 发现新版本：版本跃迁卡 */
+.update-available-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.update-version-leap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.update-version-from {
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--md-surface) 74%, transparent);
+  color: var(--md-on-surface-variant);
+  font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.update-version-arrow {
+  color: var(--md-on-surface-variant);
+  opacity: 0.65;
+}
+
+.update-version-to {
+  font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 19px;
+  font-weight: 740;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--md-on-surface);
+}
+
+/* 本次更新亮点卡（与 ChangelogSheet 视觉同源） */
+.update-notes-card {
+  padding: 15px 16px 16px;
+}
+
+.update-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 11px;
+}
+
+.update-card-header h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--md-on-surface);
+}
+
+.update-card-count {
+  margin-left: auto;
+  font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--md-on-surface-variant);
+  opacity: 0.72;
+}
+
+.update-highlight-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.update-highlight-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.update-highlight-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 6px;
+}
+
+.update-highlight-icon.is-primary {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.update-highlight-icon.is-tertiary {
+  background: var(--md-tertiary-container);
+  color: var(--md-on-tertiary-container);
+}
+
+.update-highlight-icon.is-secondary {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.update-highlight-icon.is-neutral {
+  background: var(--md-surface-high);
+  color: var(--md-on-surface-variant);
+}
+
+.update-highlight-text {
+  min-width: 0;
+  flex: 1;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--md-on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+.update-empty-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--md-on-surface-variant);
+}
+
+.update-notes-more {
+  margin: 10px 0 0;
+  padding-top: 9px;
+  border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--md-on-surface-variant);
+  opacity: 0.82;
+}
+
+/* 紧凑安装包信息条 & 操作行 */
+.update-package-card {
+  overflow: hidden;
+}
+
+.update-package-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+}
+
+.update-package-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: var(--md-surface-high);
+  color: var(--md-on-surface-variant);
+}
+
+.update-package-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.update-package-copy b {
+  font-size: 13px;
+  font-weight: 630;
+  line-height: 1.35;
+  color: var(--md-on-surface);
+  overflow-wrap: anywhere;
+}
+
+.update-package-copy small {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--md-on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+.update-size-chip {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--md-surface-high);
+  color: var(--md-on-surface-variant);
+  font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.update-action-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 11px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--md-on-surface);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 160ms var(--md-ease-decelerate);
+}
+
+.update-action-row:not(.is-standalone)::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  inset-inline: 16px;
+  height: 1px;
+  background: color-mix(in oklab, var(--md-outline-variant) 46%, transparent);
+}
+
+.update-action-row :deep(.md3-icon) {
+  color: var(--md-on-surface-variant);
+}
+
+.update-action-row:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: -3px;
+  border-radius: 16px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .update-action-row:hover {
+    background: color-mix(in oklab, var(--md-on-surface) 5%, transparent);
+  }
+}
+
+/* 下载进度舞台卡 */
+.update-download-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.update-download-label-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.update-download-ver {
+  font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--md-on-surface-variant);
+}
+
+.update-percent-hero {
+  flex: none;
+  font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 24px;
+  font-weight: 740;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--md-primary);
+}
+
 .update-track {
-  height: 5px;
+  position: relative;
+  height: 10px;
   overflow: hidden;
   border-radius: 999px;
   background: var(--md-surface-high);
 }
 
-.update-track i {
+.update-track-fill {
+  position: relative;
   display: block;
   width: 100%;
   height: 100%;
@@ -268,9 +994,24 @@ defineExpose({ openDetails, primaryAction, runPrimaryAction, focusInitial });
   background: var(--md-primary);
   transform-origin: left center;
   transition: transform var(--md-duration-short) var(--md-ease-emphasized);
+  overflow: hidden;
 }
 
-.update-progress-meta {
+.update-track-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklab, var(--md-on-primary) 26%, transparent) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: update-bar-sheen 1.8s var(--md-ease-decelerate) infinite;
+}
+
+.update-download-foot {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -278,24 +1019,148 @@ defineExpose({ openDetails, primaryAction, runPrimaryAction, focusInitial });
   margin-top: 11px;
 }
 
-.update-progress-meta b {
-  color: var(--md-primary);
-  font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 17px;
-  font-weight: 720;
+.update-download-file {
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--md-on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.update-progress-meta span {
+.update-download-size {
+  flex: none;
+  font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--md-on-surface-variant);
+  white-space: nowrap;
+}
+
+/* 下载完成路径卡片 */
+.update-path-card {
+  padding: 13px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.update-path-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--md-on-surface-variant);
+}
+
+.update-path-code {
+  display: block;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--md-surface-high);
   color: var(--md-on-surface-variant);
   font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
-.is-island .update-progress-meta { margin: 8px 0 12px; }
-.is-island .mobile-update-notes { list-style: disc; font-size: 12px; }
-.is-island .mobile-update-notes li + li { margin-top: 3px; }
-.is-island .mobile-update-notes li::marker { color: var(--md-primary); }
+/* 行内错误提示 */
+.update-inline-error {
+  margin: 10px 4px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--md-error);
+  overflow-wrap: anywhere;
+}
+
+/* 状态切换柔和交叉淡入（CSS Grid 同格叠放，不脱离文档流、不塌陷高度） */
+.update-stage-wrap {
+  display: grid;
+}
+
+.update-stage-wrap > .update-stack {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.update-stage-enter-active {
+  z-index: 1;
+  transition:
+    opacity 200ms var(--md-ease-decelerate),
+    transform 240ms var(--md-ease-expressive);
+}
+
+.update-stage-leave-active {
+  z-index: 0;
+  pointer-events: none;
+  transition:
+    opacity 130ms var(--md-ease-accelerate),
+    transform 130ms var(--md-ease-accelerate);
+}
+
+.update-stage-enter-from {
+  opacity: 0;
+  transform: translateY(5px) scale(0.985);
+}
+
+.update-stage-leave-to {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.99);
+}
+
+@keyframes update-linear-primary {
+  0% {
+    transform: translateX(-35%) scaleX(0.08);
+  }
+  60% {
+    transform: translateX(40%) scaleX(0.62);
+  }
+  100% {
+    transform: translateX(100%) scaleX(0.18);
+  }
+}
+
+@keyframes update-linear-secondary {
+  0% {
+    transform: translateX(-60%) scaleX(0.15);
+  }
+  70% {
+    transform: translateX(65%) scaleX(0.45);
+  }
+  100% {
+    transform: translateX(100%) scaleX(0.08);
+  }
+}
+
+@keyframes update-bar-sheen {
+  to {
+    transform: translateX(100%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .update-track i { transition: none; }
+  .update-linear-bar,
+  .update-track-fill::after {
+    animation: none;
+  }
+
+  .update-linear-bar.is-primary-seg {
+    transform: translateX(0) scaleX(0.35);
+  }
+
+  .update-linear-bar.is-secondary-seg {
+    display: none;
+  }
+
+  .update-track-fill,
+  .update-external-btn,
+  .update-action-row,
+  .update-stage-enter-active,
+  .update-stage-leave-active {
+    transition: none;
+  }
 }
 </style>

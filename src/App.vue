@@ -119,6 +119,7 @@
     :manage-storage-action="manageBookStorage"
     @detail-change="onBookDetailChange"
     @close-reader-detail="onReaderBookDetailClosed"
+    @resume-reader="onReaderBookDetailResume"
     @back-to-shelf="onReaderBookDetailBackToShelf"
     @deleted-book="onBookDetailDeleted"
     @read="onBookDetailRead"
@@ -164,6 +165,7 @@
     :icon="settingsUpdateIcon"
     :shape="settingsUpdateShape"
     :tone="settingsUpdateStatus === 'error' || settingsUpdateStatus === 'download-error' ? 'danger' : 'default'"
+    :busy="settingsUpdateStatus === 'loading' || settingsUpdateStatus === 'downloading'"
     :close-label="settingsUpdateStatus === 'downloading' ? t('取消下载') : t('关闭软件更新')"
     :close-disabled="closingSettingsUpdate"
     :dismiss-on-backdrop="settingsUpdateStatus !== 'downloading'"
@@ -171,6 +173,7 @@
     :primary-action="settingsUpdateAction"
     @close="closeSettingsUpdate"
     @cancel="closeSettingsUpdate"
+    @closed="clearSettingsUpdateDisplay"
     @primary="settingsUpdatePanelRef?.runPrimaryAction?.()"
   >
     <UpdateIslandPanel
@@ -224,7 +227,7 @@
     />
     <div v-if="readerBackLayerActive" class="reader-back-scrim md-scrim" aria-hidden="true"></div>
     <div ref="readerRevealMask" class="reader-reveal-mask" :class="{ 'is-opening': readerOpening }">
-      <ReaderModal :opening="readerOpening" :native-predictive-back-supported="nativePredictiveBackSupported" :resolve-exit-anchor="resolveReaderExitAnchor" :settle-opening="settleReaderReveal" @first-frame="onReaderFirstFrame" @cancel-opening="cancelReaderOpen" @open-detail="openReaderBookDetail" />
+      <ReaderModal ref="readerModalRef" :opening="readerOpening" :hidden-under-detail="readerSuspended" :native-predictive-back-supported="nativePredictiveBackSupported" :resolve-exit-anchor="resolveReaderExitAnchor" :settle-opening="settleReaderReveal" @first-frame="onReaderFirstFrame" @cancel-opening="cancelReaderOpen" @open-detail="openReaderBookDetail" />
     </div>
   </Teleport>
   <UpdateDialog
@@ -449,7 +452,10 @@ const readerPhase = ref('shelf');
 const readerRevealExpanding = ref(false);
 const readerOpening = computed(() => readerPhase.value === 'loading' || readerPhase.value === 'reveal');
 const readerLoadingRef = shallowRef(null);
+const readerModalRef = shallowRef(null);
 const readerRevealMask = shallowRef(null);
+const readerSuspended = ref(false);
+const readerDetailTransitioning = ref(false);
 const readerLoadingBook = shallowRef(null);
 const readerOpeningFrame = shallowRef(null);
 const readerPreparing = ref(false);
@@ -523,17 +529,33 @@ function openBookDetail(id, cover, trigger) {
   bookDetailRef.value?.open(id, cover, trigger);
 }
 
-function openReaderBookDetail(trigger = null) {
+async function openReaderBookDetail(trigger = null) {
   const current = reader.currentBook;
-  if (!current || readerOpening.value || pendingShelfDialog.value) return;
+  if (!current || readerOpening.value || pendingShelfDialog.value || readerDetailTransitioning.value) return;
   if (ui.readerBookDetailOpen) {
-    bookDetailRef.value?.closeFromReader();
+    await onReaderBookDetailResume(bookDetailRef.value?.getCurrentBookId?.() ?? current.id, bookDetailRef.value?.getHeroCoverEl?.() ?? null);
     return;
   }
   void reader.flushCurrentProgress();
   ui.openReaderBookDetail();
   if (!bookDetailRef.value?.openFromReader(current.id, trigger)) {
     ui.markReaderBookDetailClosed();
+    return;
+  }
+  readerDetailTransitioning.value = true;
+  await nextTick();
+  if (!ui.readerBookDetailOpen || reader.currentBook?.id !== current.id) {
+    readerDetailTransitioning.value = false;
+    return;
+  }
+  const coverAnchor = bookDetailRef.value?.getHeroCoverEl?.() ?? null;
+  const started = readerModalRef.value?.dismissToAnchor?.(coverAnchor, () => {
+    readerSuspended.value = true;
+    readerDetailTransitioning.value = false;
+  });
+  if (!started) {
+    readerSuspended.value = true;
+    readerDetailTransitioning.value = false;
   }
 }
 
@@ -544,13 +566,32 @@ function onReaderBookDetailClosed() {
   ui.markReaderBookDetailClosed();
 }
 
-function onReaderBookDetailBackToShelf() {
-  if (!ui.readerBookDetailOpen) return;
+async function onReaderBookDetailResume(id, coverSource = null) {
+  if (!reader.currentBook || readerOpening.value || readerDetailTransitioning.value) return;
+  const anchor = id === reader.currentBook.id ? coverSource : null;
+  await resumeReaderWithTransition(reader.currentBook, anchor);
+}
+
+function resolveShelfCoverAnchor(bookId) {
+  if (!bookId) return null;
+  if (collectionDetailOpen.value) {
+    const cover = findVisibleBookCover('.collection-detail-layer', bookId);
+    if (cover) return cover;
+  }
+  return findVisibleBookCover('.library-back-layer', bookId);
+}
+
+async function onReaderBookDetailBackToShelf() {
+  if (!ui.readerBookDetailOpen || readerDetailTransitioning.value) return;
+  const detailBookId = bookDetailRef.value?.getCurrentBookId?.() ?? reader.currentBook?.id ?? null;
   returningToShelfFromReaderDetail = true;
+  readerSuspended.value = false;
   if (reader.currentBook || reader.openingBook) {
     reader.closeReader();
+    await nextTick();
   }
-  if (!bookDetailRef.value?.closeToShelfFromReader()) {
+  const shelfAnchor = resolveShelfCoverAnchor(detailBookId);
+  if (!bookDetailRef.value?.closeToShelfFromReader(shelfAnchor)) {
     returningToShelfFromReaderDetail = false;
   }
 }
@@ -657,6 +698,8 @@ let pendingOpenOptions = null;
 
 async function resumeReaderWithTransition(book, coverSource, openOptions = null) {
   if (readerOpening.value || !book) return;
+  readerSuspended.value = false;
+  readerDetailTransitioning.value = false;
   readerLoadingBook.value = book;
   readerErrorBack.cancel();
   readerOpenController?.abort();
@@ -769,6 +812,8 @@ async function openBookWithTransition(id, coverSource, openOptions = null, { rep
 async function loadReaderBook(coverSource, { replaceCurrent = false } = {}) {
   const book = readerLoadingBook.value;
   if (!book) return;
+  readerSuspended.value = false;
+  readerDetailTransitioning.value = false;
   readerErrorBack.cancel();
   readerOpenController?.abort();
   readerOpenController = new AbortController();
@@ -901,22 +946,26 @@ const settingsUpdatePayload = computed(() => ({
   download: { ...updates.downloadState },
   downloadError: updates.downloadError ?? null
 }));
-const settingsUpdateDisplay = computed(previous => (
-  updates.updateDialogOpen && !closingSettingsUpdate.value ? settingsUpdatePayload.value : previous
+const settingsUpdateSnapshot = shallowRef(null);
+watch([() => updates.updateDialogOpen, settingsUpdatePayload], ([open, payload]) => {
+  if (open && !closingSettingsUpdate.value) settingsUpdateSnapshot.value = payload;
+}, { immediate: true });
+const settingsUpdateDisplay = computed(() => (
+  updates.updateDialogOpen && !closingSettingsUpdate.value
+    ? settingsUpdatePayload.value
+    : settingsUpdateSnapshot.value
 ));
+function clearSettingsUpdateDisplay() {
+  if (!updates.updateDialogOpen) settingsUpdateSnapshot.value = null;
+}
 const settingsUpdateStatus = computed(() => settingsUpdateDisplay.value?.status);
-const settingsUpdateTitle = computed(() => {
-  if (settingsUpdateStatus.value === 'downloading') return t('正在下载更新');
-  if (settingsUpdateStatus.value === 'downloaded') return t('下载完成');
-  if (settingsUpdateStatus.value === 'loading') return t('检查更新');
-  return t('软件更新');
-});
+const settingsUpdateTitle = computed(() => t('软件更新'));
 const settingsUpdateIcon = computed(() => {
   const status = settingsUpdateStatus.value;
   if (status === 'downloaded' || status === 'latest') return 'check_circle';
   if (status === 'error' || status === 'download-error') return 'error';
-  if (status === 'loading') return 'update';
-  return 'download';
+  if (status === 'available' || status === 'downloading') return 'download';
+  return 'update';
 });
 const settingsUpdateShape = computed(() => {
   const status = settingsUpdateStatus.value;
@@ -1035,6 +1084,8 @@ watch(() => reader.currentBook, book => {
     shelfFilterOpen.value = false;
     return;
   }
+  readerSuspended.value = false;
+  readerDetailTransitioning.value = false;
   if (ui.readerBookDetailOpen && !readerOpening.value && !returningToShelfFromReaderDetail) {
     bookDetailRef.value?.closeFromReader(true);
   }

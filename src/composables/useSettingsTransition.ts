@@ -67,6 +67,15 @@ export function measureSettingsTransition(_page: HTMLElement | null, card: HTMLE
   };
 }
 
+export interface SettingsTransitionTiming {
+  openDuration?: number;
+  closeDuration?: number;
+  openEase?: string;
+  closeEase?: string;
+  openFallback?: string;
+  closeFallback?: string;
+}
+
 export function createSettingsTransition(
   clip: HTMLElement,
   surface: HTMLElement,
@@ -74,12 +83,21 @@ export function createSettingsTransition(
   anchor: NonNullable<ReturnType<typeof measureSettingsTransition>['anchor']>,
   initialProgress: number,
   onInterrupted: () => void,
-  opening = false
+  opening = false,
+  timing?: SettingsTransitionTiming
 ) {
   if (prefersReducedMotion() || typeof clip.animate !== 'function'
     || !CSS.supports('clip-path', anchor.clipPath)) return null;
-  const openEase = resolveSettingsEasing(SETTINGS_OPEN_EASE, SETTINGS_OPEN_EASE_FALLBACK);
-  const closeEase = resolveSettingsEasing(SETTINGS_CLOSE_EASE, SETTINGS_CLOSE_EASE_FALLBACK);
+  const openDuration = timing?.openDuration ?? SETTINGS_OPEN_DURATION;
+  const closeDuration = timing?.closeDuration ?? SETTINGS_CLOSE_DURATION;
+  const openEase = resolveSettingsEasing(
+    timing?.openEase ?? SETTINGS_OPEN_EASE,
+    timing?.openFallback ?? SETTINGS_OPEN_EASE_FALLBACK
+  );
+  const closeEase = resolveSettingsEasing(
+    timing?.closeEase ?? SETTINGS_CLOSE_EASE,
+    timing?.closeFallback ?? SETTINGS_CLOSE_EASE_FALLBACK
+  );
   const animations: Animation[] = [];
   let settlement = 0;
   let disposed = false;
@@ -177,7 +195,7 @@ export function createSettingsTransition(
         done();
         return;
       }
-      const duration = settleDuration ?? Math.abs(distance) * (target === 0 ? SETTINGS_OPEN_DURATION : SETTINGS_CLOSE_DURATION);
+      const duration = settleDuration ?? Math.abs(distance) * (target === 0 ? openDuration : closeDuration);
       const start = timelinePosition(position) * TIMELINE;
       const rate = (timelinePosition(target) * TIMELINE - start) / duration;
       try {

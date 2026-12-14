@@ -1,15 +1,24 @@
 /* ============================================================================
    HOMURA · 阅读器预见式返回
    ----------------------------------------------------------------------------
-   优先复用与书本详情页一致的容器形变退场（createSettingsTransition），
-   在有可见书卡锚点时沿临界阻尼物理弹簧曲线收缩回书架卡片，并同步驱动
-   Android 14+ 预见式返回与指针边缘滑返；若目标卡片不在视口内或环境不支持，
-   则回退至横滑退场方案。全过程不触发 Vue 响应式重渲染。
+   复用容器形变退场管线（createSettingsTransition），但注入阅读器专属的临界阻尼
+   物理弹簧参数（READER_CLOSE_SPRING / READER_OPEN_SPRING，与设置页解耦），
+   在有可见书卡锚点时收缩回书架卡片，并同步驱动 Android 14+ 预见式返回与指针
+   边缘滑返；若目标卡片不在视口内或环境不支持，则回退至横滑退场方案。
+   全过程不触发 Vue 响应式重渲染。
    ========================================================================== */
 
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { registerReaderBackHandler, type NativeBackEvent } from './useAndroidBackExit.ts';
 import { createSettingsTransition, scalePredictiveBackProgress } from './useSettingsTransition.ts';
+import {
+  READER_CLOSE_DURATION,
+  READER_CLOSE_EASE,
+  READER_CLOSE_EASE_FALLBACK,
+  READER_OPEN_DURATION,
+  READER_OPEN_EASE,
+  READER_OPEN_EASE_FALLBACK
+} from '../services/readerTransition.ts';
 
 const COMMIT_RATIO = 0.28;
 const FLING_VELOCITY = 0.52;
@@ -181,6 +190,7 @@ export function useReaderBackDismiss(
   let visualsDirty = false;
   let morphMotion: ReturnType<typeof createSettingsTransition> = null;
   let morphGestureStart: number | null = null;
+  let morphStartFrameId = 0;
   let openingSettled = false;
 
   function isOpeningActive() {
@@ -199,13 +209,19 @@ export function useReaderBackDismiss(
   }
 
   function cleanupMorph() {
+    if (morphStartFrameId) {
+      cancelAnimationFrame(morphStartFrameId);
+      morphStartFrameId = 0;
+    }
     morphMotion?.destroy();
     morphMotion = null;
     morphGestureStart = null;
     document.documentElement.classList.remove('reader-morph-dismissing');
   }
 
-  function startMorphMotion() {
+  let morphInterruptCommit: (() => void) | null = null;
+
+  function startMorphMotion(anchorElOverride?: HTMLElement | null, onCommitOverride?: () => void) {
     if (morphMotion) return morphMotion;
     if (!morph) return null;
     const bookId = (reader.currentBook as { id?: string } | null)?.id;
@@ -217,21 +233,36 @@ export function useReaderBackDismiss(
 
     // 先解除底层书架平移与遮罩，确保测得的书卡锚点与最终落位完全一致。
     document.documentElement.classList.add('reader-morph-dismissing');
-    const anchor = measureCardAnchor(morph.resolveAnchorEl(bookId));
+    const targetEl = anchorElOverride !== undefined ? anchorElOverride : morph.resolveAnchorEl(bookId);
+    const anchor = measureCardAnchor(targetEl);
     if (!anchor) {
       document.documentElement.classList.remove('reader-morph-dismissing');
       return null;
     }
 
+    morphInterruptCommit = onCommitOverride ?? null;
     const created = createSettingsTransition(clipEl, surfaceEl, contentEl, anchor, 0, () => {
       if (morphMotion !== created) return;
       const wasDismissing = readerDismissing.value;
+      const commitFn = morphInterruptCommit;
+      morphInterruptCommit = null;
       cleanupMorph();
-      if (wasDismissing) reader.closeReader();
+      if (wasDismissing) {
+        if (commitFn) commitFn();
+        else reader.closeReader();
+      }
       readerDismissing.value = false;
       settling = false;
+    }, false, {
+      openDuration: READER_OPEN_DURATION,
+      closeDuration: READER_CLOSE_DURATION,
+      openEase: READER_OPEN_EASE,
+      closeEase: READER_CLOSE_EASE,
+      openFallback: READER_OPEN_EASE_FALLBACK,
+      closeFallback: READER_CLOSE_EASE_FALLBACK
     });
     if (!created) {
+      morphInterruptCommit = null;
       document.documentElement.classList.remove('reader-morph-dismissing');
       return null;
     }
@@ -284,11 +315,11 @@ export function useReaderBackDismiss(
     gesture = null;
   }
 
-  function settleMorph(commit: boolean, settleDuration?: number) {
+  function settleMorph(commit: boolean, settleDuration?: number, deferStartFrame = false, onCommitOverride?: () => void) {
     if (settling) return;
     const active = morphMotion;
     if (!active) {
-      settle(commit);
+      settle(commit, onCommitOverride);
       return;
     }
     settling = true;
@@ -296,12 +327,18 @@ export function useReaderBackDismiss(
     const token = ++settleToken;
     cancelAnimationFrame(frameId);
     frameId = 0;
+    if (morphStartFrameId) {
+      cancelAnimationFrame(morphStartFrameId);
+      morphStartFrameId = 0;
+    }
     morphGestureStart = null;
 
     const finish = async () => {
       if (token !== settleToken) return;
+      morphInterruptCommit = null;
       if (commit) {
-        reader.closeReader();
+        if (onCommitOverride) onCommitOverride();
+        else reader.closeReader();
         await nextTick();
       }
       if (token !== settleToken) return;
@@ -310,10 +347,21 @@ export function useReaderBackDismiss(
       settling = false;
     };
 
-    active.playTo(commit ? 1 : 0, () => { void finish(); }, settleDuration);
+    const startPlay = () => {
+      morphStartFrameId = 0;
+      if (token !== settleToken || morphMotion !== active) return;
+      active.playTo(commit ? 1 : 0, () => { void finish(); }, settleDuration);
+    };
+
+    // 非跟手点击关书时先跨过 1 帧让浏览器完成合成层预热，消除首次关书首帧冷启动掉帧。
+    if (deferStartFrame && typeof requestAnimationFrame === 'function') {
+      morphStartFrameId = requestAnimationFrame(startPlay);
+      return;
+    }
+    startPlay();
   }
 
-  function settle(commit: boolean) {
+  function settle(commit: boolean, onCommitOverride?: () => void) {
     if (settling) return;
     settling = true;
     readerDismissing.value = commit;
@@ -322,7 +370,10 @@ export function useReaderBackDismiss(
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduceMotion) {
       resetVisuals();
-      if (commit) reader.closeReader();
+      if (commit) {
+        if (onCommitOverride) onCommitOverride();
+        else reader.closeReader();
+      }
       readerDismissing.value = false;
       settling = false;
       return;
@@ -337,7 +388,8 @@ export function useReaderBackDismiss(
     window.setTimeout(async () => {
       if (token !== settleToken) return;
       if (commit) {
-        reader.closeReader();
+        if (onCommitOverride) onCommitOverride();
+        else reader.closeReader();
         await nextTick();
       }
       if (token !== settleToken) return;
@@ -449,10 +501,30 @@ export function useReaderBackDismiss(
     }
     activeDirection = 1;
     if (startMorphMotion()) {
-      settleMorph(true);
+      settleMorph(true, undefined, true);
       return;
     }
     settle(true);
+  }
+
+  // 用于从阅读器切入书本详情页：复用标准关书弹簧回缩进目标封面，结束后只隐藏保活。
+  function dismissToAnchor(anchorEl: HTMLElement | null, onCommit: () => void) {
+    if (!reader.currentBook || settling) return false;
+    if (!trySettleOpening()) return false;
+    const reduceMotion = window.matchMedia
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMotion) {
+      resetVisuals();
+      onCommit();
+      return true;
+    }
+    activeDirection = 1;
+    if (startMorphMotion(anchorEl, onCommit)) {
+      settleMorph(true, undefined, true, onCommit);
+      return true;
+    }
+    settle(true, onCommit);
+    return true;
   }
 
   function hasOpenDrawer() {
@@ -602,6 +674,7 @@ export function useReaderBackDismiss(
     onPointerCancel,
     onPointerLostCapture,
     dismissWithPredictiveBack,
+    dismissToAnchor,
     onNativeBackEvent,
     readerDismissing
   };

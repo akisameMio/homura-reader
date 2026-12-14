@@ -109,7 +109,7 @@ function clampNovelFontSize(value: number) {
 const NOVEL_INCREMENTAL_MIN_CHAPTERS = 6;
 const NOVEL_INCREMENTAL_MIN_CHARS = 60000;
 const NOVEL_PAGINATION_SLICE_MS = 6;
-const OPENING_PAGINATION_SLICE_MS = isAndroid ? 4 : NOVEL_PAGINATION_SLICE_MS;
+const OPENING_PAGINATION_SLICE_MS = 4;
 const NOVEL_PAGINATION_BATCH_SIZE = 4;
 const NOVEL_PAGINATION_BATCH_WAIT_MS = 120;
 const RETURN_LOCATION_BUTTON_DURATION_MS = 5_000;
@@ -881,7 +881,7 @@ export const useReaderStore = defineStore('reader', () => {
       while (!step.done) {
         if (performance.now() - started >= OPENING_PAGINATION_SLICE_MS) {
           await new Promise<void>(resolve => {
-            const useFrame = isAndroid && !document.hidden && typeof requestAnimationFrame === 'function';
+            const useFrame = !document.hidden && typeof requestAnimationFrame === 'function';
             const handle = useFrame ? requestAnimationFrame(() => resolve()) : window.setTimeout(resolve, 0);
             cancelSlice = () => {
               if (useFrame) cancelAnimationFrame(handle);
