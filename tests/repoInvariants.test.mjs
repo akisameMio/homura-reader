@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { JSDOM } from 'jsdom';
 
 const ROOT = new URL('../', import.meta.url);
 const readText = rel => readFileSync(new URL(rel, ROOT), 'utf8');
@@ -9,6 +10,12 @@ const readText = rel => readFileSync(new URL(rel, ROOT), 'utf8');
 function extractCspDirective(csp, directive) {
   const part = csp.split(';').map(s => s.trim()).find(s => s.startsWith(`${directive} `));
   return part ?? '';
+}
+
+function extractCspSources(csp, directive) {
+  const part = extractCspDirective(csp, directive);
+  if (!part) return new Set();
+  return new Set(part.split(/\s+/).slice(1));
 }
 
 export function validateThreeWayVersionSync(pkgJson, cargoToml, tauriConf) {
@@ -31,33 +38,42 @@ export function validateStartupWindow(tauriConf, libRs) {
 }
 
 export function validateBootIndexHtml(indexHtml) {
-  const head = indexHtml.match(/<head[^>]*>([\s\S]*?)<\/head>/i)?.[1] ?? '';
+  assert.match(indexHtml, /<head\b/i, 'index.html 必须包含 <head>');
+  const dom = new JSDOM(indexHtml);
+  const { document } = dom.window;
+  const head = document.head;
   assert.ok(head, 'index.html 必须包含 <head>');
-  assert.match(
-    head,
-    /<script\s+src=["']\.\/homura-boot\.js["']\s*><\/script>/i,
+
+  const headScripts = Array.from(head.querySelectorAll('script'));
+  const bootScript = headScripts.find(el => (
+    el.getAttribute('src') === './homura-boot.js'
+    && !el.hasAttribute('async')
+    && !el.hasAttribute('defer')
+    && !el.hasAttribute('type')
+  ));
+  assert.ok(
+    bootScript,
     '<head> 必须同步加载 ./homura-boot.js（不可带 async/defer/type="module"）'
   );
-  for (const match of head.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
-    const attrs = match[1];
-    const body = match[2].trim();
-    assert.equal(body, '', `CSP 禁止内联脚本，head 中不允许出现非空内联 <script>：${attrs}`);
+  for (const script of headScripts) {
+    const body = (script.textContent ?? '').trim();
+    assert.equal(body, '', `CSP 禁止内联脚本，head 中不允许出现非空内联 <script>：${script.outerHTML}`);
   }
-  assert.match(indexHtml, /id=["']homura-splash["']/, 'index.html 必须保留 #homura-splash 启动层');
+  assert.ok(document.getElementById('homura-splash'), 'index.html 必须保留 #homura-splash 启动层');
 }
 
 export function validateTauriSecurity(tauriConf) {
   const sec = JSON.parse(tauriConf).app?.security;
   assert.ok(sec?.csp && sec?.devCsp, 'tauri.conf.json 必须同时配置 csp 与 devCsp');
   for (const [name, policy] of [['csp', sec.csp], ['devCsp', sec.devCsp]]) {
-    const scriptSrc = extractCspDirective(policy, 'script-src');
-    assert.ok(scriptSrc, `${name} 必须声明 script-src`);
-    assert.ok(!scriptSrc.includes("'unsafe-inline'"), `${name} 的 script-src 禁止包含 'unsafe-inline'`);
-    assert.ok(scriptSrc.includes("'unsafe-eval'"), `${name} 的 script-src 必须保留 'unsafe-eval'（pdf.js wasm 与 dev tailwind 需要）`);
+    const scriptSources = extractCspSources(policy, 'script-src');
+    assert.ok(scriptSources.size > 0, `${name} 必须声明 script-src`);
+    assert.ok(!scriptSources.has("'unsafe-inline'"), `${name} 的 script-src 禁止包含 'unsafe-inline'`);
+    assert.ok(scriptSources.has("'unsafe-eval'"), `${name} 的 script-src 必须保留 'unsafe-eval'（pdf.js wasm 与 dev tailwind 需要）`);
 
     for (const dir of ['img-src', 'media-src']) {
-      const value = extractCspDirective(policy, dir);
-      assert.ok(value.includes('asset:') && value.includes('http://asset.localhost'), `${name} 的 ${dir} 必须保留 asset: 与 http://asset.localhost`);
+      const sources = extractCspSources(policy, dir);
+      assert.ok(sources.has('asset:') && sources.has('http://asset.localhost'), `${name} 的 ${dir} 必须保留 asset: 与 http://asset.localhost`);
     }
     assert.equal(extractCspDirective(policy, 'object-src'), "object-src 'none'", `${name} 必须设置 object-src 'none'`);
     assert.equal(extractCspDirective(policy, 'frame-ancestors'), "frame-ancestors 'none'", `${name} 必须设置 frame-ancestors 'none'`);
@@ -109,8 +125,12 @@ test('破坏性夹具测试：每项仓库不变量在真实违规时都会失�
   assert.throws(() => validateStartupWindow('{"app":{"withGlobalTauri":true,"windows":[{"label":"main","visible":true,"minWidth":900}]}}', 'PageLoadEvent::Finished window.show()'));
   assert.throws(() => validateBootIndexHtml('<html><head><script defer src="./homura-boot.js"></script></head><body><div id="homura-splash"></div></body></html>'));
   assert.throws(() => validateBootIndexHtml('<html><head><script src="./homura-boot.js"></script><script>window.x=1</script></head><body><div id="homura-splash"></div></body></html>'));
+  assert.throws(() => validateBootIndexHtml('<html><head><script src="./homura-boot.js"></script><script>window.x=1</script ></head><body><div id="homura-splash"></div></body></html>'));
   assert.throws(() => validateTauriSecurity(JSON.stringify({
     app: { security: { csp: "script-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; object-src 'none'; frame-ancestors 'none'", devCsp: "script-src 'self' 'unsafe-eval'; img-src asset: http://asset.localhost; media-src asset: http://asset.localhost; object-src 'none'; frame-ancestors 'none'", assetProtocol: { enable: true, scope: ['$APPCACHE/**'] } } }
+  })));
+  assert.throws(() => validateTauriSecurity(JSON.stringify({
+    app: { security: { csp: "script-src 'self' 'unsafe-eval'; img-src asset: http://asset.localhost.evil.com; media-src asset: http://asset.localhost; object-src 'none'; frame-ancestors 'none'", devCsp: "script-src 'self' 'unsafe-eval'; img-src asset: http://asset.localhost; media-src asset: http://asset.localhost; object-src 'none'; frame-ancestors 'none'", assetProtocol: { enable: true, scope: ['$APPCACHE/**'] } } }
   })));
   assert.throws(() => validateCargoInvariants('rust-version = "1.86"\ntauri = { version = "2", features = [] }\nrusqlite = { features = ["bundled"] }\nimage = { version = "=0.25.5" }'));
   assert.throws(() => validatePdfjsAndGitignore("const PDFJS_ASSET_DIRS = ['cmaps'];", 'dist/\n'));
