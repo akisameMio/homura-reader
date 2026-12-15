@@ -148,6 +148,14 @@ npm run build      # tauri build、フロントエンドをビルドしてから
 
 あわせて、HOMURA の開発・保守に参加いただいたすべてのコントリビューター、およびデバッグや不具合修正に協力した **Google Gemini**、**Claude**、**DeepSeek** 🐋 に感謝します。
 
+## ご支援・スポンサー
+
+HOMURA をご支援いただいた皆さまに心より感謝します（時系列順・金額非公開）：
+
+**青丝白雪** · **囧囧园** · **匿名の読者様**（2026-12-06）
+
+<sub>表示名の変更、リンクの追加、または匿名をご希望の場合は <a href="https://github.com/Leon-Ning-san/HomuraReader/issues">Issues</a> よりご連絡ください。</sub>
+
 ## Star 推移
 
 <a href="https://star-history.com/#Leon-Ning-san/HomuraReader&amp;Date">

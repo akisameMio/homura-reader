@@ -148,6 +148,14 @@ Agradecimiento especial a [<img src="https://avatars.githubusercontent.com/u/233
 
 Gracias también a todos los colaboradores que han participado en el desarrollo y mantenimiento de HOMURA, así como a **Google Gemini**, **Claude** y **DeepSeek** 🐋 por su ayuda en la depuración y corrección de errores.
 
+## Patrocinadores y apoyos
+
+Gracias a las siguientes personas por apoyar y patrocinar HOMURA (ordenado cronológicamente, sin mostrar importes):
+
+**青丝白雪** · **囧囧园** · **Lector anónimo** (2026-12-06)
+
+<sub>Si deseas cambiar tu nombre, añadir un enlace o permanecer en el anonimato, contáctame a través de <a href="https://github.com/Leon-Ning-san/HomuraReader/issues">Issues</a>.</sub>
+
 ## Historial de estrellas
 
 <a href="https://star-history.com/#Leon-Ning-san/HomuraReader&amp;Date">

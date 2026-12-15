@@ -155,9 +155,9 @@ homura-reader/
 │   └── components/             # 65 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
 │                               # ReaderModal、PaginatedView、WebtoonView、ReaderImagePreview、DesktopIsland、SettingsView、BackgroundSettings 等
 ├── tests/                      # 104 个 .test.mjs（node:test + jsdom）
-├── scripts/                    # check-dark-glow / free-dev-port / generate-icons / release-notes /
-│                               # sync-android-icons / patch-android-manifest
-├── references/                 # MD3 组件写法、token、双端浮层规范、桌面灵动胶囊、bottom sheet、WebDAV 同步协议
+├── scripts/                    # check-dark-glow / check-auto-focus / check-architecture / free-dev-port /
+│                               # generate-icons / release-notes / sync-android-icons / patch-android-manifest
+├── references/                 # UI 与浮层指南（ui-guidelines.md）、WebDAV 同步协议（sync-protocol.md）
 ├── src-tauri/                  # Tauri 2 壳、Rust 命令（含 sync_webdav、webdav_books、native_reference、page_snapshot、system_fonts、log_export）、6 个本地 Android 插件、权限与打包配置
 ├── public/homura-boot.js       # 首帧前的同步引导脚本（CSP 禁内联，不能挪回 index.html）
 ├── public/vendor/              # 开发环境运行时 Tailwind；生产构建转静态 CSS
