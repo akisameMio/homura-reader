@@ -166,19 +166,28 @@
   >
 
     <h3 id="shelf-category-label" class="md-mobile-sheet-label">{{ t('作品分类') }}</h3>
-    <div class="md-mobile-sheet-card shelf-category-card">
-      <MdSegmentedControl
-        class="shelf-category-control"
-        :model-value="type"
-        :options="categories"
-        :aria-label="t('作品分类')"
-        @update:model-value="$emit('update:type', $event)"
-      />
+    <div class="md-mobile-sheet-card shelf-filter-card">
+      <div class="shelf-filter-chips" role="group" aria-labelledby="shelf-category-label">
+        <button
+          v-for="option in categories"
+          :key="option.value"
+          type="button"
+          class="md-filter-chip"
+          :class="{ 'is-selected': type === option.value }"
+          :aria-pressed="type === option.value"
+          @click="$emit('update:type', option.value)"
+        >
+          <span class="md-filter-chip-check" aria-hidden="true">
+            <MdIcon name="check" :size="18" />
+          </span>
+          <span>{{ t(option.label) }}</span>
+        </button>
+      </div>
     </div>
 
     <h3 id="shelf-format-label" class="md-mobile-sheet-label">{{ t('文件格式') }}</h3>
-    <div class="md-mobile-sheet-card shelf-format-card">
-      <div class="shelf-format-options" role="group" aria-labelledby="shelf-format-label">
+    <div class="md-mobile-sheet-card shelf-filter-card">
+      <div class="shelf-filter-chips" role="group" aria-labelledby="shelf-format-label">
         <button
           v-for="option in formatOptions"
           :key="option.value"
@@ -188,25 +197,52 @@
           :aria-pressed="isFormatSelected(option.value)"
           @click="$emit('update:type', option.value)"
         >
+          <span class="md-filter-chip-check" aria-hidden="true">
+            <MdIcon name="check" :size="18" />
+          </span>
+          <span>{{ t(option.label) }}</span>
+        </button>
+      </div>
+    </div>
+
+    <h3 id="shelf-status-label" class="md-mobile-sheet-label">{{ t('阅读状态') }}</h3>
+    <div class="md-mobile-sheet-card shelf-filter-card">
+      <div class="shelf-filter-chips" role="group" aria-labelledby="shelf-status-label">
+        <button
+          v-for="option in statusOptions"
+          :key="option.value"
+          type="button"
+          class="md-filter-chip"
+          :class="{ 'is-selected': status === option.value }"
+          :aria-pressed="status === option.value"
+          @click="$emit('update:status', option.value)"
+        >
+          <span class="md-filter-chip-check" aria-hidden="true">
+            <MdIcon name="check" :size="18" />
+          </span>
           <span>{{ t(option.label) }}</span>
         </button>
       </div>
     </div>
 
     <h3 id="shelf-sort-label" class="md-mobile-sheet-label">{{ t('排序方式') }}</h3>
-    <div class="md-mobile-sheet-card shelf-sort-options" role="group" aria-labelledby="shelf-sort-label">
-      <button
-        v-for="option in sortOptions"
-        :key="option.value"
-        type="button"
-        class="md-drawer-list-item shelf-sort-option"
-        :class="{ 'is-active': sort === option.value }"
-        :aria-pressed="sort === option.value"
-        @click="$emit('update:sort', option.value)"
-      >
-        <span>{{ t(option.label) }}</span>
-        <MdIcon v-if="sort === option.value" name="check" :size="17" />
-      </button>
+    <div class="md-mobile-sheet-card shelf-filter-card">
+      <div class="shelf-filter-chips" role="group" aria-labelledby="shelf-sort-label">
+        <button
+          v-for="option in sortOptions"
+          :key="option.value"
+          type="button"
+          class="md-filter-chip"
+          :class="{ 'is-selected': sort === option.value }"
+          :aria-pressed="sort === option.value"
+          @click="$emit('update:sort', option.value)"
+        >
+          <span class="md-filter-chip-check" aria-hidden="true">
+            <MdIcon name="check" :size="18" />
+          </span>
+          <span>{{ t(option.label) }}</span>
+        </button>
+      </div>
     </div>
 
     <template #footer>
@@ -227,12 +263,11 @@ import { computed, nextTick, ref, watch, shallowRef, onBeforeUnmount } from 'vue
 import { useSettingsStore } from '../stores/settings.ts';
 import { useUiStore } from '../stores/ui.ts';
 import { useViewport } from '../composables/useViewport.ts';
-import { shelfCategoryFilters as categories, shelfFormatFilters, shelfSortOptions as sortOptions } from '../services/shelfSections.ts';
+import { shelfCategoryFilters as categories, shelfFormatFilters, shelfSortOptions as sortOptions, shelfStatusFilters as statusOptions } from '../services/shelfSections.ts';
 import { makeAxis, prefersReducedMotion, runSpring, snapAxes } from '../services/spring.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import ShelfToolTooltip from './ShelfToolTooltip.vue';
-import MdSegmentedControl from './MdSegmentedControl.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
@@ -243,6 +278,7 @@ const props = defineProps({
   filterOpen: { type: Boolean, default: false },
   query: { type: String, default: '' },
   type: { type: String, default: 'all' },
+  status: { type: String, default: 'all' },
   sort: { type: String, default: 'title' },
   renamable: { type: Boolean, default: false },
   selectionVisible: { type: Boolean, default: false },
@@ -250,7 +286,7 @@ const props = defineProps({
   selecting: { type: Boolean, default: false }
 });
 
-const emit = defineEmits(['update:query', 'update:type', 'update:sort', 'update:filterOpen', 'rename', 'start-selection']);
+const emit = defineEmits(['update:query', 'update:type', 'update:status', 'update:sort', 'update:filterOpen', 'rename', 'start-selection']);
 
 const settings = useSettingsStore();
 const ui = useUiStore();
@@ -446,7 +482,7 @@ onBeforeUnmount(() => {
 
 const formatOptions = [{ value: 'all', label: '不限' }, ...shelfFormatFilters];
 const formatValueSet = new Set<string>(shelfFormatFilters.map(option => option.value));
-const hasCustomFilterOrSort = computed(() => props.type !== 'all' || props.sort !== 'title');
+const hasCustomFilterOrSort = computed(() => props.type !== 'all' || props.status !== 'all' || props.sort !== 'title');
 
 function isFormatSelected(value: string) {
   if (value === 'all') return !formatValueSet.has(props.type);
@@ -455,6 +491,7 @@ function isFormatSelected(value: string) {
 
 function resetFilterAndSort() {
   emit('update:type', 'all');
+  emit('update:status', 'all');
   emit('update:sort', 'title');
 }
 </script>
@@ -720,60 +757,12 @@ html[data-macos-webkit] .library-pill-track.is-morphing .library-selection-field
 .md-mobile-sheet-footer.shelf-filter-footer .shelf-filter-reset:disabled {
   cursor: default;
 }
-.shelf-category-card {
-  padding: 8px;
-}
-.shelf-format-card {
+.shelf-filter-card {
   padding: 8px 12px;
 }
-.shelf-category-control {
-  --md-segmented-color: var(--md-on-surface);
-  --md-segmented-selected-bg: var(--md-secondary-container);
-  --md-segmented-selected-color: var(--md-on-secondary-container);
-}
-html[data-surface-material="frosted"] .shelf-category-control {
-  --md-segmented-bg: var(--md-glass-control);
-}
-.shelf-category-control :deep(.md-segmented-option) {
-  min-height: 38px;
-  padding: 4px;
-  white-space: normal;
-}
-@media (max-width: 899px) {
-  .shelf-category-control :deep(.md-segmented-option) {
-    min-height: 44px;
-  }
-}
-.shelf-format-options {
+.shelf-filter-chips {
   display: flex;
   flex-wrap: wrap;
   column-gap: 8px;
-}
-.shelf-format-options .md-filter-chip {
-  height: 44px;
-  min-height: 44px;
-  padding-inline: 14px;
-  border-radius: 9999px;
-}
-.shelf-format-options .md-filter-chip::before {
-  inset-block: 4px;
-  border-radius: 9999px;
-}
-.shelf-sort-options {
-  padding: 6px;
-}
-.shelf-sort-options .shelf-sort-option {
-  justify-content: space-between;
-  min-height: 44px;
-  border-radius: 14px;
-}
-.shelf-sort-option:not(.is-active) {
-  font-weight: 500;
-}
-.shelf-sort-option span {
-  overflow-wrap: anywhere;
-}
-.shelf-sort-option .md3-icon {
-  flex: none;
 }
 </style>

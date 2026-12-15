@@ -1267,9 +1267,10 @@ const updates = useUpdateStore();
 const sync = useSyncStore();
 const statsStore = useStatsStore();
 const runtimeLogs = useRuntimeLogStore();
-const statsDaysCount = computed(() => new Set(
-  statsStore.dailyEntries.filter(entry => entry.durationMs > 0 || entry.pages > 0).map(entry => entry.dateKey)
-).size);
+const statsDaysCount = computed(() => new Set([
+  ...statsStore.dailyEntries.filter(entry => entry.durationMs > 0 || entry.pages > 0).map(entry => entry.dateKey),
+  ...statsStore.checkins.map(item => item.dateKey)
+]).size);
 const { hasNewRelease, hasPendingInstall } = storeToRefs(updates);
 const appVersion = packageInfo.version;
 const { isCompact } = useViewport();
@@ -1861,7 +1862,7 @@ function requestDataAction(kind: 'progress' | 'stats' | 'shelf', event: MouseEve
   } : kind === 'stats' ? {
     kind,
     title: t('清空阅读统计日志？'),
-    description: t('将清除所有按日记录的阅读趋势与热力图数据。书籍与当前阅读进度不会被删除。'),
+    description: t('将清除所有按日记录的阅读趋势、热力图与打卡记录。书籍、当前阅读进度与每日目标设置不会被删除。'),
     irreversibleNote: t('此操作无法撤销')
   } : {
     kind,

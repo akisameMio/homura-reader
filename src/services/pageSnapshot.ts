@@ -328,7 +328,7 @@ function isElementVisuallyShown(el: Element | null): boolean {
 
 export function hasVisibleCaptureOverlays(stage: HTMLElement): boolean {
   const root = stage.closest('.reader-dismiss-layer') ?? document;
-  if (root.querySelector('.md-reader-topbar') || root.querySelector('.md-reader-status')) return true;
+  if (root.querySelector('.md-reader-topbar') || root.querySelector('.md-reader-status') || root.querySelector('.md-reader-checkin-pill')) return true;
   const header = stage.querySelector('.reader-running-header');
   if (header && !header.classList.contains('is-hidden') && isElementVisuallyShown(header)) return true;
   const arrows = root.querySelectorAll('.reader-page-arrow');
@@ -408,7 +408,8 @@ const OVERLAY_ERASE_SELECTORS = [
   '.md-reader-footer-remaining',
   '.md-reader-footer-track',
   '.md-reader-footer-thumb',
-  '.md-reader-status'
+  '.md-reader-status',
+  '.md-reader-checkin-pill'
 ] as const;
 
 function intersectStageRect(a: StageRect, b: StageRect): StageRect | null {

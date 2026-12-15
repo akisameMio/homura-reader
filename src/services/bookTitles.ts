@@ -10,6 +10,7 @@ import {
   type SortKey
 } from './bookTitlesCore.ts';
 import { canUseComputeWorker, runComputeTask } from './computeWorkerClient.ts';
+import { bookProgressRatio } from './shelfSections.ts';
 import type { ReadingProgress } from '../types.ts';
 
 export {
@@ -108,8 +109,19 @@ export function findSameTitleBook(books: { title?: unknown }[], title: unknown) 
 
 export function sortShelfBooks<T extends { id: string; title?: unknown }>(books: T[], key = 'title', progressMap: Record<string, ReadingProgress> = {}): T[] {
   const list = [...books];
-  if (key === 'title') list.sort(compareBookTitles);
-  if (key === 'progress') list.sort((a, b) => (progressMap[b.id]?.updatedAt || 0) - (progressMap[a.id]?.updatedAt || 0));
+  if (key === 'title') {
+    list.sort(compareBookTitles);
+  } else if (key === 'lastRead') {
+    list.sort((a, b) => ((progressMap[b.id]?.updatedAt || 0) - (progressMap[a.id]?.updatedAt || 0)) || compareBookTitles(a, b));
+  } else if (key === 'progress') {
+    list.sort((a, b) => (bookProgressRatio(progressMap[b.id]) - bookProgressRatio(progressMap[a.id]))
+      || ((progressMap[b.id]?.updatedAt || 0) - (progressMap[a.id]?.updatedAt || 0))
+      || compareBookTitles(a, b));
+  } else if (key === 'duration') {
+    list.sort((a, b) => (Math.max(0, progressMap[b.id]?.readingDurationMs || 0) - Math.max(0, progressMap[a.id]?.readingDurationMs || 0))
+      || ((progressMap[b.id]?.updatedAt || 0) - (progressMap[a.id]?.updatedAt || 0))
+      || compareBookTitles(a, b));
+  }
   return list;
 }
 

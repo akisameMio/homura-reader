@@ -3,9 +3,16 @@ import assert from 'node:assert/strict';
 import {
   buildDailyTrend,
   buildReadingHeatmap,
+  clampDailyGoalMinutes,
+  computeBackfillCheckins,
+  computeCheckinStreak,
   computeCurrentStreak,
   computeIdleCappedElapsed,
   computeReadingStatsSnapshot,
+  DAILY_GOAL_DEFAULT_MINUTES,
+  DAILY_GOAL_MAX_MINUTES,
+  DAILY_GOAL_MIN_MINUTES,
+  dailyGoalMsFromMinutes,
   formatLocalDateKey,
   isBookFinished,
   READING_IDLE_TIMEOUT_MS,
@@ -173,5 +180,95 @@ describe('readingStats 趋势、热力图与看板快照聚合', () => {
     assert.equal(snapshot.collectionRankings[0].totalBooks, 2);
     assert.equal(snapshot.collectionRankings[0].finishedBooks, 1);
     assert.equal(snapshot.collectionRankings[0].durationMs, 620_000);
+  });
+});
+
+describe('readingStats 每日目标打卡', () => {
+  it('正确裁剪每日目标分钟数并换算毫秒', () => {
+    assert.equal(clampDailyGoalMinutes(undefined), DAILY_GOAL_DEFAULT_MINUTES);
+    assert.equal(clampDailyGoalMinutes(''), DAILY_GOAL_DEFAULT_MINUTES);
+    assert.equal(clampDailyGoalMinutes('abc'), DAILY_GOAL_DEFAULT_MINUTES);
+    assert.equal(clampDailyGoalMinutes(0), DAILY_GOAL_MIN_MINUTES);
+    assert.equal(clampDailyGoalMinutes(-10), DAILY_GOAL_MIN_MINUTES);
+    assert.equal(clampDailyGoalMinutes(999), DAILY_GOAL_MAX_MINUTES);
+    assert.equal(clampDailyGoalMinutes(' 30.4 '), 30);
+    assert.equal(dailyGoalMsFromMinutes(15), 15 * 60 * 1000);
+  });
+
+  it('按打卡日期计算连续天数（含昨日宽容与断签归零）', () => {
+    const now = localTs(2026, 12, 15, 21, 0);
+    const activeToday = new Set(['2026-12-15', '2026-12-14', '2026-12-13', '2026-12-11']);
+    assert.equal(computeCheckinStreak(activeToday, now), 3);
+
+    const activeYesterday = new Set(['2026-12-14', '2026-12-13']);
+    assert.equal(computeCheckinStreak(activeYesterday, now), 2);
+
+    const broken = new Set(['2026-12-12', '2026-12-11']);
+    assert.equal(computeCheckinStreak(broken, now), 0);
+  });
+
+  it('历史打卡认领聚合多书时长并保留已有高目标/低目标快照锁', () => {
+    const now = localTs(2026, 12, 15, 21, 0);
+    const entries = [
+      // 12-13：两本书合计 20 分钟 -> 达到 15 分钟目标
+      makeEntry('2026-12-13', 'b1', 8 * 60_000, 'manga'),
+      makeEntry('2026-12-13', 'b2', 12 * 60_000, 'novel'),
+      // 12-14：只有 10 分钟，但过去按 10 分钟目标已锁定打卡；提高到 30 分钟也不得抹除
+      makeEntry('2026-12-14', 'b1', 10 * 60_000, 'manga'),
+      // 12-15：目前只有 20 分钟，未达 30 分钟
+      makeEntry('2026-12-15', 'b1', 20 * 60_000, 'manga')
+    ];
+    const existing = [
+      { dateKey: '2026-12-14', targetMs: 10 * 60_000, achievedAt: now - 86_400_000 }
+    ];
+
+    const backfilled15 = computeBackfillCheckins(entries, existing, 15 * 60_000, now);
+    assert.deepEqual(
+      backfilled15.map(item => item.dateKey),
+      ['2026-12-13', '2026-12-15']
+    );
+
+    const backfilled30 = computeBackfillCheckins(entries, existing, 30 * 60_000, now);
+    assert.deepEqual(backfilled30, []);
+  });
+
+  it('统一快照打卡口径与热力图已打卡标记（未来格不标已打卡）', () => {
+    const now = localTs(2026, 12, 15, 21, 0); // 周二
+    const entries = [
+      makeEntry('2026-12-15', 'b1', 16 * 60_000, 'manga'),
+      makeEntry('2026-12-14', 'b1', 5 * 60_000, 'manga')
+    ];
+    const checkins = [
+      { dateKey: '2026-12-14', targetMs: 5 * 60_000, achievedAt: now - 86_400_000 }
+    ];
+
+    const snapshot = computeReadingStatsSnapshot(
+      [{ id: 'b1', title: '漫画一', type: 'manga', format: 'cbz' }],
+      [],
+      { b1: { index: 5, total: 20, ratio: 0.25, readingDurationMs: 21 * 60_000, updatedAt: now } },
+      entries,
+      now,
+      { checkins, dailyGoalMinutes: 15 }
+    );
+
+    assert.equal(snapshot.dailyGoalMinutes, 15);
+    assert.equal(snapshot.dailyGoalMs, 15 * 60_000);
+    assert.equal(snapshot.todayCheckedIn, true);
+    assert.equal(snapshot.currentStreakDays, 2);
+    assert.equal(snapshot.checkedInDaysCount, 2);
+
+    const checkedInDates = new Set(['2026-12-14', '2026-12-15', '2026-12-20']);
+    const heatmap = buildReadingHeatmap(entries, 12, now, checkedInDates);
+    const todayCell = heatmap.find(c => c.dateKey === '2026-12-15');
+    const futureCell = heatmap.find(c => c.dateKey === '2026-12-20');
+    const uncheckedPastCell = heatmap.find(c => c.dateKey === '2026-12-10');
+
+    assert.ok(todayCell);
+    assert.equal(todayCell.checkedIn, true);
+    assert.ok(futureCell);
+    assert.equal(futureCell.isFuture, true);
+    assert.equal(futureCell.checkedIn, false);
+    assert.ok(uncheckedPastCell);
+    assert.equal(uncheckedPastCell.checkedIn, false);
   });
 });

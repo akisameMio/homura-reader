@@ -75,6 +75,7 @@
           @start-selection="bookShelfRef?.startSelection()"
           v-model:query="query"
           v-model:type="libraryPreferences.typeFilter"
+          v-model:status="libraryPreferences.statusFilter"
           v-model:sort="libraryPreferences.sortKey"
           v-model:filter-open="shelfFilterOpen"
         >
@@ -105,7 +106,7 @@
             :favorites-only="favoritesOnly"
             :sort-key="libraryPreferences.sortKey"
             :query="query"
-            :has-filter="!!query.trim() || libraryPreferences.typeFilter !== 'all'"
+            :has-filter="!!query.trim() || libraryPreferences.typeFilter !== 'all' || libraryPreferences.statusFilter !== 'all'"
             :home-request="shelfHomeRequest"
             :importing="shelfImportActive"
             :pending-import-count="shelfImportActive ? importProgress.pending : 0"
@@ -113,7 +114,7 @@
             @open="openBookWithTransition"
             @detail="openBookDetail"
             @open-collection="openCollectionDetail"
-            @browse="query = ''; libraryPreferences.typeFilter = 'all'"
+            @browse="query = ''; libraryPreferences.typeFilter = 'all'; libraryPreferences.statusFilter = 'all'"
           />
           <EmptyShelf v-else @pick-files="pickFiles" @pick-folder="openFolderPicker" />
         </main>
@@ -310,7 +311,7 @@ import {
 import { resolveBookFormat, scrollAppToTop } from './services/utils.ts';
 import { pageScrollMemory, resolveMainPageScrollKey, restoreElementScrollTop } from './services/pageScrollMemory.ts';
 import { matchesBookQuery, sortShelfBooks } from './services/bookTitles.ts';
-import { bookShelfCategory, shelfFormatFilters } from './services/shelfSections.ts';
+import { bookReadingStatus, bookShelfCategory, shelfFormatFilters } from './services/shelfSections.ts';
 import { installProgressFlushHooks } from './services/progress.ts';
 import { useSyncStore } from './stores/sync.ts';
 import { useImporter } from './composables/useImporter.ts';
@@ -937,7 +938,7 @@ const query = ref('');
 const shelfHomeRequest = ref(0);
 const libraryView = ref('shelf');
 const otherLibraryPreferences = reactive({
-  favorite: { typeFilter: 'all', sortKey: 'title' }
+  favorite: { typeFilter: 'all', statusFilter: 'all', sortKey: 'title' }
 });
 const libraryPreferences = computed(() => otherLibraryPreferences[activeNav.value] ?? shelf);
 const favoritesOnly = computed(() => activeNav.value === 'favorite');
@@ -1169,12 +1170,15 @@ async function renameActiveCollection() {
 }
 
 const visibleBooks = computed(() => {
-  const { typeFilter, sortKey } = libraryPreferences.value;
+  const { typeFilter, statusFilter, sortKey } = libraryPreferences.value;
   let list = favoritesOnly.value ? favoriteBooks.value : shelf.library;
   if (shelfFormatFilters.some(option => option.value === typeFilter)) {
     list = list.filter(book => resolveBookFormat(book) === typeFilter);
   } else if (typeFilter !== 'all') {
     list = list.filter(book => bookShelfCategory(book) === typeFilter);
+  }
+  if (statusFilter !== 'all') {
+    list = list.filter(book => bookReadingStatus(shelf.progressMap[book.id]) === statusFilter);
   }
   const keyword = query.value.trim();
   if (keyword) {
@@ -1185,7 +1189,9 @@ const visibleBooks = computed(() => {
 
 const shelfImportActive = computed(() => (
   activeNav.value === 'shelf' && !activeCollection.value && !query.value.trim()
-  && libraryPreferences.value.typeFilter === 'all' && importProgress.isRunning && !importProgress.targetId
+  && libraryPreferences.value.typeFilter === 'all'
+  && libraryPreferences.value.statusFilter === 'all'
+  && importProgress.isRunning && !importProgress.targetId
 ));
 
 // Tauri 的 Activity 结果回调只有一个槽位，文件与文件夹选择不能同时启动。

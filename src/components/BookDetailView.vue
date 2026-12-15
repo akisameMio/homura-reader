@@ -248,37 +248,46 @@
                 </div>
 
                 <dl class="book-detail-metrics">
-                  <div v-if="currentPage !== null" class="book-detail-metric-chip">
-                    <M3Shape name="cookie-4" tone="secondary" icon="auto_stories" :icon-size="18" class="book-detail-metric-badge" />
-                    <div class="book-detail-metric-text">
+                  <div v-if="currentPage !== null" class="book-detail-metric-chip is-primary">
+                    <div class="book-detail-metric-top">
                       <dt>{{ t('当前页') }}</dt>
-                      <dd>{{ t('第 {0} 页', { 0: currentPage }) }}</dd>
+                      <M3Shape name="cookie-4" tone="inherit" icon="auto_stories" :icon-size="16" class="book-detail-metric-badge" />
                     </div>
+                    <dd>{{ t('第 {0} 页', { 0: currentPage }) }}</dd>
                   </div>
-                  <div v-if="totalPages !== null" class="book-detail-metric-chip">
-                    <M3Shape name="clover-4" tone="secondary" icon="article" :icon-size="18" class="book-detail-metric-badge" />
-                    <div class="book-detail-metric-text">
+                  <div v-if="totalPages !== null" class="book-detail-metric-chip is-secondary">
+                    <div class="book-detail-metric-top">
                       <dt>{{ t('总页数') }}</dt>
-                      <dd>{{ t('{0} 页', { 0: totalPages }) }}</dd>
+                      <M3Shape name="clover-4" tone="inherit" icon="article" :icon-size="16" class="book-detail-metric-badge" />
                     </div>
+                    <dd>{{ t('{0} 页', { 0: totalPages }) }}</dd>
                   </div>
-                  <div class="book-detail-metric-chip">
-                    <M3Shape name="sunny" tone="tertiary" icon="history" :icon-size="18" class="book-detail-metric-badge" />
-                    <div class="book-detail-metric-text">
+                  <div class="book-detail-metric-chip is-tertiary">
+                    <div class="book-detail-metric-top">
                       <dt>{{ t('阅读时长') }}</dt>
-                      <dd>{{ readingDuration }}</dd>
+                      <M3Shape name="sunny" tone="inherit" icon="history" :icon-size="16" class="book-detail-metric-badge" />
                     </div>
+                    <dd>{{ readingDuration }}</dd>
                   </div>
                 </dl>
               </template>
 
-              <div v-else class="book-detail-unread">
-                <M3Shape name="cookie-4" tone="secondary" icon="auto_stories" :icon-size="20" class="book-detail-unread-badge" />
-                <div class="book-detail-unread-text">
-                  <strong>{{ t('尚未开始阅读') }}</strong>
-                  <span v-if="totalPages !== null">{{ t('{0} 页', { 0: totalPages }) }}</span>
+              <dl v-else class="book-detail-metrics">
+                <div class="book-detail-metric-chip is-secondary">
+                  <div class="book-detail-metric-top">
+                    <dt>{{ t('阅读进度') }}</dt>
+                    <M3Shape name="cookie-4" tone="inherit" icon="auto_stories" :icon-size="16" class="book-detail-metric-badge" />
+                  </div>
+                  <dd>{{ t('尚未开始阅读') }}</dd>
                 </div>
-              </div>
+                <div v-if="totalPages !== null" class="book-detail-metric-chip is-tertiary">
+                  <div class="book-detail-metric-top">
+                    <dt>{{ t('总页数') }}</dt>
+                    <M3Shape name="clover-4" tone="inherit" icon="article" :icon-size="16" class="book-detail-metric-badge" />
+                  </div>
+                  <dd>{{ t('{0} 页', { 0: totalPages }) }}</dd>
+                </div>
+              </dl>
 
               <!-- 时间线与按书记忆排版速览 -->
               <div v-if="timelineItems.length || savedLayoutChips.length" class="book-detail-submeta">
@@ -2680,78 +2689,102 @@ defineExpose({
 }
 
 .book-detail-metrics {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 12px;
   margin: 0;
 }
 
 .book-detail-metric-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 168px;
-  padding: 12px 18px 12px 12px;
+  display: grid;
+  grid-template-rows: auto auto;
+  align-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 14px 13px 16px;
+  border: 0;
   border-radius: 20px;
-  background: var(--md-surface);
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
 }
 
-.book-detail-metric-badge {
-  width: 42px;
-  height: 42px;
+.book-detail-metric-chip:only-child {
+  max-width: 300px;
 }
 
-.book-detail-metric-text {
+.book-detail-metric-chip.is-primary {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.book-detail-metric-chip.is-primary .book-detail-metric-badge {
+  color: color-mix(in oklab, var(--md-on-primary-container) 14%, transparent);
+}
+
+.book-detail-metric-chip.is-primary .book-detail-metric-badge :deep(.md3-icon) {
+  color: var(--md-on-primary-container);
+}
+
+.book-detail-metric-chip.is-secondary {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.book-detail-metric-chip.is-secondary .book-detail-metric-badge {
+  color: color-mix(in oklab, var(--md-on-secondary-container) 14%, transparent);
+}
+
+.book-detail-metric-chip.is-secondary .book-detail-metric-badge :deep(.md3-icon) {
+  color: var(--md-on-secondary-container);
+}
+
+.book-detail-metric-chip.is-tertiary {
+  background: var(--md-tertiary-container);
+  color: var(--md-on-tertiary-container);
+}
+
+.book-detail-metric-chip.is-tertiary .book-detail-metric-badge {
+  color: color-mix(in oklab, var(--md-on-tertiary-container) 14%, transparent);
+}
+
+.book-detail-metric-chip.is-tertiary .book-detail-metric-badge :deep(.md3-icon) {
+  color: var(--md-on-tertiary-container);
+}
+
+.book-detail-metric-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   min-width: 0;
 }
 
-.book-detail-metric-text dt {
-  font-size: 12px;
-  color: var(--md-on-surface-variant);
-  margin-bottom: 2px;
-}
-
-.book-detail-metric-text dd {
+.book-detail-metric-top dt {
   margin: 0;
-  font-size: 16px;
-  font-weight: 660;
-  color: var(--md-on-surface);
-  font-variant-numeric: tabular-nums;
-}
-
-.book-detail-unread {
-  display: inline-flex;
-  align-items: center;
-  gap: 14px;
-  padding: 12px 20px 12px 12px;
-  border-radius: 22px;
-  background: var(--md-surface);
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
-}
-
-.book-detail-unread-badge {
-  width: 44px;
-  height: 44px;
-}
-
-.book-detail-unread-text {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-}
-
-.book-detail-unread-text strong {
-  font-size: 14px;
+  min-width: 0;
+  font-size: 12.5px;
   font-weight: 600;
-  color: var(--md-on-surface);
+  line-height: 1.25;
+  opacity: 0.86;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.book-detail-unread-text span {
-  font-size: 13px;
-  color: var(--md-on-surface-variant);
+.book-detail-metric-badge {
+  flex: none;
+  width: 32px;
+  height: 32px;
+}
+
+.book-detail-metric-chip dd {
+  margin: 0;
+  min-width: 0;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 /* 时间线与按书记忆排版标签 */
@@ -3199,40 +3232,31 @@ html[data-platform="android"] .book-detail-cover {
   }
 
   .book-detail-metrics {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
     gap: 8px;
   }
 
   .book-detail-metric-chip {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-    min-width: 0;
-    padding: 12px 12px 11px;
+    gap: 6px;
+    padding: 10px 10px 11px 12px;
     border-radius: 18px;
   }
 
+  .book-detail-metric-chip:only-child {
+    max-width: none;
+  }
+
   .book-detail-metric-badge {
-    width: 36px;
-    height: 36px;
+    width: 28px;
+    height: 28px;
   }
 
-  .book-detail-metric-text {
-    width: 100%;
-  }
-
-  .book-detail-metric-text dt {
+  .book-detail-metric-top dt {
     font-size: 11.5px;
-    margin-bottom: 3px;
   }
 
-  .book-detail-metric-text dd {
-    font-size: clamp(12.5px, 3.5cqi, 14.5px);
-    line-height: 1.25;
-    letter-spacing: -0.02em;
-    overflow-wrap: anywhere;
+  .book-detail-metric-chip dd {
+    font-size: clamp(13px, 3.6cqi, 16px);
+    line-height: 1.22;
   }
 
   .book-detail-toc-list {
@@ -3255,19 +3279,27 @@ html[data-platform="android"] .book-detail-cover {
     font-size: clamp(20px, 6cqi, 26px);
   }
 
+  .book-detail-metrics {
+    gap: 6px;
+  }
+
   .book-detail-metric-chip {
-    padding: 10px 9px;
-    gap: 7px;
+    padding: 9px 9px 10px 10px;
+    gap: 5px;
     border-radius: 16px;
   }
 
   .book-detail-metric-badge {
-    width: 32px;
-    height: 32px;
+    width: 26px;
+    height: 26px;
   }
 
-  .book-detail-metric-text dt {
+  .book-detail-metric-top dt {
     font-size: 11px;
+  }
+
+  .book-detail-metric-chip dd {
+    font-size: clamp(12.5px, 3.5cqi, 14.5px);
   }
 }
 

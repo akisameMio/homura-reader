@@ -19,6 +19,8 @@ const { createPinia, setActivePinia } = await import('pinia');
 const { HomuraStore } = await import('../src/services/storage.ts');
 const { useShelfStore } = await import('../src/stores/shelf.ts');
 const { useImporter } = await import('../src/composables/useImporter.ts');
+const { bookReadingStatus } = await import('../src/services/shelfSections.ts');
+const { sortShelfBooks } = await import('../src/services/bookTitles.ts');
 
 function makeStore() {
   setActivePinia(createPinia());
@@ -42,22 +44,29 @@ test('重建书架时恢复分类、格式、排序和显式清除的筛选', t 
   });
   const shelf = makeStore();
   shelf.typeFilter = 'novel';
+  shelf.statusFilter = 'reading';
   shelf.sortKey = 'recent';
 
   const restored = makeStore();
   assert.equal(restored.typeFilter, 'novel');
+  assert.equal(restored.statusFilter, 'reading');
   assert.equal(restored.sortKey, 'recent');
 
-  restored.typeFilter = 'epub';
-  restored.sortKey = 'progress';
+  restored.typeFilter = 'images';
+  restored.statusFilter = 'finished';
+  restored.sortKey = 'lastRead';
   const formatFiltered = makeStore();
-  assert.equal(formatFiltered.typeFilter, 'epub');
-  assert.equal(formatFiltered.sortKey, 'progress');
+  assert.equal(formatFiltered.typeFilter, 'images');
+  assert.equal(formatFiltered.statusFilter, 'finished');
+  assert.equal(formatFiltered.sortKey, 'lastRead');
 
   formatFiltered.typeFilter = 'all';
+  formatFiltered.statusFilter = 'all';
+  formatFiltered.sortKey = 'duration';
   const cleared = makeStore();
   assert.equal(cleared.typeFilter, 'all');
-  assert.equal(cleared.sortKey, 'progress');
+  assert.equal(cleared.statusFilter, 'all');
+  assert.equal(cleared.sortKey, 'duration');
 });
 
 test('书架忽略无效偏好，存储不可用时仍可切换筛选和排序', t => {
@@ -68,16 +77,44 @@ test('书架忽略无效偏好，存储不可用时仍可切换筛选和排序',
   stubLocalStorage(t, storage);
   const shelf = makeStore();
   assert.equal(shelf.typeFilter, 'all');
+  assert.equal(shelf.statusFilter, 'all');
   assert.equal(shelf.sortKey, 'title');
 
   storage.getItem = () => { throw new Error('Storage denied'); };
   const unavailable = makeStore();
   assert.equal(unavailable.typeFilter, 'all');
+  assert.equal(unavailable.statusFilter, 'all');
   assert.equal(unavailable.sortKey, 'title');
   unavailable.typeFilter = 'manga';
+  unavailable.statusFilter = 'unread';
   unavailable.sortKey = 'recent';
   assert.equal(unavailable.typeFilter, 'manga');
+  assert.equal(unavailable.statusFilter, 'unread');
   assert.equal(unavailable.sortKey, 'recent');
+});
+
+test('bookReadingStatus 与 sortShelfBooks 按阅读状态、最近阅读、真实进度与阅读时长排序', () => {
+  assert.equal(bookReadingStatus(undefined), 'unread');
+  assert.equal(bookReadingStatus({ id: 'a', index: 0, total: 10, ratio: 0, updatedAt: 10 }), 'unread');
+  assert.equal(bookReadingStatus({ id: 'b', index: 0, total: 10, ratio: 0, readingDurationMs: 500, updatedAt: 10 }), 'reading');
+  assert.equal(bookReadingStatus({ id: 'c', index: 2, total: 10, ratio: 0.25, updatedAt: 10 }), 'reading');
+  assert.equal(bookReadingStatus({ id: 'd', index: 97, total: 100, ratio: 0.98, updatedAt: 10 }), 'finished');
+  assert.equal(bookReadingStatus({ id: 'e', index: 9, total: 10, ratio: 0.5, updatedAt: 10 }), 'finished');
+
+  const books = [
+    { id: 'book-a', title: 'Alpha' },
+    { id: 'book-b', title: 'Beta' },
+    { id: 'book-c', title: 'Gamma' }
+  ];
+  const progressMap = {
+    'book-a': { id: 'book-a', index: 8, total: 10, ratio: 0.85, readingDurationMs: 1200, updatedAt: 100 },
+    'book-b': { id: 'book-b', index: 2, total: 10, ratio: 0.2, readingDurationMs: 9000, updatedAt: 300 },
+    'book-c': { id: 'book-c', index: 9, total: 10, ratio: 0.5, readingDurationMs: 3600, updatedAt: 200 }
+  };
+
+  assert.deepEqual(sortShelfBooks(books, 'lastRead', progressMap).map(item => item.id), ['book-b', 'book-c', 'book-a']);
+  assert.deepEqual(sortShelfBooks(books, 'progress', progressMap).map(item => item.id), ['book-c', 'book-a', 'book-b']);
+  assert.deepEqual(sortShelfBooks(books, 'duration', progressMap).map(item => item.id), ['book-b', 'book-c', 'book-a']);
 });
 
 function makeBook(id = 'book-1') {

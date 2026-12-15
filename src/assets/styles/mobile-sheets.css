@@ -550,6 +550,9 @@ html[data-surface-material="frosted"] .md-mobile-sheet.is-reader-style :is(
   background: var(--md-glass-sheet-card);
   box-shadow: inset 0 0 0 1px var(--md-glass-outline);
 }
+html[data-surface-material="frosted"] .md-mobile-sheet.is-reader-style .md-filter-chip {
+  --md-filter-chip-bg: var(--md-glass-control);
+}
 html[data-surface-material="frosted"] .md-reader-sheet :is(
   .reader-settings-segment,
   .reader-settings-segment-row

@@ -58,7 +58,7 @@ import { useSwipeSelect } from '../composables/useSwipeSelect.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import { compareBookTitles, normalizeBookTitle } from '../services/bookTitles.ts';
 import { collectionPath } from '../services/collections.ts';
-import { groupShelfBooks } from '../services/shelfSections.ts';
+import { bookProgressRatio, groupShelfBooks } from '../services/shelfSections.ts';
 import BookCard from './BookCard.vue';
 import CollectionCard from './CollectionCard.vue';
 import MdIcon from './MdIcon.vue';
@@ -162,7 +162,22 @@ const displayCollections = computed(() => {
   const list = shelf.collections.filter(item => item.parentId === currentCollection.value?.id
     && (!props.hasFilter || matchingBranches.value.has(item.id)));
   const latest = (item: Collection) => booksForCollection(item).reduce((time, book) => Math.max(time, shelf.progressMap[book.id]?.updatedAt || 0), 0);
-  return list.sort((a, b) => (props.sortKey === 'recent' ? (b.createdAt || 0) - (a.createdAt || 0) : props.sortKey === 'progress' ? latest(b) - latest(a) : 0) || compareBookTitles(a, b));
+  const avgProgress = (item: Collection) => {
+    const books = booksForCollection(item);
+    if (!books.length) return 0;
+    return books.reduce((sum, book) => sum + bookProgressRatio(shelf.progressMap[book.id]), 0) / books.length;
+  };
+  const totalDuration = (item: Collection) => booksForCollection(item).reduce(
+    (sum, book) => sum + Math.max(0, shelf.progressMap[book.id]?.readingDurationMs || 0),
+    0
+  );
+  return list.sort((a, b) => {
+    if (props.sortKey === 'recent') return ((b.createdAt || 0) - (a.createdAt || 0)) || compareBookTitles(a, b);
+    if (props.sortKey === 'lastRead') return (latest(b) - latest(a)) || compareBookTitles(a, b);
+    if (props.sortKey === 'progress') return (avgProgress(b) - avgProgress(a)) || (latest(b) - latest(a)) || compareBookTitles(a, b);
+    if (props.sortKey === 'duration') return (totalDuration(b) - totalDuration(a)) || (latest(b) - latest(a)) || compareBookTitles(a, b);
+    return compareBookTitles(a, b);
+  });
 });
 const canSelect = computed(() => displayBooks.value.length > 0 || displayCollections.value.length > 0);
 

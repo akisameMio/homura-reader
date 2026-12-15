@@ -6,16 +6,27 @@
    本模块不依赖 Vue / Pinia，通过订阅回调通知 store 同步。
    ========================================================================== */
 
-import { bookShelfCategory } from './shelfSections.ts';
+import { bookShelfCategory, hasStartedReading, isBookFinished } from './shelfSections.ts';
 import { resolveBookFormat } from './utils.ts';
 import type { BookMetadata, Collection, ReadingProgress } from '../types.ts';
+
+export { isBookFinished };
 
 export const READING_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_SINGLE_FLUSH_MS = 24 * 60 * 60 * 1000;
 
+export const DAILY_GOAL_DEFAULT_MINUTES = 15;
+export const DAILY_GOAL_MIN_MINUTES = 1;
+export const DAILY_GOAL_MAX_MINUTES = 480;
+export const DAILY_GOAL_PRESET_MINUTES = [5, 15, 30, 60] as const;
+
+const DAILY_GOAL_STORAGE_KEY = 'homura-daily-reading-goal-minutes';
+const CHECKIN_BACKFILL_FLAG_KEY = 'homura-reading-checkins-backfilled-v1';
+
 const DB_NAME = 'homura_reading_stats';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_DAILY = 'daily';
+const STORE_CHECKINS = 'checkins';
 
 export type StatsBookType = 'manga' | 'novel';
 
@@ -27,6 +38,12 @@ export interface DailyReadingEntry {
   durationMs: number;
   pages: number;
   updatedAt: number;
+}
+
+export interface DailyCheckinRecord {
+  dateKey: string;
+  targetMs: number;
+  achievedAt: number;
 }
 
 export interface DailyReadingDelta {
@@ -52,6 +69,7 @@ export interface HeatmapCell {
   level: 0 | 1 | 2 | 3 | 4;
   isToday: boolean;
   isFuture: boolean;
+  checkedIn: boolean;
   weekIndex: number;
   dayOfWeek: number;
 }
@@ -91,6 +109,10 @@ export interface ReadingStatsSnapshot {
   unreadBooks: number;
   currentStreakDays: number;
   activeDaysCount: number;
+  dailyGoalMinutes: number;
+  dailyGoalMs: number;
+  todayCheckedIn: boolean;
+  checkedInDaysCount: number;
   hasDailyLogs: boolean;
   typeBreakdown: {
     manga: { count: number; durationMs: number };
@@ -104,6 +126,8 @@ export interface ReadingStatsSnapshot {
 export interface ReadingStatsChangeEvent {
   cleared?: boolean;
   entries?: DailyReadingEntry[];
+  checkins?: DailyCheckinRecord[];
+  newlyAchievedCheckins?: DailyCheckinRecord[];
 }
 
 type StatsChangeListener = (event: ReadingStatsChangeEvent) => void;
@@ -191,15 +215,6 @@ export function computeIdleCappedElapsed(
   return Math.max(0, Math.floor(effectiveEnd - sinceMs));
 }
 
-export function isBookFinished(progress: ReadingProgress | undefined | null): boolean {
-  if (!progress) return false;
-  const ratio = typeof progress.ratio === 'number' && Number.isFinite(progress.ratio) ? progress.ratio : null;
-  if (ratio !== null && ratio >= 0.98) return true;
-  const total = typeof progress.total === 'number' && Number.isFinite(progress.total) ? progress.total : 0;
-  const index = typeof progress.index === 'number' && Number.isFinite(progress.index) ? progress.index : -1;
-  return total > 0 && index >= total - 1;
-}
-
 function progressPercentOf(progress: ReadingProgress | undefined | null): number {
   if (!progress) return 0;
   if (typeof progress.ratio === 'number' && Number.isFinite(progress.ratio)) {
@@ -212,14 +227,6 @@ function progressPercentOf(progress: ReadingProgress | undefined | null): number
     return Math.max(0, Math.min(100, Math.round((index / (total - 1)) * 100)));
   }
   return 0;
-}
-
-function hasStartedReading(progress: ReadingProgress | undefined | null): boolean {
-  if (!progress) return false;
-  if ((progress.readingDurationMs ?? 0) > 0) return true;
-  if (typeof progress.ratio === 'number' && progress.ratio > 0) return true;
-  if (typeof progress.index === 'number' && progress.index > 0) return true;
-  return typeof progress.chapterIndex === 'number';
 }
 
 export function resolveStatsBookType(book: BookMetadata): StatsBookType {
@@ -238,6 +245,111 @@ const FORMAT_LABELS: Record<string, { label: string; translatable: boolean }> = 
   markdown: { label: 'Markdown', translatable: false },
   images: { label: '图片', translatable: true }
 };
+
+export function clampDailyGoalMinutes(value: unknown): number {
+  const num = typeof value === 'string'
+    ? (value.trim() ? Number(value.trim()) : Number.NaN)
+    : Number(value);
+  if (!Number.isFinite(num)) return DAILY_GOAL_DEFAULT_MINUTES;
+  return Math.min(DAILY_GOAL_MAX_MINUTES, Math.max(DAILY_GOAL_MIN_MINUTES, Math.round(num)));
+}
+
+export function dailyGoalMsFromMinutes(minutes: number): number {
+  return clampDailyGoalMinutes(minutes) * 60 * 1000;
+}
+
+export function readDailyGoalMinutes(): number {
+  if (typeof localStorage === 'undefined') return DAILY_GOAL_DEFAULT_MINUTES;
+  try {
+    const raw = localStorage.getItem(DAILY_GOAL_STORAGE_KEY);
+    return raw === null ? DAILY_GOAL_DEFAULT_MINUTES : clampDailyGoalMinutes(raw);
+  } catch {
+    return DAILY_GOAL_DEFAULT_MINUTES;
+  }
+}
+
+export function writeDailyGoalMinutes(minutes: number): number {
+  const normalized = clampDailyGoalMinutes(minutes);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(DAILY_GOAL_STORAGE_KEY, String(normalized));
+    } catch {
+      // 忽略私有模式或受限环境写入异常
+    }
+  }
+  return normalized;
+}
+
+export function hasBackfilledDailyCheckins(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    return localStorage.getItem(CHECKIN_BACKFILL_FLAG_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markDailyCheckinsBackfilled(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(CHECKIN_BACKFILL_FLAG_KEY, '1');
+  } catch {
+    // 忽略受限环境写入异常
+  }
+}
+
+export function computeCheckinStreak(checkedInDates: ReadonlySet<string>, nowMs = Date.now()): number {
+  const todayKey = formatLocalDateKey(nowMs);
+  const yesterdayKey = shiftLocalDateKey(todayKey, -1);
+  let cursor = checkedInDates.has(todayKey)
+    ? todayKey
+    : checkedInDates.has(yesterdayKey)
+      ? yesterdayKey
+      : '';
+  if (!cursor) return 0;
+
+  let streak = 0;
+  while (checkedInDates.has(cursor)) {
+    streak += 1;
+    cursor = shiftLocalDateKey(cursor, -1);
+  }
+  return streak;
+}
+
+export function computeBackfillCheckins(
+  entries: DailyReadingEntry[],
+  existingCheckins: DailyCheckinRecord[],
+  goalMs: number,
+  nowMs = Date.now()
+): DailyCheckinRecord[] {
+  const normalizedGoalMs = Math.max(1, Math.round(Number.isFinite(goalMs) ? goalMs : dailyGoalMsFromMinutes(DAILY_GOAL_DEFAULT_MINUTES)));
+  const existingKeys = new Set(existingCheckins.map(item => item.dateKey));
+  const byDate = new Map<string, { durationMs: number; updatedAt: number }>();
+
+  for (const entry of entries) {
+    if (!entry?.dateKey) continue;
+    const prev = byDate.get(entry.dateKey) ?? { durationMs: 0, updatedAt: 0 };
+    prev.durationMs += Math.max(0, entry.durationMs || 0);
+    if (typeof entry.updatedAt === 'number' && entry.updatedAt > prev.updatedAt) {
+      prev.updatedAt = entry.updatedAt;
+    }
+    byDate.set(entry.dateKey, prev);
+  }
+
+  const additions: DailyCheckinRecord[] = [];
+  const sortedDates = Array.from(byDate.keys()).sort();
+  for (const dateKey of sortedDates) {
+    if (existingKeys.has(dateKey)) continue;
+    const agg = byDate.get(dateKey);
+    if (!agg || agg.durationMs < normalizedGoalMs) continue;
+    additions.push({
+      dateKey,
+      targetMs: normalizedGoalMs,
+      achievedAt: agg.updatedAt > 0 ? agg.updatedAt : nowMs
+    });
+  }
+  return additions;
+}
 
 export function computeCurrentStreak(dailyTotals: Map<string, number>, nowMs = Date.now()): number {
   const todayKey = formatLocalDateKey(nowMs);
@@ -305,7 +417,8 @@ export function buildDailyTrend(
 export function buildReadingHeatmap(
   entries: DailyReadingEntry[],
   weeks = 12,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  checkedInDates?: ReadonlySet<string>
 ): HeatmapCell[] {
   const normalizedWeeks = Math.max(1, Math.floor(weeks));
   const todayKey = formatLocalDateKey(nowMs);
@@ -366,7 +479,11 @@ export function buildReadingHeatmap(
         level = 4;
       }
     }
-    return { ...cell, level };
+    return {
+      ...cell,
+      checkedIn: !cell.isFuture && Boolean(checkedInDates?.has(cell.dateKey)),
+      level
+    };
   });
 }
 
@@ -375,7 +492,8 @@ export function computeReadingStatsSnapshot(
   collections: Collection[],
   progressMap: Record<string, ReadingProgress>,
   dailyEntries: DailyReadingEntry[],
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  options?: { checkins?: DailyCheckinRecord[]; dailyGoalMinutes?: number }
 ): ReadingStatsSnapshot {
   const todayKey = formatLocalDateKey(nowMs);
   const weekKeys = new Set<string>();
@@ -494,6 +612,24 @@ export function computeReadingStatsSnapshot(
     if (total > 0) activeDaysCount += 1;
   }
 
+  const dailyGoalMinutes = clampDailyGoalMinutes(options?.dailyGoalMinutes ?? DAILY_GOAL_DEFAULT_MINUTES);
+  const dailyGoalMs = dailyGoalMsFromMinutes(dailyGoalMinutes);
+  let currentStreakDays: number;
+  let todayCheckedIn: boolean;
+  let checkedInDaysCount: number;
+
+  if (options?.checkins !== undefined) {
+    const checkedInDates = new Set(options.checkins.map(item => item.dateKey));
+    if (todayDurationMs >= dailyGoalMs) checkedInDates.add(todayKey);
+    currentStreakDays = computeCheckinStreak(checkedInDates, nowMs);
+    todayCheckedIn = checkedInDates.has(todayKey);
+    checkedInDaysCount = checkedInDates.size;
+  } else {
+    currentStreakDays = computeCurrentStreak(dailyTotals, nowMs);
+    todayCheckedIn = todayDurationMs >= dailyGoalMs;
+    checkedInDaysCount = 0;
+  }
+
   return {
     totalDurationMs: typeDuration.manga + typeDuration.novel,
     todayDurationMs,
@@ -502,8 +638,12 @@ export function computeReadingStatsSnapshot(
     finishedBooks,
     readingBooks,
     unreadBooks,
-    currentStreakDays: computeCurrentStreak(dailyTotals, nowMs),
+    currentStreakDays,
     activeDaysCount,
+    dailyGoalMinutes,
+    dailyGoalMs,
+    todayCheckedIn,
+    checkedInDaysCount,
     hasDailyLogs,
     typeBreakdown: {
       manga: { count: typeCount.manga, durationMs: typeDuration.manga },
@@ -533,6 +673,9 @@ const ReadingStatsStore = (() => {
           const store = db.createObjectStore(STORE_DAILY, { keyPath: 'key' });
           store.createIndex('byDateKey', 'dateKey', { unique: false });
           store.createIndex('byBookId', 'bookId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains(STORE_CHECKINS)) {
+          db.createObjectStore(STORE_CHECKINS, { keyPath: 'dateKey' });
         }
       };
       req.onsuccess = () => {
@@ -566,6 +709,21 @@ const ReadingStatsStore = (() => {
     }
   }
 
+  async function listAllCheckins(): Promise<DailyCheckinRecord[]> {
+    if (disabled || typeof indexedDB === 'undefined') return [];
+    try {
+      const db = await openDb();
+      return await new Promise<DailyCheckinRecord[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_CHECKINS, 'readonly');
+        const req = tx.objectStore(STORE_CHECKINS).getAll();
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onerror = () => reject(req.error);
+      });
+    } catch {
+      return [];
+    }
+  }
+
   async function recordDelta(delta: DailyReadingDelta): Promise<DailyReadingEntry[]> {
     if (disabled || typeof indexedDB === 'undefined' || !delta.bookId) return [];
     const endMs = typeof delta.timestampMs === 'number' && Number.isFinite(delta.timestampMs)
@@ -578,16 +736,47 @@ const ReadingStatsStore = (() => {
       segments.push({ dateKey: formatLocalDateKey(endMs), durationMs: 0 });
     }
 
+    const goalMs = dailyGoalMsFromMinutes(readDailyGoalMinutes());
+    const uniqueDateKeys = Array.from(new Set(segments.map(segment => segment.dateKey)));
     const db = await openDb();
-    const updated = await new Promise<DailyReadingEntry[]>((resolve, reject) => {
-      const tx = db.transaction(STORE_DAILY, 'readwrite');
-      const store = tx.objectStore(STORE_DAILY);
-      const written: DailyReadingEntry[] = [];
+    const { written, newlyAchievedCheckins } = await new Promise<{
+      written: DailyReadingEntry[];
+      newlyAchievedCheckins: DailyCheckinRecord[];
+    }>((resolve, reject) => {
+      const tx = db.transaction([STORE_DAILY, STORE_CHECKINS], 'readwrite');
+      const dailyStore = tx.objectStore(STORE_DAILY);
+      const checkinsStore = tx.objectStore(STORE_CHECKINS);
+      const writtenEntries: DailyReadingEntry[] = [];
+      const achieved: DailyCheckinRecord[] = [];
+      let remainingSegmentWrites = segments.length;
+
+      const checkCompletedDates = () => {
+        const byDateIndex = dailyStore.index('byDateKey');
+        for (const dateKey of uniqueDateKeys) {
+          const dayReq = byDateIndex.getAll(dateKey);
+          dayReq.onsuccess = () => {
+            const entries = Array.isArray(dayReq.result) ? dayReq.result as DailyReadingEntry[] : [];
+            const dayTotalMs = entries.reduce((sum, item) => sum + Math.max(0, item?.durationMs || 0), 0);
+            if (dayTotalMs < goalMs) return;
+            const checkinReq = checkinsStore.get(dateKey);
+            checkinReq.onsuccess = () => {
+              if (checkinReq.result) return;
+              const record: DailyCheckinRecord = {
+                dateKey,
+                targetMs: goalMs,
+                achievedAt: endMs
+              };
+              checkinsStore.put(record);
+              achieved.push(record);
+            };
+          };
+        }
+      };
 
       segments.forEach((segment, index) => {
         const key = `${segment.dateKey}:${delta.bookId}`;
         const pagesForSegment = index === segments.length - 1 ? pages : 0;
-        const getReq = store.get(key);
+        const getReq = dailyStore.get(key);
         getReq.onsuccess = () => {
           const existing = getReq.result as DailyReadingEntry | undefined;
           const next: DailyReadingEntry = {
@@ -599,21 +788,119 @@ const ReadingStatsStore = (() => {
             pages: Math.max(0, (existing?.pages ?? 0) + pagesForSegment),
             updatedAt: endMs
           };
-          store.put(next);
-          written.push(next);
+          dailyStore.put(next);
+          writtenEntries.push(next);
+          remainingSegmentWrites -= 1;
+          if (remainingSegmentWrites === 0) checkCompletedDates();
         };
       });
 
-      tx.oncomplete = () => resolve(written);
+      tx.oncomplete = () => resolve({ written: writtenEntries, newlyAchievedCheckins: achieved });
       tx.onerror = () => reject(tx.error || new Error('写入阅读统计失败'));
       tx.onabort = () => reject(tx.error || new Error('写入阅读统计中止'));
     });
 
-    if (updated.length) notifyStatsChanged({ entries: updated });
-    return updated;
+    if (written.length || newlyAchievedCheckins.length) {
+      notifyStatsChanged({
+        ...(written.length ? { entries: written } : {}),
+        ...(newlyAchievedCheckins.length ? { checkins: newlyAchievedCheckins, newlyAchievedCheckins } : {})
+      });
+    }
+    return written;
+  }
+
+  async function syncCheckins(options: {
+    goalMinutes: number;
+    backfillAll?: boolean;
+    nowMs?: number;
+  }): Promise<DailyCheckinRecord[]> {
+    if (disabled || typeof indexedDB === 'undefined') return [];
+    const nowMs = typeof options.nowMs === 'number' && Number.isFinite(options.nowMs)
+      ? options.nowMs
+      : Date.now();
+    const goalMs = dailyGoalMsFromMinutes(options.goalMinutes);
+    const backfillAll = Boolean(options.backfillAll);
+    const db = await openDb();
+
+    const inserted = await new Promise<DailyCheckinRecord[]>((resolve, reject) => {
+      const tx = db.transaction([STORE_DAILY, STORE_CHECKINS], 'readwrite');
+      const dailyStore = tx.objectStore(STORE_DAILY);
+      const checkinsStore = tx.objectStore(STORE_CHECKINS);
+      const added: DailyCheckinRecord[] = [];
+
+      if (backfillAll) {
+        let allEntries: DailyReadingEntry[] | null = null;
+        let allCheckins: DailyCheckinRecord[] | null = null;
+
+        const maybeApply = () => {
+          if (allEntries === null || allCheckins === null) return;
+          const missing = computeBackfillCheckins(allEntries, allCheckins, goalMs, nowMs);
+          for (const rec of missing) {
+            checkinsStore.put(rec);
+            added.push(rec);
+          }
+        };
+
+        const entriesReq = dailyStore.getAll();
+        entriesReq.onsuccess = () => {
+          allEntries = Array.isArray(entriesReq.result) ? entriesReq.result as DailyReadingEntry[] : [];
+          maybeApply();
+        };
+
+        const checkinsReq = checkinsStore.getAll();
+        checkinsReq.onsuccess = () => {
+          allCheckins = Array.isArray(checkinsReq.result) ? checkinsReq.result as DailyCheckinRecord[] : [];
+          maybeApply();
+        };
+      } else {
+        const todayKey = formatLocalDateKey(nowMs);
+        let todayEntries: DailyReadingEntry[] | null = null;
+        let existingToday: DailyCheckinRecord | undefined | null = null;
+        let checkinLoaded = false;
+
+        const maybeApplyToday = () => {
+          if (todayEntries === null || !checkinLoaded || existingToday) return;
+          const todayTotalMs = todayEntries.reduce((sum, item) => sum + Math.max(0, item?.durationMs || 0), 0);
+          if (todayTotalMs < goalMs) return;
+          const record: DailyCheckinRecord = {
+            dateKey: todayKey,
+            targetMs: goalMs,
+            achievedAt: nowMs
+          };
+          checkinsStore.put(record);
+          added.push(record);
+        };
+
+        const entriesReq = dailyStore.index('byDateKey').getAll(todayKey);
+        entriesReq.onsuccess = () => {
+          todayEntries = Array.isArray(entriesReq.result) ? entriesReq.result as DailyReadingEntry[] : [];
+          maybeApplyToday();
+        };
+
+        const checkinReq = checkinsStore.get(todayKey);
+        checkinReq.onsuccess = () => {
+          existingToday = checkinReq.result as DailyCheckinRecord | undefined;
+          checkinLoaded = true;
+          maybeApplyToday();
+        };
+      }
+
+      tx.oncomplete = () => resolve(added);
+      tx.onerror = () => reject(tx.error || new Error('同步打卡记录失败'));
+      tx.onabort = () => reject(tx.error || new Error('同步打卡记录中止'));
+    });
+
+    if (inserted.length) {
+      notifyStatsChanged({
+        checkins: inserted,
+        ...(backfillAll ? { newlyAchievedCheckins: [] } : { newlyAchievedCheckins: inserted })
+      });
+    }
+    return inserted;
   }
 
   async function clearAll(): Promise<void> {
+    markDailyCheckinsBackfilled();
     if (disabled || typeof indexedDB === 'undefined') {
       notifyStatsChanged({ cleared: true });
       return;
@@ -621,8 +908,9 @@ const ReadingStatsStore = (() => {
     try {
       const db = await openDb();
       await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_DAILY, 'readwrite');
+        const tx = db.transaction([STORE_DAILY, STORE_CHECKINS], 'readwrite');
         tx.objectStore(STORE_DAILY).clear();
+        tx.objectStore(STORE_CHECKINS).clear();
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error || new Error('清空阅读统计失败'));
         tx.onabort = () => reject(tx.error || new Error('清空阅读统计中止'));
@@ -632,11 +920,23 @@ const ReadingStatsStore = (() => {
     }
   }
 
-  return { listAll, recordDelta, clearAll };
+  return { listAll, listAllCheckins, recordDelta, syncCheckins, clearAll };
 })();
 
 export function listDailyReadingEntries(): Promise<DailyReadingEntry[]> {
   return ReadingStatsStore.listAll();
+}
+
+export function listDailyCheckins(): Promise<DailyCheckinRecord[]> {
+  return ReadingStatsStore.listAllCheckins();
+}
+
+export function syncCheckinsWithGoal(options: {
+  goalMinutes: number;
+  backfillAll?: boolean;
+  nowMs?: number;
+}): Promise<DailyCheckinRecord[]> {
+  return ReadingStatsStore.syncCheckins(options);
 }
 
 export function recordReadingDelta(delta: DailyReadingDelta): Promise<DailyReadingEntry[]> {

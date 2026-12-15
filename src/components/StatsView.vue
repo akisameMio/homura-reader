@@ -104,16 +104,44 @@
           <span class="stats-kpi-pill tabular-nums">{{ t('完成率 {0}%', { 0: finishedRate }) }}</span>
         </button>
 
-        <button type="button" class="stats-kpi-bento is-warm" @click="focusSection('heatmap')">
+        <button
+          type="button"
+          class="stats-kpi-bento is-warm"
+          :class="{ 'is-checked-in': snapshot.todayCheckedIn }"
+          @click="focusSection('heatmap')"
+        >
           <span class="stats-kpi-top">
-            <span class="stats-kpi-eyebrow">{{ t('连续阅读') }}</span>
-            <M3Shape name="sunny" tone="primary" icon="local_fire_department" :icon-size="17" class="stats-kpi-shape-badge" />
+            <span class="stats-kpi-eyebrow">{{ t('连续打卡') }}</span>
+            <span
+              class="stats-ring-wrap is-checkin"
+              :class="{ 'is-complete': snapshot.todayCheckedIn, 'is-celebrating': checkinCelebrating }"
+              aria-hidden="true"
+            >
+              <svg class="stats-ring-svg" viewBox="0 0 56 56" focusable="false" aria-hidden="true">
+                <circle class="stats-ring-track" cx="28" cy="28" r="23" />
+                <circle
+                  class="stats-ring-indicator"
+                  cx="28"
+                  cy="28"
+                  r="23"
+                  :stroke-dasharray="finishedRingCircumference"
+                  :stroke-dashoffset="todayCheckinDashoffset"
+                />
+              </svg>
+              <span class="stats-checkin-core">
+                <MdIcon v-if="snapshot.todayCheckedIn" name="check" :size="17" filled />
+                <MdIcon v-else name="local_fire_department" :size="16" :filled="snapshot.todayDurationMs > 0" />
+              </span>
+            </span>
           </span>
           <span class="stats-headline-figure tabular-nums">
             <strong class="stats-headline-num">{{ snapshot.currentStreakDays }}</strong>
             <span class="stats-headline-unit">{{ t('天') }}</span>
           </span>
-          <span class="stats-kpi-pill tabular-nums">{{ t('累计活跃 {0} 天', { 0: snapshot.activeDaysCount }) }}</span>
+          <span class="stats-kpi-pill tabular-nums" :class="{ 'is-achieved': snapshot.todayCheckedIn }">
+            <MdIcon v-if="snapshot.todayCheckedIn" name="check" :size="13" class="stats-kpi-pill-icon" aria-hidden="true" />
+            <span>{{ snapshot.todayCheckedIn ? t('今日已打卡') : todayGoalProgressLabel }}</span>
+          </span>
         </button>
       </section>
 
@@ -135,8 +163,8 @@
                 :aria-pressed="trendRange === '7'"
                 @click="onTrendRangeChange('7')"
               >
-                <span class="stats-chip-check" aria-hidden="true">
-                  <MdIcon name="check" :size="16" />
+                <span class="md-filter-chip-check" aria-hidden="true">
+                  <MdIcon name="check" :size="18" />
                 </span>
                 <span>{{ t('近 7 天') }}</span>
               </button>
@@ -147,8 +175,8 @@
                 :aria-pressed="trendRange === '30'"
                 @click="onTrendRangeChange('30')"
               >
-                <span class="stats-chip-check" aria-hidden="true">
-                  <MdIcon name="check" :size="16" />
+                <span class="md-filter-chip-check" aria-hidden="true">
+                  <MdIcon name="check" :size="18" />
                 </span>
                 <span>{{ t('近 30 天') }}</span>
               </button>
@@ -223,11 +251,19 @@
         >
           <div class="stats-card-head">
             <h2 id="stats-heatmap-heading">{{ t('近 12 周足迹') }}</h2>
+            <button
+              type="button"
+              class="stats-assist-chip"
+              @click="openGoalDialog($event)"
+            >
+              <MdIcon name="tune" :size="18" class="stats-assist-chip-icon" aria-hidden="true" />
+              <span class="tabular-nums">{{ t('每日 {0} 分钟', { 0: snapshot.dailyGoalMinutes }) }}</span>
+            </button>
           </div>
 
           <div class="stats-readout-row" aria-live="polite" aria-atomic="true">
             <span v-if="activeHeatmapCell" class="stats-readout-pill tabular-nums">
-              {{ formatDateDisplay(activeHeatmapCell.dateKey) }} · {{ formatDuration(activeHeatmapCell.durationMs) }}
+              {{ activeHeatmapCellSummary }}
             </span>
           </div>
 
@@ -247,10 +283,17 @@
                 class="stats-heatmap-cell"
                 :class="[
                   `level-${cell.level}`,
-                  { 'is-today': cell.isToday, 'is-future': cell.isFuture, 'is-selected': activeHeatmapCell?.dateKey === cell.dateKey }
+                  {
+                    'is-today': cell.isToday,
+                    'is-future': cell.isFuture,
+                    'is-checked-in': cell.checkedIn,
+                    'is-selected': activeHeatmapCell?.dateKey === cell.dateKey
+                  }
                 ]"
                 :disabled="cell.isFuture"
-                :aria-label="t('{0}，阅读 {1}', { 0: formatDateDisplay(cell.dateKey), 1: formatDuration(cell.durationMs) })"
+                :aria-label="cell.checkedIn
+                  ? t('{0}，阅读 {1}，已打卡', { 0: formatDateDisplay(cell.dateKey), 1: formatDuration(cell.durationMs) })
+                  : t('{0}，阅读 {1}', { 0: formatDateDisplay(cell.dateKey), 1: formatDuration(cell.durationMs) })"
                 @mouseenter="onHeatmapEnter(cell.dateKey, cell.isFuture)"
                 @mouseleave="cancelHeatmapHoverTimer"
                 @focus="onHeatmapFocus(cell.dateKey, cell.isFuture)"
@@ -260,13 +303,19 @@
           </div>
 
           <div class="stats-heatmap-legend" aria-hidden="true">
-            <span>{{ t('少') }}</span>
-            <i class="heatmap-dot level-0"></i>
-            <i class="heatmap-dot level-1"></i>
-            <i class="heatmap-dot level-2"></i>
-            <i class="heatmap-dot level-3"></i>
-            <i class="heatmap-dot level-4"></i>
-            <span>{{ t('多') }}</span>
+            <span class="stats-heatmap-legend-checkin">
+              <i class="heatmap-dot is-checked-in"></i>
+              <span>{{ t('已打卡') }}</span>
+            </span>
+            <span class="stats-heatmap-legend-scale">
+              <span>{{ t('少') }}</span>
+              <i class="heatmap-dot level-0"></i>
+              <i class="heatmap-dot level-1"></i>
+              <i class="heatmap-dot level-2"></i>
+              <i class="heatmap-dot level-3"></i>
+              <i class="heatmap-dot level-4"></i>
+              <span>{{ t('多') }}</span>
+            </span>
           </div>
         </article>
 
@@ -286,8 +335,8 @@
                 :aria-pressed="compositionMetric === 'duration'"
                 @click="compositionMetric = 'duration'"
               >
-                <span class="stats-chip-check" aria-hidden="true">
-                  <MdIcon name="check" :size="16" />
+                <span class="md-filter-chip-check" aria-hidden="true">
+                  <MdIcon name="check" :size="18" />
                 </span>
                 <span>{{ t('按时长') }}</span>
               </button>
@@ -298,8 +347,8 @@
                 :aria-pressed="compositionMetric === 'count'"
                 @click="compositionMetric = 'count'"
               >
-                <span class="stats-chip-check" aria-hidden="true">
-                  <MdIcon name="check" :size="16" />
+                <span class="md-filter-chip-check" aria-hidden="true">
+                  <MdIcon name="check" :size="18" />
                 </span>
                 <span>{{ t('按册数') }}</span>
               </button>
@@ -448,8 +497,8 @@
                 :aria-pressed="rankingMode === 'books'"
                 @click="onRankingModeChange('books')"
               >
-                <span class="stats-chip-check" aria-hidden="true">
-                  <MdIcon name="check" :size="16" />
+                <span class="md-filter-chip-check" aria-hidden="true">
+                  <MdIcon name="check" :size="18" />
                 </span>
                 <span>{{ t('单书') }}</span>
               </button>
@@ -460,8 +509,8 @@
                 :aria-pressed="rankingMode === 'collections'"
                 @click="onRankingModeChange('collections')"
               >
-                <span class="stats-chip-check" aria-hidden="true">
-                  <MdIcon name="check" :size="16" />
+                <span class="md-filter-chip-check" aria-hidden="true">
+                  <MdIcon name="check" :size="18" />
                 </span>
                 <span>{{ t('书库') }}</span>
               </button>
@@ -576,7 +625,7 @@
       <div class="md-mobile-sheet-card md-mobile-sheet-notice is-danger">
         <MdIcon name="warning" />
         <div id="stats-clear-dialog-copy" class="md-mobile-sheet-copy">
-          <b>{{ t('将清除所有按日记录的阅读趋势与热力图数据。书籍与当前阅读进度不会被删除。') }}</b>
+          <b>{{ t('将清除所有按日记录的阅读趋势、热力图与打卡记录。书籍、当前阅读进度与每日目标设置不会被删除。') }}</b>
           <small>{{ t('此操作无法撤销') }}</small>
         </div>
       </div>
@@ -624,8 +673,147 @@
       @closed="finishClearDialog"
     >
       <p class="stats-clear-dialog-copy">
-        {{ t('将清除所有按日记录的阅读趋势与热力图数据。书籍与当前阅读进度不会被删除。') }}
+        {{ t('将清除所有按日记录的阅读趋势、热力图与打卡记录。书籍、当前阅读进度与每日目标设置不会被删除。') }}
       </p>
+    </SystemDialog>
+
+    <MobileBottomSheet
+      v-if="isCompact"
+      :open="goalDialogOpen"
+      :title="t('每日阅读目标')"
+      title-id="stats-goal-dialog-title"
+      panel-id="stats-goal-dialog"
+      keyboard-anchored
+      auto-height
+      :busy="savingGoal"
+      @close="closeGoalDialog"
+      @cancel="closeGoalDialog"
+      @closed="finishGoalDialog"
+    >
+      <form class="stats-goal-form" @submit.prevent="saveGoalDialog">
+        <div class="stats-chip-group stats-goal-presets" role="group" :aria-label="t('快捷预设')">
+          <button
+            v-for="preset in DAILY_GOAL_PRESET_MINUTES"
+            :key="preset"
+            type="button"
+            class="md-filter-chip"
+            :class="{ 'is-selected': parsedGoalMinutes === preset }"
+            :aria-pressed="parsedGoalMinutes === preset"
+            :disabled="savingGoal"
+            @click="selectGoalPreset(preset)"
+          >
+            <span class="md-filter-chip-check" aria-hidden="true">
+              <MdIcon name="check" :size="18" />
+            </span>
+            <span class="tabular-nums">{{ t('{0} 分钟', { 0: preset }) }}</span>
+          </button>
+        </div>
+
+        <div class="md-mobile-sheet-card is-padded">
+          <div class="md-mobile-sheet-field-head">
+            <label for="mobile-stats-goal-input" class="md-mobile-sheet-field-label">{{ t('自定义时长') }}</label>
+            <span class="md-mobile-sheet-hint tabular-nums">1–480 {{ t('分钟') }}</span>
+          </div>
+          <div class="stats-goal-input-row">
+            <input
+              id="mobile-stats-goal-input"
+              v-model="goalInputText"
+              class="md-mobile-sheet-field stats-goal-input tabular-nums"
+              type="number"
+              min="1"
+              max="480"
+              step="1"
+              inputmode="numeric"
+              :disabled="savingGoal"
+            />
+            <span class="stats-goal-unit">{{ t('分钟') }}</span>
+          </div>
+        </div>
+        <button type="submit" hidden tabindex="-1" aria-hidden="true"></button>
+      </form>
+      <template #footer>
+        <button
+          type="button"
+          class="md-filled-button"
+          :disabled="savingGoal || !goalValid"
+          @click="saveGoalDialog"
+        >
+          <MdIcon name="check" :size="18" aria-hidden="true" />
+          <span>{{ t('保存') }}</span>
+        </button>
+        <button
+          type="button"
+          class="md-text-button"
+          :disabled="savingGoal"
+          @click="closeGoalDialog"
+        >
+          {{ t('取消') }}
+        </button>
+      </template>
+    </MobileBottomSheet>
+
+    <SystemDialog
+      v-else
+      :open="goalDialogOpen"
+      :title="t('每日阅读目标')"
+      icon="local_fire_department"
+      shape="sunny"
+      :width="400"
+      :busy="savingGoal"
+      :close-disabled="savingGoal"
+      :cancel-label="t('取消')"
+      :primary-action="{
+        label: t('保存'),
+        icon: 'check',
+        variant: 'primary',
+        disabled: savingGoal || !goalValid
+      }"
+      @close="closeGoalDialog"
+      @cancel="closeGoalDialog"
+      @primary="saveGoalDialog"
+      @closed="finishGoalDialog"
+    >
+      <form class="stats-goal-form" @submit.prevent="saveGoalDialog">
+        <div class="stats-chip-group stats-goal-presets" role="group" :aria-label="t('快捷预设')">
+          <button
+            v-for="preset in DAILY_GOAL_PRESET_MINUTES"
+            :key="preset"
+            type="button"
+            class="md-filter-chip"
+            :class="{ 'is-selected': parsedGoalMinutes === preset }"
+            :aria-pressed="parsedGoalMinutes === preset"
+            :disabled="savingGoal"
+            @click="selectGoalPreset(preset)"
+          >
+            <span class="md-filter-chip-check" aria-hidden="true">
+              <MdIcon name="check" :size="18" />
+            </span>
+            <span class="tabular-nums">{{ t('{0} 分钟', { 0: preset }) }}</span>
+          </button>
+        </div>
+
+        <div class="md-mobile-sheet-card is-padded">
+          <div class="md-mobile-sheet-field-head">
+            <label for="stats-goal-input" class="md-mobile-sheet-field-label">{{ t('自定义时长') }}</label>
+            <span class="md-mobile-sheet-hint tabular-nums">1–480 {{ t('分钟') }}</span>
+          </div>
+          <div class="stats-goal-input-row">
+            <input
+              id="stats-goal-input"
+              v-model="goalInputText"
+              class="md-mobile-sheet-field stats-goal-input tabular-nums"
+              type="number"
+              min="1"
+              max="480"
+              step="1"
+              inputmode="numeric"
+              :disabled="savingGoal"
+            />
+            <span class="stats-goal-unit">{{ t('分钟') }}</span>
+          </div>
+        </div>
+        <button type="submit" hidden tabindex="-1" aria-hidden="true"></button>
+      </form>
     </SystemDialog>
   </div>
 </template>
@@ -642,6 +830,10 @@ import {
   buildDailyTrend,
   buildReadingHeatmap,
   computeReadingStatsSnapshot,
+  DAILY_GOAL_DEFAULT_MINUTES,
+  DAILY_GOAL_MAX_MINUTES,
+  DAILY_GOAL_MIN_MINUTES,
+  DAILY_GOAL_PRESET_MINUTES,
   formatLocalDateKey
 } from '../services/readingStats.ts';
 import ContinueReading from './ContinueReading.vue';
@@ -693,26 +885,63 @@ const clearingLogs = ref(false);
 const clearCancelRef = shallowRef<HTMLButtonElement | null>(null);
 const clearTriggerRef = shallowRef<HTMLButtonElement | null>(null);
 
+const goalDialogOpen = ref(false);
+const savingGoal = ref(false);
+const goalInputText = ref(String(DAILY_GOAL_DEFAULT_MINUTES));
+const goalTriggerRef = shallowRef<HTMLButtonElement | null>(null);
+const checkinCelebrating = ref(false);
+let celebrationTimer: number | undefined;
+
 onMounted(() => {
   void statsStore.load();
 });
 
 onBeforeUnmount(() => {
   if (highlightTimer !== undefined) window.clearTimeout(highlightTimer);
+  if (celebrationTimer !== undefined) window.clearTimeout(celebrationTimer);
   cancelTrendHoverTimer();
   cancelHeatmapHoverTimer();
   cancelRankingHeightAnim();
 });
 
 const snapshot = computed(() =>
-  computeReadingStatsSnapshot(shelf.library, shelf.collections, shelf.progressMap, statsStore.dailyEntries)
+  computeReadingStatsSnapshot(shelf.library, shelf.collections, shelf.progressMap, statsStore.dailyEntries, Date.now(), {
+    checkins: statsStore.checkins,
+    dailyGoalMinutes: statsStore.dailyGoalMinutes
+  })
 );
-const hasDailyLogs = computed(() => snapshot.value.hasDailyLogs);
-const hasAnyData = computed(() => shelf.library.length > 0 || statsStore.dailyEntries.length > 0);
+const hasDailyLogs = computed(() => snapshot.value.hasDailyLogs || statsStore.checkins.length > 0);
+const hasAnyData = computed(() => shelf.library.length > 0 || statsStore.dailyEntries.length > 0 || statsStore.checkins.length > 0);
 const trendPoints = computed(() =>
   buildDailyTrend(statsStore.dailyEntries, trendRange.value === '30' ? 30 : 7)
 );
-const heatmapCells = computed(() => buildReadingHeatmap(statsStore.dailyEntries, 12));
+const checkedInDateSet = computed(() => {
+  const set = new Set(statsStore.checkins.map(item => item.dateKey));
+  if (snapshot.value.todayCheckedIn) set.add(formatLocalDateKey(Date.now()));
+  return set;
+});
+const heatmapCells = computed(() =>
+  buildReadingHeatmap(statsStore.dailyEntries, 12, Date.now(), checkedInDateSet.value)
+);
+
+watch(
+  [() => statsStore.recentGoalAchievement?.achievedAt ?? null, () => statsStore.loaded],
+  ([achievedAt, loaded]) => {
+    if (!loaded || !achievedAt) return;
+    const achievement = statsStore.recentGoalAchievement;
+    if (!achievement || achievement.seenInStats) return;
+    if (achievement.dateKey !== formatLocalDateKey(Date.now())) return;
+    statsStore.markAchievementSeenInStats();
+    if (prefersReducedMotion()) return;
+    checkinCelebrating.value = true;
+    if (celebrationTimer !== undefined) window.clearTimeout(celebrationTimer);
+    celebrationTimer = window.setTimeout(() => {
+      checkinCelebrating.value = false;
+      celebrationTimer = undefined;
+    }, 820);
+  },
+  { immediate: true }
+);
 
 watch(
   () => [snapshot.value.topBooks, snapshot.value.collectionRankings] as const,
@@ -737,6 +966,22 @@ const finishedRingCircumference = 2 * Math.PI * 23;
 const finishedRingDashoffset = computed(() => {
   const ratio = Math.max(0, Math.min(1, finishedRate.value / 100));
   return finishedRingCircumference * (1 - ratio);
+});
+
+const todayCheckinDashoffset = computed(() => {
+  if (snapshot.value.todayCheckedIn) return 0;
+  const goalMs = snapshot.value.dailyGoalMs;
+  const ratio = goalMs > 0 ? Math.max(0, Math.min(1, snapshot.value.todayDurationMs / goalMs)) : 0;
+  return finishedRingCircumference * (1 - ratio);
+});
+
+const todayGoalProgressLabel = computed(() => {
+  const todayMs = snapshot.value.todayDurationMs;
+  const goalMinutes = snapshot.value.dailyGoalMinutes;
+  if (todayMs > 0 && todayMs < 60_000) {
+    return t('今日 <1 / {0} 分', { 0: goalMinutes });
+  }
+  return t('今日 {0} / {1} 分', { 0: Math.floor(todayMs / 60_000), 1: goalMinutes });
 });
 
 const trendMaxMs = computed(() => {
@@ -794,6 +1039,13 @@ const activeHeatmapCell = computed(() => {
   }
   const todayKey = formatLocalDateKey(Date.now());
   return cells.find(cell => cell.dateKey === todayKey) ?? cells[cells.length - 1];
+});
+
+const activeHeatmapCellSummary = computed(() => {
+  const cell = activeHeatmapCell.value;
+  if (!cell) return '';
+  const base = `${formatDateDisplay(cell.dateKey)} · ${formatDuration(cell.durationMs)}`;
+  return cell.checkedIn ? `${base} · ${t('已打卡')}` : base;
 });
 
 const weekdayLabels = computed(() => {
@@ -1145,6 +1397,51 @@ async function confirmClearLogs() {
     clearingLogs.value = false;
   }
 }
+
+const parsedGoalMinutes = computed<number | null>(() => {
+  const trimmed = goalInputText.value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const num = Number(trimmed);
+  if (!Number.isInteger(num) || num < DAILY_GOAL_MIN_MINUTES || num > DAILY_GOAL_MAX_MINUTES) {
+    return null;
+  }
+  return num;
+});
+
+const goalValid = computed(() => parsedGoalMinutes.value !== null);
+
+function openGoalDialog(event: MouseEvent) {
+  const trigger = event.currentTarget as HTMLButtonElement;
+  goalTriggerRef.value = event.detail === 0 ? trigger : null;
+  goalInputText.value = String(statsStore.dailyGoalMinutes);
+  goalDialogOpen.value = true;
+}
+
+function closeGoalDialog() {
+  if (!savingGoal.value) goalDialogOpen.value = false;
+}
+
+function finishGoalDialog() {
+  const trigger = goalTriggerRef.value;
+  goalTriggerRef.value = null;
+  if (trigger?.isConnected) void nextTick(() => trigger.focus({ preventScroll: true }));
+}
+
+function selectGoalPreset(minutes: number) {
+  goalInputText.value = String(minutes);
+}
+
+async function saveGoalDialog() {
+  const nextMinutes = parsedGoalMinutes.value;
+  if (savingGoal.value || nextMinutes === null) return;
+  savingGoal.value = true;
+  try {
+    await statsStore.setDailyGoalMinutes(nextMinutes);
+    goalDialogOpen.value = false;
+  } finally {
+    savingGoal.value = false;
+  }
+}
 </script>
 
 <style scoped>
@@ -1401,8 +1698,12 @@ async function confirmClearLogs() {
   color: var(--md-on-surface);
 }
 
+.stats-kpi-bento.is-warm.is-checked-in {
+  background: color-mix(in oklab, var(--md-primary-container) 48%, var(--md-surface));
+}
+
 .stats-kpi-bento.is-warm:active {
-  background: color-mix(in oklab, var(--md-primary-container) 52%, var(--md-surface));
+  background: color-mix(in oklab, var(--md-primary-container) 56%, var(--md-surface));
   transform: scale(0.985);
 }
 
@@ -1529,6 +1830,18 @@ async function confirmClearLogs() {
   color: var(--md-on-surface-variant);
 }
 
+.stats-kpi-bento.is-warm .stats-kpi-pill.is-achieved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: color-mix(in oklab, var(--md-primary) 18%, transparent);
+  color: var(--md-primary);
+}
+
+.stats-kpi-pill-icon {
+  flex: none;
+}
+
 .stats-ring-wrap {
   position: relative;
   display: grid;
@@ -1557,6 +1870,44 @@ async function confirmClearLogs() {
   stroke-width: 6;
   stroke-linecap: round;
   transition: stroke-dashoffset 360ms var(--md-ease-emphasized);
+}
+
+.stats-ring-wrap.is-checkin .stats-ring-track {
+  stroke: color-mix(in oklab, var(--md-primary) 18%, transparent);
+}
+
+.stats-ring-wrap.is-checkin .stats-ring-indicator {
+  stroke: var(--md-primary);
+}
+
+.stats-checkin-core {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--md-primary);
+  transition:
+    background-color 220ms ease,
+    color 220ms ease,
+    transform 280ms var(--md-ease-spring);
+}
+
+.stats-ring-wrap.is-checkin.is-complete .stats-checkin-core {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.stats-ring-wrap.is-checkin.is-celebrating {
+  animation: stats-checkin-pop 640ms var(--md-ease-spring);
+}
+
+@keyframes stats-checkin-pop {
+  0% { transform: scale(0.84); }
+  45% { transform: scale(1.18); }
+  75% { transform: scale(0.96); }
+  100% { transform: scale(1); }
 }
 
 .stats-ring-label {
@@ -1637,62 +1988,85 @@ async function confirmClearLogs() {
   text-overflow: ellipsis;
 }
 
-.stats-chip-group {
+.stats-assist-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-block: -5px;
-}
-
-.stats-chip-group .md-filter-chip {
+  justify-content: center;
+  gap: 8px;
   height: 40px;
   min-height: 40px;
-  padding: 0 11px;
-  gap: 0;
-  font-size: 12px;
+  padding: 0 16px 0 8px;
+  margin-block: -4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--md-on-surface);
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
   touch-action: manipulation;
   transition:
     color 200ms var(--md-ease-emphasized),
     transform 160ms var(--md-ease-spring);
 }
 
-.stats-chip-group .md-filter-chip:active {
-  transform: scale(0.96);
+.stats-assist-chip::before {
+  content: '';
+  position: absolute;
+  inset: 4px 0;
+  z-index: 0;
+  border-radius: 999px;
+  background: var(--md-surface-container);
+  box-shadow: none;
+  transition:
+    background-color 200ms var(--md-ease-emphasized),
+    box-shadow 160ms ease;
 }
 
-.stats-chip-group .md-filter-chip::before {
-  inset: 5px 0;
+.stats-assist-chip > * {
+  position: relative;
+  z-index: 1;
 }
 
-.stats-chip-check {
+.stats-assist-chip-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  color: var(--md-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .stats-assist-chip:hover::before {
+    background: color-mix(in oklab, var(--md-primary) 8%, var(--md-surface-container));
+  }
+}
+
+.stats-assist-chip:active {
+  transform: scale(0.97);
+}
+
+.stats-assist-chip:active::before {
+  background: color-mix(in oklab, var(--md-primary) 12%, var(--md-surface-container));
+}
+
+.stats-assist-chip:focus-visible {
+  outline: none;
+}
+
+.stats-assist-chip:focus-visible::before {
+  box-shadow: inset 0 0 0 2px var(--md-primary);
+}
+
+.stats-chip-group {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 0;
-  margin-inline-end: 0;
-  opacity: 0;
-  overflow: hidden;
-  transform: scale(0.45) rotate(-14deg);
-  transform-origin: center;
-  transition:
-    width 220ms var(--md-ease-emphasized),
-    margin-inline-end 220ms var(--md-ease-emphasized),
-    opacity 150ms ease,
-    transform 240ms var(--md-ease-spring);
-}
-
-.stats-chip-check :deep(.md3-icon) {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  font-size: 16px;
-}
-
-.stats-chip-group .md-filter-chip.is-selected .stats-chip-check {
-  width: 16px;
-  margin-inline-end: 5px;
-  opacity: 1;
-  transform: scale(1) rotate(0deg);
+  gap: 8px;
+  margin-block: -4px;
 }
 
 /* Soft fade for Trend range switch & Composition metric readout */
@@ -1947,35 +2321,78 @@ async function confirmClearLogs() {
 }
 
 .level-1 {
-  background: color-mix(in oklab, var(--md-primary) 26%, var(--md-surface-container));
+  background: color-mix(in oklab, var(--md-primary) 20%, var(--md-surface-container));
 }
 
 .level-2 {
-  background: color-mix(in oklab, var(--md-primary) 48%, var(--md-surface-container));
+  background: color-mix(in oklab, var(--md-primary) 34%, var(--md-surface-container));
 }
 
 .level-3 {
-  background: color-mix(in oklab, var(--md-primary) 72%, var(--md-surface-container));
+  background: color-mix(in oklab, var(--md-primary) 48%, var(--md-surface-container));
 }
 
 .level-4 {
+  background: color-mix(in oklab, var(--md-primary) 60%, var(--md-surface-container));
+}
+
+.stats-heatmap-cell.is-checked-in:not(.is-future) {
   background: var(--md-primary);
+}
+
+.stats-heatmap-cell.is-checked-in:not(.is-future)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 3.5px;
+  height: 3.5px;
+  margin: auto;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--md-on-primary) 92%, transparent);
+  pointer-events: none;
 }
 
 .stats-heatmap-legend {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 10px;
   color: var(--md-on-surface-variant);
   font-size: 11px;
 }
 
+.stats-heatmap-legend-checkin,
+.stats-heatmap-legend-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stats-heatmap-legend-checkin {
+  gap: 6px;
+}
+
 .heatmap-dot {
+  position: relative;
   display: inline-block;
   width: 10px;
   height: 10px;
   border-radius: 3px;
+}
+
+.heatmap-dot.is-checked-in {
+  background: var(--md-primary);
+}
+
+.heatmap-dot.is-checked-in::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 3px;
+  height: 3px;
+  margin: auto;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--md-on-primary) 92%, transparent);
 }
 
 /* Composition Card: Donut + Expressive Linear + Format Chips */
@@ -2230,20 +2647,12 @@ async function confirmClearLogs() {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
-  padding: 0 6px 0 12px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 75%, transparent);
-  background: var(--md-surface);
+  min-height: 30px;
+  padding: 0 5px 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--md-surface-container);
   font-size: 12px;
-  transition: background-color 160ms ease, border-color 160ms ease;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .stats-format-chip:hover {
-    background: var(--md-surface-low);
-    border-color: color-mix(in oklab, var(--md-primary) 45%, var(--md-outline-variant));
-  }
 }
 
 .stats-format-chip-name {
@@ -2256,9 +2665,9 @@ async function confirmClearLogs() {
   place-items: center;
   min-width: 22px;
   height: 20px;
-  padding-inline: 6px;
-  border-radius: 6px;
-  background: var(--md-surface-high);
+  padding-inline: 7px;
+  border-radius: 999px;
+  background: var(--md-surface);
   color: var(--md-on-surface-variant);
   font-size: 11px;
   font-weight: 600;
@@ -2504,6 +2913,38 @@ async function confirmClearLogs() {
   color: var(--md-on-surface-variant);
 }
 
+.stats-goal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.stats-goal-presets {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-block: 0;
+}
+
+.stats-goal-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stats-goal-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.stats-goal-unit {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-on-surface-variant);
+}
+
 @container stats-bento (min-width: 900px) {
   .stats-comp-body {
     display: grid;
@@ -2617,9 +3058,10 @@ async function confirmClearLogs() {
   .stats-kpi-bento,
   .stats-kpi-shape-badge,
   .stats-ring-wrap,
+  .stats-checkin-core,
+  .stats-assist-chip,
+  .stats-assist-chip::before,
   .stats-surface-card,
-  .stats-chip-group .md-filter-chip,
-  .stats-chip-check,
   .stats-axis-forward-enter-active,
   .stats-axis-forward-leave-active,
   .stats-axis-backward-enter-active,
@@ -2631,7 +3073,6 @@ async function confirmClearLogs() {
   .stats-ring-indicator,
   .stats-donut-arc,
   .stats-donut-legend-item,
-  .stats-format-chip,
   .stats-m3-list-item,
   .stats-m3-cover img,
   .stats-m3-seg,
@@ -2640,8 +3081,7 @@ async function confirmClearLogs() {
   }
 
   .stats-kpi-bento:active,
-  .stats-chip-group .md-filter-chip:active,
-  .stats-chip-check,
+  .stats-assist-chip:active,
   .stats-axis-forward-enter-from,
   .stats-axis-forward-leave-to,
   .stats-axis-backward-enter-from,
@@ -2655,6 +3095,10 @@ async function confirmClearLogs() {
   .stats-heatmap-cell:active,
   .stats-m3-list-item:hover .stats-m3-cover img {
     transform: none;
+  }
+
+  .stats-ring-wrap.is-checkin.is-celebrating {
+    animation: none;
   }
 }
 </style>

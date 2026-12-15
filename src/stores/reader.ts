@@ -11,9 +11,10 @@
 
 import { t } from '../composables/useI18n.ts';
 import { defineStore } from 'pinia';
-import { ref, shallowRef, reactive, computed, nextTick, onScopeDispose } from 'vue';
+import { ref, shallowRef, reactive, computed, nextTick, onScopeDispose, watch } from 'vue';
 import { useShelfStore } from './shelf.ts';
 import { useSettingsStore } from './settings.ts';
+import { useStatsStore } from './stats.ts';
 import { TRANSITION_OPTIONS, useThemeStore } from './theme.ts';
 import { readStoredBook } from '../services/restore.ts';
 import { createReadingSession, releaseReadingResources, type ReadingSession } from '../services/readingSession.ts';
@@ -142,15 +143,74 @@ export const useReaderStore = defineStore('reader', () => {
     since: number | null;
     lastActivityAt: number;
     idleTimer: ReturnType<typeof setTimeout> | null;
+    goalTimer: ReturnType<typeof setTimeout> | null;
     pausedByIdle: boolean;
     lastPageIndex: number | null;
     pendingPages: number;
   }
   let readingClock: ReadingClockState | null = null;
 
+  function msUntilNextLocalMidnight(nowMs = Date.now()): number {
+    const now = new Date(nowMs);
+    const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1, 0).getTime();
+    return Math.max(1000, nextMidnight - nowMs);
+  }
+
   function clearReadingClock() {
     if (readingClock?.idleTimer) clearTimeout(readingClock.idleTimer);
+    if (readingClock?.goalTimer) clearTimeout(readingClock.goalTimer);
     readingClock = null;
+  }
+
+  function armDailyGoalTimer(minDelayMs = 80) {
+    if (!readingClock) return;
+    if (readingClock.goalTimer) {
+      clearTimeout(readingClock.goalTimer);
+      readingClock.goalTimer = null;
+    }
+    if (document.hidden || readingClock.since === null || readingClock.pausedByIdle) return;
+
+    const targetBookId = readingClock.bookId;
+    const statsStore = useStatsStore();
+    if (!statsStore.loaded) {
+      void statsStore.load().then(() => {
+        if (readingClock?.bookId === targetBookId) armDailyGoalTimer(minDelayMs);
+      }).catch(() => {});
+      return;
+    }
+
+    const midnightWaitMs = msUntilNextLocalMidnight();
+    if (statsStore.isTodayCheckedIn()) {
+      readingClock.goalTimer = setTimeout(() => {
+        if (!readingClock || readingClock.bookId !== targetBookId) return;
+        readingClock.goalTimer = null;
+        armDailyGoalTimer();
+      }, midnightWaitMs);
+      return;
+    }
+
+    const nowPerf = performance.now();
+    const currentUnflushedMs = computeIdleCappedElapsed(
+      readingClock.since,
+      nowPerf,
+      readingClock.lastActivityAt,
+      READING_IDLE_TIMEOUT_MS
+    );
+    const alreadyTodayMs = statsStore.todayLoggedDurationMs();
+    const remainingMs = Math.max(0, statsStore.dailyGoalMs - (alreadyTodayMs + currentUnflushedMs));
+    const waitMs = Math.min(Math.max(minDelayMs, remainingMs + 60), midnightWaitMs);
+
+    readingClock.goalTimer = setTimeout(() => {
+      if (!readingClock || readingClock.bookId !== targetBookId) return;
+      readingClock.goalTimer = null;
+      if (document.hidden || readingClock.since === null || readingClock.pausedByIdle) return;
+      const shelf = useShelfStore();
+      void flushProgress(progressSnapshot(), shelf).finally(() => {
+        if (readingClock?.bookId === targetBookId) {
+          armDailyGoalTimer(1000);
+        }
+      });
+    }, waitMs);
   }
 
   function armIdleTimer() {
@@ -162,6 +222,10 @@ export const useReaderStore = defineStore('reader', () => {
     readingClock.idleTimer = setTimeout(() => {
       if (!readingClock || readingClock.bookId !== targetBookId) return;
       readingClock.idleTimer = null;
+      if (readingClock.goalTimer) {
+        clearTimeout(readingClock.goalTimer);
+        readingClock.goalTimer = null;
+      }
       if (readingClock.since !== null) {
         const snapshot = progressSnapshot();
         const shelf = useShelfStore();
@@ -183,11 +247,13 @@ export const useReaderStore = defineStore('reader', () => {
       since: document.hidden ? null : now,
       lastActivityAt: now,
       idleTimer: null,
+      goalTimer: null,
       pausedByIdle: false,
       lastPageIndex: currentIndex.value,
       pendingPages: 0
     };
     armIdleTimer();
+    armDailyGoalTimer();
   }
 
   function noteReadingActivity() {
@@ -199,6 +265,7 @@ export const useReaderStore = defineStore('reader', () => {
     if (wasIdle) {
       readingClock.since = now;
       readingClock.pausedByIdle = false;
+      armDailyGoalTimer();
     }
     if (shouldRearm) armIdleTimer();
   }
@@ -210,6 +277,7 @@ export const useReaderStore = defineStore('reader', () => {
     readingClock.pausedByIdle = false;
     if (readingClock.since === null) readingClock.since = now;
     armIdleTimer();
+    armDailyGoalTimer();
   }
 
   function takeReadingTime(bookId: string) {
@@ -222,8 +290,15 @@ export const useReaderStore = defineStore('reader', () => {
       READING_IDLE_TIMEOUT_MS
     );
     readingClock.since = document.hidden || readingClock.pausedByIdle ? null : now;
+    if (readingClock.since !== null && !readingClock.pausedByIdle) {
+      armDailyGoalTimer();
+    }
     return elapsed;
   }
+
+  watch(() => useStatsStore().dailyGoalMinutes, () => {
+    armDailyGoalTimer();
+  });
 
   function takeReadingPages(bookId: string) {
     if (!readingClock || readingClock.bookId !== bookId) return 0;

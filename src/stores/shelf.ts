@@ -10,7 +10,7 @@ import { defineStore } from 'pinia';
 import { computed, onScopeDispose, shallowReactive, shallowRef, ref, watch } from 'vue';
 import { assignImportedFolders, collectionNameError, moveCollectionBooks, restoreCollections, type ImportFolder } from '../services/collections.ts';
 import { prewarmBookTitleKeys, sortShelfBooks } from '../services/bookTitles.ts';
-import { shelfCategoryFilters, shelfFormatFilters, shelfSortOptions } from '../services/shelfSections.ts';
+import { shelfCategoryFilters, shelfFormatFilters, shelfSortOptions, shelfStatusFilters } from '../services/shelfSections.ts';
 import { HomuraStore, type BookCovers } from '../services/storage.ts';
 import { toBookMetadata } from '../services/bookMetadata.ts';
 import { restoreLibrary, persistBook, persistBooks } from '../services/restore.ts';
@@ -74,6 +74,7 @@ export const useShelfStore = defineStore('shelf', () => {
   const hiddenRemoteCount = computed(() => hiddenRemoteIds.value.length);
   const activeCollectionId = ref<string | null>(null);
   const typeFilter = storedShelfPreference('homura_shelf_type_filter', [...shelfCategoryFilters, ...shelfFormatFilters], 'all');
+  const statusFilter = storedShelfPreference('homura_shelf_status_filter', shelfStatusFilters, 'all');
   const sortKey = storedShelfPreference('homura_shelf_sort_key', shelfSortOptions, 'title');
   const error = ref('');
 
@@ -620,6 +621,7 @@ export const useShelfStore = defineStore('shelf', () => {
     branchBooks,
     activeCollectionId,
     typeFilter,
+    statusFilter,
     sortKey,
     booksInCollection,
     error,

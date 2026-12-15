@@ -117,6 +117,20 @@
       <ReaderFontDrawer />
       <ReaderImagePreview />
       <Transition
+        name="md-reader-checkin"
+      >
+        <div
+          v-if="checkinBannerText && reader.currentBook && !opening"
+          class="md-reader-checkin-pill"
+          :class="{ 'is-below-topbar': readerChromeVisible }"
+          role="status"
+          aria-live="polite"
+        >
+          <MdIcon name="check_circle" :size="17" filled aria-hidden="true" />
+          <span>{{ checkinBannerText }}</span>
+        </div>
+      </Transition>
+      <Transition
         enter-active-class="md-fade-enter-active"
         enter-from-class="opacity-0"
         enter-to-class="opacity-100"
@@ -151,11 +165,12 @@
    设置与目录改为左右抽屉，不再占用顶栏。
    ========================================================================== */
 
-import { computed, shallowRef, watch, onBeforeUnmount, type PropType } from 'vue';
+import { computed, ref, shallowRef, watch, onBeforeUnmount, type PropType } from 'vue';
 import { classifyReaderGesture } from '../services/readerGestures.ts';
 import { useReaderStore } from '../stores/reader.ts';
 import { useUiStore } from '../stores/ui.ts';
 import { useThemeStore } from '../stores/theme.ts';
+import { useStatsStore } from '../stores/stats.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import { useShortcuts } from '../composables/useShortcuts.ts';
 import { useReaderBackDismiss } from '../composables/useReaderBackDismiss.ts';
@@ -201,6 +216,34 @@ const { t } = useI18n();
 const reader = useReaderStore();
 const ui = useUiStore();
 const theme = useThemeStore();
+const statsStore = useStatsStore();
+const checkinBannerText = ref('');
+let checkinBannerTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearCheckinBanner() {
+  if (checkinBannerTimer !== null) {
+    clearTimeout(checkinBannerTimer);
+    checkinBannerTimer = null;
+  }
+  checkinBannerText.value = '';
+}
+
+watch(
+  () => statsStore.recentGoalAchievement?.achievedAt ?? null,
+  achievedAt => {
+    if (!achievedAt || !reader.currentBook || props.hiddenUnderDetail || props.opening) return;
+    const achievement = statsStore.recentGoalAchievement;
+    if (!achievement) return;
+    clearCheckinBanner();
+    checkinBannerText.value = achievement.streakDays > 0
+      ? t('今日阅读目标已达成 · 连续 {0} 天', { 0: achievement.streakDays })
+      : t('今日阅读目标已达成');
+    checkinBannerTimer = setTimeout(() => {
+      checkinBannerTimer = null;
+      checkinBannerText.value = '';
+    }, 2500);
+  }
+);
 const { background } = useBackground(() => {
   const book = reader.currentBook;
   const prefs = theme.readerBackground;
@@ -454,11 +497,13 @@ watch([() => !!reader.currentBook, isOpening], ([active, opening]) => {
 
 watch(() => reader.currentBook?.id, id => {
   cancelVerticalGesture();
+  if (!id) clearCheckinBanner();
   document.documentElement.classList.toggle('reader-active', !!id);
   ui.resetReaderUi();
 });
 
 onBeforeUnmount(() => {
+  clearCheckinBanner();
   theme.setReaderActive(false);
   setReaderScrollLock(false);
   document.documentElement.classList.remove('reader-active');
