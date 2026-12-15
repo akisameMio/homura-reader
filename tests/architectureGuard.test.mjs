@@ -62,6 +62,9 @@ test('规则 4：src/ 调用 alert() / confirm() 会被拦截，role="alert" 与
   const badConfirm = '<script setup lang="ts">\nfunction del() { return window.confirm("sure?"); }\n</script>';
   assert.equal(lintArchitectureSource(badConfirm, 'src/components/Demo.vue').length, 1);
 
+  const badConfirmSpacedEnd = '<script setup lang="ts">\nfunction del() { return window.confirm("sure?"); }\n</script >';
+  assert.equal(lintArchitectureSource(badConfirmSpacedEnd, 'src/components/Demo.vue').length, 1);
+
   const clean = '<template><p role="alert">alert("x")</p></template><script setup lang="ts">\nconst ok = session.confirmDuplicates([]);\n</script>';
   assert.equal(lintArchitectureSource(clean, 'src/components/Demo.vue').length, 0);
 });

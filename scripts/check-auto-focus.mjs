@@ -120,6 +120,31 @@ function stripHtmlComments(html) {
   return html.replace(/<!--[\s\S]*?-->/g, match => match.replace(/[^\n]/g, ' '));
 }
 
+function isTagNameBoundary(ch) {
+  return !ch || ch === '>' || ch === '/' || /\s/.test(ch);
+}
+
+function findBlockOpenEnd(source, start) {
+  let quote = '';
+  for (let i = start; i < source.length; i++) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return -1;
+}
+
 function extractSections(source, ext) {
   if (ext === '.ts' || ext === '.js') {
     return { templates: [], scripts: [{ content: source, offset: 0 }], styles: [] };
@@ -127,19 +152,67 @@ function extractSections(source, ext) {
   const templates = [];
   const scripts = [];
   const styles = [];
-  const blockRegex = /<(script|style)\b[^>]*>([\s\S]*?)<\/\1>/gi;
-  let match;
+  const lower = source.toLowerCase();
   const masked = source.split('');
-  while ((match = blockRegex.exec(source)) !== null) {
-    const tag = match[1].toLowerCase();
-    const contentStart = match.index + match[0].indexOf('>') + 1;
-    const content = match[2];
+  let i = 0;
+
+  while (i < source.length) {
+    const nextLt = lower.indexOf('<', i);
+    if (nextLt < 0) break;
+    if (lower.startsWith('<!--', nextLt)) {
+      const commentEnd = lower.indexOf('-->', nextLt + 4);
+      if (commentEnd < 0) break;
+      i = commentEnd + 3;
+      continue;
+    }
+
+    let tag = '';
+    if (lower.startsWith('<script', nextLt) && isTagNameBoundary(lower[nextLt + 7])) {
+      tag = 'script';
+    } else if (lower.startsWith('<style', nextLt) && isTagNameBoundary(lower[nextLt + 6])) {
+      tag = 'style';
+    }
+    if (!tag) {
+      i = nextLt + 1;
+      continue;
+    }
+
+    const openEnd = findBlockOpenEnd(source, nextLt + tag.length + 1);
+    if (openEnd < 0) break;
+    if (source[openEnd - 1] === '/') {
+      i = openEnd + 1;
+      continue;
+    }
+
+    const contentStart = openEnd + 1;
+    const closeToken = `</${tag}`;
+    let searchAt = contentStart;
+    let closeStart = -1;
+    let closeEnd = -1;
+    while (searchAt < source.length) {
+      const pos = lower.indexOf(closeToken, searchAt);
+      if (pos < 0) break;
+      if (isTagNameBoundary(lower[pos + closeToken.length])) {
+        const gt = source.indexOf('>', pos + closeToken.length);
+        if (gt >= 0) {
+          closeStart = pos;
+          closeEnd = gt + 1;
+        }
+        break;
+      }
+      searchAt = pos + closeToken.length;
+    }
+    if (closeStart < 0) break;
+
+    const content = source.slice(contentStart, closeStart);
     if (tag === 'script') scripts.push({ content, offset: contentStart });
     else styles.push({ content, offset: contentStart });
-    for (let k = match.index; k < match.index + match[0].length; k++) {
+    for (let k = nextLt; k < closeEnd; k++) {
       if (masked[k] !== '\n') masked[k] = ' ';
     }
+    i = closeEnd;
   }
+
   if (ext === '.vue' || ext === '.html') {
     templates.push({ content: masked.join(''), offset: 0 });
   }

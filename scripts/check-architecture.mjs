@@ -152,21 +152,111 @@ function stripScriptComments(code, { stripStrings = false } = {}) {
   return out.join('');
 }
 
+function isTagNameBoundary(ch) {
+  return !ch || ch === '>' || ch === '/' || /\s/.test(ch);
+}
+
+function findTagOpenEnd(source, start) {
+  let quote = '';
+  for (let i = start; i < source.length; i++) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function findMatchingCloseTag(source, lower, tagName, fromIndex) {
+  const openToken = `<${tagName}`;
+  const closeToken = `</${tagName}`;
+  let depth = 1;
+  let i = fromIndex;
+  while (i < source.length) {
+    const nextLt = lower.indexOf('<', i);
+    if (nextLt < 0) return null;
+    if (tagName === 'template' && lower.startsWith('<!--', nextLt)) {
+      const commentEnd = lower.indexOf('-->', nextLt + 4);
+      if (commentEnd < 0) return null;
+      i = commentEnd + 3;
+      continue;
+    }
+    if (lower.startsWith(closeToken, nextLt) && isTagNameBoundary(lower[nextLt + closeToken.length])) {
+      const closeEnd = source.indexOf('>', nextLt + closeToken.length);
+      if (closeEnd < 0) return null;
+      depth--;
+      if (depth === 0) {
+        return { start: nextLt, end: closeEnd + 1 };
+      }
+      i = closeEnd + 1;
+      continue;
+    }
+    if (tagName === 'template' && lower.startsWith(openToken, nextLt) && isTagNameBoundary(lower[nextLt + openToken.length])) {
+      const openEnd = findTagOpenEnd(source, nextLt + openToken.length);
+      if (openEnd < 0) return null;
+      if (source[openEnd - 1] !== '/') depth++;
+      i = openEnd + 1;
+      continue;
+    }
+    i = nextLt + 1;
+  }
+  return null;
+}
+
 function extractVueSections(source) {
   const scripts = [];
   const styles = [];
   const templates = [];
-  for (const match of source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
-    const openEnd = match[0].indexOf('>') + 1;
-    scripts.push({ content: match[1], offset: match.index + openEnd });
-  }
-  for (const match of source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
-    const openEnd = match[0].indexOf('>') + 1;
-    styles.push({ content: match[1], offset: match.index + openEnd });
-  }
-  for (const match of source.matchAll(/<template\b[^>]*>([\s\S]*?)<\/template>/gi)) {
-    const openEnd = match[0].indexOf('>') + 1;
-    templates.push({ content: match[1], offset: match.index + openEnd });
+  const lower = source.toLowerCase();
+  const buckets = { script: scripts, style: styles, template: templates };
+  let i = 0;
+
+  while (i < source.length) {
+    const nextLt = lower.indexOf('<', i);
+    if (nextLt < 0) break;
+    if (lower.startsWith('<!--', nextLt)) {
+      const commentEnd = lower.indexOf('-->', nextLt + 4);
+      if (commentEnd < 0) break;
+      i = commentEnd + 3;
+      continue;
+    }
+
+    let matchedTag = '';
+    for (const tagName of ['script', 'style', 'template']) {
+      if (lower.startsWith(`<${tagName}`, nextLt) && isTagNameBoundary(lower[nextLt + tagName.length + 1])) {
+        matchedTag = tagName;
+        break;
+      }
+    }
+    if (!matchedTag) {
+      i = nextLt + 1;
+      continue;
+    }
+
+    const openEnd = findTagOpenEnd(source, nextLt + matchedTag.length + 1);
+    if (openEnd < 0) break;
+    if (source[openEnd - 1] === '/') {
+      i = openEnd + 1;
+      continue;
+    }
+    const contentStart = openEnd + 1;
+    const close = findMatchingCloseTag(source, lower, matchedTag, contentStart);
+    if (!close) break;
+    buckets[matchedTag].push({
+      content: source.slice(contentStart, close.start),
+      offset: contentStart
+    });
+    i = close.end;
   }
   return { scripts, styles, templates };
 }
