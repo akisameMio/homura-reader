@@ -7,7 +7,10 @@
     <a href="README.md">简体中文</a> ·
     <a href="README.en.md">English</a> ·
     <a href="README.ja.md">日本語</a> ·
-    <a href="README.pt.md">Português</a>
+    <a href="README.pt.md">Português</a> ·
+    <a href="README.fr.md">Français</a> ·
+    <a href="README.ru.md">Русский</a> ·
+    <a href="README.ar.md">العربية</a>
   </p>
   <p>
     <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/latest">
