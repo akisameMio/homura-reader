@@ -1,9 +1,8 @@
-import type { BookSource } from '../types.ts';
+import type { BookSource, RangeSource } from '../types.ts';
 import { nativeImportMime } from './nativeImport.ts';
 import { invokeNativeCommand, NativeBridgeError, NativeErrorCode } from './nativeRuntime.ts';
 import { createBlockCachedRangeSource } from './nativeStorage.ts';
 import { isAndroid } from './platform.ts';
-import type { RangeSource } from './webdavBooks.ts';
 
 const CHUNK_BYTES = 1024 * 1024;
 const MAX_BLOB_BYTES = 128 * CHUNK_BYTES;

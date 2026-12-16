@@ -476,7 +476,7 @@ test('parseMobiRangeSource 将超过 64KB 的 PalmDOC 压缩记录移交 decompr
 
 test('parseRangeBook 支持 .mobi/.azw3 的 metadataOnly 与完整解析并正确释放 source', async () => {
   installDomGlobals();
-  const { parseRangeBook } = await import('../src/services/rangeBook.ts');
+  const { parseRangeBook } = await import('../src/services/bookSourceOpen.ts');
 
   const novelBytes = buildMobiBytes({
     textRecords: [new TextEncoder().encode(`<html><body><h1>序章</h1><p>${'小说内容'.repeat(600)}</p></body></html>`)],
@@ -529,7 +529,7 @@ test('parseRangeBook 支持 .mobi/.azw3 的 metadataOnly 与完整解析并正�
 
 test('parseRangeBook 解析 CBZ 生成封面缩略图后标记 coverIsThumb 避免导入重复缩略', async () => {
   const { crc32 } = await import('node:zlib');
-  const { parseRangeBook } = await import('../src/services/rangeBook.ts');
+  const { parseRangeBook } = await import('../src/services/bookSourceOpen.ts');
 
   // 构造最小 STORED ZIP（含 1 个 jpg 条目，补齐合法 CRC-32）
   const name = Buffer.from('001.jpg');

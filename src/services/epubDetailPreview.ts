@@ -7,14 +7,9 @@
    ========================================================================== */
 
 import type { BookSource } from '../types.ts';
-import { createNativeEpubArchive, type EpubArchive } from './epubParser.ts';
+import { openEpubPreviewArchive } from './bookSourceOpen.ts';
+import { type EpubArchive } from './epubParser.ts';
 import { readEpubOutlineFromPackage } from './epubOutline.ts';
-import { canUseNativeArchive, closeNativeArchive, shouldFallbackNativeArchive } from './nativeArchive.ts';
-import { openNativeReferenceSource } from './nativeReference.ts';
-import { canUseNativeStorage, openNativeStorageRangeSource } from './nativeStorage.ts';
-import { getFile } from './opfs.ts';
-import { createRangeEpubArchive } from './rangeBook.ts';
-import { openRemoteZip } from './remoteZip.ts';
 import { deserializeManagedNovelSource } from './smartStorage.ts';
 import { loadSmartArchive } from './smartStorageRuntime.ts';
 import { stripHtmlTags } from './utils.ts';
@@ -247,20 +242,6 @@ function extractPreviewFromManagedArchive(rawArchive: unknown): EpubDetailPrevie
   }
 }
 
-async function resolveBlobForPreview(source: BookSource): Promise<Blob | null> {
-  if (source.blob) return source.blob;
-  if (source.opfsPath) {
-    try { return await getFile(source.opfsPath); } catch {}
-  }
-  if (source.handle) {
-    try {
-      const granted = await source.handle.queryPermission?.({ mode: 'read' }) === 'granted';
-      if (granted) return await source.handle.getFile();
-    } catch {}
-  }
-  return null;
-}
-
 export async function loadEpubDetailPreview(bookId: string, source: BookSource | null): Promise<EpubDetailPreview | null> {
   const cached = previewCache.get(bookId);
   if (cached) return cached;
@@ -282,59 +263,10 @@ async function readEpubDetailPreview(bookId: string, source: BookSource): Promis
 
   if (source.kind !== 'file') return null;
 
-  let preview: EpubDetailPreview | null = null;
-
-  // 1. 原生 ZIP 通道：只读 OPF 与目录文件，用独立预览 ID 避免和阅读器冲突
-  if (source.nativePath && !source.nativeReference && canUseNativeArchive()) {
-    const previewId = `detail_preview_${bookId}`;
-    try {
-      const archive = await createNativeEpubArchive(source.nativePath, { id: previewId });
-      preview = await extractPreviewFromArchive(archive);
-    } catch (err) {
-      if (!shouldFallbackNativeArchive(err)) return null;
-      console.warn('[HOMURA] 原生通道读取 EPUB 详情预览失败，尝试回退', err);
-    } finally {
-      await closeNativeArchive(previewId).catch(() => {});
-    }
-  }
-
-  // 2. 原位引用通道：按字节区间只读中央目录与 OPF / NAV
-  if (!preview && (source.nativeReference || (source.nativePath && canUseNativeStorage()))) {
-    try {
-      const range = source.nativeReference
-        ? await openNativeReferenceSource(source.nativeReference, source)
-        : await openNativeStorageRangeSource(source.nativePath!, source.size);
-      try {
-        const archive = createRangeEpubArchive(await openRemoteZip(range));
-        preview = await extractPreviewFromArchive(archive);
-      } finally {
-        await range.close?.();
-      }
-    } catch (err) {
-      console.warn('[HOMURA] 按区间读取 EPUB 详情预览失败', err);
-    }
-  }
-
-  // 3. Blob / OPFS / Handle：优先 Blob.slice 分块读取，避免整包解压
-  if (!preview) {
-    const blob = await resolveBlobForPreview(source);
-    if (blob && blob.size > 0) {
-      try {
-        const zip = await openRemoteZip({
-          size: blob.size,
-          async read(start, end) {
-            const safeStart = Math.max(0, start);
-            const safeEnd = Math.min(blob.size, end);
-            if (safeStart >= safeEnd) return new Uint8Array(0);
-            return new Uint8Array(await blob.slice(safeStart, safeEnd).arrayBuffer());
-          }
-        });
-        preview = await extractPreviewFromArchive(createRangeEpubArchive(zip));
-      } catch (err) {
-        console.warn('[HOMURA] Blob 读取 EPUB 详情预览失败', err);
-      }
-    }
-  }
+  // 1–3. 统一由 Book Source Opener 按 NativeArchive → Range → Handle/OPFS/Blob 降级打开。
+  const { result, blocked } = await openEpubPreviewArchive(bookId, source, extractPreviewFromArchive);
+  if (blocked) return null;
+  let preview = result;
 
   // 4. 智能存档兜底（原位引用已生成智能存档时）
   if (!preview && source.nativeReference) {

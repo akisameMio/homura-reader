@@ -37,7 +37,7 @@ import { sanitizeElement } from './sanitize.ts';
 import { sanitizeEpubCss } from './epubCss.ts';
 import { splitOversizedBodyIntoChunks } from './shadowSplit.ts';
 import { isAndroid } from './platform.ts';
-import type { RangeSource } from './webdavBooks.ts';
+import type { RangeSource } from '../types.ts';
 
 export { MobiError, NATIVE_MOBI_MAX_BYTES };
 

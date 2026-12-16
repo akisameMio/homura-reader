@@ -5,13 +5,12 @@
    关闭阅读器后中止网络并释放远程会话与位图。
    ========================================================================== */
 import type { Book, BookMetadata, BookSource } from '../types.ts';
+import { parseRangeBook } from './bookSourceOpen.ts';
 import { type DavEntry, WebDavBooksClient } from './webdavBooks.ts';
-import { openRemoteZip } from './remoteZip.ts';
-import { parseEpubArchive, type EpubArchive } from './epubParser.ts';
 import { parseTxtFile, parseMarkdownFile } from './parsers.ts';
 import { makeRemoteBookSource, normalizeRemoteBookSource, remoteBookId, resolveRemoteBookConfig, type RemoteBookSource } from './remoteBookSource.ts';
 import { createCoverThumbnail } from './coverThumb.ts';
-import { createPdfPageItems, openRemotePdfDocument, renderPdfCoverBlob } from './pdf.ts';
+import { renderPdfCoverBlob } from './pdf.ts';
 import { releaseReadingResources } from './readingSession.ts';
 import { HomuraStore } from './storage.ts';
 import type { WebDavConfig } from './webdav.ts';
@@ -22,7 +21,6 @@ export function canReadRemote(entry: DavEntry) {
 
 export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry, username: string, onError?: (message: string) => void, signal?: AbortSignal, metadataOnly = false): Promise<Book> {
   let book: Book | null = null;
-  let destroyPdf: (() => Promise<void>) | undefined;
   let closed = false;
   const closeClient = () => {
     if (closed) return;
@@ -48,40 +46,19 @@ export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry,
         }
       }
     };
-    if (/\.pdf$/i.test(entry.name)) {
-      const pdf = await openRemotePdfDocument(source, undefined, signal);
-      destroyPdf = pdf.destroy;
-      book = { id, type: 'manga', format: 'pdf', title: entry.name.replace(/\.pdf$/i, ''), pdfDoc: pdf.document, outline: null, pageItems: createPdfPageItems(pdf.document, pdf.document.numPages), pageCount: pdf.document.numPages };
-    } else if (isText) {
+    if (isText) {
       // 文本格式需完整正文才能分页，只进内存，不保存原文件；避免超大文本耗尽 WebView。
       if (source.size > 8 * 1024 * 1024) throw new Error('远程文本超过 8 MiB 上限');
       const bytes = await source.read(0, source.size);
       const file = new File([bytes as BlobPart], entry.name);
       book = await (/\.md$/i.test(entry.name) ? parseMarkdownFile(file) : parseTxtFile(file)) as Book | null;
     } else {
-      const zip = await openRemoteZip(source);
-      if (/\.epub$/i.test(entry.name)) {
-        const archive: EpubArchive = {
-          kind: 'remote', zipContent: zip,
-          hasPath: path => !!zip.file(path),
-          resolvePath: paths => paths.find(path => !!zip.file(path)) || null,
-          readTexts: paths => zip.readTexts(paths, 32 * 1024 * 1024),
-          readBlobByPath: async path => await zip.file(path)?.async('blob') ?? null,
-          makePageItem: (path, url) => ({ zipEntry: zip.file(path), url }),
-          bookFields: () => ({ zipContent: zip })
-        };
-        const fallbackTitle = entry.name.replace(/(\.kepub)?\.epub$/i, '');
-        book = await parseEpubArchive(archive, { id, fallbackTitle, metadataOnly }) as Book | null;
-        if (metadataOnly && book?.needsFullParse) {
-          book = await parseEpubArchive(archive, { id, fallbackTitle }) as Book | null;
-        }
-      } else {
-        const entries = zip.entries.filter(item => !item.dir && /\.(jpg|jpeg|png|webp|gif|avif|bmp)$/i.test(item.name)
-          && !item.name.split('/').some(part => part === '__MACOSX' || part.startsWith('.')))
-          .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
-        if (!entries.length) throw new Error('压缩包内未找到图片');
-        book = { id, type: 'manga', format: 'cbz', title: entry.name.replace(/\.(cbz|zip)$/i, ''), pageItems: entries.map(zipEntry => ({ zipEntry, url: '' })), pageCount: entries.length };
-      }
+      book = await parseRangeBook(source, entry.name, id, {
+        metadataOnly,
+        signal,
+        skipCover: true,
+        pdfChunkSize: 128 * 1024
+      });
     }
     if (!book) throw new Error('无法解析远程书籍');
     book.id = id;
@@ -90,7 +67,6 @@ export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry,
     return book;
   } catch (error) {
     closeClient();
-    await destroyPdf?.().catch(() => {});
     throw error;
   }
 }

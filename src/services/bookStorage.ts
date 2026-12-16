@@ -1,47 +1,19 @@
-import type { Book, BookMetadata, BookSource } from '../types.ts';
+import type { BookMetadata, BookSource } from '../types.ts';
+import { verifyReplacementBookSource } from './bookSourceOpen.ts';
 import { runShelfMutation } from './mutationQueue.ts';
-import { fingerprintNativeReference, nativeReferencesOf, openNativeReferenceSource, pickNativeReferenceFiles, readNativeReferenceFile, releaseNativeReferences } from './nativeReference.ts';
+import { fingerprintNativeReference, nativeReferencesOf, pickNativeReferenceFiles, releaseNativeReferences } from './nativeReference.ts';
 import { removeNativeBookDir } from './nativeStorage.ts';
 import { removeBookDir } from './opfs.ts';
 import { loadSmartArchive, forgetSmartArchive } from './smartStorageRuntime.ts';
 import { makeManagedNovelSource } from './managedBook.ts';
 import { HomuraStore } from './storage.ts';
 import { fingerprintSource } from './syncIdentity.ts';
-import { canUseNativeArchive } from './nativeArchive.ts';
-import { canUseNativeChm } from './nativeChm.ts';
-import { parseEpubNativeArchive } from './epubParser.ts';
-import { discardParsedBook, parseCbzNativeArchive, parseChmNativeArchive, parseMarkdownFile, parseMobiFileLazy, parseTxtFile } from './parsers.ts';
-import { isAndroid } from './platform.ts';
-import { parseRangeBook } from './rangeBook.ts';
 
 export async function releaseUnusedReferences(tokens: Iterable<string>) {
   const requested = new Set(tokens);
   if (!requested.size) return;
   const remaining = await HomuraStore.listNativeReferences();
   await releaseNativeReferences([...requested].filter(token => !remaining.has(token)));
-}
-
-async function validateReplacementSource(source: BookSource & { nativeReference: string; nativePath: string }) {
-  const input = await openNativeReferenceSource(source.nativeReference, source);
-  const name = source.name || '';
-  const id = `verify_${crypto.randomUUID()}`;
-  let preview: Book | null;
-  if (!isAndroid && canUseNativeArchive() && /\.(epub|cbz|zip)$/i.test(name)) {
-    preview = /\.epub$/i.test(name)
-      ? await parseEpubNativeArchive(source.nativePath, { id, name }) as Book | null
-      : await parseCbzNativeArchive(source.nativePath, { id, name });
-  } else if (/\.chm$/i.test(name)) {
-    if (isAndroid || !canUseNativeChm()) throw new Error('原位置入库暂不支持在当前平台打开 CHM 文件');
-    preview = await parseChmNativeArchive(source.nativePath, { id, name, metadataOnly: true });
-  } else if (/\.(epub|cbz|zip|pdf)$/i.test(name)) {
-    preview = await parseRangeBook(input, name, id, { metadataOnly: /\.pdf$/i.test(name) });
-  } else {
-    const file = await readNativeReferenceFile(source.nativeReference, source);
-    const parser = /\.md$/i.test(name) ? parseMarkdownFile : /\.txt$/i.test(name) ? parseTxtFile : parseMobiFileLazy;
-    preview = await parser(file) as Book | null;
-  }
-  if (!preview) throw new Error('选中的原文件无法打开');
-  await discardParsedBook(preview);
 }
 
 export async function relinkBookSource(book: BookMetadata) {
@@ -67,7 +39,7 @@ export async function relinkBookSource(book: BookMetadata) {
         nativeReference: file.nativeReference,
         contentFingerprint
       };
-      await validateReplacementSource(next);
+      await verifyReplacementBookSource(next);
       await HomuraStore.replaceBookSource(book.id, next);
       replaced = true;
       await Promise.allSettled([

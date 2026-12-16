@@ -5,6 +5,7 @@
    凭据只存在当前客户端实例中，不进入书籍元数据或阅读进度。
    ========================================================================== */
 
+import type { RangeSource } from '../types.ts';
 import { canUseNativeBridge, invokeNativeCommand, NativeBridgeError, NativeErrorCode } from './nativeRuntime.ts';
 import { WebDavClient, WebDavError, needsWebDavHttpApproval, normalizeWebDavUrl, webDavNativeMessage, type WebDavConfig } from './webdav.ts';
 import { remoteRangeCache } from './remoteRangeCache.ts';
@@ -15,13 +16,6 @@ export interface DavEntry {
   directory: boolean;
   size: number | null;
   etag: string | null;
-}
-export interface RangeSource {
-  size: number;
-  readonly closed?: boolean;
-  read(start: number, end: number): Promise<Uint8Array>;
-  readUncached?(start: number, end: number): Promise<Uint8Array>;
-  close?(): Promise<void> | void;
 }
 const MAX_RESPONSE = 8 * 1024 * 1024;
 const PROPFIND = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/></d:prop></d:propfind>';

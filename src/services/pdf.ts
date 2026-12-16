@@ -7,7 +7,7 @@
    走 LRU 缓存，避免来回翻页把内存吃满。
    ========================================================================== */
 
-import type { PdfPageItem } from '../types.ts';
+import type { PdfPageItem, RangeSource } from '../types.ts';
 import {
   canUseThumbWorker,
   isWorkerInfraError,
@@ -271,7 +271,7 @@ export async function openPdfDocument(file: PdfFileLike, signal?: AbortSignal): 
 }
 
 // Range 传输由 WebDAV 客户端或本地分块读取器提供；禁用自动取全书和后台连续下载。
-export async function openRemotePdfDocument(source: import('./webdavBooks.ts').RangeSource, chunkSize = 128 * 1024, signal?: AbortSignal) {
+export async function openRemotePdfDocument(source: RangeSource, chunkSize = 128 * 1024, signal?: AbortSignal) {
   let task: ReturnType<typeof import('pdfjs-dist/legacy/build/pdf.mjs')['getDocument']> | undefined;
   let destruction: Promise<void> | undefined;
   const destroy = () => destruction ??= Promise.resolve().then(async () => {

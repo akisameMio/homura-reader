@@ -6,7 +6,8 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(specifier, context);
 } });
 const { makeRemoteBookSource, normalizeRemoteBookSource, remoteBookId, setRemoteBookCredentialsProvider, resolveRemoteBookConfig } = await import('../src/services/remoteBookSource.ts');
-const { persistBook, restoreLibrary, readStoredBook } = await import('../src/services/restore.ts');
+const { persistBook, restoreLibrary } = await import('../src/services/restore.ts');
+const { readStoredBook } = await import('../src/services/bookSourceOpen.ts');
 const { releaseReadingResources } = await import('../src/services/readingSession.ts');
 const { HomuraStore } = await import('../src/services/storage.ts');
 const { createPinia, setActivePinia } = await import('pinia');

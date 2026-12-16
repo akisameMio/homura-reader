@@ -11,7 +11,7 @@ import { canUseNativeBridge } from './nativeRuntime.ts';
 import { clearNativeArchiveBookCache, clearNativeArchiveCache } from './nativeArchive.ts';
 import { isAndroid } from './platform.ts';
 import { sanitizeFileSegment } from './utils.ts';
-import type { RangeSource } from './webdavBooks.ts';
+import type { RangeSource } from '../types.ts';
 
 const ROOT_DIR = 'homura-native-sources';
 const BASE_DIR = BaseDirectory.AppData;

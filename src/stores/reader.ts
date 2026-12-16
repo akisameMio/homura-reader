@@ -16,7 +16,7 @@ import { useShelfStore } from './shelf.ts';
 import { useSettingsStore } from './settings.ts';
 import { useStatsStore } from './stats.ts';
 import { TRANSITION_OPTIONS, useThemeStore } from './theme.ts';
-import { readStoredBook } from '../services/restore.ts';
+import { readStoredBook } from '../services/bookSourceOpen.ts';
 import { createReadingSession, releaseReadingResources, type ReadingSession } from '../services/readingSession.ts';
 import { buildActivePages, buildActivePageSteps, finishPagination, createNovelPaginator, ensureChapterImagesResolved, ensurePageUrlLoaded, getNovelPaginationKey, type MangaPageItem } from '../services/pagination.ts';
 import type { NovelPaginatorBase } from '../services/pagination.ts';

@@ -73,7 +73,7 @@ const {
   openRemotePdfDocument
 } = await import('../src/services/pdf.ts');
 const { discardParsedBook, parsePdfFileLazy } = await import('../src/services/parsers.ts');
-const { parseRangeBook } = await import('../src/services/rangeBook.ts');
+const { parseRangeBook } = await import('../src/services/bookSourceOpen.ts');
 
 test('超大/超长 PDF 页面渲染缩放会收敛在画布安全边界内', () => {
   const normal = clampPdfRenderScale(800, 1200, 1600);

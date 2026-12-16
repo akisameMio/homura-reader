@@ -136,6 +136,15 @@ export interface SourceFileHandle {
   requestPermission?(descriptor: { mode: string }): Promise<string>;
 }
 
+/** 有界随机读取源：WebDAV / 原生 AppData / 原位置引用 / 分块文件读取的统一抽象 */
+export interface RangeSource {
+  size: number;
+  readonly closed?: boolean;
+  read(start: number, end: number): Promise<Uint8Array>;
+  readUncached?(start: number, end: number): Promise<Uint8Array>;
+  close?(): Promise<void> | void;
+}
+
 /** 原文件来源：File / FileSystemFileHandle / OPFS / Blob / 原生路径 / 文件夹 */
 export interface BookSource {
   kind?: 'file' | 'folder' | string;

@@ -4,7 +4,7 @@
    先读中央目录，再按条目读取压缩数据。JSZip 仅解压单个有界条目并校验 CRC，
    不加载整个远端压缩包。支持 ZIP64，拒绝多卷、加密和越界条目。
    ========================================================================== */
-import type { RangeSource } from './webdavBooks.ts';
+import type { RangeSource } from '../types.ts';
 import { ZIP_FAIL_MESSAGE, unpackZipEntryBytes, type UnpackZipEntryResult } from './zipUnpackCore.ts';
 import { canUseComputeWorker, isWorkerInfraError, runComputeTask } from './computeWorkerClient.ts';
 
