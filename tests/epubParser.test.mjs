@@ -63,8 +63,9 @@ test('漫画 EPUB 页清单只保存原生条目索引与尺寸', () => {
   });
 
   assert.deepEqual(manifest, {
-    version: 1,
+    version: 2,
     pageCount: 2,
+    mode: 'native',
     items: [
       { index: 12, width: 1200, height: 1800 },
       { index: 19, width: 960, height: 1280 }
@@ -72,7 +73,9 @@ test('漫画 EPUB 页清单只保存原生条目索引与尺寸', () => {
   });
   assert.equal(isNativeMangaManifestValid(manifest), true);
   assert.equal(isNativeMangaManifestValid({
-    version: 1,
+    version: 2,
+    pageCount: 1,
+    mode: 'native',
     items: [{ index: -1, width: 1, height: 1 }]
   }), false);
   assert.equal(createNativeMangaManifest({
@@ -98,8 +101,9 @@ test('CBZ 也生成原生页清单，JSZip 回退页没有索引时返回 null',
   });
 
   assert.deepEqual(manifest, {
-    version: 1,
+    version: 2,
     pageCount: 2,
+    mode: 'native',
     items: [
       { index: 0, width: 1200, height: 1800 },
       { index: 1, width: 0, height: 0 }
@@ -110,6 +114,81 @@ test('CBZ 也生成原生页清单，JSZip 回退页没有索引时返回 null',
     format: 'cbz',
     pageItems: [{ zipEntry: {}, url: 'blob:page' }]
   }), null);
+});
+
+test('区间读取的漫画页清单保存条目名与自带目录', () => {
+  const manifest = createNativeMangaManifest({
+    type: 'manga',
+    format: 'epub',
+    pageItems: [
+      { zipEntry: { name: 'OEBPS/Images/001.jpg' }, url: null },
+      { zipEntry: { name: 'OEBPS/Images/002.jpg' }, url: null }
+    ],
+    toc: [
+      { title: '第一话', pageIndex: 0, depth: 0 },
+      { title: '第二话', pageIndex: 1, depth: 0 }
+    ]
+  });
+
+  assert.deepEqual(manifest, {
+    version: 2,
+    pageCount: 2,
+    mode: 'zip',
+    entries: ['OEBPS/Images/001.jpg', 'OEBPS/Images/002.jpg'],
+    toc: [
+      { title: '第一话', pageIndex: 0, depth: 0 },
+      { title: '第二话', pageIndex: 1, depth: 0 }
+    ]
+  });
+  assert.equal(isNativeMangaManifestValid(manifest), true);
+  assert.equal(isNativeMangaManifestValid({ ...manifest, pageCount: 1 }), false);
+  assert.equal(isNativeMangaManifestValid({ ...manifest, toc: [{ title: '缺页码' }] }), false);
+});
+
+test('漫画 EPUB 的 NAV 目录换算成页序', async () => {
+  const navContent = `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目录</title></head><body>
+<nav epub:type="toc"><ol>
+  <li><a href="Text/001.xhtml">第一话</a></li>
+  <li><a href="Text/002.xhtml#p2">第二话</a></li>
+  <li><span>未映射分组</span></li>
+</ol></nav>
+</body></html>`;
+  const epub = await buildEpub({
+    title: '目录漫画',
+    items: [
+      {
+        id: 'nav',
+        href: 'nav.xhtml',
+        path: 'OEBPS/nav.xhtml',
+        spine: false,
+        mediaType: 'application/xhtml+xml',
+        properties: 'nav',
+        content: navContent
+      },
+      xhtmlItem('p1', 'Text/001.xhtml', 'OEBPS/Text/001.xhtml', '<img src="../Images/001.jpg" alt=""/>'),
+      xhtmlItem('p2', 'Text/002.xhtml', 'OEBPS/Text/002.xhtml', '<img src="../Images/002.jpg" alt=""/>'),
+      xhtmlItem('p3', 'Text/003.xhtml', 'OEBPS/Text/003.xhtml', '<img src="../Images/003.jpg" alt=""/>'),
+      imageItem('i1', 'Images/001.jpg', 'OEBPS/Images/001.jpg'),
+      imageItem('i2', 'Images/002.jpg', 'OEBPS/Images/002.jpg'),
+      imageItem('i3', 'Images/003.jpg', 'OEBPS/Images/003.jpg')
+    ]
+  });
+  const book = await parseEpubArchive(
+    await createJsZipEpubArchive(epub.bytes),
+    { id: 'epub-manga-toc', fallbackTitle: '文件名' }
+  );
+
+  try {
+    assert.equal(book.type, 'manga');
+    assert.equal(book.pageCount, 3);
+    assert.deepEqual(book.toc, [
+      { title: '第一话', pageIndex: 0, depth: 0 },
+      { title: '第二话', pageIndex: 1, depth: 0 }
+    ]);
+  } finally {
+    releaseBookUrls(book);
+  }
 });
 
 function escapeXml(value) {

@@ -52,6 +52,13 @@ export interface EpubOutlineEntry {
   fragment?: string;
 }
 
+/** EPUB 漫画自带目录条目：pageIndex 为 0-based 页序，depth 从 0 开始 */
+export interface BookTocEntry {
+  title: string;
+  pageIndex: number;
+  depth: number;
+}
+
 /** PDF 页项：交给 PDF 渲染管道按页懒渲染 */
 export interface PdfPageItem {
   render?: (options?: { priority?: 'high' | 'low' }) => Promise<unknown>;
@@ -113,6 +120,7 @@ export interface Book extends BookMetadata {
   chmOutline?: ChmOutlineEntry[] | null;
   chmLoadChapters?: ((indices: number[]) => Promise<number[]>) | null;
   epubOutline?: EpubOutlineEntry[] | null;
+  toc?: BookTocEntry[] | null;
   chapters?: ChapterItem[] | null;
   epubStyleSheets?: Record<string, string>;
   pdfDoc?: unknown;

@@ -684,7 +684,7 @@ test('立即重开同一本原生漫画时先关闭旧句柄，再打开新会�
   const originalGetSource = HomuraStore.getSource;
   HomuraStore.getSource = async () => ({
     kind: 'file', name: 'book.cbz', nativePath: 'homura-native-sources/session-native/source/book.cbz',
-    nativePageManifest: { version: 1, items: [{ index: 0, width: 650, height: 900 }] }
+    nativePageManifest: { version: 2, mode: 'native', pageCount: 1, items: [{ index: 0, width: 650, height: 900 }] }
   });
   window.__TAURI__ = { core: { async invoke(command, { archiveId }) {
     assert.equal(archiveId, bookId);

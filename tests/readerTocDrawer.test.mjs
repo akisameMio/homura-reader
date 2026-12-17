@@ -75,7 +75,7 @@ const drawer = await compile('ReaderTocDrawer', [
 ]);
 const { default: ReaderTocDrawer } = await import(drawer);
 
-async function mount({ collection = true, manga = false, pdf = false, outline = null, openResult = true, compact = false, pageCount = 3, currentIndex = 1 } = {}) {
+async function mount({ collection = true, manga = false, pdf = false, outline = null, toc = null, openResult = true, compact = false, pageCount = 3, currentIndex = 1 } = {}) {
   window.innerWidth = compact ? 390 : 1440;
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -84,7 +84,8 @@ async function mount({ collection = true, manga = false, pdf = false, outline = 
   const reader = reactive({
     currentBook: {
       id: 'a', title: '当前书本', type: manga ? 'manga' : 'novel',
-      ...(pdf ? { format: 'pdf', outline } : {})
+      ...(pdf ? { format: 'pdf', outline } : {}),
+      ...(toc ? { format: 'epub', toc } : {})
     },
     currentCollection: collection ? { id: 'shelf', title: '测试书库' } : null,
     collectionBooks: [{ id: 'a', title: '当前书本' }, { id: 'b', title: '下一本书' }],
@@ -309,6 +310,31 @@ test('PDF 延迟加载书签目录时在打开抽屉后补齐并渲染条目', a
     assert.equal(buttons.length, 2);
     assert.equal(buttons[1].getAttribute('aria-current'), 'page');
   } finally { context.cleanup(); }
+});
+
+test('EPUB 漫画有自带目录时显示章节并高亮当前页所属章节', async () => {
+  const context = await mount({
+    manga: true,
+    pageCount: 10,
+    currentIndex: 4,
+    toc: [
+      { title: '第一话', pageIndex: 0, depth: 0 },
+      { title: '第二话', pageIndex: 3, depth: 0 },
+      { title: '第三话', pageIndex: 8, depth: 0 }
+    ]
+  });
+  try {
+    const panel = document.querySelector('#reader-toc-panel-book');
+    const items = [...panel.querySelectorAll('.md-drawer-list-item')];
+    assert.equal(items.length, 3);
+    assert.equal(items[1].classList.contains('is-active'), true);
+    assert.equal(items[0].classList.contains('is-active'), false);
+    assert.equal(panel.querySelectorAll('.md-toc-page').length, 0);
+    items[2].click();
+    assert.deepEqual(context.calls[0], ['jump', 8]);
+  } finally {
+    context.cleanup();
+  }
 });
 
 test('PDF 没有书签时回退到页码网格', async () => {

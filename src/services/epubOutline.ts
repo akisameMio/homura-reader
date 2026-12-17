@@ -5,7 +5,7 @@
    NCX（toc.ncx <navMap>）的树状目录，供阅读器完整解析与书本详情页预览复用。
    ========================================================================== */
 
-import type { EpubOutlineEntry } from '../types.ts';
+import type { BookTocEntry, EpubOutlineEntry } from '../types.ts';
 
 export interface EpubOutlineArchiveLike {
   resolvePath(candidates: string[]): string | null;
@@ -297,4 +297,67 @@ export function mapEpubOutlineToChapters(
   }
 
   return hasJumpable ? mapped : [];
+}
+
+function lookupPageIndex(
+  path: string | undefined,
+  exact: Map<string, number>,
+  lower: Map<string, number>
+): number | null {
+  if (!path) return null;
+  const direct = exact.get(path);
+  if (direct !== undefined) return direct;
+  const lowered = lower.get(normalizePathKey(path));
+  return lowered !== undefined ? lowered : null;
+}
+
+/** 将 EPUB 原始目录条目映射到图片型 EPUB 的页序（对应到目标文档的首张图片页） */
+export function mapEpubOutlineToPages(
+  rawItems: RawEpubOutlineItem[],
+  pageIndexByDocPath: Map<string, number>,
+  spinePaths: string[],
+  pageCount: number
+): BookTocEntry[] {
+  if (!rawItems.length || pageCount <= 0 || pageIndexByDocPath.size === 0) return [];
+  const lower = new Map<string, number>();
+  for (const [path, index] of pageIndexByDocPath) {
+    const key = normalizePathKey(path);
+    if (key && !lower.has(key)) lower.set(key, index);
+  }
+  const spineIndexByPath = new Map<string, number>();
+  spinePaths.forEach((path, index) => {
+    const key = normalizePathKey(path);
+    if (key && !spineIndexByPath.has(key)) spineIndexByPath.set(key, index);
+  });
+  const resolvePage = (path: string | undefined): number | null => {
+    const direct = lookupPageIndex(path, pageIndexByDocPath, lower);
+    if (direct !== null) return direct;
+    if (!path) return null;
+    // 目录常指向不含图片的章节页或锚点所在文档：沿 spine 找最近的有图文档。
+    const spineIndex = spineIndexByPath.get(normalizePathKey(path));
+    if (spineIndex === undefined) return null;
+    for (let i = spineIndex + 1; i < spinePaths.length; i++) {
+      const hit = lookupPageIndex(spinePaths[i], pageIndexByDocPath, lower);
+      if (hit !== null) return hit;
+    }
+    for (let i = spineIndex - 1; i >= 0; i--) {
+      const hit = lookupPageIndex(spinePaths[i], pageIndexByDocPath, lower);
+      if (hit !== null) return hit;
+    }
+    return null;
+  };
+
+  const mapped: BookTocEntry[] = [];
+  for (const item of rawItems) {
+    const title = String(item.title || '').replace(/\s+/g, ' ').trim();
+    if (!title) continue;
+    const pageIndex = resolvePage(item.sourcePath);
+    if (pageIndex === null) continue;
+    mapped.push({
+      title: title.slice(0, 200),
+      pageIndex: Math.max(0, Math.min(pageCount - 1, pageIndex)),
+      depth: Math.max(0, Math.min(MAX_OUTLINE_DEPTH, item.depth))
+    });
+  }
+  return mapped;
 }

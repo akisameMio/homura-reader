@@ -75,6 +75,43 @@
       </nav>
 
       <nav
+        v-else-if="mangaToc.length"
+        class="reader-toc-card reader-toc-list"
+        :aria-label="t('漫画章节')"
+      >
+        <div class="reader-toc-root-wrap">
+          <div class="reader-toc-summary is-book-root">
+            <M3Shape
+              class="reader-toc-summary-badge"
+              name="cookie-7"
+              :size="40"
+              icon="auto_stories"
+              :icon-size="18"
+              tone="primary"
+            />
+            <div class="reader-toc-summary-copy">
+              <h3 :title="reader.currentBook?.title">{{ reader.currentBook?.title }}</h3>
+              <p>{{ tocSubtitle }}</p>
+            </div>
+          </div>
+        </div>
+        <button
+          v-for="(entry, idx) in mangaToc"
+          :key="idx"
+          type="button"
+          class="md-drawer-list-item"
+          :class="{ 'is-active': idx === currentMangaEntryIndex }"
+          :style="{ paddingInlineStart: `${12 + Math.min(entry.depth, 4) * 16}px` }"
+          :title="entry.title"
+          :aria-current="idx === currentMangaEntryIndex ? 'true' : undefined"
+          @click="jumpTo(entry.pageIndex)"
+        >
+          <span class="md-drawer-item-label">{{ entry.title }}</span>
+          <MdIcon v-if="idx === currentMangaEntryIndex" class="reader-toc-current" name="auto_stories" :size="18" />
+        </button>
+      </nav>
+
+      <nav
         v-else
         ref="mangaGrid"
         class="reader-toc-card reader-toc-pages"
@@ -368,10 +405,25 @@ const epubOutline = computed(() => {
   return Array.isArray(list) && list.length ? list : [];
 });
 
+// EPUB 漫画自带目录：解析时已换算成页序，仅按当前页高亮所属章节
+const mangaToc = computed(() => {
+  if (reader.currentBook?.format !== 'epub' || !isManga.value) return [];
+  const list = reader.currentBook?.toc;
+  return Array.isArray(list) ? list.filter(entry => Number.isInteger(entry?.pageIndex)) : [];
+});
+
+const currentMangaEntryIndex = computed(() => {
+  let current = -1;
+  mangaToc.value.forEach((entry, index) => {
+    if (entry.pageIndex <= reader.currentIndex) current = index;
+  });
+  return current;
+});
+
 const hasTreeToc = computed(() => !isManga.value || pdfOutline.value.length > 0 || chmOutline.value.length > 0);
 
 const mangaPageCount = computed(() => reader.activePages.length);
-const largeMangaGrid = computed(() => isManga.value && !pdfOutline.value.length && !chmOutline.value.length
+const largeMangaGrid = computed(() => isManga.value && !pdfOutline.value.length && !chmOutline.value.length && !mangaToc.value.length
   && mangaPageCount.value > VIRTUAL_THRESHOLD);
 const mangaVisibleRow = computed(() => Math.max(0, Math.floor((virtualScrollTop.value - mangaGridTop.value) / MANGA_ROW_STRIDE)));
 const mangaRange = computed(() => {
@@ -650,6 +702,7 @@ const tocSubtitle = computed(() => {
   if (pdfOutline.value.length) return t('{0} 条目录 · {1} 页', { 0: pdfOutline.value.length, 1: pages });
   if (chmOutline.value.length) return t('{0} 条目录 · {1} 页', { 0: chmOutline.value.length, 1: pages });
   if (epubOutline.value.length) return t('{0} 条目录 · {1} 页', { 0: epubOutline.value.length, 1: pages });
+  if (mangaToc.value.length) return t('{0} 章 · {1} 页', { 0: mangaToc.value.length, 1: pages });
   if (isManga.value) return t('{0} 页', { 0: pages });
   return t('{0} 章 · {1} 页', { 0: groups.value.length, 1: pages });
 });

@@ -666,7 +666,10 @@ async function buildNativePdfBook(
 function restoreNativeMangaManifest(
   book: Book,
   source: BookSource,
-  manifest: { items: Array<{ index: number; width?: number; height?: number }> },
+  manifest: {
+    items: Array<{ index: number; width?: number; height?: number }>;
+    toc?: Array<{ title: string; pageIndex: number; depth: number }>;
+  },
   mode: 'document' | 'pages' = 'document',
   format: 'epub' | 'cbz' = 'epub'
 ) {
@@ -688,10 +691,43 @@ function restoreNativeMangaManifest(
     title: book.title,
     pageItems,
     pageCount: pageItems.length,
+    ...(Array.isArray(manifest.toc) && manifest.toc.length > 0 ? { toc: manifest.toc } : {}),
     nativeArchiveId,
     nativeArchivePath,
     nativeArchiveMode: mode
   };
+}
+
+// 原位入库的图片型 EPUB：按条目名清单直接重建页序，不再解析全书 XHTML。
+async function restoreRangeMangaManifest(
+  book: Book,
+  source: BookSource,
+  manifest: { entries: string[]; toc?: Array<{ title: string; pageIndex: number; depth: number }> },
+  format: 'epub' | 'cbz' = 'epub'
+) {
+  if (!source.nativeReference) return null;
+  const range = await openNativeReferenceSource(source.nativeReference, source);
+  try {
+    const zip = await openRemoteZip(range);
+    const entries = manifest.entries
+      .map(name => zip.file(name))
+      .filter((entry): entry is NonNullable<ReturnType<typeof zip.file>> => !!entry);
+    if (entries.length === 0) throw new Error('区间页清单条目缺失');
+    const pageItems = entries.map(entry => ({ zipEntry: entry, url: null }));
+    return {
+      id: book.id,
+      type: 'manga',
+      format,
+      title: book.title,
+      pageItems,
+      pageCount: pageItems.length,
+      zipContent: zip,
+      ...(Array.isArray(manifest.toc) && manifest.toc.length > 0 ? { toc: manifest.toc } : {})
+    };
+  } catch (err) {
+    await Promise.resolve(range.close?.()).catch(() => {});
+    throw err;
+  }
 }
 
 // 阅读器打开书籍的唯一入口：从 IndexedDB 读出 BookSource 后按意图选择最优通道并维护降级边界。
@@ -819,10 +855,31 @@ export async function readStoredBook(
     if (!parsed && signal?.aborted) return null;
     if (!parsed && source.nativeReference) {
       const sourceName = source.name || '';
+      const isArchive = /\.(epub|cbz|zip)$/i.test(sourceName);
+      // 已有区间页清单时直接重建页序：上千页的原位 EPUB 重开不必再遍历全书 XHTML。
+      const manifest = source.nativePageManifest as {
+        mode?: string;
+        entries?: string[];
+        toc?: Array<{ title: string; pageIndex: number; depth: number }>;
+      } | null | undefined;
+      if (isArchive && isNativeMangaManifestValid(manifest) && manifest?.mode === 'zip' && Array.isArray(manifest.entries)) {
+        try {
+          parsed = await restoreRangeMangaManifest(
+            book,
+            source,
+            { entries: manifest.entries, toc: manifest.toc },
+            /\.epub$/i.test(sourceName) ? 'epub' : 'cbz'
+          ) as unknown as Book;
+        } catch (err) {
+          if (signal?.aborted) return null;
+          console.warn('[HOMURA] 区间页清单恢复失败，回退完整解析', book.id, err);
+          parsed = null;
+        }
+      }
       const canStreamRange = /\.pdf$/i.test(sourceName)
         || /\.(mobi|prc|azw|azw3|kf8)$/i.test(sourceName)
-        || ((isAndroid || !canUseNativeArchive()) && /\.(epub|cbz|zip)$/i.test(sourceName));
-      if (canStreamRange) {
+        || ((isAndroid || !canUseNativeArchive()) && isArchive);
+      if (!parsed && canStreamRange) {
         const input = await openNativeReferenceSource(source.nativeReference, source);
         try {
           parsed = await parseRangeBook(input, sourceName, book.id, {
@@ -1021,7 +1078,7 @@ export async function readStoredBook(
 
   if (!parsed) return null;
   const nativePageManifest = createNativeMangaManifest(parsed);
-  if (!signal?.aborted && nativePageManifest && source.nativePath && !isNativeMangaManifestValid(source.nativePageManifest)) {
+  if (!signal?.aborted && nativePageManifest && (source.nativePath || source.nativeReference) && !isNativeMangaManifestValid(source.nativePageManifest)) {
     // 旧存档第一次仍要完整解析；把页清单补进来源，下次冷启动直接走快路径。
     try {
       await HomuraStore.updateSourceManifest(book.id, nativePageManifest);
@@ -1051,6 +1108,7 @@ export async function readStoredBook(
   book.chmOutline = parsed.chmOutline || null;
   book.chmLoadChapters = parsed.chmLoadChapters || null;
   book.epubOutline = parsed.epubOutline || null;
+  book.toc = parsed.toc || null;
   book.chapters = parsed.chapters;
   book.epubStyleSheets = parsed.epubStyleSheets;
   book.nativeArchiveId = (parsed.nativeArchiveId || undefined) as string | undefined;
