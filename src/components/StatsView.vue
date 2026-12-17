@@ -2,7 +2,7 @@
   <div class="stats-page" :class="{ 'md-bottom-nav-space': isCompact }">
     <header
       class="stats-topbar md-topbar-fade"
-      :style="isCompact ? { paddingTop: 'env(safe-area-inset-top)' } : null"
+      :style="isCompact ? { paddingTop: 'var(--homura-safe-top, env(safe-area-inset-top, 0px))' } : null"
     >
       <div class="stats-topbar-inner">
         <div class="stats-topbar-title">
@@ -1446,7 +1446,9 @@ async function saveGoalDialog() {
 
 <style scoped>
 .stats-page {
-  min-height: 100%;
+  width: 100%;
+  min-width: 0;
+  flex: 1;
   color: var(--md-on-surface);
 }
 
@@ -1506,7 +1508,7 @@ async function saveGoalDialog() {
 
 .stats-import-status {
   position: sticky;
-  top: calc(88px + env(safe-area-inset-top));
+  top: calc(88px + var(--homura-safe-top, env(safe-area-inset-top, 0px)));
   z-index: 19;
 }
 
@@ -3019,7 +3021,7 @@ async function saveGoalDialog() {
   }
 
   .stats-surface-card {
-    scroll-margin-top: calc(88px + env(safe-area-inset-top));
+    scroll-margin-top: calc(88px + var(--homura-safe-top, env(safe-area-inset-top, 0px)));
     padding: 18px;
     border-radius: 24px;
   }

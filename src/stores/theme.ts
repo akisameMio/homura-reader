@@ -65,6 +65,14 @@ const LEGACY_THEME_COLORS: Record<string, string> = {
 type SurfaceMode = 'light' | 'dark' | 'auto';
 type EffectiveSurfaceMode = 'light' | 'dark';
 type ReaderSurfaceMode = 'parchment' | 'green' | 'blue' | 'settings';
+type SurfaceOrigin = { x: number; y: number; element?: HTMLElement } | null;
+
+interface DesktopWindowChrome {
+  theme?: () => Promise<EffectiveSurfaceMode | null>;
+  setTheme?: (theme: EffectiveSurfaceMode | null) => Promise<void>;
+  setBackgroundColor?: (color: string) => Promise<void>;
+  onThemeChanged?: (handler: (event: { payload: EffectiveSurfaceMode }) => void) => Promise<() => void>;
+}
 const READER_PAPER_TOKENS = {
   parchment: '--md-parchment-paper',
   green: '--md-reader-green-paper',
@@ -216,34 +224,11 @@ function systemPrefersDark() {
     && window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
-function resolveEffectiveSurfaceMode(mode: SurfaceMode): EffectiveSurfaceMode {
-  if (mode === 'auto') return systemPrefersDark() ? 'dark' : 'light';
-  return mode;
-}
-
-// 同步原生窗口与系统栏外观，避免夜间模式下标题栏、状态栏与内容底色不同步
-function applyNativeWindowChrome(
-  modeName: EffectiveSurfaceMode,
-  canvas: string,
-  startupBackgroundColor: string | null,
-  startupPureBlack: boolean
-) {
-  if (isAndroidTauri) {
-    applyAndroidSystemBars({
-      dark: modeName === 'dark',
-      backgroundColor: canvas,
-      startupBackgroundColor,
-      startupPureBlack
-    });
-    return;
-  }
-
+function getDesktopWindow(): DesktopWindowChrome | null {
+  if (isAndroidTauri) return null;
   const tauriWindow = window.__TAURI__ && window.__TAURI__.window;
-  if (!tauriWindow || typeof tauriWindow.getCurrentWindow !== 'function') return;
-  const win = tauriWindow.getCurrentWindow();
-  const theme = modeName === 'dark' ? 'dark' : 'light';
-  if (win.setTheme) win.setTheme(theme).catch(() => {});
-  if (win.setBackgroundColor) win.setBackgroundColor(canvas).catch(() => {});
+  if (!tauriWindow || typeof tauriWindow.getCurrentWindow !== 'function') return null;
+  return tauriWindow.getCurrentWindow() as DesktopWindowChrome;
 }
 
 export const useThemeStore = defineStore('theme', () => {
@@ -346,16 +331,70 @@ export const useThemeStore = defineStore('theme', () => {
   let surfaceModeToken = 0;
   let surfaceRevealFrame = 0;
   let surfaceRevealEl: HTMLDivElement | null = null;
+  let scopeDisposed = false;
+  // 桌面端通过 win.setTheme('light' | 'dark') 锁定外观时，WebView 的 prefers-color-scheme
+  // 会被该值覆盖；解除锁定（传 null）后需向原生窗口回查当前系统主题，避免切回跟随系统后不生效。
+  let pinnedWindowTheme: EffectiveSurfaceMode | null = null;
+  let chromeSyncSeq = 0;
+  let pendingAutoTransition: { token: number; silent: boolean; origin: SurfaceOrigin } | null = null;
   // 加载页与阅读器会短暂重叠，分别登记可见性，避免其中一层退场时提前恢复书架配色。
   let readerActive = false;
   let readerLoadingActive = false;
   let readerImagePreviewActive = false;
+
+  onScopeDispose(() => {
+    scopeDisposed = true;
+    if (surfaceRevealFrame) cancelAnimationFrame(surfaceRevealFrame);
+    surfaceRevealFrame = 0;
+    surfaceRevealEl?.remove();
+    surfaceRevealEl = null;
+  });
+
+  function consumePendingAutoTransition() {
+    if (!pendingAutoTransition || pendingAutoTransition.token !== surfaceModeToken) {
+      pendingAutoTransition = null;
+      return null;
+    }
+    const pending = pendingAutoTransition;
+    pendingAutoTransition = null;
+    return pending;
+  }
+
+  async function resolveNativeSystemDark(win: DesktopWindowChrome): Promise<boolean> {
+    if (typeof win.theme === 'function') {
+      try {
+        const resolved = await win.theme();
+        if (resolved === 'dark') return true;
+        if (resolved === 'light') return false;
+      } catch {}
+    }
+    return systemPrefersDark();
+  }
+
+  function applySystemDark(nextDark: boolean, silent = true, origin: SurfaceOrigin = null) {
+    const effectiveTarget: EffectiveSurfaceMode = nextDark ? 'dark' : 'light';
+    const currentDomMode = typeof document !== 'undefined'
+      ? document.documentElement.getAttribute('data-mode')
+      : null;
+    if (systemDark.value === nextDark && (surfaceMode.value !== 'auto' || currentDomMode === effectiveTarget)) {
+      return;
+    }
+    systemDark.value = nextDark;
+    if (surfaceMode.value === 'auto') {
+      applySurfaceMode('auto', silent, origin);
+    }
+  }
 
   function syncSurfaceChrome() {
     const paper = (readerActive || readerLoadingActive) && readerSurfaceMode.value !== 'settings' ? readerSurfaceMode.value : null;
     const mode = readerImagePreviewActive ? 'dark' : paper ? 'light' : effectiveSurfaceMode.value;
     const globalCanvas = surfaceCanvas(effectiveSurfaceMode.value, pureBlackMode.value);
     const followsSystem = surfaceMode.value === 'auto';
+    // 跟随系统且未被独立阅读纸面或看图遮罩临时覆写时，传 null 解除桌面窗口主题锁定，
+    // 否则系统深浅色切换及切回「跟随系统」均会被之前的显式主题锁死。
+    const desktopTheme: EffectiveSurfaceMode | null = (followsSystem && !paper && !readerImagePreviewActive)
+      ? null
+      : mode;
     // 直接读取纸面 token，标题栏与画布共用颜色；浅色纸面始终使用深色标题和系统图标。
     let canvas = globalCanvas;
     if (readerImagePreviewActive) {
@@ -364,7 +403,36 @@ export const useThemeStore = defineStore('theme', () => {
       canvas = getComputedStyle(document.documentElement).getPropertyValue(READER_PAPER_TOKENS[paper]).trim() || SURFACE_CANVAS.light;
     }
     document.getElementById('homuraThemeColor')?.setAttribute('content', canvas);
-    applyNativeWindowChrome(mode, canvas, followsSystem ? null : globalCanvas, followsSystem && pureBlackMode.value);
+    if (isAndroidTauri) {
+      applyAndroidSystemBars({
+        dark: mode === 'dark',
+        backgroundColor: canvas,
+        startupBackgroundColor: followsSystem ? null : globalCanvas,
+        startupPureBlack: followsSystem && pureBlackMode.value
+      });
+      return;
+    }
+
+    const win = getDesktopWindow();
+    if (!win) return;
+    pinnedWindowTheme = desktopTheme;
+    const seq = ++chromeSyncSeq;
+    if (win.setTheme) {
+      Promise.resolve(win.setTheme(desktopTheme))
+        .then(async () => {
+          if (desktopTheme !== null || seq !== chromeSyncSeq || scopeDisposed) return;
+          if (surfaceMode.value !== 'auto' || pinnedWindowTheme !== null) return;
+          const nextDark = await resolveNativeSystemDark(win);
+          if (seq !== chromeSyncSeq || scopeDisposed) return;
+          if (surfaceMode.value !== 'auto' || pinnedWindowTheme !== null) return;
+          const pending = consumePendingAutoTransition();
+          applySystemDark(nextDark, pending ? pending.silent : true, pending ? pending.origin : null);
+        })
+        .catch(() => {});
+    }
+    if (win.setBackgroundColor) {
+      Promise.resolve(win.setBackgroundColor(canvas)).catch(() => {});
+    }
   }
 
   function setReaderActive(active: boolean) {
@@ -392,9 +460,10 @@ export const useThemeStore = defineStore('theme', () => {
     try { localStorage.setItem('homura_theme_color', nextTheme); } catch (e) {}
   }
 
-  function setSurfaceMode(modeName: string, silent = false, origin: { x: number; y: number; element?: HTMLElement } | null = null) {
-    const nextMode = normalizeSurfaceMode(modeName);
-    const effectiveMode = resolveEffectiveSurfaceMode(nextMode);
+  function applySurfaceMode(nextMode: SurfaceMode, silent = false, origin: SurfaceOrigin = null) {
+    const effectiveMode: EffectiveSurfaceMode = nextMode === 'auto'
+      ? (systemDark.value ? 'dark' : 'light')
+      : nextMode;
     surfaceMode.value = nextMode;
     const html = document.documentElement;
     const token = ++surfaceModeToken;
@@ -495,6 +564,24 @@ export const useThemeStore = defineStore('theme', () => {
     surfaceRevealFrame = requestAnimationFrame(animate);
   }
 
+  function setSurfaceMode(modeName: string, silent = false, origin: SurfaceOrigin = null) {
+    const nextMode = normalizeSurfaceMode(modeName);
+    if (nextMode === 'auto') {
+      const mediaDark = systemPrefersDark();
+      // 若此前桌面端通过 win.setTheme 锁定了外观，且媒体查询仍停留在锁定值，
+      // 保留该值待 win.setTheme(null) 解除后按真实系统外观过渡，避免中途错闪。
+      if (pinnedWindowTheme === null || mediaDark !== (pinnedWindowTheme === 'dark')) {
+        systemDark.value = mediaDark;
+      }
+      pendingAutoTransition = pinnedWindowTheme !== null
+        ? { token: surfaceModeToken + 1, silent, origin }
+        : null;
+    } else {
+      pendingAutoTransition = null;
+    }
+    applySurfaceMode(nextMode, silent, origin);
+  }
+
   function setReaderSurfaceMode(modeName: string) {
     const nextMode = normalizeReaderSurfaceMode(modeName);
     readerSurfaceMode.value = nextMode;
@@ -545,12 +632,18 @@ export const useThemeStore = defineStore('theme', () => {
     setTransitionStyle(TRANSITION_ORDER[nextIdx]);
   }
 
+  const onSystemModeChange = () => {
+    if (scopeDisposed) return;
+    const nextDark = systemPrefersDark();
+    // 桌面端处于显式主题锁定时，WebView 会先触发锁定值对应的媒体查询变更，不能覆盖系统偏好。
+    if (pinnedWindowTheme !== null && nextDark === (pinnedWindowTheme === 'dark')) return;
+    if (surfaceMode.value !== 'auto' && pinnedWindowTheme !== null) return;
+    const pending = consumePendingAutoTransition();
+    applySystemDark(nextDark, pending ? pending.silent : true, pending ? pending.origin : null);
+  };
+
   if (typeof window.matchMedia === 'function') {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const onSystemModeChange = () => {
-      systemDark.value = media.matches;
-      if (surfaceMode.value === 'auto') setSurfaceMode('auto', true);
-    };
     if (typeof media.addEventListener === 'function') {
       media.addEventListener('change', onSystemModeChange);
       onScopeDispose(() => media.removeEventListener('change', onSystemModeChange));
@@ -558,6 +651,51 @@ export const useThemeStore = defineStore('theme', () => {
       media.addListener(onSystemModeChange);
       onScopeDispose(() => media.removeListener(onSystemModeChange));
     }
+  }
+
+  function syncSystemThemeIfAuto() {
+    if (scopeDisposed || surfaceMode.value !== 'auto' || pinnedWindowTheme !== null) return;
+    const win = getDesktopWindow();
+    if (win && typeof win.theme === 'function') {
+      void resolveNativeSystemDark(win).then(nextDark => {
+        if (scopeDisposed || surfaceMode.value !== 'auto' || pinnedWindowTheme !== null) return;
+        applySystemDark(nextDark, true, null);
+      });
+      return;
+    }
+    applySystemDark(systemPrefersDark(), true, null);
+  }
+
+  const desktopWin = getDesktopWindow();
+  if (desktopWin && typeof desktopWin.onThemeChanged === 'function') {
+    let unlisten: (() => void) | null = null;
+    void Promise.resolve(desktopWin.onThemeChanged(({ payload }) => {
+      if (scopeDisposed || surfaceMode.value !== 'auto' || pinnedWindowTheme !== null) return;
+      if (payload !== 'dark' && payload !== 'light') return;
+      const pending = consumePendingAutoTransition();
+      applySystemDark(payload === 'dark', pending ? pending.silent : true, pending ? pending.origin : null);
+    })).then(fn => {
+      if (scopeDisposed) {
+        if (typeof fn === 'function') fn();
+      } else {
+        unlisten = fn;
+      }
+    }).catch(() => {});
+    onScopeDispose(() => {
+      if (typeof unlisten === 'function') unlisten();
+    });
+  }
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') syncSystemThemeIfAuto();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    onScopeDispose(() => document.removeEventListener('visibilitychange', onVisibilityChange));
+  }
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', syncSystemThemeIfAuto);
+    onScopeDispose(() => window.removeEventListener('focus', syncSystemThemeIfAuto));
   }
 
   return {

@@ -160,10 +160,98 @@ test('恢复独立阅读纸面后系统深浅色变化不覆盖标题栏，退�
   assert.equal(theme.effectiveSurfaceMode, 'dark');
   assert.deepEqual(chrome.slice(-2), [['theme', 'light'], ['canvas', paperColors['--md-reader-green-paper']]]);
   theme.setReaderActive(false);
-  assert.deepEqual(chrome.slice(-2), [['theme', 'dark'], ['canvas', '#0F1115']]);
+  assert.deepEqual(chrome.slice(-2), [['theme', null], ['canvas', '#0F1115']]);
   systemDark(false);
   assert.deepEqual(chrome.at(-1), ['canvas', '#F8FAFC']);
 }, { saved: { homura_reader_surface_mode: 'green' } }));
+
+test('桌面端从固定浅色切回跟随系统时解除窗口主题锁定并实时同步系统深浅色', async () => {
+  const dom = new JSDOM('<!doctype html><html data-mode="light"><head><meta id="homuraThemeColor" content="#F8FAFC"></head><body></body></html>', { url: 'http://localhost/' });
+  const names = ['window', 'document', 'localStorage', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'];
+  const previous = new Map(names.map(name => [name, globalThis[name]]));
+  let osDark = true;
+  let pinnedTheme = null;
+  let mediaListener = null;
+  let themeChangedListener = null;
+  let frame = 0;
+  const media = {
+    get matches() {
+      return pinnedTheme === null ? osDark : pinnedTheme === 'dark';
+    },
+    addEventListener(_name, callback) { mediaListener = callback; },
+    removeEventListener() { mediaListener = null; }
+  };
+  dom.window.matchMedia = query => query.includes('prefers-reduced-motion') ? { matches: false } : media;
+  Object.assign(globalThis, {
+    window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: () => ++frame, cancelAnimationFrame() {}
+  });
+  for (const [token, color] of Object.entries(paperColors)) document.documentElement.style.setProperty(token, color);
+  const chrome = [];
+  window.__TAURI__ = {
+    window: {
+      getCurrentWindow: () => ({
+        theme: async () => (pinnedTheme ?? (osDark ? 'dark' : 'light')),
+        setTheme: async value => {
+          chrome.push(['theme', value]);
+          const prevMatches = media.matches;
+          pinnedTheme = value;
+          if (media.matches !== prevMatches) mediaListener?.();
+        },
+        setBackgroundColor: async value => { chrome.push(['canvas', value]); },
+        onThemeChanged: async handler => {
+          themeChangedListener = handler;
+          return () => { themeChangedListener = null; };
+        }
+      })
+    }
+  };
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+  try {
+    const theme = useThemeStore();
+    theme.setSurfaceMode('light', true);
+    await flush();
+    assert.equal(theme.effectiveSurfaceMode, 'light');
+    assert.equal(document.documentElement.dataset.mode, 'light');
+
+    // 系统当前为深色，切到「跟随系统」后应解除锁定并立即切换为深色且保留展开遮罩
+    theme.setSurfaceMode('auto', false, { x: 24, y: 36 });
+    await flush();
+    assert.equal(pinnedTheme, null);
+    assert.equal(theme.effectiveSurfaceMode, 'dark');
+    assert.equal(document.documentElement.dataset.mode, 'dark');
+    assert.equal(document.querySelectorAll('.surface-reveal').length, 1);
+    assert.deepEqual(chrome.slice(-2), [['theme', null], ['canvas', '#0F1115']]);
+
+    // 处于「跟随系统」时阅读独立纸面会临时锁定浅色标题栏，但不污染系统偏好；退出后恢复跟随系统
+    theme.setReaderSurfaceMode('parchment');
+    theme.setReaderActive(true);
+    await flush();
+    assert.equal(pinnedTheme, 'light');
+    assert.equal(theme.effectiveSurfaceMode, 'dark');
+    theme.setReaderActive(false);
+    await flush();
+    assert.equal(pinnedTheme, null);
+    assert.equal(theme.effectiveSurfaceMode, 'dark');
+
+    // 保持「跟随系统」时，系统切换为浅色应通过原生事件实时生效
+    osDark = false;
+    themeChangedListener?.({ payload: 'light' });
+    await flush();
+    assert.equal(theme.effectiveSurfaceMode, 'light');
+    assert.equal(document.documentElement.dataset.mode, 'light');
+    assert.deepEqual(chrome.slice(-2), [['theme', null], ['canvas', '#F8FAFC']]);
+  } finally {
+    disposePinia(pinia);
+    dom.window.close();
+    for (const [name, value] of previous) {
+      if (value === undefined) delete globalThis[name]; else globalThis[name] = value;
+    }
+  }
+});
 
 test('底部导航栏样式默认悬浮胶囊，无效值忽略，合法切换持久化并在新建 Store 时恢复', async () => {
   await fixture(({ theme }) => {

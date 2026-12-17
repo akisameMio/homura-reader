@@ -24,6 +24,7 @@
               {{ t('外观') }}
             </h2>
             <div class="settings-card-head-end">
+              <i class="settings-theme-dot" aria-hidden="true"></i>
               <span>{{ t(themeLabel) }}</span>
               <button
                 type="button"
@@ -233,7 +234,11 @@
           </div>
           <h2 id="settings-sync-title" class="settings-tile-title">{{ t('WebDAV 同步') }}</h2>
           <div class="settings-tile-foot">
-            <p class="settings-note">{{ syncCardNote }}</p>
+            <p v-if="hasSyncPending" class="settings-sync-pending">
+              <i class="settings-sync-dot" aria-hidden="true"></i>
+              <span>{{ syncCardNote }}</span>
+            </p>
+            <p v-else class="settings-note">{{ syncCardNote }}</p>
           </div>
         </section>
         <section class="settings-card settings-tile settings-import" aria-labelledby="settings-import-title">
@@ -334,13 +339,10 @@
           <div class="settings-about-top">
             <div class="about-version">
               <img :src="logoUrl" :alt="t('HOMURA 应用图标')" />
-              <div>
-                <h2 id="settings-about-title">
-                  HOMURA
-                  <span class="about-version-num">{{ appVersion }}</span>
-                </h2>
-                <p class="settings-note">{{ t('本地优先的 ACGN 阅读器') }}</p>
-              </div>
+              <h2 id="settings-about-title">
+                HOMURA
+                <span class="about-version-num">{{ appVersion }}</span>
+              </h2>
             </div>
             <div class="settings-card-head-end">
               <span class="settings-badge">{{ t('MIT 开源') }}</span>
@@ -354,6 +356,7 @@
               </button>
             </div>
           </div>
+          <p class="settings-note settings-about-desc">{{ t('本地优先的 ACGN 阅读器') }}</p>
           <p v-if="aboutLinkError" class="settings-note" role="alert">{{ aboutLinkError }}</p>
           <div class="settings-card-actions">
             <button type="button" class="settings-tonal-button" aria-haspopup="dialog"
@@ -1459,7 +1462,7 @@ const storagePercent = computed(() => {
 const storageBarWidth = computed(() => {
   const ratio = storageInfo.value?.ratio || 0;
   if (!Number.isFinite(ratio) || ratio <= 0) return '0%';
-  return `max(3px, ${(Math.min(1, ratio) * 100).toFixed(3)}%)`;
+  return `max(8px, ${(Math.min(1, ratio) * 100).toFixed(3)}%)`;
 });
 // 应用总占用 = AppData / AppCache + WebView 本地数据，两者不在同一个目录。
 const diskSegments = computed(() => {
@@ -1477,8 +1480,9 @@ const syncStatusBadge = computed(() => {
   if (!sync.config.url) return t('暂无信息');
   return sync.enabled ? t('同步已启用') : t('已暂停');
 });
+const hasSyncPending = computed(() => Boolean(sync.config.url && sync.pendingCount > 0));
 const syncCardNote = computed(() => {
-  if (sync.config.url && sync.pendingCount > 0) return t('待同步 {0} 项', { 0: sync.pendingCount });
+  if (hasSyncPending.value) return t('待同步 {0} 项', { 0: sync.pendingCount });
   return t('同步阅读进度、收藏与书库，原始文件不会上传。');
 });
 const storageNativeText = computed(() =>
@@ -1492,10 +1496,10 @@ const storageAriaLabel = computed(() => {
 });
 const progressCount = computed(() => Object.keys(shelf.progressMap || {}).length);
 
-// 占比极小时仍保留 3px，避免本应用的使用量在进度条上完全消失。
+// 占比极小时保留 8px 胶囊宽度，避免在圆角轨道左端被裁成细缝。
 function segmentWidth(ratio: number) {
   if (!Number.isFinite(ratio) || ratio <= 0) return '0%';
-  return `max(3px, ${(Math.min(1, ratio) * 100).toFixed(3)}%)`;
+  return `max(8px, ${(Math.min(1, ratio) * 100).toFixed(3)}%)`;
 }
 
 function setSpread(value: number | string) {
@@ -2237,7 +2241,10 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
   padding: var(--settings-card-padding-y) var(--settings-card-padding-x);
   border-radius: var(--settings-card-radius);
   background: var(--md-surface);
-  box-shadow: 0 6px 10px -8px color-mix(in oklab, var(--md-shadow-color-soft) 18%, transparent), 0 14px 30px -16px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent);
+}
+
+:global(html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])) .settings-card {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
 }
 
 .settings-card-head {
@@ -2441,8 +2448,19 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
   width: 36px;
   height: 36px;
   border-radius: 12px;
-  background: color-mix(in oklab, var(--md-primary-container) 58%, var(--md-surface-container));
-  color: var(--md-primary);
+  background: color-mix(in oklab, var(--md-primary-container) 72%, var(--md-surface-container));
+  color: var(--md-on-primary-container);
+}
+
+.settings-import .settings-tile-icon {
+  background: color-mix(in oklab, var(--md-secondary-container) 78%, var(--md-surface-container));
+  color: var(--md-on-secondary-container);
+}
+
+.settings-language .settings-tile-icon,
+.settings-logs .settings-tile-icon {
+  background: color-mix(in oklab, var(--md-tertiary-container) 72%, var(--md-surface-container));
+  color: var(--md-on-tertiary-container);
 }
 
 .settings-tile-title {
@@ -2467,11 +2485,46 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
   gap: 10px;
 }
 
+.settings-tile .settings-value-copy b {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--md-on-surface-variant);
+}
+
 .settings-tile .settings-note {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.settings-sync-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  min-height: 24px;
+  color: var(--md-on-surface);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--md-primary);
+}
+
+.settings-theme-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--md-primary);
 }
 
 .settings-language .settings-select-row {
@@ -2480,8 +2533,13 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
 }
 
 .settings-language :deep(.settings-select-label) {
-  font-size: 13px;
-  font-weight: 550;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--md-on-surface-variant);
+}
+
+.settings-language :deep(.settings-select-control) {
+  margin-inline-end: 0;
 }
 
 .settings-grid .settings-note {
@@ -2504,7 +2562,7 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
 .settings-reading-controls {
   display: grid;
   grid-template-columns: minmax(0, 4.5fr) minmax(0, 3.5fr) minmax(0, 2fr);
-  gap: 12px;
+  gap: 16px 12px;
 }
 
 .settings-reading-controls.is-layout-stacked {
@@ -2541,7 +2599,7 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
 }
 
 .settings-control-label {
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   font-weight: 550;
 }
 
@@ -2703,11 +2761,10 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
 }
 
 .settings-storage :is(.storage-stack, .storage-bar) {
-  margin: 0;
+  margin-block: auto;
 }
 
 .settings-storage .storage-legend {
-  margin-top: auto;
   gap: 6px;
 }
 
@@ -2743,6 +2800,7 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
 .storage-seg {
   height: 100%;
   flex-shrink: 1;
+  border-radius: 999px;
 }
 
 .storage-seg-app, .storage-bar i {
@@ -2816,36 +2874,36 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
 
 .settings-about-top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
 }
 
 .settings-about .settings-card-actions {
   margin-top: auto;
-  gap: 4px;
+  gap: 6px;
 }
 
 .settings-about .settings-tonal-button {
-  padding-inline: 14px;
+  padding-inline: 15px;
 }
 
 .settings-about .settings-text-button {
-  padding-inline: 8px;
+  padding-inline: 9px;
 }
 
 .about-version {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
 .about-version > img {
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 34px;
   flex: none;
-  border-radius: 11px;
+  border-radius: 10px;
 }
 
 .about-version h2 {
@@ -2866,8 +2924,10 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
   white-space: nowrap;
 }
 
-.about-version .settings-note {
-  margin-top: 3px;
+.settings-about-desc {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .about-log-new {
@@ -2969,6 +3029,10 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
 
   .settings-appearance-preview {
     display: none;
+  }
+
+  .settings-about-desc {
+    white-space: normal;
   }
 }
 
@@ -3083,10 +3147,7 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
 
   :global(html:not([data-surface-material="frosted"])) .settings-card:has(.settings-card-open):hover {
     background: color-mix(in oklab, var(--md-surface) 96%, var(--md-primary));
-    box-shadow:
-      inset 0 0 0 1px color-mix(in oklab, var(--md-primary) 18%, var(--md-outline-variant)),
-      0 6px 12px -8px color-mix(in oklab, var(--md-shadow-color-soft) 20%, transparent),
-      0 14px 28px -16px color-mix(in oklab, var(--md-shadow-color-soft) 26%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-primary) 20%, var(--md-outline-variant));
   }
 
   .settings-card:has(.settings-card-open):hover .settings-card-open .md3-icon {
