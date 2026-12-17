@@ -22,7 +22,7 @@
           :data-lazy-index="idx"
           :width="p.imageWidth || undefined"
           :height="p.imageHeight || undefined"
-          class="manga-page-img block h-full object-contain bg-[var(--bg-card)] shadow-[0_1px_3px_color-mix(in_oklab,var(--md-shadow-color-soft)_24%,transparent)] rounded-sm select-none"
+          class="manga-page-img block h-full object-contain bg-[var(--bg-card)] select-none"
           :style="{ width: mangaImageWidth(p) }"
           :alt="t('第 {0} 页', { 0: p.pageNumber })"
           crossorigin="anonymous"
@@ -101,7 +101,7 @@ const { t } = useI18n();
 
 const MANGA_DECODE_CONCURRENCY = 2;
 const MANGA_OVERSCAN = 8;
-const MANGA_PAGE_GAP = 8;
+const MANGA_PAGE_GAP = 0;
 const MANGA_ROOT_PADDING = 8;
 const MANGA_SEGMENT_HEIGHT = 16_000_000;
 const MANGA_SEGMENT_MARGIN = 200_000;
