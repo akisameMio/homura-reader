@@ -53,14 +53,22 @@
 
     <MdIconButton
       class="sidenav-icon-btn"
-      :title="collapsed ? t('展开侧栏') : t('折叠侧栏')"
+      :animate-icon="collapsed"
+      :hover-layer="collapsed"
       :aria-label="collapsed ? t('展开侧栏') : t('折叠侧栏')"
       :aria-expanded="!collapsed"
-      :hover-layer="collapsed"
       :press-scale="0.94"
+      @pointermove="onDesktopPointerMove($event, '展开侧栏')"
+      @pointerleave="hideDesktopTooltip"
+      @pointerdown="hideDesktopTooltip"
       @click="toggleSidebar"
     >
       <MdIcon :name="collapsed ? 'menu' : 'menu_open'" />
+      <template #label>
+        <span class="sidenav-label-clip" aria-hidden="true">
+          <span class="sidenav-label">{{ t('折叠侧栏') }}</span>
+        </span>
+      </template>
     </MdIconButton>
 
     <Teleport to="body">
@@ -697,15 +705,15 @@ onBeforeUnmount(() => {
 <style scoped>
   /* ---------------- 桌面：浮动侧栏 ---------------- */
   .sidenav {
-    --sidenav-row-height: 52px;
+    --sidenav-row-height: 44px;
     --sidenav-row-gap: 4px;
     --sidenav-row-step: calc(var(--sidenav-row-height) + var(--sidenav-row-gap));
-    --sidenav-padding: 12px;
+    --sidenav-padding: 10px;
     position: sticky;
     top: 16px;
     z-index: 30;
     flex: none;
-    width: 220px;
+    width: 188px;
     margin: 16px;
     height: calc(100vh - 32px);
     height: calc(100dvh - 32px);
@@ -716,16 +724,13 @@ onBeforeUnmount(() => {
     scrollbar-width: none;
     scroll-padding-block: var(--sidenav-padding);
     contain: layout style;
-    border-radius: 28px;
-    background: var(--md-surface-low);
-    box-shadow:
-      0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 56%, transparent),
-      0 14px 34px -20px color-mix(in oklab, var(--md-shadow-color-soft) 55%, transparent);
+    border-radius: 24px;
+    background: var(--md-surface);
     transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  .has-contained-settings-scroll .sidenav {
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 48%, transparent);
+  :global(html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])) .sidenav {
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
   }
 
   .sidenav::-webkit-scrollbar {
@@ -739,7 +744,7 @@ onBeforeUnmount(() => {
   .sidenav-head {
     flex: none;
     height: var(--sidenav-row-height);
-    margin-block-end: 22px;
+    margin-block-end: 18px;
   }
 
   .sidenav-brand,
@@ -753,7 +758,7 @@ onBeforeUnmount(() => {
 
   .sidenav-brand {
     overflow: hidden;
-    border-radius: 16px;
+    border-radius: 14px;
     color: var(--md-on-surface);
     transition: background-color var(--md-duration-short) var(--md-ease-emphasized);
   }
@@ -766,21 +771,41 @@ onBeforeUnmount(() => {
   }
 
   .sidenav-brand img {
-    width: 44px;
-    height: 44px;
-    border-radius: 16px;
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
     object-fit: cover;
   }
 
   .sidenav-icon-btn {
-    --icon-button-hover-size: 100%;
+    --icon-button-hover-center: calc(var(--sidenav-row-height) / 2);
+    --icon-button-hover-size: var(--sidenav-row-height);
+    position: relative;
     flex: none;
-    width: 44px;
-    height: 44px;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: var(--sidenav-row-height);
     margin-block-start: auto;
-    margin-inline-start: 4px;
-    border-radius: 50%;
+    border-radius: 999px;
+    background: transparent;
+    font-weight: 500;
     color: var(--md-on-surface-variant);
+    text-align: start;
+    transition:
+      background-color var(--md-duration-short) var(--md-ease-emphasized),
+      color var(--md-duration-short) var(--md-ease-emphasized);
+  }
+
+  .sidenav-icon-btn :deep(.md-icon-button-face) {
+    flex: 0 0 var(--sidenav-row-height);
+    width: var(--sidenav-row-height);
+  }
+
+  .sidenav-icon-btn .md3-icon {
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
   }
 
   .sidenav-list {
@@ -789,7 +814,7 @@ onBeforeUnmount(() => {
     display: flex;
     flex-direction: column;
     gap: var(--sidenav-row-gap);
-    margin-block-end: 22px;
+    margin-block-end: 18px;
   }
 
   .sidenav-indicator {
@@ -808,13 +833,16 @@ onBeforeUnmount(() => {
     position: relative;
     border-radius: 999px;
     background: transparent;
-    font-weight: 600;
-    color: var(--md-on-surface);
-    transition: color var(--md-duration-short) var(--md-ease-emphasized);
+    font-weight: 500;
+    color: var(--md-on-surface-variant);
+    transition:
+      background-color var(--md-duration-short) var(--md-ease-emphasized),
+      color var(--md-duration-short) var(--md-ease-emphasized);
   }
 
   .sidenav-item.is-active {
-    color: var(--md-on-secondary-container);
+    font-weight: 650;
+    color: var(--md-primary);
   }
 
   .sidenav-item :deep(.md-icon-button-face) {
@@ -840,7 +868,7 @@ onBeforeUnmount(() => {
 
   .sidenav-label {
     flex: none;
-    padding-inline-start: 4px;
+    padding-inline: 4px 8px;
     font-size: 13px;
     line-height: 1.2;
     white-space: nowrap;
@@ -855,11 +883,14 @@ onBeforeUnmount(() => {
 
   .sidenav-label-clip .sidenav-label {
     display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .sidenav-label.sidenav-wordmark {
-    font-weight: 600;
-    letter-spacing: 0.08em;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
   }
 
   .sidenav.is-collapsed .sidenav-label {
@@ -880,13 +911,27 @@ onBeforeUnmount(() => {
     z-index: 30;
     transform: translateY(-50%);
     width: max-content;
-    padding: 4px 8px;
-    border-radius: 4px;
+    padding: 6px 10px;
+    border-radius: 10px;
     background: color-mix(in oklab, var(--md-on-surface) 90%, var(--md-surface));
     color: var(--md-surface);
     font-size: 12px;
+    font-weight: 550;
     line-height: 16px;
     pointer-events: none;
+    animation: sidenav-tooltip-in 140ms var(--md-ease-emphasized) both;
+  }
+
+  @keyframes sidenav-tooltip-in {
+    from {
+      opacity: 0;
+      transform: translate(-4px, -50%);
+    }
+
+    to {
+      opacity: 1;
+      transform: translate(0, -50%);
+    }
   }
 
   @media (hover: hover) and (pointer: fine) {
@@ -895,11 +940,13 @@ onBeforeUnmount(() => {
     }
 
     .sidenav:not(.is-collapsed) .sidenav-icon-btn:hover {
-      --icon-button-background: var(--md-surface-container);
+      background: var(--md-surface-container);
+      color: var(--md-on-surface);
     }
 
     .sidenav:not(.is-collapsed) .sidenav-list:not(.is-sliding) .sidenav-item:not(.is-active, :active):hover {
       background: var(--md-surface-container);
+      color: var(--md-on-surface);
     }
   }
 
@@ -916,8 +963,13 @@ onBeforeUnmount(() => {
     .sidenav,
     .sidenav-brand,
     .sidenav-label,
-    .sidenav-item {
+    .sidenav-item,
+    .sidenav-icon-btn {
       transition: none;
+    }
+
+    .sidenav-tooltip {
+      animation: none;
     }
 
     .sidenav-list.is-sliding .sidenav-item.is-active .md3-icon {
