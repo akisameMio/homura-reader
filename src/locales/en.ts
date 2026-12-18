@@ -393,6 +393,7 @@ export default {
   '关闭目录': 'Close contents',
   '目录分类': 'Contents categories',
   '漫画页码': 'Manga pages',
+  '漫画章节': 'Manga chapters',
   '页码': 'Page',
   '跳转页码': 'Go to page',
   '跳转到第 {0} 页': 'Go to page {0}',

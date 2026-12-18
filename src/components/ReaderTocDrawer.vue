@@ -35,7 +35,7 @@
       aria-labelledby="reader-toc-tab-book"
     >
       <nav
-        v-if="!isManga || pdfOutline.length || chmOutline.length"
+        v-if="!isManga || pdfOutline.length || chmOutline.length || mangaToc.length"
         ref="bookListRef"
         class="reader-toc-card reader-toc-list"
         :aria-label="tocAriaLabel"
@@ -63,7 +63,7 @@
           :visible-rows="visibleTocRows"
           :total-count="tocVisibleRows.length"
           :label="tocAriaLabel"
-          :current-marker="pdfOutline.length ? 'page' : 'true'"
+          :current-marker="pdfOutline.length || mangaToc.length ? 'page' : 'true'"
           :virtualized="isVirtualized"
           :start-index="virtualRange.start"
           :top-spacer="virtualRange.topSpacer"
@@ -269,13 +269,14 @@ import {
 } from '../services/tocTree.ts';
 import { formatBookmarkTime, type BookBookmark } from '../services/bookmarks.ts';
 import { resolveFontStack } from '../services/readerLayout.ts';
-import type { ChmOutlineEntry, EpubOutlineEntry, PdfOutlineEntry, ReaderPage } from '../types.ts';
+import type { BookTocEntry, ChmOutlineEntry, EpubOutlineEntry, PdfOutlineEntry, ReaderPage } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
 
 type TocPayload =
   | { kind: 'pdf'; entry: PdfOutlineEntry }
   | { kind: 'chm'; entry: ChmOutlineEntry }
   | { kind: 'epub'; entry: EpubOutlineEntry }
+  | { kind: 'mangaToc'; entry: BookTocEntry }
   | { kind: 'group'; index: number };
 
 const { t } = useI18n();
@@ -368,10 +369,31 @@ const epubOutline = computed(() => {
   return Array.isArray(list) && list.length ? list : [];
 });
 
-const hasTreeToc = computed(() => !isManga.value || pdfOutline.value.length > 0 || chmOutline.value.length > 0);
+// EPUB 漫画自带目录：解析时已换算成页序，支持多级纯分组节点，仅按当前页高亮所属章节
+const mangaToc = computed(() => {
+  if (reader.currentBook?.format !== 'epub' || !isManga.value) return [];
+  const list = reader.currentBook?.toc;
+  if (!Array.isArray(list) || list.length === 0) return [];
+  const valid = list.filter((entry): entry is BookTocEntry => (
+    typeof entry?.title === 'string'
+    && entry.title.length > 0
+    && (entry.pageIndex === null || Number.isInteger(entry.pageIndex))
+  ));
+  return valid.some(entry => entry.pageIndex !== null) ? valid : [];
+});
+
+const currentMangaEntryIndex = computed(() => {
+  let current = -1;
+  mangaToc.value.forEach((entry, index) => {
+    if (entry.pageIndex != null && entry.pageIndex <= reader.currentIndex) current = index;
+  });
+  return current;
+});
+
+const hasTreeToc = computed(() => !isManga.value || pdfOutline.value.length > 0 || chmOutline.value.length > 0 || mangaToc.value.length > 0);
 
 const mangaPageCount = computed(() => reader.activePages.length);
-const largeMangaGrid = computed(() => isManga.value && !pdfOutline.value.length && !chmOutline.value.length
+const largeMangaGrid = computed(() => isManga.value && !pdfOutline.value.length && !chmOutline.value.length && !mangaToc.value.length
   && mangaPageCount.value > VIRTUAL_THRESHOLD);
 const mangaVisibleRow = computed(() => Math.max(0, Math.floor((virtualScrollTop.value - mangaGridTop.value) / MANGA_ROW_STRIDE)));
 const mangaRange = computed(() => {
@@ -528,6 +550,7 @@ function isCurrentChapter(group: { index: number; end: number }) {
 const tocAriaLabel = computed(() => {
   if (pdfOutline.value.length) return t('PDF 书签目录');
   if (chmOutline.value.length) return t('CHM 目录');
+  if (mangaToc.value.length) return t('漫画章节');
   return t('章节目录');
 });
 
@@ -561,6 +584,16 @@ const tocTreeItems = computed<TocFlatInputItem<TocPayload>[]>(() => {
       payload: { kind: 'epub', entry }
     }));
   }
+  if (mangaToc.value.length) {
+    return mangaToc.value.map((entry, idx) => ({
+      id: `manga-toc-${idx}`,
+      title: entry.title,
+      depth: entry.depth,
+      disabled: entry.pageIndex == null,
+      isActive: idx === currentMangaEntryIndex.value,
+      payload: { kind: 'mangaToc', entry }
+    }));
+  }
   if (!isManga.value) {
     return groups.value.map(group => ({
       id: `group-${group.key}`,
@@ -580,6 +613,7 @@ const tocTreeSourceKey = computed(() => {
   if (pdfOutline.value.length) return `${id}:pdf:${pdfOutline.value.length}`;
   if (chmOutline.value.length) return `${id}:chm:${chmOutline.value.length}`;
   if (epubOutline.value.length) return `${id}:epub:${epubOutline.value.length}`;
+  if (mangaToc.value.length) return `${id}:manga-toc:${mangaToc.value.length}`;
   return `${id}:group:${groups.value.length}`;
 });
 
@@ -650,6 +684,7 @@ const tocSubtitle = computed(() => {
   if (pdfOutline.value.length) return t('{0} 条目录 · {1} 页', { 0: pdfOutline.value.length, 1: pages });
   if (chmOutline.value.length) return t('{0} 条目录 · {1} 页', { 0: chmOutline.value.length, 1: pages });
   if (epubOutline.value.length) return t('{0} 条目录 · {1} 页', { 0: epubOutline.value.length, 1: pages });
+  if (mangaToc.value.length) return t('{0} 章 · {1} 页', { 0: mangaToc.value.length, 1: pages });
   if (isManga.value) return t('{0} 页', { 0: pages });
   return t('{0} 章 · {1} 页', { 0: groups.value.length, 1: pages });
 });
@@ -775,6 +810,8 @@ function onSelectTocRow(row: TocVisibleRow<TocPayload>) {
     reader.jumpToPage((payload.entry.page || 1) - 1);
   } else if (payload.kind === 'chm' || payload.kind === 'epub') {
     jumpToOutline(payload.entry);
+  } else if (payload.kind === 'mangaToc') {
+    if (payload.entry.pageIndex != null) reader.jumpToPage(payload.entry.pageIndex);
   } else if (payload.kind === 'group') {
     reader.jumpToPage(payload.index);
   }

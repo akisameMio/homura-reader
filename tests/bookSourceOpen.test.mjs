@@ -24,6 +24,7 @@ const {
   verifyReplacementBookSource
 } = await import('../src/services/bookSourceOpen.ts');
 const { HomuraStore } = await import('../src/services/storage.ts');
+const { releaseReadingResources } = await import('../src/services/readingSession.ts');
 const { resetNativeRuntimeState } = await import('../src/services/nativeRuntime.ts');
 
 const originalWindow = globalThis.window;
@@ -439,4 +440,226 @@ test('NATIVE_SECURITY_LIMIT 与 NATIVE_LIMIT_EXCEEDED 触发非回退边界，�
     assert.deepEqual(preview, { result: null, blocked: true });
     assert.equal(fallbackReadCalled, false);
   }
+});
+
+test('readStoredBook 区间页清单快路径支持恢复 toc、释放会话并在条目缺失时回退', async (t) => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const epubZip = buildStoredZip([
+    { name: 'META-INF/container.xml', data: '<container><rootfile full-path="OEBPS/content.opf"/></container>' },
+    {
+      name: 'OEBPS/content.opf',
+      data: '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>区间漫画</dc:title></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="p1" href="Text/001.xhtml" media-type="application/xhtml+xml"/><item id="p2" href="Text/002.xhtml" media-type="application/xhtml+xml"/><item id="i1" href="Images/001.jpg" media-type="image/jpeg"/><item id="i2" href="Images/002.jpg" media-type="image/jpeg"/></manifest><spine><itemref idref="p1"/><itemref idref="p2"/></spine></package>'
+    },
+    {
+      name: 'OEBPS/nav.xhtml',
+      data: '<html xmlns="http://www.w3.org/1999/xhtml"><nav epub:type="toc"><ol><li><a href="Text/002.xhtml">第二话</a></li></ol></nav></html>'
+    },
+    { name: 'OEBPS/Text/001.xhtml', data: '<img src="../Images/001.jpg"/>' },
+    { name: 'OEBPS/Text/002.xhtml', data: '<img src="../Images/002.jpg"/>' },
+    { name: 'OEBPS/Images/001.jpg', data: jpeg },
+    { name: 'OEBPS/Images/002.jpg', data: jpeg }
+  ]);
+
+  let currentManifest = {
+    version: 2,
+    pageCount: 2,
+    mode: 'zip',
+    entries: ['OEBPS/Images/001.jpg', 'OEBPS/Images/002.jpg'],
+    toc: [{ title: '第一话', pageIndex: 0, depth: 0 }]
+  };
+  const updatedManifests = [];
+  let rangeReadCalls = 0;
+  stubStore(t, {
+    getSource: async () => ({
+      kind: 'file',
+      name: 'range-manga.epub',
+      size: epubZip.length,
+      lastModified: 1000,
+      nativePath: 'homura-reference:ref_range',
+      nativeReference: 'ref_range',
+      nativePageManifest: currentManifest
+    }),
+    updateSourceManifest: async (_id, manifest) => {
+      updatedManifests.push(manifest);
+    }
+  });
+  const textByPath = new Map([
+    ['META-INF/container.xml', '<container><rootfile full-path="OEBPS/content.opf"/></container>'],
+    ['OEBPS/content.opf', '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>区间漫画</dc:title></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="p1" href="Text/001.xhtml" media-type="application/xhtml+xml"/><item id="p2" href="Text/002.xhtml" media-type="application/xhtml+xml"/><item id="i1" href="Images/001.jpg" media-type="image/jpeg"/><item id="i2" href="Images/002.jpg" media-type="image/jpeg"/></manifest><spine><itemref idref="p1"/><itemref idref="p2"/></spine></package>'],
+    ['OEBPS/nav.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><nav epub:type="toc"><ol><li><a href="Text/002.xhtml">第二话</a></li></ol></nav></html>'],
+    ['OEBPS/Text/001.xhtml', '<img src="../Images/001.jpg"/>'],
+    ['OEBPS/Text/002.xhtml', '<img src="../Images/002.jpg"/>']
+  ]);
+  globalThis.window = {
+    __TAURI__: {
+      core: {
+        invoke: async (cmd, args) => {
+          if (cmd === 'inspectNativeReference') {
+            return { size: epubZip.length, modifiedMs: 1000, seekable: true };
+          }
+          if (cmd === 'readNativeReferenceRange') {
+            rangeReadCalls += 1;
+            return Array.from(epubZip.subarray(args.offset, args.offset + args.length));
+          }
+          if (cmd === 'openDocument') {
+            return {
+              entries: [
+                { path: 'META-INF/container.xml', index: 0 },
+                { path: 'OEBPS/content.opf', index: 1 },
+                { path: 'OEBPS/nav.xhtml', index: 2 },
+                { path: 'OEBPS/Text/001.xhtml', index: 3 },
+                { path: 'OEBPS/Text/002.xhtml', index: 4 },
+                { path: 'OEBPS/Images/001.jpg', index: 5, width: 100, height: 150 },
+                { path: 'OEBPS/Images/002.jpg', index: 6, width: 100, height: 150 }
+              ]
+            };
+          }
+          if (cmd === 'readTextBatch') {
+            const paths = JSON.parse(args.pathsJson || '[]');
+            return { texts: paths.map(path => ({ path, text: textByPath.get(path) || '' })) };
+          }
+          if (cmd === 'extract') {
+            return { path: '/tmp/page-0.jpg', mime: 'image/jpeg', size: jpeg.length, width: 100, height: 150 };
+          }
+          if (cmd === 'close' || cmd === 'clearBook') return null;
+          throw new Error(`unexpected cmd: ${cmd}`);
+        }
+      }
+    },
+    __TAURI_INTERNALS__: {
+      invoke: async (cmd) => {
+        if (cmd === 'plugin:fs|read_file') return Array.from(jpeg);
+        return null;
+      }
+    }
+  };
+
+  // 1. 完整 zip 清单直接按条目重建，不读 XHTML，且 releaseReadingResources 会关闭 RangeSource
+  const restored = await readStoredBook({
+    id: 'range-manga', title: '区间漫画', type: 'manga', format: 'epub', hasCover: true, cover: 'blob:cover'
+  });
+  assert.ok(restored);
+  assert.equal(restored.pageCount, 2);
+  assert.deepEqual(restored.toc, [{ title: '第一话', pageIndex: 0, depth: 0 }]);
+  assert.equal(typeof restored.sourceDispose, 'function');
+  assert.equal(updatedManifests.length, 0);
+  const firstEntry = restored.pageItems[0].zipEntry;
+  await releaseReadingResources(restored, 'blob:cover');
+  await assert.rejects(firstEntry.async('blob'), /已关闭/);
+
+  // 2. zip 清单缺条目时绝不静默丢页，关闭 RangeSource 后回退解析并覆盖坏清单
+  currentManifest = {
+    version: 2,
+    pageCount: 2,
+    mode: 'zip',
+    entries: ['OEBPS/Images/001.jpg', 'OEBPS/Images/missing.jpg'],
+    toc: [{ title: '坏清单', pageIndex: 1, depth: 0 }]
+  };
+  const originalDomParser = globalThis.DOMParser;
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  globalThis.DOMParser = dom.window.DOMParser;
+  t.after(() => { globalThis.DOMParser = originalDomParser; });
+
+  const reparsed = await readStoredBook({
+    id: 'range-manga', title: '区间漫画', type: 'manga', format: 'epub', hasCover: true, cover: 'blob:cover'
+  });
+  assert.ok(reparsed);
+  assert.ok(rangeReadCalls >= 2);
+  assert.equal(reparsed.pageCount, 2);
+  assert.deepEqual(reparsed.toc, [{ title: '第二话', pageIndex: 1, depth: 0 }]);
+  assert.equal(updatedManifests.length, 1);
+  assert.equal(updatedManifests[0].mode, 'native');
+  await releaseReadingResources(reparsed, 'blob:cover');
+});
+
+test('readStoredBook 原生通道遇到 mode: zip 清单时不崩溃并回退原生解析，native 清单正常恢复 toc', async (t) => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  const originalDomParser = globalThis.DOMParser;
+  globalThis.DOMParser = dom.window.DOMParser;
+  t.after(() => { globalThis.DOMParser = originalDomParser; });
+
+  let currentManifest = {
+    version: 2,
+    pageCount: 1,
+    mode: 'zip',
+    entries: ['OEBPS/Images/001.jpg'],
+    toc: [{ title: '旧区间', pageIndex: 0, depth: 0 }]
+  };
+  const savedManifests = [];
+  stubStore(t, {
+    getSource: async () => ({
+      kind: 'file',
+      name: 'native-manga.epub',
+      size: 1024,
+      nativePath: 'homura-native-sources/native-manga/source/book.epub',
+      nativePageManifest: currentManifest
+    }),
+    updateSourceManifest: async (_id, manifest) => {
+      savedManifests.push(manifest);
+    }
+  });
+  const textByPath = new Map([
+    ['META-INF/container.xml', '<container><rootfile full-path="OEBPS/content.opf"/></container>'],
+    ['OEBPS/content.opf', '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>原生漫画</dc:title></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="p1" href="Text/001.xhtml" media-type="application/xhtml+xml"/><item id="i1" href="Images/001.jpg" media-type="image/jpeg"/></manifest><spine><itemref idref="p1"/></spine></package>'],
+    ['OEBPS/nav.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><nav epub:type="toc"><ol><li><a href="Text/001.xhtml">第一话</a></li></ol></nav></html>'],
+    ['OEBPS/Text/001.xhtml', '<img src="../Images/001.jpg"/>']
+  ]);
+  globalThis.window = {
+    __TAURI__: {
+      core: {
+        invoke: async (cmd, args) => {
+          if (cmd === 'openDocument') {
+            return {
+              entries: [
+                { path: 'META-INF/container.xml', index: 0 },
+                { path: 'OEBPS/content.opf', index: 1 },
+                { path: 'OEBPS/nav.xhtml', index: 2 },
+                { path: 'OEBPS/Text/001.xhtml', index: 3 },
+                { path: 'OEBPS/Images/001.jpg', index: 4, width: 800, height: 1200 }
+              ]
+            };
+          }
+          if (cmd === 'readTextBatch') {
+            const paths = JSON.parse(args.pathsJson || '[]');
+            return { texts: paths.map(path => ({ path, text: textByPath.get(path) || '' })) };
+          }
+          if (cmd === 'extract') {
+            return { path: '/tmp/page-0.jpg', mime: 'image/jpeg', size: jpeg.length, width: 100, height: 150 };
+          }
+          if (cmd === 'close' || cmd === 'clearBook') return null;
+          throw new Error(`unexpected cmd: ${cmd}`);
+        }
+      }
+    },
+    __TAURI_INTERNALS__: {
+      invoke: async (cmd) => {
+        if (cmd === 'plugin:fs|read_file') return Array.from(jpeg);
+        return null;
+      }
+    }
+  };
+
+  // 1. nativePath + zip 清单：跳过 native 快路径避免崩溃，走 parseEpubNativeArchive 并回写 mode: 'native'
+  const reparsed = await readStoredBook({
+    id: 'native-manga', title: '原生漫画', type: 'manga', format: 'epub', hasCover: true, cover: 'blob:cover'
+  });
+  assert.ok(reparsed);
+  assert.deepEqual(reparsed.toc, [{ title: '第一话', pageIndex: 0, depth: 0 }]);
+  assert.equal(savedManifests.length, 1);
+  assert.equal(savedManifests[0].mode, 'native');
+  assert.deepEqual(savedManifests[0].toc, [{ title: '第一话', pageIndex: 0, depth: 0 }]);
+  await releaseReadingResources(reparsed, 'blob:cover');
+
+  // 2. nativePath + native 清单：直接恢复 toc
+  currentManifest = savedManifests[0];
+  const fastRestored = await readStoredBook({
+    id: 'native-manga', title: '原生漫画', type: 'manga', format: 'epub', hasCover: true, cover: 'blob:cover'
+  });
+  assert.ok(fastRestored);
+  assert.deepEqual(fastRestored.toc, [{ title: '第一话', pageIndex: 0, depth: 0 }]);
+  assert.equal(savedManifests.length, 1);
+  await releaseReadingResources(fastRestored, 'blob:cover');
 });

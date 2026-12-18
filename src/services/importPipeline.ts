@@ -738,7 +738,9 @@ async function prepareArchiveBackedTask(
     }
     if (!book) return null;
     book.nativeArchiveStaged = !!nativePath && !file.nativeReference;
-    const pageManifest = createNativeMangaManifest(book);
+    const pageManifest = createNativeMangaManifest(book, {
+      allowZipEntries: !!file.nativeReference && !book.nativeArchiveId
+    });
     if (pageManifest) source = { ...source, nativePageManifest: pageManifest } as BookSource;
     return { book, source };
   }, stagedDirOptions(ports));
@@ -1410,6 +1412,7 @@ export async function releaseImportedBookRuntime(
   (book as { chmOutline?: unknown }).chmOutline = null;
   (book as { chmLoadChapters?: unknown }).chmLoadChapters = null;
   (book as { epubOutline?: unknown }).epubOutline = null;
+  (book as { toc?: unknown }).toc = null;
   (book as { resourceUrls?: unknown }).resourceUrls = null;
   book.zipContent = null;
   book.pdfDoc = null;
