@@ -15,6 +15,7 @@ const {
   buildImportTasks,
   chooseCommitBatchSize,
   chooseImportConcurrency,
+  releaseImportedBookRuntime,
   runImportPipeline,
   withStagedBookDir
 } = await import('../src/services/importPipeline.ts');
@@ -449,4 +450,25 @@ test('runImportPipeline 在取消与原生回退异常时中止后续调度并�
   assert.deepEqual(fallbackHarness.discarded, ['epub_partial']);
   assert.deepEqual(fallbackHarness.removedDirs, ['epub_partial']);
   assert.equal(fallbackHarness.progressState.finished, true);
+});
+
+test('releaseImportedBookRuntime 清理漫画自带 toc 等运行时字段', async () => {
+  const book = {
+    id: 'epub_manga_runtime',
+    type: 'manga',
+    format: 'epub',
+    title: '测试漫画',
+    cover: null,
+    coverBlob: null,
+    toc: [{ title: '第一话', pageIndex: 0, depth: 0 }],
+    epubOutline: [{ title: 'x', depth: 0, chapterIndex: 0 }],
+    pageItems: [{ url: null }],
+    chapters: [{ title: 'c' }]
+  };
+  await releaseImportedBookRuntime(book, null, async () => {});
+  assert.equal(book.toc, null);
+  assert.equal(book.epubOutline, null);
+  assert.equal(book.pageItems, null);
+  assert.equal(book.chapters, null);
+  assert.equal(book.restored, true);
 });

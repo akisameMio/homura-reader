@@ -116,8 +116,8 @@ test('CBZ 也生成原生页清单，JSZip 回退页没有索引时返回 null',
   }), null);
 });
 
-test('区间读取的漫画页清单保存条目名与自带目录', () => {
-  const manifest = createNativeMangaManifest({
+test('区间读取的漫画页清单需显式允许才保存条目名与自带目录，并严格校验模式与边界', () => {
+  const book = {
     type: 'manga',
     format: 'epub',
     pageItems: [
@@ -125,10 +125,14 @@ test('区间读取的漫画页清单保存条目名与自带目录', () => {
       { zipEntry: { name: 'OEBPS/Images/002.jpg' }, url: null }
     ],
     toc: [
-      { title: '第一话', pageIndex: 0, depth: 0 },
-      { title: '第二话', pageIndex: 1, depth: 0 }
+      { title: '第一卷', pageIndex: null, depth: 0 },
+      { title: '第一话', pageIndex: 0, depth: 1 },
+      { title: '第二话', pageIndex: 1, depth: 1 }
     ]
-  });
+  };
+  assert.equal(createNativeMangaManifest(book), null);
+
+  const manifest = createNativeMangaManifest(book, { allowZipEntries: true });
 
   assert.deepEqual(manifest, {
     version: 2,
@@ -136,22 +140,41 @@ test('区间读取的漫画页清单保存条目名与自带目录', () => {
     mode: 'zip',
     entries: ['OEBPS/Images/001.jpg', 'OEBPS/Images/002.jpg'],
     toc: [
-      { title: '第一话', pageIndex: 0, depth: 0 },
-      { title: '第二话', pageIndex: 1, depth: 0 }
+      { title: '第一卷', pageIndex: null, depth: 0 },
+      { title: '第一话', pageIndex: 0, depth: 1 },
+      { title: '第二话', pageIndex: 1, depth: 1 }
     ]
   });
   assert.equal(isNativeMangaManifestValid(manifest), true);
+  assert.equal(isNativeMangaManifestValid(manifest, 'zip'), true);
+  assert.equal(isNativeMangaManifestValid(manifest, 'native'), false);
+  assert.equal(isNativeMangaManifestValid({ ...manifest, mode: 'unknown' }), false);
   assert.equal(isNativeMangaManifestValid({ ...manifest, pageCount: 1 }), false);
   assert.equal(isNativeMangaManifestValid({ ...manifest, toc: [{ title: '缺页码' }] }), false);
+  assert.equal(isNativeMangaManifestValid({ ...manifest, toc: [{ title: '越界页码', pageIndex: 2, depth: 0 }] }), false);
+  assert.equal(isNativeMangaManifestValid({ ...manifest, toc: [{ title: '负深度', pageIndex: 0, depth: -1 }] }), false);
 });
 
-test('漫画 EPUB 的 NAV 目录换算成页序', async () => {
+test('漫画 EPUB 的 NAV 目录换算成页序（含图片路径、复用图片与 spine 回退）', async () => {
   const navContent = `<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目录</title></head><body>
 <nav epub:type="toc"><ol>
-  <li><a href="Text/001.xhtml">第一话</a></li>
-  <li><a href="Text/002.xhtml#p2">第二话</a></li>
-  <li><span>未映射分组</span></li>
+  <li>
+    <span>第一卷</span>
+    <ol>
+      <li><a href="Text/001.xhtml">封面重复</a></li>
+      <li><a href="Text/001b.xhtml">复用首图文档</a></li>
+      <li><a href="Images/002.jpg">直指图片页</a></li>
+      <li><a href="Text/blank.xhtml">无图过渡页沿 spine 向后</a></li>
+    </ol>
+  </li>
+  <li><span>空分组</span><ol><li><a href="Text/missing.xhtml">不存在</a></li></ol></li>
+  <li>
+    <a href="Text/003.xhtml">第二卷</a>
+    <ol>
+      <li><a href="Text/003.xhtml">第 3 话</a></li>
+    </ol>
+  </li>
 </ol></nav>
 </body></html>`;
   const epub = await buildEpub({
@@ -167,6 +190,8 @@ test('漫画 EPUB 的 NAV 目录换算成页序', async () => {
         content: navContent
       },
       xhtmlItem('p1', 'Text/001.xhtml', 'OEBPS/Text/001.xhtml', '<img src="../Images/001.jpg" alt=""/>'),
+      xhtmlItem('p1b', 'Text/001b.xhtml', 'OEBPS/Text/001b.xhtml', '<img src="../Images/001.jpg" alt=""/>'),
+      xhtmlItem('blank', 'Text/blank.xhtml', 'OEBPS/Text/blank.xhtml', '<p>标题</p>'),
       xhtmlItem('p2', 'Text/002.xhtml', 'OEBPS/Text/002.xhtml', '<img src="../Images/002.jpg" alt=""/>'),
       xhtmlItem('p3', 'Text/003.xhtml', 'OEBPS/Text/003.xhtml', '<img src="../Images/003.jpg" alt=""/>'),
       imageItem('i1', 'Images/001.jpg', 'OEBPS/Images/001.jpg'),
@@ -183,8 +208,65 @@ test('漫画 EPUB 的 NAV 目录换算成页序', async () => {
     assert.equal(book.type, 'manga');
     assert.equal(book.pageCount, 3);
     assert.deepEqual(book.toc, [
-      { title: '第一话', pageIndex: 0, depth: 0 },
-      { title: '第二话', pageIndex: 1, depth: 0 }
+      { title: '第一卷', pageIndex: null, depth: 0 },
+      { title: '封面重复', pageIndex: 0, depth: 1 },
+      { title: '复用首图文档', pageIndex: 0, depth: 1 },
+      { title: '直指图片页', pageIndex: 1, depth: 1 },
+      { title: '无图过渡页沿 spine 向后', pageIndex: 1, depth: 1 },
+      { title: '第二卷', pageIndex: 2, depth: 0 },
+      { title: '第 3 话', pageIndex: 2, depth: 1 }
+    ]);
+  } finally {
+    releaseBookUrls(book);
+  }
+});
+
+test('漫画 EPUB 回退解析 EPUB 2 NCX 目录并保留有效分组节点', async () => {
+  const ncxContent = `<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <navMap>
+    <navPoint id="g1" playOrder="1">
+      <navLabel><text>正文篇</text></navLabel>
+      <navPoint id="c1" playOrder="2">
+        <navLabel><text>第 1 话</text></navLabel>
+        <content src="Text/001.xhtml"/>
+      </navPoint>
+      <navPoint id="c2" playOrder="3">
+        <navLabel><text>后记空白页（沿 spine 向前）</text></navLabel>
+        <content src="Text/tail.xhtml"/>
+      </navPoint>
+    </navPoint>
+  </navMap>
+</ncx>`;
+  const epub = await buildEpub({
+    title: 'NCX 漫画',
+    items: [
+      {
+        id: 'ncx',
+        href: 'toc.ncx',
+        path: 'OEBPS/toc.ncx',
+        spine: false,
+        mediaType: 'application/x-dtbncx+xml',
+        content: ncxContent
+      },
+      xhtmlItem('p1', 'Text/001.xhtml', 'OEBPS/Text/001.xhtml', '<img src="../Images/001.jpg" alt=""/>'),
+      xhtmlItem('p2', 'Text/002.xhtml', 'OEBPS/Text/002.xhtml', '<img src="../Images/002.jpg" alt=""/>'),
+      xhtmlItem('tail', 'Text/tail.xhtml', 'OEBPS/Text/tail.xhtml', '<p>完</p>'),
+      imageItem('i1', 'Images/001.jpg', 'OEBPS/Images/001.jpg'),
+      imageItem('i2', 'Images/002.jpg', 'OEBPS/Images/002.jpg')
+    ]
+  });
+  const book = await parseEpubArchive(
+    await createJsZipEpubArchive(epub.bytes),
+    { id: 'epub-manga-ncx-toc', fallbackTitle: '文件名' }
+  );
+
+  try {
+    assert.equal(book.type, 'manga');
+    assert.deepEqual(book.toc, [
+      { title: '正文篇', pageIndex: null, depth: 0 },
+      { title: '第 1 话', pageIndex: 0, depth: 1 },
+      { title: '后记空白页（沿 spine 向前）', pageIndex: 1, depth: 1 }
     ]);
   } finally {
     releaseBookUrls(book);

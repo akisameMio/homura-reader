@@ -108,9 +108,13 @@ export function epubTitleFromFileName(name: unknown) {
 const NATIVE_MANGA_MANIFEST_VERSION = 2;
 
 // 漫画页清单保存页序、已知尺寸、自带目录与按条目名重建页序所需的信息：
-// 原生通道用 ZIP 条目索引取图；区间读取（原位入库）用条目名重建页序，重开无需再解析全书 XHTML。
-export function createNativeMangaManifest(book: Book | null | undefined) {
+// 原生通道用 ZIP 条目索引取图；区间读取（原位入库）仅在显式允许时用条目名重建页序。
+export function createNativeMangaManifest(
+  book: Book | null | undefined,
+  options: { allowZipEntries?: boolean } = {}
+) {
   if (book?.type !== 'manga' || (book?.format !== 'epub' && book?.format !== 'cbz')) return null;
+  const allowZipEntries = options.allowZipEntries === true;
   const pageItems = (book.pageItems || []) as Array<{
     nativeIndex?: number;
     imageWidth?: number;
@@ -129,29 +133,33 @@ export function createNativeMangaManifest(book: Book | null | undefined) {
       continue;
     }
     const name = item?.zipEntry?.name;
-    if (typeof name !== 'string' || !name) return null;
+    if (!allowZipEntries || typeof name !== 'string' || !name) return null;
     entries.push(name);
   }
   const pageCount = items.length > 0 ? items.length : entries.length;
   if (pageCount === 0 || (items.length > 0 && entries.length > 0)) return null;
   const toc = (book.toc || [])
-    .filter(entry => typeof entry?.title === 'string' && Number.isInteger(entry?.pageIndex))
+    .filter(entry => typeof entry?.title === 'string'
+      && entry.title.length > 0
+      && (entry.pageIndex === null || Number.isInteger(entry.pageIndex)))
     .map(entry => ({
       title: String(entry.title).slice(0, 200),
-      pageIndex: Math.max(0, Math.min(pageCount - 1, Number(entry.pageIndex) || 0)),
+      pageIndex: entry.pageIndex === null
+        ? null
+        : Math.max(0, Math.min(pageCount - 1, Number(entry.pageIndex) || 0)),
       depth: Math.max(0, Math.min(8, Number(entry.depth) || 0))
     }));
   return {
     version: NATIVE_MANGA_MANIFEST_VERSION,
     pageCount,
     ...(entries.length > 0
-      ? { mode: 'zip', entries }
-      : { mode: 'native', items }),
+      ? { mode: 'zip' as const, entries }
+      : { mode: 'native' as const, items }),
     ...(toc.length > 0 ? { toc } : {})
   };
 }
 
-export function isNativeMangaManifestValid(manifest: unknown) {
+export function isNativeMangaManifestValid(manifest: unknown, expectedMode?: 'native' | 'zip') {
   const m = manifest as {
     version?: number;
     mode?: string;
@@ -161,6 +169,8 @@ export function isNativeMangaManifestValid(manifest: unknown) {
     toc?: unknown;
   } | null | undefined;
   if (m?.version !== NATIVE_MANGA_MANIFEST_VERSION) return false;
+  if (m.mode !== 'zip' && m.mode !== 'native') return false;
+  if (expectedMode && m.mode !== expectedMode) return false;
   if (m.mode === 'zip') {
     if (!Array.isArray(m.entries) || m.entries.length === 0) return false;
     if (!m.entries.every(entry => typeof entry === 'string' && entry.length > 0)) return false;
@@ -171,12 +181,15 @@ export function isNativeMangaManifestValid(manifest: unknown) {
     if (m.pageCount !== m.items.length) return false;
   }
   if (m.toc === undefined) return true;
-  return Array.isArray(m.toc) && m.toc.every((entry) => (
-    typeof (entry as { title?: unknown })?.title === 'string'
-    && Number.isInteger((entry as { pageIndex?: unknown })?.pageIndex)
-    && (entry as { pageIndex: number }).pageIndex >= 0
-    && Number.isInteger((entry as { depth?: unknown })?.depth)
-  ));
+  const pageCount = m.pageCount as number;
+  return Array.isArray(m.toc) && m.toc.every((entry) => {
+    const item = entry as { title?: unknown; pageIndex?: unknown; depth?: unknown } | null | undefined;
+    if (!item || typeof item.title !== 'string' || item.title.length === 0) return false;
+    const validPage = item.pageIndex === null
+      || (Number.isInteger(item.pageIndex) && (item.pageIndex as number) >= 0 && (item.pageIndex as number) < pageCount);
+    const validDepth = Number.isInteger(item.depth) && (item.depth as number) >= 0;
+    return validPage && validDepth;
+  });
 }
 
 async function readNativeTexts(archiveId: string, paths: string[], entryIndexByPath: Map<string, number>) {
@@ -764,6 +777,7 @@ async function parseEpubFull(archive: EpubArchive, pkg: EpubPackage, id: string)
     .filter((path): path is string => !!path));
   const lazyMangaPaths: string[] = [];
   const pageIndexByDocPath = new Map<string, number>();
+  const pageIndexByImagePath = new Map<string, number>();
   const seenGlobalPaths = new Set<string>();
   const referencedCssPaths = new Set<string>();
   const deferImageWrappers = isAndroid && archive.kind === 'native';
@@ -880,15 +894,16 @@ async function parseEpubFull(archive: EpubArchive, pkg: EpubPackage, id: string)
     if (plainText.length >= TEXT_CHAPTER_MIN_LENGTH) textChapterCount++;
     if (foundPathsInPage.length > 0 && plainText.length < TEXT_CHAPTER_MIN_LENGTH) {
       imageHeavyCount++;
-      const firstPageIndex = lazyMangaPaths.length;
       foundPathsInPage.forEach(path => {
         if (seenGlobalPaths.has(path)) return;
         seenGlobalPaths.add(path);
+        pageIndexByImagePath.set(path, lazyMangaPaths.length);
         lazyMangaPaths.push(path);
       });
-      // 目录条目通常指向 XHTML 文档，记住该文档的首张图片页才能换算成页序。
-      if (lazyMangaPaths.length > firstPageIndex && !pageIndexByDocPath.has(item.path)) {
-        pageIndexByDocPath.set(item.path, firstPageIndex);
+      // 目录条目通常指向 XHTML 文档，记住该文档首张图片页（含复用已收录图片）才能准确换算页序。
+      const docFirstPageIndex = pageIndexByImagePath.get(foundPathsInPage[0]);
+      if (docFirstPageIndex !== undefined && !pageIndexByDocPath.has(item.path)) {
+        pageIndexByDocPath.set(item.path, docFirstPageIndex);
       }
     }
 
@@ -922,7 +937,13 @@ async function parseEpubFull(archive: EpubArchive, pkg: EpubPackage, id: string)
     const pageItems = lazyMangaPaths.map((path, index) => (
       archive.makePageItem(path, index === 0 ? cover : null)
     ));
-    const toc = mapEpubOutlineToPages(rawOutline, pageIndexByDocPath, originalSpinePaths, pageItems.length);
+    const toc = mapEpubOutlineToPages(
+      rawOutline,
+      pageIndexByDocPath,
+      originalSpinePaths,
+      pageItems.length,
+      pageIndexByImagePath
+    );
 
     return {
       id,

@@ -7,7 +7,7 @@
    - 原生安全/限额错误（!shouldFallbackNativeArchive）立即终止，绝不静默回退整包解析
    ========================================================================== */
 
-import type { Book, BookMetadata, BookSource, PdfOutlineEntry, RangeSource, SourceFileHandle } from '../types.ts';
+import type { Book, BookMetadata, BookSource, BookTocEntry, PdfOutlineEntry, RangeSource, SourceFileHandle } from '../types.ts';
 import { hasStoredBookCover, requestBookCover } from './bookCover.ts';
 import { createCoverThumbnail } from './coverThumb.ts';
 import {
@@ -668,7 +668,7 @@ function restoreNativeMangaManifest(
   source: BookSource,
   manifest: {
     items: Array<{ index: number; width?: number; height?: number }>;
-    toc?: Array<{ title: string; pageIndex: number; depth: number }>;
+    toc?: BookTocEntry[];
   },
   mode: 'document' | 'pages' = 'document',
   format: 'epub' | 'cbz' = 'epub'
@@ -702,17 +702,22 @@ function restoreNativeMangaManifest(
 async function restoreRangeMangaManifest(
   book: Book,
   source: BookSource,
-  manifest: { entries: string[]; toc?: Array<{ title: string; pageIndex: number; depth: number }> },
-  format: 'epub' | 'cbz' = 'epub'
+  manifest: { entries: string[]; toc?: BookTocEntry[] },
+  format: 'epub' | 'cbz' = 'epub',
+  signal?: AbortSignal
 ) {
   if (!source.nativeReference) return null;
   const range = await openNativeReferenceSource(source.nativeReference, source);
   try {
     const zip = await openRemoteZip(range);
+    if (signal?.aborted) {
+      await Promise.resolve(range.close?.()).catch(() => {});
+      return null;
+    }
     const entries = manifest.entries
       .map(name => zip.file(name))
       .filter((entry): entry is NonNullable<ReturnType<typeof zip.file>> => !!entry);
-    if (entries.length === 0) throw new Error('区间页清单条目缺失');
+    if (entries.length !== manifest.entries.length) throw new Error('区间页清单条目缺失');
     const pageItems = entries.map(entry => ({ zipEntry: entry, url: null }));
     return {
       id: book.id,
@@ -722,6 +727,7 @@ async function restoreRangeMangaManifest(
       pageItems,
       pageCount: pageItems.length,
       zipContent: zip,
+      sourceDispose: () => range.close?.(),
       ...(Array.isArray(manifest.toc) && manifest.toc.length > 0 ? { toc: manifest.toc } : {})
     };
   } catch (err) {
@@ -858,17 +864,17 @@ export async function readStoredBook(
       const isArchive = /\.(epub|cbz|zip)$/i.test(sourceName);
       // 已有区间页清单时直接重建页序：上千页的原位 EPUB 重开不必再遍历全书 XHTML。
       const manifest = source.nativePageManifest as {
-        mode?: string;
         entries?: string[];
-        toc?: Array<{ title: string; pageIndex: number; depth: number }>;
+        toc?: BookTocEntry[];
       } | null | undefined;
-      if (isArchive && isNativeMangaManifestValid(manifest) && manifest?.mode === 'zip' && Array.isArray(manifest.entries)) {
+      if (isArchive && isNativeMangaManifestValid(manifest, 'zip') && Array.isArray(manifest?.entries)) {
         try {
           parsed = await restoreRangeMangaManifest(
             book,
             source,
             { entries: manifest.entries, toc: manifest.toc },
-            /\.epub$/i.test(sourceName) ? 'epub' : 'cbz'
+            /\.epub$/i.test(sourceName) ? 'epub' : 'cbz',
+            signal
           ) as unknown as Book;
         } catch (err) {
           if (signal?.aborted) return null;
@@ -894,12 +900,13 @@ export async function readStoredBook(
           await input.close?.();
           return null;
         }
+        if (!parsed.sourceDispose) parsed.sourceDispose = () => input.close?.();
       }
     }
     // 原生 EPUB / CBZ 不需要把整个原文件读回 JS；允许恢复的失败才回退完整读取。
     if (!parsed && source.nativePath && canUseNativeArchive()) {
       if (/\.epub$/i.test(source.name || '')) {
-        if (isNativeMangaManifestValid(source.nativePageManifest)) {
+        if (isNativeMangaManifestValid(source.nativePageManifest, 'native')) {
           try {
             // 快路径仍要验证 ZipFile 会话；失败时按既有规则回退完整存档读取。
             await ensureNativeArchiveSession({
@@ -908,15 +915,17 @@ export async function readStoredBook(
               nativeArchiveMode: 'document'
             });
             // 漫画页清单已包含页序与尺寸，恢复书架时不需要读正文。
-            parsed = restoreNativeMangaManifest(book, source, source.nativePageManifest as { items: Array<{ index: number; width?: number; height?: number }> }) as unknown as Book;
+            parsed = restoreNativeMangaManifest(book, source, source.nativePageManifest as { items: Array<{ index: number; width?: number; height?: number }>; toc?: BookTocEntry[] }) as unknown as Book;
           } catch (err) {
+            await closeNativeArchive(book.nativeArchiveId || book.id).catch(() => {});
             if (!shouldFallbackNativeArchive(err)) {
               console.warn('[HOMURA] 漫画页清单对应的原生会话被安全或限额规则拒绝', err);
               return null;
             }
             console.warn('[HOMURA] 漫画页清单原生会话不可用，回退完整存档读取', err);
           }
-        } else {
+        }
+        if (!parsed) {
           try {
             parsed = (await parseEpubNativeArchive(source.nativePath, {
               id: book.id,
@@ -932,7 +941,7 @@ export async function readStoredBook(
         }
       } else if (/\.(cbz|zip)$/i.test(source.name || '')) {
         // 页清单已含页序与尺寸；冷启动只需重开 ZipFile，不必再扫描整本图片尺寸。
-        if (isNativeMangaManifestValid(source.nativePageManifest)) {
+        if (isNativeMangaManifestValid(source.nativePageManifest, 'native')) {
           try {
             await ensureNativeArchiveSession({
               nativeArchiveId: book.nativeArchiveId || book.id,
@@ -942,11 +951,12 @@ export async function readStoredBook(
             parsed = restoreNativeMangaManifest(
               book,
               source,
-              source.nativePageManifest as { items: Array<{ index: number; width?: number; height?: number }> },
+              source.nativePageManifest as { items: Array<{ index: number; width?: number; height?: number }>; toc?: BookTocEntry[] },
               'pages',
               'cbz'
             ) as unknown as Book;
           } catch (err) {
+            await closeNativeArchive(book.nativeArchiveId || book.id).catch(() => {});
             if (!shouldFallbackNativeArchive(err)) {
               console.warn('[HOMURA] CBZ 页清单对应的原生会话被安全或限额规则拒绝', err);
               return null;
@@ -1077,8 +1087,14 @@ export async function readStoredBook(
   }
 
   if (!parsed) return null;
-  const nativePageManifest = createNativeMangaManifest(parsed);
-  if (!signal?.aborted && nativePageManifest && (source.nativePath || source.nativeReference) && !isNativeMangaManifestValid(source.nativePageManifest)) {
+  const allowZipEntries = !!source.nativeReference && !parsed.nativeArchiveId;
+  const nativePageManifest = createNativeMangaManifest(parsed, { allowZipEntries });
+  if (
+    !signal?.aborted
+    && nativePageManifest
+    && (source.nativePath || source.nativeReference)
+    && !isNativeMangaManifestValid(source.nativePageManifest, nativePageManifest.mode)
+  ) {
     // 旧存档第一次仍要完整解析；把页清单补进来源，下次冷启动直接走快路径。
     try {
       await HomuraStore.updateSourceManifest(book.id, nativePageManifest);

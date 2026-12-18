@@ -311,18 +311,24 @@ function lookupPageIndex(
   return lowered !== undefined ? lowered : null;
 }
 
-/** 将 EPUB 原始目录条目映射到图片型 EPUB 的页序（对应到目标文档的首张图片页） */
+/** 将 EPUB 原始目录条目映射到图片型 EPUB 的页序（图片路径 → 文档首图 → 沿 spine 找最近有图文档） */
 export function mapEpubOutlineToPages(
   rawItems: RawEpubOutlineItem[],
   pageIndexByDocPath: Map<string, number>,
   spinePaths: string[],
-  pageCount: number
+  pageCount: number,
+  pageIndexByImagePath: Map<string, number> = new Map()
 ): BookTocEntry[] {
-  if (!rawItems.length || pageCount <= 0 || pageIndexByDocPath.size === 0) return [];
-  const lower = new Map<string, number>();
+  if (!rawItems.length || pageCount <= 0 || (pageIndexByDocPath.size === 0 && pageIndexByImagePath.size === 0)) return [];
+  const lowerImage = new Map<string, number>();
+  for (const [path, index] of pageIndexByImagePath) {
+    const key = normalizePathKey(path);
+    if (key && !lowerImage.has(key)) lowerImage.set(key, index);
+  }
+  const lowerDoc = new Map<string, number>();
   for (const [path, index] of pageIndexByDocPath) {
     const key = normalizePathKey(path);
-    if (key && !lower.has(key)) lower.set(key, index);
+    if (key && !lowerDoc.has(key)) lowerDoc.set(key, index);
   }
   const spineIndexByPath = new Map<string, number>();
   spinePaths.forEach((path, index) => {
@@ -330,34 +336,61 @@ export function mapEpubOutlineToPages(
     if (key && !spineIndexByPath.has(key)) spineIndexByPath.set(key, index);
   });
   const resolvePage = (path: string | undefined): number | null => {
-    const direct = lookupPageIndex(path, pageIndexByDocPath, lower);
-    if (direct !== null) return direct;
+    const directImage = lookupPageIndex(path, pageIndexByImagePath, lowerImage);
+    if (directImage !== null) return directImage;
+    const directDoc = lookupPageIndex(path, pageIndexByDocPath, lowerDoc);
+    if (directDoc !== null) return directDoc;
     if (!path) return null;
     // 目录常指向不含图片的章节页或锚点所在文档：沿 spine 找最近的有图文档。
     const spineIndex = spineIndexByPath.get(normalizePathKey(path));
     if (spineIndex === undefined) return null;
     for (let i = spineIndex + 1; i < spinePaths.length; i++) {
-      const hit = lookupPageIndex(spinePaths[i], pageIndexByDocPath, lower);
+      const hit = lookupPageIndex(spinePaths[i], pageIndexByDocPath, lowerDoc);
       if (hit !== null) return hit;
     }
     for (let i = spineIndex - 1; i >= 0; i--) {
-      const hit = lookupPageIndex(spinePaths[i], pageIndexByDocPath, lower);
+      const hit = lookupPageIndex(spinePaths[i], pageIndexByDocPath, lowerDoc);
       if (hit !== null) return hit;
     }
     return null;
   };
 
-  const mapped: BookTocEntry[] = [];
+  const candidates: BookTocEntry[] = [];
   for (const item of rawItems) {
     const title = String(item.title || '').replace(/\s+/g, ' ').trim();
     if (!title) continue;
+    const depth = Math.max(0, Math.min(MAX_OUTLINE_DEPTH, item.depth));
+    if (!item.sourcePath) {
+      candidates.push({ title: title.slice(0, 200), pageIndex: null, depth });
+      continue;
+    }
     const pageIndex = resolvePage(item.sourcePath);
     if (pageIndex === null) continue;
-    mapped.push({
+    candidates.push({
       title: title.slice(0, 200),
       pageIndex: Math.max(0, Math.min(pageCount - 1, pageIndex)),
-      depth: Math.max(0, Math.min(MAX_OUTLINE_DEPTH, item.depth))
+      depth
     });
   }
-  return mapped;
+
+  // 反向单调栈裁剪没有可跳转后代的纯分组节点，避免残留无法点击的空分支。
+  const kept: BookTocEntry[] = [];
+  const retainedDepths: number[] = [];
+  let hasJumpable = false;
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const entry = candidates[i];
+    let hasKeptChild = false;
+    while (retainedDepths.length > 0 && retainedDepths[retainedDepths.length - 1] > entry.depth) {
+      hasKeptChild = true;
+      retainedDepths.pop();
+    }
+    if (entry.pageIndex !== null) hasJumpable = true;
+    if (entry.pageIndex !== null || hasKeptChild) {
+      kept.push(entry);
+      retainedDepths.push(entry.depth);
+    }
+  }
+  if (!hasJumpable) return [];
+  kept.reverse();
+  return kept;
 }

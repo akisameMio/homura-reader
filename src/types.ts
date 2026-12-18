@@ -52,10 +52,10 @@ export interface EpubOutlineEntry {
   fragment?: string;
 }
 
-/** EPUB 漫画自带目录条目：pageIndex 为 0-based 页序，depth 从 0 开始 */
+/** EPUB 漫画自带目录条目：pageIndex 为 0-based 页序（纯分组节点为 null），depth 从 0 开始 */
 export interface BookTocEntry {
   title: string;
-  pageIndex: number;
+  pageIndex: number | null;
   depth: number;
 }
 
