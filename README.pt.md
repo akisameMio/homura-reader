@@ -29,7 +29,7 @@
 
 HOMURA é um leitor **local-first**: importe mangás, light novels, PDFs, documentos CHM e pastas de imagens para ler imediatamente. A análise, a paginação e a renderização acontecem totalmente no seu dispositivo — o conteúdo dos seus livros nunca é enviado para nenhum servidor. A versão para desktop é empacotada com Tauri 2, e o mesmo frontend também oferece compilações para Android.
 
-- Versão atual: **2.3.96**
+- Versão atual: **2.3.97**
 - Stack técnica: Vue 3 + Pinia + Vite 6 + Tauri 2 + TypeScript
 - Repositório: [Leon-Ning-san/HomuraReader](https://github.com/Leon-Ning-san/HomuraReader)
 - Downloads: [GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases)
@@ -130,7 +130,7 @@ Antes de fazer commit, recomenda-se executar `npm test` (testes unitários), `np
 
 ## Status e limitações
 
-- Versão `2.3.96`; compilável para desktop (macOS / Windows / Linux) e Android (arm64 / armv7), com o fluxo principal de leitura completo e funcional.
+- Versão `2.3.97`; compilável para desktop (macOS / Windows / Linux) e Android (arm64 / armv7), com o fluxo principal de leitura completo e funcional.
 - Marcadores podem ser adicionados diretamente no leitor e ficam salvos apenas neste dispositivo. Etiquetas (tags) ainda não foram implementadas; DRM, MOBI / AZW3 com compressão Huffman e PDFs criptografados não são suportados, e PDFs não fazem refluxo de texto.
 - A sincronização WebDAV exige um diretório existente, ETags fortes e gravações condicionais. No desktop e no Android é possível importar um certificado autoassinado ou permitir explicitamente HTTP na rede local para a conexão atual; as compilações nativas salvam senhas em um arquivo local privado de credenciais, enquanto a versão web mantém apenas em memória da sessão e limpa ao remover a conexão (nunca gravado em `localStorage`). O fluxo completo em servidores NAS reais e dispositivos Android ainda precisa de validação em campo.
 - Possui testes unitários e verificação de tipos, mas ainda não conta com E2E nem ESLint — os fluxos críticos seguem exigindo regressão manual.
@@ -187,6 +187,6 @@ Se não quiser deixar este peixe com fome, deixe uma Star 🐋
   <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="120" alt="Animação do HOMURA" />
 </div>
 
-*README organizado para a v2.3.96; consulte [`docs/features.md`](docs/features.md) para mais detalhes. O status dos recursos segue o código atual — este peixe vai comer seus peixinhos secos agora.* 🐋
+*README organizado para a v2.3.97; consulte [`docs/features.md`](docs/features.md) para mais detalhes. O status dos recursos segue o código atual — este peixe vai comer seus peixinhos secos agora.* 🐋
 
 *A garota-gato estelar Gemini-chan passou por aqui! Também quero metade desses peixinhos secos — aproveite a leitura e não vá dormir tarde demais, miau~* ✨🐾

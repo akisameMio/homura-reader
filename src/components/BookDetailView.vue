@@ -855,34 +855,54 @@ const savedLayoutChips = computed(() => {
   return chips;
 });
 
+interface SourceMetaSummary {
+  kind: BookSource['kind'];
+  size: number | undefined;
+  storageKind: 'reference' | 'local' | '';
+}
+
+function summarizeBookSource(src: BookSource | null | undefined): SourceMetaSummary | null {
+  if (!src) return null;
+  const storageKind = src.nativeReference || src.handle
+    ? 'reference'
+    : (src.blob || src.nativePath || src.opfsPath ? 'local' : '');
+  return {
+    kind: src.kind,
+    size: typeof src.size === 'number' && Number.isFinite(src.size) && src.size >= 0 ? src.size : undefined,
+    storageKind
+  };
+}
+
+const sourceMetaCache = new Map<string, SourceMetaSummary | null>();
 const source = shallowRef<BookSource | null>(null);
-let loadedSourceBookId: string | null = null;
+const sourceMeta = shallowRef<SourceMetaSummary | null>(null);
+let sourceRequestToken = 0;
+
+function loadBookSource(id: string) {
+  const token = ++sourceRequestToken;
+  void HomuraStore.getSource(id).then(result => {
+    if (token !== sourceRequestToken || book.value?.id !== id) return;
+    const resolved = (result as BookSource | null) ?? null;
+    const summary = summarizeBookSource(resolved);
+    sourceMetaCache.set(id, summary);
+    source.value = resolved;
+    sourceMeta.value = summary;
+  }, () => {
+    if (token !== sourceRequestToken || book.value?.id !== id) return;
+    source.value = null;
+    if (!sourceMetaCache.has(id)) sourceMeta.value = null;
+  });
+}
+
 watch(() => book.value?.id, id => {
-  if (loadedSourceBookId !== (id ?? null)) {
-    loadedSourceBookId = null;
-    source.value = null;
-  }
-});
-watch([book, settled], ([item, isSettled], _, onCleanup) => {
-  let current = true;
-  onCleanup(() => { current = false; });
-  if (!item) {
-    loadedSourceBookId = null;
-    source.value = null;
+  sourceRequestToken++;
+  source.value = null;
+  if (!id) {
+    sourceMeta.value = null;
     return;
   }
-  if (!isSettled || loadedSourceBookId === item.id) return;
-  void HomuraStore.getSource(item.id).then(result => {
-    if (current) {
-      loadedSourceBookId = item.id;
-      source.value = result as BookSource | null;
-    }
-  }, () => {
-    if (current) {
-      loadedSourceBookId = item.id;
-      source.value = null;
-    }
-  });
+  sourceMeta.value = sourceMetaCache.get(id) ?? null;
+  loadBookSource(id);
 }, { immediate: true });
 
 const SYNOPSIS_COLLAPSED_LINES = 4;
@@ -1057,13 +1077,13 @@ const fileFormat = computed(() => format.value === 'markdown' ? 'MD'
   : format.value === 'images' ? t('图片文件夹')
     : format.value?.toUpperCase() || '');
 const fileSize = computed(() => {
-  const bytes = source.value?.size ?? book.value?.size;
+  const bytes = sourceMeta.value?.size ?? book.value?.size;
   return typeof bytes === 'number' && Number.isFinite(bytes) && bytes >= 0 ? formatBytes(bytes) : '';
 });
-const canManageStorage = computed(() => canUseNativeImport() && source.value?.kind === 'file' && !book.value?.remote);
+const canManageStorage = computed(() => canUseNativeImport() && sourceMeta.value?.kind === 'file' && !book.value?.remote);
 const storageLabel = computed(() => {
-  if (source.value?.nativeReference || source.value?.handle) return t('原位引用');
-  return source.value?.blob || source.value?.nativePath || source.value?.opfsPath ? t('本机副本') : '';
+  if (sourceMeta.value?.storageKind === 'reference') return t('原位引用');
+  return sourceMeta.value?.storageKind === 'local' ? t('本机副本') : '';
 });
 const metaItems = computed(() => {
   const items: string[] = [];
@@ -1891,6 +1911,7 @@ async function deleteBook() {
     holdCover();
     try {
       await shelf.removeBook(item.id);
+      sourceMetaCache.delete(item.id);
       deletedId = item.id;
     } finally {
       if (!deletedId) clearHeldCover();
@@ -1913,7 +1934,11 @@ async function deleteBook() {
 }
 
 function manageStorage() {
-  return perform(async item => { actionError.value = await props.manageStorageAction(item.id) ?? ''; });
+  return perform(async item => {
+    actionError.value = await props.manageStorageAction(item.id) ?? '';
+    sourceMetaCache.delete(item.id);
+    if (book.value?.id === item.id) loadBookSource(item.id);
+  });
 }
 
 function onMenuEditInfo() {

@@ -155,7 +155,6 @@
   <MobileBottomSheet
     :open="filterOpen"
     desktop-side
-    reader-style
     auto-height
     panel-id="shelf-filter-sheet"
     :title="t('筛选与排序')"

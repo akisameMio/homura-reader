@@ -37,11 +37,12 @@
           :back-label="surface === 'shelf' && shelfDialogDisplay?.returnToImportMenu ? '返回添加内容' : ''"
           :close-label="surface === 'import' && importStatus === 'running' ? '收起，继续导入' : '关闭'"
           :close-disabled="surface === 'duplicate' && !!duplicateDisplay?.busy || surface === 'update' && closingUpdate"
+          :animate-title="surface === 'import'"
           @close="closeSurface"
           @back="emit('back-to-import-menu')"
         />
 
-        <div :key="cardPage" class="island-body" :class="{ 'md-drawer-tab-panel': contentTransition }">
+        <div :key="bodyKey" class="island-body" :class="{ 'md-drawer-tab-panel': contentTransition }">
           <ImportMenuContent
             v-if="surface === 'menu'"
             ref="menuContentRef"
@@ -348,10 +349,11 @@ const cardPage = computed<string | undefined>(previous => {
     const request = shelfDialogDisplay.value;
     return `shelf-${request?.kind}-${request?.title}`;
   }
-  if (surface.value === 'import') return 'import';
+  if (surface.value === 'import') return `import-${importStatus.value}`;
   if (surface.value === 'update') return `update-${updateStatus.value}`;
   return surface.value ?? undefined;
 });
+const bodyKey = computed(() => (surface.value === 'import' ? 'import' : cardPage.value));
 const { isResizing } = usePanelResizeTransition(surfaceRef, () => cardPage.value);
 const contentTransition = ref(false);
 const surfaceWidth = computed(() => (
@@ -702,7 +704,8 @@ const confirmation = computed(() => {
   return null;
 });
 watch([cardPage, confirmation], ([page], [previous]) => {
-  if (page !== previous) contentTransition.value = !!page && !!previous;
+  const sameImportSurface = !!page && !!previous && page.startsWith('import-') && previous.startsWith('import-');
+  if (page !== previous) contentTransition.value = !!page && !!previous && !sameImportSurface;
   if (page) void focusSurface(page);
 }, { immediate: true });
 

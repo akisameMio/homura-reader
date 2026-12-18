@@ -19,7 +19,7 @@
           :aria-expanded="editorOpen" :disabled="editorBusy" @click="openEditor">{{ t(sync.config.url ? '编辑' : '绑定') }}</button>
       </div>
     </section>
-    <MobileBottomSheet :open="editorOpen" desktop-side reader-style tall :title="t('WebDAV 配置')"
+    <MobileBottomSheet :open="editorOpen" desktop-side tall :title="t('WebDAV 配置')"
       title-id="webdav-config-title" panel-id="webdav-config-sheet" :busy="editorBusy"
       @close="editorOpen = false" @cancel="editorOpen = false" @closed="finishEditor">
       <form id="webdav-connection-form" class="sync-form" @submit.prevent="save">

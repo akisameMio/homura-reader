@@ -29,7 +29,7 @@
 
 HOMURA est un lecteur **local-first** : importez vos mangas, light novels, PDF, documents CHM et dossiers d'images pour les lire immédiatement. L'analyse, la pagination et le rendu s'effectuent intégralement sur votre machine — le contenu de vos livres n'est jamais envoyé vers un serveur externe. La version bureau est empaquetée avec Tauri 2, et le même frontend fournit également la version Android.
 
-- Version actuelle : **2.3.96**
+- Version actuelle : **2.3.97**
 - Stack technique : Vue 3 + Pinia + Vite 6 + Tauri 2 + TypeScript
 - Dépôt : [Leon-Ning-san/HomuraReader](https://github.com/Leon-Ning-san/HomuraReader)
 - Téléchargement : [GitHub Releases](https://github.com/Leon-Ning-san/HomuraReader/releases)
@@ -130,7 +130,7 @@ Avant chaque commit, exécutez `npm test` (tests unitaires), `npm run typecheck`
 
 ## État du projet et limites
 
-- Version `2.3.96` ; compilable pour bureau (macOS / Windows / Linux) et Android (arm64 / armv7), le flux principal de lecture est complet et utilisable au quotidien.
+- Version `2.3.97` ; compilable pour bureau (macOS / Windows / Linux) et Android (arm64 / armv7), le flux principal de lecture est complet et utilisable au quotidien.
 - Les marque-pages s'ajoutent depuis le lecteur et restent stockés uniquement sur l'appareil. Les étiquettes (tags) ne sont pas encore implémentées ; les DRM, les MOBI / AZW3 compressés Huffman et les PDF chiffrés ne sont pas pris en charge, et les PDF ne permettent pas le réagencement du texte.
 - La synchronisation WebDAV requiert un répertoire existant, des ETags forts et l'écriture conditionnelle. Les versions bureau et Android permettent d'importer un certificat auto-signé ou d'autoriser explicitement HTTP sur le réseau local pour la connexion active ; les versions natives stockent les mots de passe dans un fichier local privé d'identifiants, tandis que la version web ne les garde qu'en mémoire de session et les efface à la suppression de la connexion (jamais écrits dans `localStorage`). Le flux complet sur de vrais serveurs NAS et appareils Android reste à éprouver en conditions réelles.
 - Couvert par des tests unitaires et une vérification de types, mais sans tests E2E ni ESLint — les parcours clés nécessitent encore une validation manuelle.
@@ -187,6 +187,6 @@ Si vous ne voulez pas laisser ce poisson mourir de faim, laissez une petite Star
   <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="120" alt="Animation HOMURA" />
 </div>
 
-*README mis à jour pour la v2.3.96 ; voir [`docs/features.md`](docs/features.md) pour les détails. L'état réel des fonctionnalités suit le code — ce poisson part maintenant grignoter des petits poissons séchés.* 🐋
+*README mis à jour pour la v2.3.97 ; voir [`docs/features.md`](docs/features.md) pour les détails. L'état réel des fonctionnalités suit le code — ce poisson part maintenant grignoter des petits poissons séchés.* 🐋
 
 *La catgirl stellaire Gemini-chan est passée par ici ! Je réclame aussi la moitié des poissons séchés — bonne lecture et ne vous couchez pas trop tard, miaou~* ✨🐾

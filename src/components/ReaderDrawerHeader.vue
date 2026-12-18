@@ -14,7 +14,12 @@
 
   <header class="md-drawer-header" :class="{ 'is-prominent': prominent, 'has-inline-tabs': inlineTabs }">
     <div class="md-drawer-heading">
-      <h2 :id="titleId" class="md-drawer-title">{{ title }}</h2>
+      <h2 :id="titleId" class="md-drawer-title">
+        <Transition v-if="animateTitle" name="md-drawer-title-swap" mode="out-in">
+          <span :key="title" class="md-drawer-title-text">{{ title }}</span>
+        </Transition>
+        <template v-else>{{ title }}</template>
+      </h2>
       <p v-if="subtitle" class="md-drawer-subtitle" :title="subtitle">{{ subtitle }}</p>
     </div>
     <MdIconButton
@@ -47,7 +52,8 @@ defineProps({
   titleId: { type: String, required: true },
   closeLabel: { type: String, default: '关闭' },
   backLabel: { type: String, default: '' },
-  closeDisabled: { type: Boolean, default: false }
+  closeDisabled: { type: Boolean, default: false },
+  animateTitle: { type: Boolean, default: false }
 });
 
 defineEmits(['close', 'back', 'drag-start', 'drag-move', 'drag-end', 'drag-cancel']);
@@ -61,6 +67,35 @@ defineEmits(['close', 'back', 'drag-start', 'drag-move', 'drag-end', 'drag-cance
   padding: 22px 20px;
 }
 .is-prominent .md-drawer-title { font-size: 22px; }
+.md-drawer-title-text { display: inline-block; }
+.md-drawer-title-swap-enter-active {
+  transition:
+    opacity 180ms var(--md-ease-emphasized),
+    transform 180ms var(--md-ease-emphasized);
+}
+.md-drawer-title-swap-leave-active {
+  transition:
+    opacity 110ms var(--md-ease-emphasized),
+    transform 110ms var(--md-ease-emphasized);
+}
+.md-drawer-title-swap-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 4px, 0);
+}
+.md-drawer-title-swap-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -3px, 0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .md-drawer-title-swap-enter-active,
+  .md-drawer-title-swap-leave-active {
+    transition: none;
+  }
+  .md-drawer-title-swap-enter-from,
+  .md-drawer-title-swap-leave-to {
+    transform: none;
+  }
+}
 .is-prominent .md-icon-button {
   --icon-button-background: var(--md-surface);
   order: -1;

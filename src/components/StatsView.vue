@@ -2984,31 +2984,6 @@ async function saveGoalDialog() {
   }
 }
 
-@container stats-bento (max-width: 679px) {
-  .stats-row-hero,
-  .stats-lower-bento {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .stats-lower-bento {
-    grid-template-areas:
-      "trend"
-      "heatmap"
-      "composition"
-      "ranking";
-  }
-
-  .stats-kpi-bento.is-primary {
-    min-height: 144px;
-  }
-}
-
-@container stats-bento (max-width: 559px) {
-  .stats-row-kpis {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 @media (max-width: 899px) {
   .stats-topbar-inner {
     min-height: 80px;
@@ -3051,6 +3026,47 @@ async function saveGoalDialog() {
   .stats-heatmap-weekdays,
   .stats-heatmap-grid {
     gap: 3px;
+  }
+}
+
+@container stats-bento (max-width: 679px) {
+  .stats-row-hero,
+  .stats-lower-bento {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stats-lower-bento {
+    grid-template-areas:
+      "trend"
+      "heatmap"
+      "composition"
+      "ranking";
+  }
+
+  .stats-kpi-bento,
+  .stats-kpi-bento.is-primary {
+    grid-template-rows: 36px 1fr auto;
+    min-height: 128px;
+    padding: 14px 16px;
+    border-radius: 20px;
+  }
+
+  .stats-kpi-bento.is-primary .stats-headline-num {
+    font-size: 24px;
+    line-height: 1.08;
+  }
+
+  .stats-hero-watermark {
+    right: -20px;
+    bottom: -26px;
+    width: 104px;
+    height: 104px;
+  }
+}
+
+@container stats-bento (max-width: 559px) {
+  .stats-row-kpis {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

@@ -45,7 +45,7 @@
           v-if="visible"
           :id="panelId || undefined"
           ref="sheetRef"
-          :class="reader && !compact ? ['md-drawer', 'md-reader-sheet', { 'is-side-left': side === 'left' }] : ['md-mobile-sheet', { 'md-reader-sheet': reader, 'is-reader-style': readerStyle, 'is-auto-height': autoHeight, 'is-tall-detent': tall }]"
+          :class="reader && !compact ? ['md-drawer', 'md-reader-sheet', { 'is-side-left': side === 'left' }] : ['md-mobile-sheet', { 'md-reader-sheet': reader, 'is-auto-height': autoHeight, 'is-tall-detent': tall, 'is-resizing': isResizing }]"
           :role="reader ? 'dialog' : undefined"
           :aria-modal="reader ? 'true' : undefined"
           :aria-labelledby="reader ? titleId : undefined"
@@ -64,6 +64,7 @@
               :close-label="t(closeLabel)"
               :back-label="backLabel"
               :close-disabled="busy"
+              :animate-title="animateTitle"
               @close="requestClose"
               @back="emit('back')"
               @drag-start="onDragStart"
@@ -82,7 +83,7 @@
               :inset-bottom="10"
               :disabled="!open"
             />
-            <div :key="resizePage" ref="bodyRef" class="md-mobile-sheet-body" :class="[bodyClass, { 'md-drawer-tab-panel': resizePage }]">
+            <div :key="preserveBodyOnResize ? undefined : resizePage" ref="bodyRef" class="md-mobile-sheet-body" :class="[bodyClass, { 'md-drawer-tab-panel': resizePage && !preserveBodyOnResize }]">
               <slot />
             </div>
           </div>
@@ -126,12 +127,13 @@ const props = defineProps({
   desktopSide: { type: Boolean, default: false },
   side: { type: String as PropType<'left' | 'right'>, default: 'right' },
   reader: { type: Boolean, default: false },
-  readerStyle: { type: Boolean, default: false },
   inlineTabs: { type: Boolean, default: false },
   keyboardAnchored: { type: Boolean, default: false },
   autoHeight: { type: Boolean, default: false },
   tall: { type: Boolean, default: false },
   resizePage: { type: String, default: undefined },
+  preserveBodyOnResize: { type: Boolean, default: false },
+  animateTitle: { type: Boolean, default: false },
   scrollTarget: { type: Object as PropType<HTMLElement | null | undefined>, default: undefined }
 });
 const emit = defineEmits(['close', 'back', 'cancel', 'opened', 'closed', 'panel-keydown']);
@@ -209,7 +211,7 @@ watch([() => props.keyboardAnchored, () => props.resizePage, visible, compact], 
   if (!props.open || !visible.value) return;
   updateAnchoredHeight();
 }, { flush: 'post' });
-const { cancelResize } = usePanelResizeTransition(sheetRef, () => props.open ? props.resizePage : undefined, () => {
+const { cancelResize, isResizing } = usePanelResizeTransition(sheetRef, () => props.open ? props.resizePage : undefined, () => {
   spring.cancel();
   resetMotion();
 });

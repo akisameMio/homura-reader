@@ -27,7 +27,7 @@ export const IMPORT_PHASE_PROGRESS: Readonly<Record<string, number>> = Object.fr
 
 export const IMPORT_SPRINT_FULL_MS = 520;
 export const IMPORT_SPRINT_MIN_MS = 280;
-export const IMPORT_COMPLETE_HOLD_MS = 110;
+export const IMPORT_COMPLETE_HOLD_MS = 180;
 
 export function importRunningTargetFill({ total = 0, done = 0, phase = 'read', elapsedMs = 0 } = {}) {
   if (total <= 0) return 0;

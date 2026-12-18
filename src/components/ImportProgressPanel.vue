@@ -3,58 +3,73 @@
     <div v-if="display.total > 0" class="md-mobile-sheet-card is-padded">
       <div class="import-overview mobile-import-overview">
         <div class="import-count"><b>{{ shownDone }}<span> / {{ display.total }}</span></b><small>{{ t('部作品已处理') }}</small></div>
-        <div class="import-percent"><b>{{ shownPercent }}%</b><span>{{ statusMeta }}</span></div>
+        <div class="import-percent">
+          <b>{{ shownPercent }}%</b>
+          <Transition name="import-copy-swap" mode="out-in">
+            <span :key="statusMetaKey">{{ statusMeta }}</span>
+          </Transition>
+        </div>
       </div>
-      <div class="import-track" :class="{ 'is-flowing': effectiveRunning, 'is-partial-failed': isPartialFailed }" :style="trackStyle" role="progressbar"
+      <div class="import-track" :class="{ 'is-flowing': shimmerActive, 'is-shimmer-alive': effectiveRunning, 'is-partial-failed': isPartialFailed }" :style="trackStyle" role="progressbar"
         :aria-label="t('导入进度')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="shownPercent">
         <i :style="{ '--import-fill': String(visualFill) }"></i>
       </div>
     </div>
-    <div v-if="!effectiveRunning && !isAllFailed" class="md-mobile-sheet-card">
-      <div class="md-mobile-sheet-row">
-        <span class="md-mobile-sheet-icon" :class="{ 'is-accent': display.saved > 0 }"><MdIcon :name="display.saved > 0 ? 'check' : 'remove'" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ t('已添加 {0} 本', { 0: display.saved }) }}</b></span>
+    <Transition name="import-block-swap" mode="out-in">
+      <div v-if="isRetryingInPlace" key="retrying" class="import-status-block">
+        <p class="md-mobile-sheet-label">{{ t('正在重试 · {0} 本', { 0: display.retryItems.length }) }}</p>
+        <div class="md-mobile-sheet-card">
+          <div v-for="item in display.retryItems" :key="item.order" class="md-mobile-sheet-row">
+            <span
+              class="md-mobile-sheet-icon"
+              :class="{
+                'is-accent': item.status === 'running' || item.status === 'saved',
+                'is-danger': item.status === 'failed',
+                'is-retrying': item.status === 'running'
+              }"
+            >
+              <MdIcon :name="retryItemIcon(item.status)" />
+            </span>
+            <span class="md-mobile-sheet-copy">
+              <b class="import-failure-name" :title="item.name">{{ item.name }}</b>
+              <small>{{ retryItemDetail(item) }}</small>
+            </span>
+          </div>
+        </div>
       </div>
-      <div v-if="display.skipped > 0" class="md-mobile-sheet-row">
-        <span class="md-mobile-sheet-icon"><MdIcon name="remove" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ t('跳过 {0} 本', { 0: display.skipped }) }}</b><small>{{ t('同名或重复内容没有导入') }}</small></span>
+      <div v-else-if="showFailureState" key="failures" class="import-status-block">
+        <p class="md-mobile-sheet-label">{{ t('未导入 · {0} 本', { 0: display.failed }) }}</p>
+        <div class="md-mobile-sheet-card" :class="{ 'is-retry-feedback': retryFeedback }">
+          <div v-for="(failure, index) in display.failures" :key="`${failure.name}-${index}`" class="md-mobile-sheet-row">
+            <span class="md-mobile-sheet-icon is-danger"><MdIcon name="warning" /></span>
+            <span class="md-mobile-sheet-copy"><b class="import-failure-name" :title="failure.name">{{ failure.name }}</b><small>{{ t(failure.reason) }}</small></span>
+          </div>
+        </div>
       </div>
-    </div>
-    <p v-if="isRetryingInPlace" class="md-mobile-sheet-label">{{ t('正在重试 · {0} 本', { 0: display.retryItems.length }) }}</p>
-    <div v-if="isRetryingInPlace" class="md-mobile-sheet-card">
-      <div v-for="item in display.retryItems" :key="item.order" class="md-mobile-sheet-row">
-        <span
-          class="md-mobile-sheet-icon"
-          :class="{
-            'is-accent': item.status === 'running' || item.status === 'saved',
-            'is-danger': item.status === 'failed',
-            'is-retrying': item.status === 'running'
-          }"
-        >
-          <MdIcon :name="retryItemIcon(item.status)" />
-        </span>
-        <span class="md-mobile-sheet-copy">
-          <b class="import-failure-name" :title="item.name">{{ item.name }}</b>
-          <small>{{ retryItemDetail(item) }}</small>
-        </span>
-      </div>
-    </div>
-    <p v-else-if="showFailureState" class="md-mobile-sheet-label">{{ t('未导入 · {0} 本', { 0: display.failed }) }}</p>
-    <div v-if="!isRetryingInPlace && showFailureState" class="md-mobile-sheet-card" :class="{ 'is-retry-feedback': retryFeedback }">
-      <div v-for="(failure, index) in display.failures" :key="`${failure.name}-${index}`" class="md-mobile-sheet-row">
-        <span class="md-mobile-sheet-icon is-danger"><MdIcon name="warning" /></span>
-        <span class="md-mobile-sheet-copy"><b class="import-failure-name" :title="failure.name">{{ failure.name }}</b><small>{{ t(failure.reason) }}</small></span>
-      </div>
-    </div>
+    </Transition>
     <div class="md-mobile-sheet-card">
-      <div v-if="effectiveRunning && !isRetryingInPlace" class="md-mobile-sheet-row">
-        <span class="md-mobile-sheet-icon is-accent"><MdIcon name="upload_file" /></span>
-        <span class="md-mobile-sheet-copy">
-          <b class="import-current-name" :title="shownCurrentName || undefined">{{ formattedCurrentName || t('准备下一本…') }}</b>
-          <small>{{ t('当前文件') }}</small>
-        </span>
-        <span class="import-phase-pill">{{ shownPhaseLabel }}</span>
-      </div>
+      <Transition name="import-row-swap" mode="out-in">
+        <div v-if="effectiveRunning && !isRetryingInPlace" key="running-file" class="import-card-slot">
+          <div class="md-mobile-sheet-row">
+            <span class="md-mobile-sheet-icon is-accent"><MdIcon name="upload_file" /></span>
+            <span class="md-mobile-sheet-copy">
+              <b class="import-current-name" :title="shownCurrentName || undefined">{{ formattedCurrentName || t('准备下一本…') }}</b>
+              <small>{{ t('当前文件') }}</small>
+            </span>
+            <span class="import-phase-pill">{{ shownPhaseLabel }}</span>
+          </div>
+        </div>
+        <div v-else-if="!effectiveRunning && !isAllFailed" key="result-summary" class="import-card-slot">
+          <div class="md-mobile-sheet-row">
+            <span class="md-mobile-sheet-icon" :class="{ 'is-accent': display.saved > 0 }"><MdIcon :name="display.saved > 0 ? 'check' : 'remove'" /></span>
+            <span class="md-mobile-sheet-copy"><b>{{ t('已添加 {0} 本', { 0: display.saved }) }}</b></span>
+          </div>
+          <div v-if="display.skipped > 0" class="md-mobile-sheet-row">
+            <span class="md-mobile-sheet-icon"><MdIcon name="remove" /></span>
+            <span class="md-mobile-sheet-copy"><b>{{ t('跳过 {0} 本', { 0: display.skipped }) }}</b><small>{{ t('同名或重复内容没有导入') }}</small></span>
+          </div>
+        </div>
+      </Transition>
       <div class="md-mobile-sheet-row">
         <span class="md-mobile-sheet-icon"><MdIcon name="folder_open" /></span>
         <span class="md-mobile-sheet-copy"><b>{{ display.targetLabel }}</b><small>{{ bytesLabel }}</small></span>
@@ -230,6 +245,7 @@ watch(
 );
 
 const effectiveRunning = computed(() => display.value.isRunning || completing.value);
+const shimmerActive = computed(() => effectiveRunning.value && !(completing.value && visualFill.value >= 0.995));
 const displayStatus = computed(() => (completing.value ? 'running' : display.value.status));
 const shownPercent = computed(() => {
   if (effectiveRunning.value) return Math.min(100, Math.max(0, Math.round(visualFill.value * 100)));
@@ -374,6 +390,9 @@ const statusMeta = computed(() => {
   }
   return t('全部完成');
 });
+const statusMetaKey = computed(() => (
+  effectiveRunning.value ? 'running' : `${display.value.status}-${display.value.hasFailures}-${retryFeedback.value}`
+));
 const primaryAction = computed(() => {
   if (effectiveRunning.value) {
     return {
@@ -536,19 +555,25 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial, displayStatus });
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .import-track.is-flowing i::after {
+  .import-track.is-shimmer-alive i::after {
     content: '';
     position: absolute;
     inset: 0;
     width: 45%;
+    opacity: 0;
     background: linear-gradient(
       90deg,
       transparent 0%,
       color-mix(in oklab, var(--md-on-primary) 28%, transparent) 50%,
       transparent 100%
     );
-    will-change: transform;
+    will-change: transform, opacity;
+    transition: opacity 180ms var(--md-ease-emphasized);
     animation: import-fill-shimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  .import-track.is-shimmer-alive.is-flowing i::after {
+    opacity: 1;
   }
 
   @keyframes import-fill-shimmer {
@@ -558,8 +583,93 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial, displayStatus });
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .import-track.is-flowing i::after {
+  .import-track.is-shimmer-alive i::after {
     display: none;
+  }
+}
+
+.import-status-block {
+  margin-bottom: 12px;
+}
+
+.is-island .import-status-block {
+  margin-bottom: 10px;
+}
+
+.import-card-slot + .md-mobile-sheet-row::before {
+  position: absolute;
+  inset: 0 18px auto;
+  height: 1px;
+  background: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+  content: '';
+}
+
+.is-island .import-card-slot + .md-mobile-sheet-row::before {
+  inset-inline: 52px 16px;
+}
+
+.import-copy-swap-enter-active,
+.import-row-swap-enter-active,
+.import-block-swap-enter-active {
+  transition:
+    opacity 180ms var(--md-ease-emphasized),
+    transform 180ms var(--md-ease-emphasized);
+}
+
+.import-copy-swap-leave-active,
+.import-row-swap-leave-active,
+.import-block-swap-leave-active {
+  transition:
+    opacity 110ms var(--md-ease-emphasized),
+    transform 110ms var(--md-ease-emphasized);
+}
+
+.import-copy-swap-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 4px, 0);
+}
+
+.import-copy-swap-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -3px, 0);
+}
+
+.import-row-swap-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 5px, 0);
+}
+
+.import-row-swap-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+}
+
+.import-block-swap-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+}
+
+.import-block-swap-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .import-copy-swap-enter-active,
+  .import-copy-swap-leave-active,
+  .import-row-swap-enter-active,
+  .import-row-swap-leave-active,
+  .import-block-swap-enter-active,
+  .import-block-swap-leave-active {
+    transition: none;
+  }
+  .import-copy-swap-enter-from,
+  .import-copy-swap-leave-to,
+  .import-row-swap-enter-from,
+  .import-row-swap-leave-to,
+  .import-block-swap-enter-from,
+  .import-block-swap-leave-to {
+    transform: none;
   }
 }
 
