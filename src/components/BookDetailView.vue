@@ -678,36 +678,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type PropType } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, onScopeDispose, ref, shallowRef, watch, type PropType } from 'vue';
 import { useSettingsStore } from '../stores/settings.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import { useShelfDialogs, type ShelfMoveOption } from '../composables/useShelfDialogs.ts';
 import { useViewport } from '../composables/useViewport.ts';
-import { scalePredictiveBackProgress } from '../composables/useSettingsTransition.ts';
-import {
-  DETAIL_CLOSE_DURATION,
-  DETAIL_CLOSE_EASE,
-  DETAIL_COVER_SHADOW_ANDROID,
-  DETAIL_COVER_SHADOW_DESKTOP,
-  DETAIL_OPEN_DURATION,
-  DETAIL_OPEN_EASE,
-  createDetailFallbackTransition,
-  createDetailTransition,
-  isCompactDetailAnchor,
-  isHeroCoverVisible,
-  measureDetailAnchor,
-  resolveDetailBackLayer,
-  type DetailTransitionController
-} from '../composables/useDetailTransition.ts';
-import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
+import { useDetailSurface } from '../composables/useDetailSurface.ts';
 import { compareBookTitles } from '../services/bookTitles.ts';
-import { hasCustomBookCover, requestBookCover, retainBookCover } from '../services/bookCover.ts';
+import { hasCustomBookCover, requestBookCover } from '../services/bookCover.ts';
 import { collectionPath } from '../services/collections.ts';
 import { canUseNativeImport } from '../services/nativeImport.ts';
-import { formatBytes, isAndroid } from '../services/platform.ts';
+import { formatBytes } from '../services/platform.ts';
 import { resolveBookCoverFontStack, resolveFontLabel } from '../services/readerLayout.ts';
-import { playSharedCoverFlight } from '../services/readerTransition.ts';
+import { onBookLifecycle } from '../services/bookRepository.ts';
 import { HomuraStore } from '../services/storage.ts';
 import { resolveBookFormat } from '../services/utils.ts';
 import {
@@ -756,11 +740,7 @@ function coverFontStyleFor(bookId: string | undefined) {
 const { isCompact } = useViewport();
 
 const entry = shallowRef<Book | null>(null);
-const preparing = ref(false);
-const settled = ref(false);
-const returning = ref(false);
 const book = computed(() => entry.value && (shelf.library.find(item => item.id === entry.value?.id) ?? entry.value));
-const heldCover = shallowRef<string | null>(null);
 const coverUrl = computed(() => heldCover.value || shelf.coverFor(book.value));
 const hasCustomCover = computed(() => !!book.value && hasCustomBookCover(book.value));
 const canEditCover = computed(() => !!book.value && !(book.value.remote && !book.value.remoteShelf));
@@ -807,11 +787,6 @@ const readingDuration = computed(() => {
 });
 const currentCollection = computed(() => shelf.collections.find(item => book.value && item.bookIds.includes(book.value.id)));
 const siblingBooks = computed(() => currentCollection.value ? shelf.booksInCollection(currentCollection.value.id) : []);
-
-watch([siblingBooks, settled], ([list, isSettled]) => {
-  if (!isSettled) return;
-  for (const item of list) requestBookCover(item);
-}, { immediate: true });
 
 function formatDateStamp(timestamp: number | undefined) {
   if (typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp <= 0) return '';
@@ -885,6 +860,20 @@ const sourceMetaCache = new Map<string, SourceMetaSummary | null>();
 const source = shallowRef<BookSource | null>(null);
 const sourceMeta = shallowRef<SourceMetaSummary | null>(null);
 let sourceRequestToken = 0;
+
+onScopeDispose(onBookLifecycle(event => {
+  if (event.type === 'shelf-cleared') {
+    sourceMetaCache.clear();
+    sourceRequestToken++;
+    source.value = null;
+    sourceMeta.value = null;
+    return;
+  }
+  sourceMetaCache.delete(event.bookId);
+  if (event.type === 'source-changed' && book.value?.id === event.bookId) {
+    loadBookSource(event.bookId);
+  }
+}));
 
 function loadBookSource(id: string) {
   const token = ++sourceRequestToken;
@@ -1010,47 +999,6 @@ watch([synopsisTextEl, () => epubPreview.value?.synopsis], ([text], _, onCleanup
   onCleanup(() => observer.disconnect());
 }, { flush: 'post' });
 
-watch([book, source, settled], ([item, currentSource, isSettled], _, onCleanup) => {
-  let active = true;
-  onCleanup(() => { active = false; });
-  if (!item || format.value !== 'epub' || item.remote) {
-    finishSynopsisAnimation();
-    synopsisExpanded.value = false;
-    synopsisMeasured.value = false;
-    epubPreview.value = null;
-    return;
-  }
-  const cached = getCachedEpubDetailPreview(item.id);
-  if (cached) {
-    if (epubPreview.value !== cached) {
-      finishSynopsisAnimation();
-      synopsisExpanded.value = false;
-      synopsisMeasured.value = false;
-      epubPreview.value = cached;
-    }
-    return;
-  }
-  if (!isSettled || !currentSource) {
-    if (epubPreview.value !== null) {
-      finishSynopsisAnimation();
-      synopsisExpanded.value = false;
-      synopsisMeasured.value = false;
-      epubPreview.value = null;
-    }
-    return;
-  }
-  void loadEpubDetailPreview(item.id, currentSource).then(result => {
-    if (active) {
-      finishSynopsisAnimation();
-      synopsisExpanded.value = false;
-      synopsisMeasured.value = false;
-      epubPreview.value = result;
-    }
-  }, () => {
-    if (active) epubPreview.value = null;
-  });
-}, { immediate: true });
-
 const detailTocRoots = computed(() => {
   const toc = epubPreview.value?.toc;
   if (!toc?.length) return [];
@@ -1127,279 +1075,150 @@ const coverError = ref('');
 const coverDragActive = ref(false);
 const editTitle = ref('');
 const editAuthor = ref('');
-let origin: HTMLElement | null = null;
-let trigger: HTMLElement | null = null;
 let readerOverlayWasOpen = false;
 let readerOverlayTrigger: HTMLElement | null = null;
 let readerOverlayTimer: number | undefined;
-let motion: DetailTransitionController | null = null;
-let coverFlight: ReturnType<typeof playSharedCoverFlight> = null;
-let releaseFlightCover: (() => void) | undefined;
-let openFrameId = 0;
-let afterReturn: (() => void) | undefined;
-let backRequested = false;
-let backTimer: number | undefined;
-let gestureStart: number | null = null;
-let releaseHeldCover: (() => void) | undefined;
 
-function cancelOpenFrame() {
-  if (!openFrameId) return;
-  window.cancelAnimationFrame(openFrameId);
-  openFrameId = 0;
+function resetTransientOverlays() {
+  moreMenuOpen.value = false;
+  editingInfo.value = false;
+  editingCover.value = false;
+  coverDragActive.value = false;
 }
 
-function holdCover() {
-  if (!coverUrl.value || releaseHeldCover) return;
-  heldCover.value = coverUrl.value;
-  releaseHeldCover = retainBookCover(heldCover.value);
-}
+const detailSurface = useDetailSurface({
+  refs: {
+    layerEl,
+    scrimEl,
+    clipFrameEl,
+    clipEl,
+    surfaceEl,
+    pageEl,
+    heroCoverEl,
+    backEl
+  },
+  historyKey: 'homuraBookDetail',
+  historyPushWarn: '[HOMURA] 写入书本详情历史失败',
+  historyBackWarn: '[HOMURA] 返回书架历史失败',
+  historyClearWarn: '[HOMURA] 清除书本详情历史失败',
+  historyReplaceWarn: '[HOMURA] 更新书本详情历史失败',
+  scrollLockClass: 'book-detail-scroll-locked',
+  isCompact,
+  isBlocked: () => props.blocked,
+  isBusy: () => busy.value,
+  isActive: () => !!entry.value,
+  getActiveId: () => entry.value?.id ?? null,
+  getCoverUrl: () => coverUrl.value,
+  isNested: () => !!document.querySelector('.collection-detail-layer'),
+  supportCompactAnchor: true,
+  canDismissWhenBackIdle: () => !pendingShelfDialog.value,
+  canStartPredictiveBack: () => !readerOverlay.value && !readerOverlayLeaving.value,
+  onDetailChange: open => emit('detail-change', open),
+  onBeforeEnter: id => {
+    const item = shelf.library.find(candidate => candidate.id === id);
+    if (!item) return;
+    actionError.value = '';
+    coverError.value = '';
+    resetTransientOverlays();
+    entry.value = item;
+    requestBookCover(item);
+  },
+  onBeforeDismissBack: () => {
+    if (moreMenuOpen.value) {
+      moreMenuOpen.value = false;
+      return true;
+    }
+    if (editingCover.value) {
+      if (!busy.value) closeCoverEditor();
+      return true;
+    }
+    if (editingInfo.value) {
+      editingInfo.value = false;
+      return true;
+    }
+    if (readerOverlay.value) {
+      if (busy.value || pendingShelfDialog.value) return true;
+      return closeFromReader();
+    }
+    return false;
+  },
+  onBeforeGestureStart: resetTransientOverlays,
+  onBeforeClose: resetTransientOverlays,
+  onClosed: () => {
+    resetTransientOverlays();
+    entry.value = null;
+    source.value = null;
+  },
+  onHistoryRestore: id => {
+    if (entry.value) detailSurface.closeToCover();
+    else if (id) {
+      const item = shelf.library.find(candidate => candidate.id === id);
+      if (item) detailSurface.enter(item.id, false);
+    }
+  }
+});
 
-function clearHeldCover() {
-  heldCover.value = null;
-  releaseHeldCover?.();
-  releaseHeldCover = undefined;
-}
+const {
+  preparing,
+  settled,
+  returning,
+  heldCover,
+  dismissBack,
+  leaveDetail,
+  canUsePredictiveBack,
+  onPredictiveBack
+} = detailSurface;
 
-function readHistoryId(state: unknown = window.history.state) {
-  return state && typeof state === 'object' && 'homuraBookDetail' in state && typeof state.homuraBookDetail === 'string'
-    ? state.homuraBookDetail : null;
-}
+watch([siblingBooks, settled], ([list, isSettled]) => {
+  if (!isSettled) return;
+  for (const item of list) requestBookCover(item);
+}, { immediate: true });
 
-function measure() {
-  return measureDetailAnchor(origin?.isConnected ? origin : null);
-}
-
-function stopCoverFlight() {
-  cancelOpenFrame();
-  coverFlight?.cancel();
-  coverFlight = null;
-  releaseFlightCover?.();
-  releaseFlightCover = undefined;
-}
-
-function launchCoverFlight(
-  direction: 'open' | 'close',
-  targetRect?: DOMRect | null,
-  options?: { paused?: boolean; startTime?: number; duration?: number }
-) {
-  stopCoverFlight();
-  const layer = layerEl.value;
-  const cardCover = origin?.isConnected ? origin : null;
-  const detailCover = heroCoverEl.value;
-  if (!layer || !cardCover || !detailCover) return;
-
-  if (direction === 'open') {
-    const fromRect = cardCover.getBoundingClientRect();
-    const toRect = targetRect ?? detailCover.getBoundingClientRect();
-    if (!fromRect.width || !fromRect.height || !toRect.width || !toRect.height) return;
-    const flying = playSharedCoverFlight({
-      source: cardCover,
-      target: detailCover,
-      layer,
-      overlaySource: cardCover,
-      overlayDirection: 'out',
-      fromRect,
-      toRect,
-      duration: options?.duration ?? DETAIL_OPEN_DURATION,
-      easing: DETAIL_OPEN_EASE,
-      shadowBox: isAndroid ? DETAIL_COVER_SHADOW_ANDROID : DETAIL_COVER_SHADOW_DESKTOP,
-      shadowOpacityFrom: 0,
-      shadowOpacityTo: 1,
-      placeholder: 'source',
-      paused: options?.paused,
-      startTime: options?.startTime
-    });
-    if (!flying) return;
-    const img = detailCover.querySelector('img');
-    releaseFlightCover = retainBookCover(img?.currentSrc || img?.src || coverUrl.value);
-    coverFlight = flying;
-    void flying.finished.finally(() => {
-      if (coverFlight === flying) {
-        coverFlight = null;
-        releaseFlightCover?.();
-        releaseFlightCover = undefined;
-      }
-    });
+watch([book, source, settled], ([item, currentSource, isSettled], _, onCleanup) => {
+  let active = true;
+  onCleanup(() => { active = false; });
+  if (!item || format.value !== 'epub' || item.remote) {
+    finishSynopsisAnimation();
+    synopsisExpanded.value = false;
+    synopsisMeasured.value = false;
+    epubPreview.value = null;
     return;
   }
-
-  const fromRect = detailCover.getBoundingClientRect();
-  const toRect = cardCover.getBoundingClientRect();
-  const viewportHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
-  if (fromRect.bottom <= 0 || fromRect.top >= viewportHeight || !toRect.width || !toRect.height) return;
-  const compactTarget = isCompactDetailAnchor(cardCover);
-  const coverlessCompact = compactTarget && !cardCover.querySelector('img');
-  const flying = playSharedCoverFlight({
-    source: detailCover,
-    target: cardCover,
-    layer,
-    cloneElement: detailCover,
-    overlaySource: cardCover,
-    overlayDirection: 'in',
-    fromRect,
-    toRect,
-    duration: options?.duration ?? DETAIL_CLOSE_DURATION,
-    easing: DETAIL_CLOSE_EASE,
-    shadowBox: isAndroid ? DETAIL_COVER_SHADOW_ANDROID : DETAIL_COVER_SHADOW_DESKTOP,
-    shadowOpacityFrom: 1,
-    shadowOpacityTo: 0,
-    shadowFadeEnd: compactTarget ? 0.45 : undefined,
-    placeholder: coverlessCompact ? undefined : 'target',
-    fadeOutOnLand: coverlessCompact,
-    paused: options?.paused,
-    startTime: options?.startTime
-  });
-  if (!flying) return;
-  const img = detailCover.querySelector('img');
-  releaseFlightCover = retainBookCover(img?.currentSrc || img?.src || coverUrl.value);
-  coverFlight = flying;
-  void flying.finished.finally(() => {
-    if (coverFlight === flying) {
-      coverFlight = null;
-      releaseFlightCover?.();
-      releaseFlightCover = undefined;
+  const cached = getCachedEpubDetailPreview(item.id);
+  if (cached) {
+    if (epubPreview.value !== cached) {
+      finishSynopsisAnimation();
+      synopsisExpanded.value = false;
+      synopsisMeasured.value = false;
+      epubPreview.value = cached;
     }
-  });
-}
-
-function finishMotion() {
-  cancelOpenFrame();
-  const transition = motion;
-  motion = null;
-  const wasOpening = !!entry.value && !returning.value;
-  gestureStart = null;
-  preparing.value = false;
-  settled.value = wasOpening;
-  if (wasOpening && transition) {
-    // 先让 Vue 落地可见态，再释放动画末帧，避免交接瞬间闪隐。
-    void nextTick(() => {
-      transition.destroy();
-      if (!props.blocked && entry.value && !returning.value) backEl.value?.focus({ preventScroll: true });
-    });
-  } else {
-    transition?.destroy();
+    return;
   }
-  if (!returning.value) return;
-
-  stopCoverFlight();
-  returning.value = false;
-  window.clearTimeout(backTimer);
-  backRequested = false;
-  moreMenuOpen.value = false;
-  editingInfo.value = false;
-  editingCover.value = false;
-  coverDragActive.value = false;
-  entry.value = null;
-  clearHeldCover();
-  source.value = null;
-  origin = null;
-  const focusTarget = trigger;
-  trigger = null;
-  emit('detail-change', false);
-  const navigate = afterReturn;
-  afterReturn = undefined;
-  if (navigate) navigate();
-  else if (focusTarget?.isConnected) void nextTick(() => focusTarget.focus({ preventScroll: true }));
-}
-
-function startMotion(progress: 0 | 1, anchor = measure(), opening = false) {
-  if (motion || !clipEl.value || !surfaceEl.value || !pageEl.value) return motion;
-  const nested = !!document.querySelector('.collection-detail-layer');
-  const backLayer = isCompact.value ? null : resolveDetailBackLayer(origin?.isConnected ? origin : null, isAndroid, nested);
-  if (opening) {
-    if (!anchor) return null;
-    motion = createDetailTransition({
-      clip: clipEl.value,
-      clipFrame: clipFrameEl.value,
-      scrim: scrimEl.value,
-      surface: surfaceEl.value,
-      detail: pageEl.value,
-      backLayer,
-      anchor,
-      initialProgress: progress,
-      onInterrupted: finishMotion,
-      opening: true,
-      lowPower: isAndroid
-    });
-    return motion;
-  }
-  const activeOrigin = origin?.isConnected ? origin : null;
-  const canMorphBack = !!anchor && isHeroCoverVisible(heroCoverEl.value);
-  motion = canMorphBack
-    ? createDetailTransition({
-        clip: clipEl.value,
-        clipFrame: clipFrameEl.value,
-        scrim: scrimEl.value,
-        surface: surfaceEl.value,
-        detail: pageEl.value,
-        backLayer,
-        anchor,
-        initialProgress: progress,
-        onInterrupted: finishMotion,
-        opening: false,
-        compactAnchor: isCompactDetailAnchor(activeOrigin),
-        lowPower: isAndroid
-      })
-    : createDetailFallbackTransition({
-        clip: clipEl.value,
-        scrim: scrimEl.value,
-        backLayer,
-        initialProgress: progress,
-        onInterrupted: finishMotion,
-        lowPower: isAndroid
-      });
-  return motion;
-}
-
-function enter(item: Book, animate: boolean) {
-  cancelOpenFrame();
-  const anchor = measure();
-  preparing.value = animate && !!anchor;
-  settled.value = !preparing.value;
-  actionError.value = '';
-  coverError.value = '';
-  moreMenuOpen.value = false;
-  editingInfo.value = false;
-  editingCover.value = false;
-  coverDragActive.value = false;
-  entry.value = item;
-  requestBookCover(item);
-  emit('detail-change', true);
-  void nextTick(() => {
-    if (entry.value !== item || returning.value) return;
-    // 在容器变换前先测量目标封面的最终落点，确保飞入精准对齐。
-    const targetCoverRect = preparing.value ? heroCoverEl.value?.getBoundingClientRect() ?? null : null;
-    const opening = preparing.value ? startMotion(1, anchor, true) : null;
-    if (opening) {
-      launchCoverFlight('open', targetCoverRect, { paused: true });
-      preparing.value = false;
-      // 等浏览器提交首帧布局与合成层后，再按同一时间轴同步拉起容器展开与封面飞行，避免首帧卡顿吞帧。
-      openFrameId = window.requestAnimationFrame(() => {
-        openFrameId = 0;
-        if (entry.value !== item || returning.value || motion !== opening) return;
-        const syncStart = typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined;
-        opening.playTo(0, finishMotion, undefined, syncStart);
-        coverFlight?.play(syncStart);
-      });
-    } else {
-      preparing.value = false;
-      settled.value = true;
-      if (!props.blocked) backEl.value?.focus({ preventScroll: true });
+  if (!isSettled || !currentSource) {
+    if (epubPreview.value !== null) {
+      finishSynopsisAnimation();
+      synopsisExpanded.value = false;
+      synopsisMeasured.value = false;
+      epubPreview.value = null;
     }
+    return;
+  }
+  void loadEpubDetailPreview(item.id, currentSource).then(result => {
+    if (active) {
+      finishSynopsisAnimation();
+      synopsisExpanded.value = false;
+      synopsisMeasured.value = false;
+      epubPreview.value = result;
+    }
+  }, () => {
+    if (active) epubPreview.value = null;
   });
-}
+}, { immediate: true });
 
 function open(id: string, cover: HTMLElement | null, focusTarget: HTMLElement | null) {
   const item = shelf.library.find(candidate => candidate.id === id);
   if (entry.value || props.blocked || !item) return;
-  origin = cover;
-  trigger = focusTarget;
-  try {
-    window.history.pushState({ ...window.history.state, homuraBookDetail: id }, '');
-  } catch (error) {
-    console.warn('[HOMURA] 写入书本详情历史失败', error);
-  }
-  enter(item, true);
+  detailSurface.openWithHistory(item.id, cover, focusTarget);
 }
 
 function openFromReader(id: string, focusTarget: HTMLElement | null) {
@@ -1409,25 +1228,17 @@ function openFromReader(id: string, focusTarget: HTMLElement | null) {
   readerOverlayTimer = undefined;
   readerOverlayLeaving.value = false;
   readerOverlayTrigger = focusTarget;
-  moreMenuOpen.value = false;
-  editingInfo.value = false;
-  editingCover.value = false;
-  coverDragActive.value = false;
+  resetTransientOverlays();
   actionError.value = '';
   coverError.value = '';
-  stopCoverFlight();
-  motion?.destroy();
-  motion = null;
-  preparing.value = false;
-  returning.value = false;
+  detailSurface.resetForOverlay();
   if (!readerOverlay.value) {
     readerOverlayWasOpen = !!entry.value;
   }
   if (entry.value?.id !== item.id) {
-    clearHeldCover();
+    detailSurface.clearHeldCover();
     entry.value = item;
   }
-  settled.value = true;
   readerOverlay.value = true;
   requestBookCover(item);
   void nextTick(() => {
@@ -1447,15 +1258,12 @@ function finishReaderOverlayClose() {
   readerOverlayLeaving.value = false;
   readerOverlayWasOpen = false;
   readerOverlayTrigger = null;
-  moreMenuOpen.value = false;
-  editingInfo.value = false;
-  editingCover.value = false;
-  coverDragActive.value = false;
+  resetTransientOverlays();
   if (!wasOpen) {
     entry.value = null;
-    clearHeldCover();
+    detailSurface.clearHeldCover();
     source.value = null;
-    origin = null;
+    detailSurface.setOrigin(null);
   }
   emit('close-reader-detail');
   if (restoreFocus?.isConnected) {
@@ -1465,10 +1273,7 @@ function finishReaderOverlayClose() {
 
 function closeFromReader(immediate = false) {
   if (!readerOverlay.value) return false;
-  moreMenuOpen.value = false;
-  editingInfo.value = false;
-  editingCover.value = false;
-  coverDragActive.value = false;
+  resetTransientOverlays();
   if (immediate) {
     finishReaderOverlayClose();
     return true;
@@ -1482,36 +1287,31 @@ function closeToShelfFromReader(targetOrigin?: HTMLElement | null) {
   if (!readerOverlay.value || busy.value || pendingShelfDialog.value) return false;
   const hadShelfDetail = readerOverlayWasOpen;
   const currentId = entry.value?.id;
-  if (targetOrigin !== undefined) origin = targetOrigin;
-  else if (origin && !origin.isConnected) origin = null;
+  if (targetOrigin !== undefined) detailSurface.setOrigin(targetOrigin);
+  else {
+    const currentOrigin = detailSurface.getOrigin();
+    if (currentOrigin && !currentOrigin.isConnected) detailSurface.setOrigin(null);
+  }
   window.clearTimeout(readerOverlayTimer);
   readerOverlayTimer = undefined;
   readerOverlay.value = false;
   readerOverlayLeaving.value = false;
   readerOverlayWasOpen = false;
   readerOverlayTrigger = null;
-  moreMenuOpen.value = false;
-  editingInfo.value = false;
-  editingCover.value = false;
-  coverDragActive.value = false;
-  if (hadShelfDetail && currentId && readHistoryId() === currentId) {
-    const state = { ...window.history.state };
-    delete state.homuraBookDetail;
-    try { window.history.replaceState(state, ''); } catch {}
+  resetTransientOverlays();
+  if (hadShelfDetail && currentId && detailSurface.readHistoryId() === currentId) {
+    detailSurface.clearHistoryState();
   }
   emit('close-reader-detail');
   // 统一复用标准书本详情页关闭动画（容器弹簧回缩 + 共享封面飞回书架卡片）。
-  closeToCover();
+  detailSurface.closeToCover();
   return true;
 }
 
 function onBackButtonClick() {
   if (readerOverlay.value) {
     if (busy.value || pendingShelfDialog.value || readerOverlayLeaving.value) return;
-    moreMenuOpen.value = false;
-    editingInfo.value = false;
-    editingCover.value = false;
-    coverDragActive.value = false;
+    resetTransientOverlays();
     emit('back-to-shelf');
     return;
   }
@@ -1520,167 +1320,18 @@ function onBackButtonClick() {
 
 function switchToBook(item: BookMetadata) {
   if (!entry.value || item.id === book.value?.id || busy.value || returning.value) return;
-  stopCoverFlight();
-  moreMenuOpen.value = false;
-  editingInfo.value = false;
-  editingCover.value = false;
-  coverDragActive.value = false;
+  detailSurface.stopCoverFlight();
+  resetTransientOverlays();
   actionError.value = '';
   coverError.value = '';
-  clearHeldCover();
-  origin = null;
+  detailSurface.clearHeldCover();
+  detailSurface.setOrigin(null);
   entry.value = item;
   requestBookCover(item);
   if (!readerOverlay.value || readerOverlayWasOpen) {
-    try {
-      window.history.replaceState({ ...window.history.state, homuraBookDetail: item.id }, '');
-    } catch (error) {
-      console.warn('[HOMURA] 更新书本详情历史失败', error);
-    }
+    detailSurface.replaceHistoryId(item.id);
   }
   pageEl.value?.scrollTo({ top: 0, behavior: 'smooth' });
-}
-
-function closeToCover() {
-  if (!entry.value || returning.value) return;
-  cancelOpenFrame();
-  const fromGesture = gestureStart !== null && !!motion;
-  if (!fromGesture) {
-    stopCoverFlight();
-    if (motion) {
-      motion.destroy();
-      motion = null;
-    }
-  }
-  moreMenuOpen.value = false;
-  editingInfo.value = false;
-  editingCover.value = false;
-  coverDragActive.value = false;
-  holdCover();
-  returning.value = true;
-  const closing = startMotion(0);
-  if (closing) {
-    const currentProgress = fromGesture ? closing.pause() : 0;
-    const settleDuration = fromGesture
-      ? Math.max(220, Math.round(Math.max(0, 1 - currentProgress) * DETAIL_CLOSE_DURATION))
-      : undefined;
-    const syncStart = typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined;
-    closing.playTo(1, finishMotion, settleDuration, syncStart);
-    if (!closing.isFallback) {
-      if (fromGesture && coverFlight) coverFlight.playTo(1, settleDuration, syncStart);
-      else launchCoverFlight('close', undefined, { duration: settleDuration, startTime: syncStart });
-    }
-  } else finishMotion();
-}
-
-function dismissBack() {
-  if (!entry.value) return false;
-  if (moreMenuOpen.value) {
-    moreMenuOpen.value = false;
-    return true;
-  }
-  if (editingCover.value) {
-    if (!busy.value) closeCoverEditor();
-    return true;
-  }
-  if (editingInfo.value) {
-    editingInfo.value = false;
-    return true;
-  }
-  if (readerOverlay.value) {
-    if (busy.value || pendingShelfDialog.value) return true;
-    return closeFromReader();
-  }
-  if (props.blocked || busy.value || preparing.value || !settled.value || returning.value || backRequested || pendingShelfDialog.value) return true;
-  if (readHistoryId() === entry.value.id) {
-    backRequested = true;
-    try { window.history.back(); } catch (error) {
-      console.warn('[HOMURA] 返回书架历史失败', error);
-    }
-    backTimer = window.setTimeout(() => {
-      if (!backRequested) return;
-      if (readHistoryId() === entry.value?.id) {
-        const state = { ...window.history.state };
-        delete state.homuraBookDetail;
-        try { window.history.replaceState(state, ''); } catch (error) {
-          console.warn('[HOMURA] 清除书本详情历史失败', error);
-        }
-      }
-      closeToCover();
-    }, 600);
-  } else closeToCover();
-  return true;
-}
-
-function leaveDetail(navigate: () => void) {
-  if (!entry.value) return false;
-  if (busy.value || preparing.value || !settled.value || returning.value || pendingShelfDialog.value) return true;
-  moreMenuOpen.value = false;
-  editingInfo.value = false;
-  editingCover.value = false;
-  coverDragActive.value = false;
-  afterReturn = navigate;
-  return dismissBack();
-}
-
-function restoreFromHistory() {
-  window.clearTimeout(backTimer);
-  backRequested = false;
-  const id = readHistoryId();
-  if (id && id === entry.value?.id) {
-    if (returning.value) {
-      returning.value = false;
-      afterReturn = undefined;
-      clearHeldCover();
-      motion?.playTo(0, finishMotion);
-    }
-    return;
-  }
-  if (entry.value) closeToCover();
-  else if (id) {
-    const item = shelf.library.find(candidate => candidate.id === id);
-    if (item) enter(item, false);
-  }
-}
-
-function canUsePredictiveBack() {
-  return !!entry.value && settled.value && !preparing.value && !readerOverlay.value && !readerOverlayLeaving.value
-    && !props.blocked && !busy.value && !pendingShelfDialog.value && !backRequested && !returning.value;
-}
-
-function onPredictiveBack(event: NativeBackEvent) {
-  if (event.phase === 'invoked') {
-    dismissBack();
-  } else if (canUsePredictiveBack()) {
-    if (event.phase === 'started') {
-      moreMenuOpen.value = false;
-      editingInfo.value = false;
-      editingCover.value = false;
-      coverDragActive.value = false;
-      const started = startMotion(0);
-      gestureStart = started?.pause() ?? null;
-      if (started && !started.isFallback && gestureStart !== null) {
-        holdCover();
-        launchCoverFlight('close', undefined, { paused: true });
-        coverFlight?.seek(gestureStart);
-      }
-    } else if (event.phase === 'progressed' && gestureStart !== null) {
-      const nextProgress = scalePredictiveBackProgress(event.progress ?? 0, gestureStart);
-      motion?.seek(nextProgress);
-      coverFlight?.seek(nextProgress);
-    } else if (event.phase === 'cancelled' && gestureStart !== null) {
-      const currentProgress = motion?.pause() ?? 0;
-      gestureStart = null;
-      const cancelDuration = Math.max(160, Math.round(currentProgress * DETAIL_OPEN_DURATION));
-      const syncStart = typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined;
-      motion?.playTo(0, () => {
-        stopCoverFlight();
-        clearHeldCover();
-        finishMotion();
-      }, cancelDuration, syncStart);
-      coverFlight?.playTo(0, cancelDuration, syncStart);
-    }
-  }
 }
 
 function onPagePointerDown(event: PointerEvent) {
@@ -1808,7 +1459,7 @@ async function saveCover(file: File | null, fromEditor = false) {
   else actionError.value = '';
   busy.value = true;
   try {
-    clearHeldCover();
+    detailSurface.clearHeldCover();
     await shelf.setBookCover(item.id, file);
   } catch (error) {
     console.warn('[HOMURA] 封面保存失败', error);
@@ -1916,13 +1567,13 @@ async function deleteBook() {
       confirmLabel: t('确认删除')
     });
     if (confirmed !== true) return;
-    holdCover();
+    detailSurface.holdCover();
     try {
       await shelf.removeBook(item.id);
       sourceMetaCache.delete(item.id);
       deletedId = item.id;
     } finally {
-      if (!deletedId) clearHeldCover();
+      if (!deletedId) detailSurface.clearHeldCover();
     }
   });
   if (!deletedId) return;
@@ -1930,10 +1581,8 @@ async function deleteBook() {
   if (readerOverlay.value) {
     readerOverlayWasOpen = false;
     closeFromReader(true);
-    if (readHistoryId() === deletedId) {
-      const state = { ...window.history.state };
-      delete state.homuraBookDetail;
-      try { window.history.replaceState(state, ''); } catch {}
+    if (detailSurface.readHistoryId() === deletedId) {
+      detailSurface.clearHistoryState();
     }
     emit('detail-change', false);
     return;
@@ -1994,33 +1643,16 @@ function readChapter(item: EpubTocPreviewItem) {
   }
 }
 
-function onWindowResize() {
-  if (!entry.value) return;
-  stopCoverFlight();
-  if (motion && (settled.value === false || returning.value)) finishMotion();
-}
-
 watch(() => shelf.library, () => {
-  if (!entry.value && !props.blocked && readHistoryId()) restoreFromHistory();
+  if (!entry.value && !props.blocked && detailSurface.readHistoryId()) detailSurface.restoreFromHistory();
 });
-watch(entry, item => { document.documentElement.classList.toggle('book-detail-scroll-locked', !!item); });
 onMounted(() => {
-  window.addEventListener('popstate', restoreFromHistory);
   window.addEventListener('keydown', onKeydown);
-  window.addEventListener('resize', onWindowResize);
-  restoreFromHistory();
 });
 onBeforeUnmount(() => {
-  window.clearTimeout(backTimer);
   window.clearTimeout(synopsisTimer);
   window.clearTimeout(readerOverlayTimer);
-  document.documentElement.classList.remove('book-detail-scroll-locked');
-  window.removeEventListener('popstate', restoreFromHistory);
   window.removeEventListener('keydown', onKeydown);
-  window.removeEventListener('resize', onWindowResize);
-  stopCoverFlight();
-  motion?.destroy();
-  clearHeldCover();
 });
 defineExpose({
   open,

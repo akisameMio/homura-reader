@@ -7,6 +7,7 @@
    ========================================================================== */
 
 import type { BookSource } from '../types.ts';
+import { onBookLifecycle } from './bookRepository.ts';
 import { openEpubPreviewArchive } from './bookSourceOpen.ts';
 import { type EpubArchive } from './epubParser.ts';
 import { readEpubOutlineFromPackage } from './epubOutline.ts';
@@ -30,6 +31,30 @@ const PREVIEW_CACHE_LIMIT = 32;
 const SPINE_FALLBACK_LIMIT = 40;
 const previewCache = new Map<string, EpubDetailPreview>();
 const pendingPreviews = new Map<string, Promise<EpubDetailPreview | null>>();
+let clearGeneration = 0;
+const bookGenerations = new Map<string, number>();
+
+function currentGeneration(bookId: string) {
+  return `${clearGeneration}:${bookGenerations.get(bookId) ?? 0}`;
+}
+
+export function clearEpubDetailPreviewCache(bookId?: string) {
+  if (bookId === undefined) {
+    clearGeneration++;
+    bookGenerations.clear();
+    previewCache.clear();
+    pendingPreviews.clear();
+    return;
+  }
+  bookGenerations.set(bookId, (bookGenerations.get(bookId) ?? 0) + 1);
+  previewCache.delete(bookId);
+  pendingPreviews.delete(bookId);
+}
+
+onBookLifecycle(event => {
+  if (event.type === 'shelf-cleared') clearEpubDetailPreviewCache();
+  else clearEpubDetailPreviewCache(event.bookId);
+});
 
 function rememberPreview(bookId: string, preview: EpubDetailPreview) {
   previewCache.delete(bookId);
@@ -248,15 +273,19 @@ export async function loadEpubDetailPreview(bookId: string, source: BookSource |
   if (!source) return null;
   const pending = pendingPreviews.get(bookId);
   if (pending) return pending;
-  const task = readEpubDetailPreview(bookId, source).finally(() => pendingPreviews.delete(bookId));
+  const generation = currentGeneration(bookId);
+  const task = readEpubDetailPreview(bookId, source, generation).finally(() => {
+    if (pendingPreviews.get(bookId) === task) pendingPreviews.delete(bookId);
+  });
   pendingPreviews.set(bookId, task);
   return task;
 }
 
-async function readEpubDetailPreview(bookId: string, source: BookSource): Promise<EpubDetailPreview | null> {
+async function readEpubDetailPreview(bookId: string, source: BookSource, generation: string): Promise<EpubDetailPreview | null> {
   // 0. 已转存的 managed 书本直接读章节清单
   if (source.kind === 'managed' && source.managedArchive) {
     const managedPreview = extractPreviewFromManagedArchive(source.managedArchive);
+    if (generation !== currentGeneration(bookId)) return null;
     if (managedPreview) rememberPreview(bookId, managedPreview);
     return managedPreview;
   }
@@ -276,6 +305,7 @@ async function readEpubDetailPreview(bookId: string, source: BookSource): Promis
     } catch {}
   }
 
+  if (generation !== currentGeneration(bookId)) return null;
   if (preview && (preview.synopsis || preview.toc.length > 0)) {
     rememberPreview(bookId, preview);
   }

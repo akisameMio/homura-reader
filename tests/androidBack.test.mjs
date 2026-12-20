@@ -542,15 +542,16 @@ test('展开锁定或异步注销窗口期内漏进的陈旧预测手势绝不�
 });
 
 test('书库详情、书本详情与设置二级页在展开落定前均锁定返回手势', () => {
-  const srcRoot = new URL('../src/components/', import.meta.url);
-  const collectionSrc = readFileSync(new URL('CollectionDetailView.vue', srcRoot), 'utf8');
-  const bookSrc = readFileSync(new URL('BookDetailView.vue', srcRoot), 'utf8');
-  const settingsSrc = readFileSync(new URL('SettingsView.vue', srcRoot), 'utf8');
+  const srcRoot = new URL('../src/', import.meta.url);
+  const surfaceSrc = readFileSync(new URL('composables/useDetailSurface.ts', srcRoot), 'utf8');
+  const collectionSrc = readFileSync(new URL('components/CollectionDetailView.vue', srcRoot), 'utf8');
+  const bookSrc = readFileSync(new URL('components/BookDetailView.vue', srcRoot), 'utf8');
+  const settingsSrc = readFileSync(new URL('components/SettingsView.vue', srcRoot), 'utf8');
 
-  assert.match(collectionSrc, /function canUsePredictiveBack\(\)\s*\{\s*return !!activeId\.value && settled\.value && !preparing\.value/);
-  assert.match(collectionSrc, /preparing\.value \|\| !settled\.value \|\| returning\.value/);
-  assert.match(bookSrc, /function canUsePredictiveBack\(\)\s*\{\s*return !!entry\.value && settled\.value && !preparing\.value/);
-  assert.match(bookSrc, /preparing\.value \|\| !settled\.value \|\| returning\.value/);
+  assert.match(surfaceSrc, /function canUsePredictiveBack\(\)\s*\{\s*return options\.isActive\(\)\s*&& settled\.value\s*&& !preparing\.value/);
+  assert.match(surfaceSrc, /preparing\.value\s*\|\|\s*!settled\.value\s*\|\|\s*returning\.value/);
+  assert.match(collectionSrc, /useDetailSurface\(/);
+  assert.match(bookSrc, /useDetailSurface\(/);
   assert.match(settingsSrc, /function canUsePredictiveBack\(\)\s*\{\s*return !!activeSection\.value && !openingAnchor\.value && !returningDetail\.value/);
   assert.match(settingsSrc, /if \(openingAnchor\.value \|\| returningDetail\.value\) return true;/);
 });

@@ -350,7 +350,7 @@ import ShelfDialogSheet from './components/ShelfDialogSheet.vue';
 import ShelfDialogContent from './components/ShelfDialogContent.vue';
 import SystemDialog from './components/SystemDialog.vue';
 import { useI18n } from './composables/useI18n.ts';
-import { keepSmartArchive, relinkBookSource } from './services/bookStorage.ts';
+import { keepSmartArchive, relinkBookSource } from './services/bookRepository.ts';
 import { scheduleSmartStorage } from './services/smartStorageRuntime.ts';
 import { waitForOpeningPaint } from './services/readerTransition.ts';
 import { forgetBookCovers, hasCustomBookCover, requestBookCover } from './services/bookCover.ts';

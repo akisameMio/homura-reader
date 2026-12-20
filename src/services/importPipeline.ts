@@ -664,7 +664,7 @@ async function prepareArchiveBackedTask(
     ) => Promise<Book | null>;
   }
 ): Promise<Prepared | null> {
-  const { makeFileSource, stageNativeFileSource, stageNativePathSource } = await import('./restore.ts');
+  const { makeFileSource, stageNativeFileSource, stageNativePathSource } = await import('./bookRepository.ts');
   let file = task.file!;
   const { bookId } = config;
   let source: BookSource = makeFileSource(file);
@@ -799,7 +799,7 @@ export async function prepareParsedTask(
   label: string,
   ports: ImportPipelinePorts
 ): Promise<Prepared | null> {
-  const { makeFileSource, stageNativePathSource } = await import('./restore.ts');
+  const { makeFileSource, stageNativePathSource } = await import('./bookRepository.ts');
   const started = now();
   let file = task.file!;
   const isNative = isNativeImportFile(file);
@@ -878,7 +878,7 @@ export async function preparePdfTask(
   if (!isNativeImportFile(file) || !canUseNativeStorage()) {
     return await prepareParsedTask(task, parsePdfFileLazy, metrics, 'PDF', ports);
   }
-  const { makeFileSource, stageNativePathSource } = await import('./restore.ts');
+  const { makeFileSource, stageNativePathSource } = await import('./bookRepository.ts');
   const { parseRangeBook } = await import('./bookSourceOpen.ts');
   const started = now();
   const viaAndroidUri = isAndroidContentUri(file.nativePath);
@@ -971,7 +971,7 @@ export async function prepareChmTask(
     markTaskFailure(task, new Error(t('原位置入库暂不支持在当前平台打开 CHM 文件')), ports);
     return null;
   }
-  const { stageNativeFileSource, stageNativePathSource } = await import('./restore.ts');
+  const { stageNativeFileSource, stageNativePathSource } = await import('./bookRepository.ts');
   const bookId = makeChmId();
 
   return await withStagedBookDir(bookId, async (staged) => {
@@ -1044,7 +1044,7 @@ export async function prepareMobiTask(
       ports
     );
   }
-  const { stageNativePathSource } = await import('./restore.ts');
+  const { stageNativePathSource } = await import('./bookRepository.ts');
   const { parseRangeBook } = await import('./bookSourceOpen.ts');
   const started = now();
   const viaAndroidUri = isAndroidContentUri(file.nativePath);
@@ -1142,7 +1142,7 @@ async function prepareImageFolderTask(
       return null;
     }
   } else if (group.files.some((file: ImportFile) => isNativeImportFile(file))) {
-    const { stageNativePathSource } = await import('./restore.ts');
+    const { stageNativePathSource } = await import('./bookRepository.ts');
     const readStarted = now();
     prepared = await withStagedBookDir(group.book.id, async (staged) => {
       let stagedAny = false;
@@ -1227,7 +1227,7 @@ async function prepareImageFolderTask(
 
   ports.importProgress.setPhase('parse');
   if (!prepared) {
-    const { makeFolderSource } = await import('./restore.ts');
+    const { makeFolderSource } = await import('./bookRepository.ts');
     prepared = {
       book: group.book,
       source: makeFolderSource(group.folderName, group.files)
@@ -1302,7 +1302,7 @@ export async function prepareImportTask(
   if (file?.nativeReference && (task.kind === 'pdf' || task.kind === 'mobi' || ((isAndroid || !canUseNativeArchive()) && (task.kind === 'epub' || task.kind === 'archive')))) {
     let range: Awaited<ReturnType<typeof openNativeReferenceSource>> | null = null;
     try {
-      const { stageNativePathSource } = await import('./restore.ts');
+      const { stageNativePathSource } = await import('./bookRepository.ts');
       const { parseRangeBook } = await import('./bookSourceOpen.ts');
       const id = `${task.kind}_${crypto.randomUUID()}`;
       const source = await stageNativePathSource(id, file);

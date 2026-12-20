@@ -617,28 +617,12 @@ import { useI18n } from '../composables/useI18n.ts';
 import { useShelfDialogs, type ShelfMoveOption } from '../composables/useShelfDialogs.ts';
 import { useSwipeSelect } from '../composables/useSwipeSelect.ts';
 import { useViewport } from '../composables/useViewport.ts';
-import { scalePredictiveBackProgress } from '../composables/useSettingsTransition.ts';
-import {
-  DETAIL_CLOSE_DURATION,
-  DETAIL_CLOSE_EASE,
-  DETAIL_COVER_SHADOW_ANDROID,
-  DETAIL_COVER_SHADOW_DESKTOP,
-  DETAIL_OPEN_DURATION,
-  DETAIL_OPEN_EASE,
-  createDetailFallbackTransition,
-  createDetailTransition,
-  isHeroCoverVisible,
-  measureDetailAnchor,
-  resolveDetailBackLayer,
-  type DetailTransitionController
-} from '../composables/useDetailTransition.ts';
-import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
+import { useDetailSurface } from '../composables/useDetailSurface.ts';
 import { compareBookTitles, matchesBookQuery, normalizeBookTitle, sortShelfBooks } from '../services/bookTitles.ts';
-import { hasStoredBookCover, requestBookCover, retainBookCover } from '../services/bookCover.ts';
+import { hasStoredBookCover, requestBookCover } from '../services/bookCover.ts';
 import { availableCollectionName, collectionNameError, collectionPath } from '../services/collections.ts';
-import { canPickFolder, formatBytes, isAndroid } from '../services/platform.ts';
+import { canPickFolder, formatBytes } from '../services/platform.ts';
 import { resolveBookCoverFontStack, resolveFontLabel } from '../services/readerLayout.ts';
-import { playSharedCoverFlight } from '../services/readerTransition.ts';
 import { makeAxis, prefersReducedMotion, runSpring, snapAxes } from '../services/spring.ts';
 import { resolveBookFormat } from '../services/utils.ts';
 import type { Book, Collection } from '../types.ts';
@@ -791,11 +775,6 @@ const selectionButtonRef = shallowRef<InstanceType<typeof MdIconButton> | null>(
 const booksStageEl = shallowRef<HTMLElement | null>(null);
 const loadMoreSentinel = shallowRef<HTMLElement | null>(null);
 
-const preparing = ref(false);
-const settled = ref(false);
-const returning = ref(false);
-const heldCover = shallowRef<string | null>(null);
-
 const pillSpring = makeAxis(0, 740);
 let cancelPillSpring: (() => void) | null = null;
 let hoveredTooltip: HTMLElement | null = null;
@@ -817,24 +796,7 @@ let swallowClick = false;
 let swallowClickTarget: HTMLElement | null = null;
 let swallowClickTimer: number | null = null;
 
-let origin: HTMLElement | null = null;
-let trigger: HTMLElement | null = null;
-let motion: DetailTransitionController | null = null;
-let coverFlight: ReturnType<typeof playSharedCoverFlight> = null;
-let releaseFlightCover: (() => void) | undefined;
-let openFrameId = 0;
 let hiddenStackEl: HTMLElement | null = null;
-let releaseHeldCover: (() => void) | undefined;
-let afterReturn: (() => void) | undefined;
-let backRequested = false;
-let backTimer: number | undefined;
-let gestureStart: number | null = null;
-
-function cancelOpenFrame() {
-  if (!openFrameId) return;
-  window.cancelAnimationFrame(openFrameId);
-  openFrameId = 0;
-}
 
 // 面包屑链路
 const breadcrumbs = computed(() => {
@@ -1107,18 +1069,6 @@ function toggleCollectionSelection(id: string) {
 }
 
 // 封面与飞行动画
-function holdCover() {
-  if (!leadCoverUrl.value || releaseHeldCover) return;
-  heldCover.value = leadCoverUrl.value;
-  releaseHeldCover = retainBookCover(heldCover.value);
-}
-
-function clearHeldCover() {
-  heldCover.value = null;
-  releaseHeldCover?.();
-  releaseHeldCover = undefined;
-}
-
 function restoreHiddenStack() {
   hiddenStackEl?.classList.remove('is-flight-hidden');
   hiddenStackEl = null;
@@ -1132,238 +1082,106 @@ function hideCardStack(cardCover: HTMLElement) {
   hiddenStackEl = stackEl;
 }
 
-function stopCoverFlight() {
-  cancelOpenFrame();
-  coverFlight?.cancel();
-  coverFlight = null;
-  releaseFlightCover?.();
-  releaseFlightCover = undefined;
-  restoreHiddenStack();
-}
-
-function launchCoverFlight(
-  direction: 'open' | 'close',
-  targetRect?: DOMRect | null,
-  options?: { paused?: boolean; startTime?: number; duration?: number }
-) {
-  stopCoverFlight();
-  const layer = layerEl.value;
-  const cardCover = origin?.isConnected ? origin : null;
-  const detailCover = heroCoverEl.value;
-  if (!layer || !cardCover || !detailCover) return;
-
-  if (direction === 'open') {
-    const fromRect = cardCover.getBoundingClientRect();
-    const toRect = targetRect ?? detailCover.getBoundingClientRect();
-    if (!fromRect.width || !fromRect.height || !toRect.width || !toRect.height) return;
-    const flying = playSharedCoverFlight({
-      source: cardCover,
-      target: detailCover,
-      layer,
-      overlaySource: cardCover,
-      overlayDirection: 'out',
-      fromRect,
-      toRect,
-      duration: options?.duration ?? DETAIL_OPEN_DURATION,
-      easing: DETAIL_OPEN_EASE,
-      shadowBox: isAndroid ? DETAIL_COVER_SHADOW_ANDROID : DETAIL_COVER_SHADOW_DESKTOP,
-      shadowOpacityFrom: 0,
-      shadowOpacityTo: 1,
-      placeholder: 'source',
-      paused: options?.paused,
-      startTime: options?.startTime
-    });
-    if (!flying) return;
-    hideCardStack(cardCover);
-    const img = detailCover.querySelector('img');
-    releaseFlightCover = retainBookCover(img?.currentSrc || img?.src || leadCoverUrl.value);
-    coverFlight = flying;
-    void flying.finished.finally(() => {
-      if (coverFlight === flying) {
-        coverFlight = null;
-        releaseFlightCover?.();
-        releaseFlightCover = undefined;
-        restoreHiddenStack();
-      }
-    });
-    return;
-  }
-
-  const fromRect = detailCover.getBoundingClientRect();
-  const toRect = cardCover.getBoundingClientRect();
-  const viewportHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
-  if (fromRect.bottom <= 0 || fromRect.top >= viewportHeight || !toRect.width || !toRect.height) return;
-  const flying = playSharedCoverFlight({
-    source: detailCover,
-    target: cardCover,
-    layer,
-    cloneElement: detailCover,
-    overlaySource: cardCover,
-    overlayDirection: 'in',
-    fromRect,
-    toRect,
-    duration: options?.duration ?? DETAIL_CLOSE_DURATION,
-    easing: DETAIL_CLOSE_EASE,
-    shadowBox: isAndroid ? DETAIL_COVER_SHADOW_ANDROID : DETAIL_COVER_SHADOW_DESKTOP,
-    shadowOpacityFrom: 1,
-    shadowOpacityTo: 0,
-    placeholder: 'target',
-    paused: options?.paused,
-    startTime: options?.startTime
-  });
-  if (!flying) return;
-  hideCardStack(cardCover);
-  const img = detailCover.querySelector('img');
-  releaseFlightCover = retainBookCover(img?.currentSrc || img?.src || leadCoverUrl.value);
-  coverFlight = flying;
-  void flying.finished.finally(() => {
-    if (coverFlight === flying) {
-      coverFlight = null;
-      releaseFlightCover?.();
-      releaseFlightCover = undefined;
-      restoreHiddenStack();
-    }
-  });
-}
-
-function readHistoryId(state: unknown = window.history.state) {
-  return state && typeof state === 'object' && 'homuraCollectionDetail' in state && typeof state.homuraCollectionDetail === 'string'
-    ? state.homuraCollectionDetail : null;
-}
-
 function collectGhostCovers(): HTMLElement[] {
   return Array.from(layerEl.value?.querySelectorAll<HTMLElement>('.collection-detail-cover-ghost') ?? []);
 }
 
-function measure() {
-  return measureDetailAnchor(origin?.isConnected ? origin : null);
-}
-
-function finishMotion() {
-  cancelOpenFrame();
-  const transition = motion;
-  motion = null;
-  const wasOpening = !!activeId.value && !returning.value;
-  gestureStart = null;
-  preparing.value = false;
-  settled.value = wasOpening;
-  if (wasOpening && transition) {
-    // 先让 Vue 落地可见态，再释放动画末帧，避免交接瞬间闪隐。
-    void nextTick(() => {
-      transition.destroy();
-      if (!props.blocked && activeId.value && !returning.value) backEl.value?.focus({ preventScroll: true });
-    });
-  } else {
-    transition?.destroy();
-  }
-  if (!returning.value) return;
-
-  stopCoverFlight();
-  cancelTouchCandidate();
-  returning.value = false;
-  window.clearTimeout(backTimer);
-  backRequested = false;
-  moreMenuOpen.value = false;
-  closeSelection();
-  resetSearchState();
-  resetScrollHeader();
-  activeId.value = null;
-  clearHeldCover();
-  origin = null;
-  const focusTarget = trigger;
-  trigger = null;
-  emit('detail-change', false);
-  const navigate = afterReturn;
-  afterReturn = undefined;
-  if (navigate) navigate();
-  else if (focusTarget?.isConnected) void nextTick(() => focusTarget.focus({ preventScroll: true }));
-}
-
-function startMotion(progress: 0 | 1, anchor = measure(), opening = false) {
-  if (motion || !clipEl.value || !surfaceEl.value || !pageEl.value) return motion;
-  const backLayer = isCompact.value ? null : resolveDetailBackLayer(origin?.isConnected ? origin : null, isAndroid);
-  const ghosts = collectGhostCovers();
-  if (opening) {
-    if (!anchor) return null;
-    motion = createDetailTransition({
-      clip: clipEl.value,
-      clipFrame: clipFrameEl.value,
-      scrim: scrimEl.value,
-      surface: surfaceEl.value,
-      detail: pageEl.value,
-      ghosts,
-      backLayer,
-      anchor,
-      initialProgress: progress,
-      onInterrupted: finishMotion,
-      opening: true,
-      lowPower: isAndroid
-    });
-    return motion;
-  }
-  const canMorphBack = !!anchor && isHeroCoverVisible(heroCoverEl.value);
-  motion = canMorphBack
-    ? createDetailTransition({
-        clip: clipEl.value,
-        clipFrame: clipFrameEl.value,
-        scrim: scrimEl.value,
-        surface: surfaceEl.value,
-        detail: pageEl.value,
-        ghosts,
-        backLayer,
-        anchor,
-        initialProgress: progress,
-        onInterrupted: finishMotion,
-        opening: false,
-        lowPower: isAndroid
-      })
-    : createDetailFallbackTransition({
-        clip: clipEl.value,
-        scrim: scrimEl.value,
-        backLayer,
-        initialProgress: progress,
-        onInterrupted: finishMotion,
-        lowPower: isAndroid
-      });
-  return motion;
-}
-
-function enter(id: string, animate: boolean) {
-  cancelOpenFrame();
-  const anchor = measure();
-  preparing.value = animate && !!anchor;
-  settled.value = !preparing.value;
-  actionError.value = '';
-  moreMenuOpen.value = false;
-  cancelTouchCandidate();
-  closeSelection();
-  resetSearchState();
-  resetScrollHeader();
-  activeId.value = id;
-  emit('detail-change', true);
-  void nextTick(() => {
-    if (activeId.value !== id || returning.value) return;
-    const targetCoverRect = preparing.value ? heroCoverEl.value?.getBoundingClientRect() ?? null : null;
-    const opening = preparing.value ? startMotion(1, anchor, true) : null;
-    if (opening) {
-      launchCoverFlight('open', targetCoverRect, { paused: true });
-      preparing.value = false;
-      // 等浏览器提交首帧布局与合成层后，再按同一时间轴同步拉起容器展开与封面飞行，避免首帧卡顿吞帧。
-      openFrameId = window.requestAnimationFrame(() => {
-        openFrameId = 0;
-        if (activeId.value !== id || returning.value || motion !== opening) return;
-        const syncStart = typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined;
-        opening.playTo(0, finishMotion, undefined, syncStart);
-        coverFlight?.play(syncStart);
-      });
-    } else {
-      preparing.value = false;
-      settled.value = true;
-      if (!props.blocked) backEl.value?.focus({ preventScroll: true });
+const detailSurface = useDetailSurface({
+  refs: {
+    layerEl,
+    scrimEl,
+    clipFrameEl,
+    clipEl,
+    surfaceEl,
+    pageEl,
+    heroCoverEl,
+    backEl
+  },
+  historyKey: 'homuraCollectionDetail',
+  historyPushWarn: '[HOMURA] 写入书库详情历史失败',
+  historyBackWarn: '[HOMURA] 返回书架历史失败',
+  historyClearWarn: '[HOMURA] 清除书库详情历史失败',
+  historyReplaceWarn: '[HOMURA] 更新书库详情历史失败',
+  scrollLockClass: 'collection-detail-scroll-locked',
+  isCompact,
+  isBlocked: () => props.blocked,
+  isBusy: () => busy.value,
+  isActive: () => !!activeId.value,
+  isScrollLocked: () => !!collection.value,
+  getActiveId: () => activeId.value,
+  getCoverUrl: () => leadCoverUrl.value,
+  getGhosts: collectGhostCovers,
+  hasParentNavigation: () => !!(collection.value?.parentId && shelf.collectionsById.has(collection.value.parentId)),
+  canDismissWhenBackIdle: () => !pendingShelfDialog.value,
+  canStartPredictiveBack: () => !collection.value?.parentId && !selecting.value && !moreMenuOpen.value,
+  onDetailChange: open => emit('detail-change', open),
+  onFlightStart: hideCardStack,
+  onFlightEnd: restoreHiddenStack,
+  onBeforeEnter: id => {
+    actionError.value = '';
+    moreMenuOpen.value = false;
+    cancelTouchCandidate();
+    closeSelection();
+    resetSearchState();
+    resetScrollHeader();
+    activeId.value = id;
+  },
+  onAfterEnterTick: () => observeLoadMore(),
+  onBeforeDismissBack: () => {
+    if (moreMenuOpen.value) {
+      moreMenuOpen.value = false;
+      return true;
     }
-    observeLoadMore();
-  });
-}
+    if (selecting.value) {
+      closeSelection();
+      return true;
+    }
+    return false;
+  },
+  onBeforeGestureStart: () => {
+    moreMenuOpen.value = false;
+  },
+  onBeforeClose: () => {
+    moreMenuOpen.value = false;
+    cancelTouchCandidate();
+    closeSelection();
+  },
+  onClosed: () => {
+    cancelTouchCandidate();
+    moreMenuOpen.value = false;
+    closeSelection();
+    resetSearchState();
+    resetScrollHeader();
+    activeId.value = null;
+  },
+  onBackFallback: () => {
+    const parentId = collection.value?.parentId;
+    if (parentId && shelf.collectionsById.has(parentId)) {
+      navigateToCollection(parentId, false);
+      return true;
+    }
+    return false;
+  },
+  onHistoryRestore: id => {
+    if (id && shelf.collectionsById.has(id)) {
+      if (activeId.value) navigateToCollection(id, false);
+      else detailSurface.enter(id, false);
+    } else if (activeId.value) {
+      detailSurface.closeToCover();
+    }
+  }
+});
+
+const {
+  preparing,
+  settled,
+  returning,
+  heldCover,
+  dismissBack,
+  leaveDetail,
+  canUsePredictiveBack,
+  onPredictiveBack
+} = detailSurface;
 
 function open(id: string, cover: HTMLElement | null = null, focusTarget: HTMLElement | null = null) {
   if (!shelf.collectionsById.has(id) || props.blocked) return;
@@ -1371,182 +1189,26 @@ function open(id: string, cover: HTMLElement | null = null, focusTarget: HTMLEle
     navigateToCollection(id);
     return;
   }
-  origin = cover;
-  trigger = focusTarget;
-  try {
-    window.history.pushState({ ...window.history.state, homuraCollectionDetail: id }, '');
-  } catch (error) {
-    console.warn('[HOMURA] 写入书库详情历史失败', error);
-  }
-  enter(id, true);
+  detailSurface.openWithHistory(id, cover, focusTarget);
 }
 
 function navigateToCollection(id: string, pushHistory = true) {
   if (!shelf.collectionsById.has(id) || id === activeId.value || returning.value) return;
-  stopCoverFlight();
+  detailSurface.stopCoverFlight();
   cancelTouchCandidate();
   moreMenuOpen.value = false;
   closeSelection();
   resetSearchState();
   resetScrollHeader();
   actionError.value = '';
-  clearHeldCover();
+  detailSurface.clearHeldCover();
   activeId.value = id;
-  if (pushHistory) {
-    try {
-      window.history.pushState({ ...window.history.state, homuraCollectionDetail: id }, '');
-    } catch (error) {
-      console.warn('[HOMURA] 写入子书库历史失败', error);
-    }
-  }
+  if (pushHistory) detailSurface.pushHistoryId(id);
   pageEl.value?.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function openSubCollection(id: string) {
   navigateToCollection(id, true);
-}
-
-function closeToCover() {
-  if (!activeId.value || returning.value) return;
-  cancelOpenFrame();
-  const fromGesture = gestureStart !== null && !!motion;
-  if (!fromGesture) {
-    stopCoverFlight();
-    if (motion) {
-      motion.destroy();
-      motion = null;
-    }
-  }
-  moreMenuOpen.value = false;
-  cancelTouchCandidate();
-  closeSelection();
-  holdCover();
-  returning.value = true;
-  const closing = startMotion(0);
-  if (closing) {
-    const currentProgress = fromGesture ? closing.pause() : 0;
-    const settleDuration = fromGesture
-      ? Math.max(220, Math.round(Math.max(0, 1 - currentProgress) * DETAIL_CLOSE_DURATION))
-      : undefined;
-    const syncStart = typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined;
-    closing.playTo(1, finishMotion, settleDuration, syncStart);
-    if (!closing.isFallback) {
-      if (fromGesture && coverFlight) coverFlight.playTo(1, settleDuration, syncStart);
-      else launchCoverFlight('close', undefined, { duration: settleDuration, startTime: syncStart });
-    }
-  } else finishMotion();
-}
-
-function dismissBack() {
-  if (!activeId.value) return false;
-  if (moreMenuOpen.value) {
-    moreMenuOpen.value = false;
-    return true;
-  }
-  if (selecting.value) {
-    closeSelection();
-    return true;
-  }
-  if (props.blocked || busy.value || preparing.value || !settled.value || returning.value || backRequested || pendingShelfDialog.value) return true;
-  if (readHistoryId() === activeId.value) {
-    backRequested = true;
-    try { window.history.back(); } catch (error) {
-      console.warn('[HOMURA] 返回书架历史失败', error);
-    }
-    backTimer = window.setTimeout(() => {
-      if (!backRequested) return;
-      backRequested = false;
-      const parentId = collection.value?.parentId;
-      if (parentId && shelf.collectionsById.has(parentId)) {
-        navigateToCollection(parentId, false);
-        return;
-      }
-      if (readHistoryId() === activeId.value) {
-        const state = { ...window.history.state };
-        delete state.homuraCollectionDetail;
-        try { window.history.replaceState(state, ''); } catch (error) {
-          console.warn('[HOMURA] 清除书库详情历史失败', error);
-        }
-      }
-      closeToCover();
-    }, 600);
-  } else {
-    const parentId = collection.value?.parentId;
-    if (parentId && shelf.collectionsById.has(parentId)) {
-      navigateToCollection(parentId, false);
-    } else {
-      closeToCover();
-    }
-  }
-  return true;
-}
-
-function leaveDetail(navigate: () => void) {
-  if (!activeId.value) return false;
-  if (busy.value || preparing.value || !settled.value || returning.value || pendingShelfDialog.value) return true;
-  moreMenuOpen.value = false;
-  closeSelection();
-  afterReturn = navigate;
-  closeToCover();
-  return true;
-}
-
-function restoreFromHistory() {
-  window.clearTimeout(backTimer);
-  backRequested = false;
-  const id = readHistoryId();
-  if (id && id === activeId.value) {
-    if (returning.value) {
-      returning.value = false;
-      afterReturn = undefined;
-      clearHeldCover();
-      motion?.playTo(0, finishMotion);
-    }
-    return;
-  }
-  if (id && shelf.collectionsById.has(id)) {
-    if (activeId.value) navigateToCollection(id, false);
-    else enter(id, false);
-  } else if (activeId.value) {
-    closeToCover();
-  }
-}
-
-function canUsePredictiveBack() {
-  return !!activeId.value && settled.value && !preparing.value && !collection.value?.parentId && !props.blocked && !busy.value
-    && !pendingShelfDialog.value && !backRequested && !returning.value && !selecting.value && !moreMenuOpen.value;
-}
-
-function onPredictiveBack(event: NativeBackEvent) {
-  if (event.phase === 'invoked') {
-    dismissBack();
-  } else if (canUsePredictiveBack()) {
-    if (event.phase === 'started') {
-      moreMenuOpen.value = false;
-      const started = startMotion(0);
-      gestureStart = started?.pause() ?? null;
-      if (started && !started.isFallback && gestureStart !== null) {
-        holdCover();
-        launchCoverFlight('close', undefined, { paused: true });
-        coverFlight?.seek(gestureStart);
-      }
-    } else if (event.phase === 'progressed' && gestureStart !== null) {
-      const nextProgress = scalePredictiveBackProgress(event.progress ?? 0, gestureStart);
-      motion?.seek(nextProgress);
-      coverFlight?.seek(nextProgress);
-    } else if (event.phase === 'cancelled' && gestureStart !== null) {
-      const currentProgress = motion?.pause() ?? 0;
-      gestureStart = null;
-      const cancelDuration = Math.max(160, Math.round(currentProgress * DETAIL_OPEN_DURATION));
-      const syncStart = typeof document.timeline?.currentTime === 'number' ? document.timeline.currentTime : undefined;
-      motion?.playTo(0, () => {
-        stopCoverFlight();
-        clearHeldCover();
-        finishMotion();
-      }, cancelDuration, syncStart);
-      coverFlight?.playTo(0, cancelDuration, syncStart);
-    }
-  }
 }
 
 // 顶栏滚动、胶囊动效与交互操作
@@ -2148,9 +1810,9 @@ async function deleteCurrentCollection() {
   });
   if (deleted) {
     const parentId = item.parentId;
-    if (readHistoryId() === item.id) dismissBack();
+    if (detailSurface.readHistoryId() === item.id) dismissBack();
     else if (parentId && shelf.collectionsById.has(parentId)) navigateToCollection(parentId, false);
-    else closeToCover();
+    else detailSurface.closeToCover();
   }
 }
 
@@ -2189,12 +1851,6 @@ function observeLoadMore() {
   if (loadMoreSentinel.value && renderedBooks.value.length < displayBooks.value.length) {
     loadMoreObserver.observe(loadMoreSentinel.value);
   }
-}
-
-function onWindowResize() {
-  if (!activeId.value) return;
-  stopCoverFlight();
-  if (motion && (settled.value === false || returning.value)) finishMotion();
 }
 
 watch(pillMode, mode => {
@@ -2270,37 +1926,26 @@ watch([renderedBooks, viewMode, settled], ([list, mode, isSettled]) => {
 }, { immediate: true });
 watch(loadMoreSentinel, observeLoadMore, { flush: 'post' });
 watch(collection, value => {
-  document.documentElement.classList.toggle('collection-detail-scroll-locked', !!value);
-  if (activeId.value && !value && !returning.value && !busy.value) closeToCover();
+  if (activeId.value && !value && !returning.value && !busy.value) detailSurface.closeToCover();
 });
 watch(() => shelf.collections, () => {
-  if (!activeId.value && !props.blocked && readHistoryId()) restoreFromHistory();
+  if (!activeId.value && !props.blocked && detailSurface.readHistoryId()) detailSurface.restoreFromHistory();
 });
 
 onMounted(() => {
   document.addEventListener('click', onDocumentClick, true);
-  window.addEventListener('popstate', restoreFromHistory);
   window.addEventListener('keydown', onKeydown);
-  window.addEventListener('resize', onWindowResize);
-  restoreFromHistory();
 });
 
 onBeforeUnmount(() => {
-  window.clearTimeout(backTimer);
   if (swallowClickTimer !== null) window.clearTimeout(swallowClickTimer);
   cancelTouchCandidate();
   cancelPillSpring?.();
   cancelBooksHeightAnim();
-  document.documentElement.classList.remove('collection-detail-scroll-locked');
   document.removeEventListener('click', onDocumentClick, true);
-  window.removeEventListener('popstate', restoreFromHistory);
   window.removeEventListener('keydown', onKeydown);
-  window.removeEventListener('resize', onWindowResize);
   loadMoreObserver?.disconnect();
   loadMoreObserver = null;
-  stopCoverFlight();
-  motion?.destroy();
-  clearHeldCover();
 });
 
 defineExpose({ open, dismissBack, leaveDetail, canUsePredictiveBack, onPredictiveBack });

@@ -139,18 +139,18 @@ homura-reader/
 │   │   ├── parsers.ts / epubParser.ts / epubType.ts / epubColumns.ts / epubCss.ts / epubLinks.ts
 │   │   ├── pagination.ts / readerLayout.ts / systemFonts.ts / pageTurn.ts / pageTurnWebGL.ts / pageSnapshot.ts / readerImagePreview.ts
 │   │   ├── pdf.ts / pdfOutline.ts / mobi.ts / markdown.ts / textEncoding.ts
-│   │   ├── storage.ts / bookStorage.ts / managedBook.ts / smartStorage.ts / nativeMetadata.ts / nativeStorage.ts / nativeReference.ts / opfs.ts / restore.ts / progress.ts
+│   │   ├── storage.ts / bookRepository.ts / bookSourceOpen.ts / importPipeline.ts / managedBook.ts / smartStorage.ts / smartStorageRuntime.ts / nativeMetadata.ts / nativeStorage.ts / nativeReference.ts / opfs.ts / progress.ts
 │   │   ├── nativeRuntime.ts / nativeArchive.ts / nativeImport.ts / coverThumb.ts
 │   │   ├── collections.ts / collectionReading.ts / bookTitles.ts / shelfSections.ts
-│   │   ├── syncModel.ts / syncIdentity.ts / syncSnapshot.ts / syncEngine.ts / syncPersistence.ts / webdav.ts / webdavBooks.ts / remoteBooks.ts / remoteBookSource.ts / remoteZip.ts / rangeBook.ts
+│   │   ├── syncModel.ts / syncIdentity.ts / syncSnapshot.ts / syncEngine.ts / syncPersistence.ts / webdav.ts / webdavBooks.ts / remoteBooks.ts / remoteBookSource.ts / remoteZip.ts
 │   │   ├── backgroundStorage.ts / backgroundEncoder.worker.ts
 │   │   ├── runtimeLogs.ts / runtimeLogExport.ts
 │   │   └── updates.ts / updateDownload.ts / external.ts / readerGestures.ts / archiveAccess.ts / sanitize.ts 等
 │   ├── locales/                # 界面文案：中文原文作 key，en / ja 覆盖
-│   ├── composables/            # 19 个：useImporter / useViewport / useShortcuts / useSheetDrag / useSheetSpring / useI18n /
+│   ├── composables/            # 20 个：useImporter / useViewport / useShortcuts / useSheetDrag / useSheetSpring / useI18n /
 │   │                           # useShelfDialogs / useScrollBounce / useDuplicateImport /
 │   │                           # useReaderBackDismiss / useAndroidBackExit / useSettingsTransition /
-│   │                           # useVolumeKeys / usePanelResizeTransition / useSpringExpand /
+│   │                           # useDetailSurface / useVolumeKeys / usePanelResizeTransition / useSpringExpand /
 │   │                           # useReaderChromeContrast / useVisibleBookCover / useBackground
 │   └── components/             # 65 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
 │                               # ReaderModal、PaginatedView、WebtoonView、ReaderImagePreview、DesktopIsland、SettingsView、BackgroundSettings 等

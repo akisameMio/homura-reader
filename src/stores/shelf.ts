@@ -11,20 +11,13 @@ import { computed, onScopeDispose, shallowReactive, shallowRef, ref, watch } fro
 import { assignImportedFolders, collectionNameError, moveCollectionBooks, restoreCollections, type ImportFolder } from '../services/collections.ts';
 import { prewarmBookTitleKeys, sortShelfBooks } from '../services/bookTitles.ts';
 import { shelfCategoryFilters, shelfFormatFilters, shelfSortOptions, shelfStatusFilters } from '../services/shelfSections.ts';
-import { HomuraStore, type BookCovers } from '../services/storage.ts';
-import { toBookMetadata } from '../services/bookMetadata.ts';
-import { restoreLibrary, persistBook, persistBooks } from '../services/restore.ts';
+import { bookRepository, toBookMetadata, type BookCovers } from '../services/bookRepository.ts';
 import { loadProgressMap } from '../services/progress.ts';
 import { createDemoManga, createDemoNovel } from '../services/demo.ts';
 import { forgetBookCover, forgetBookCovers, hasPendingBookCovers, hasStoredBookCover, prepareBookCover, replaceBookCover, retireBookCover, subscribeBookCovers } from '../services/bookCover.ts';
 import { createCoverThumbnail } from '../services/coverThumb.ts';
 import { normalizeRemoteBookSource, remoteBookId } from '../services/remoteBookSource.ts';
 import { runShelfMutation } from '../services/mutationQueue.ts';
-import { releaseUnusedReferences } from '../services/bookStorage.ts';
-import { nativeReferencesOf } from '../services/nativeReference.ts';
-import { forgetSmartReading } from '../services/smartStorageRuntime.ts';
-import { remoteRangeCache } from '../services/remoteRangeCache.ts';
-import { clearDailyReadingEntries } from '../services/readingStats.ts';
 import type { Book, BookMetadata, BookSource, Collection, ImportEntry, ReadingProgress } from '../types.ts';
 
 const HIDDEN_REMOTE_KEY = 'homura_hidden_remote_books';
@@ -146,7 +139,7 @@ export const useShelfStore = defineStore('shelf', () => {
   function updateCollections(change: (current: Collection[]) => Collection[]) {
     return runCollectionMutation(async () => {
       const next = change(collections.value);
-      collections.value = await HomuraStore.saveCollections(next);
+      collections.value = await bookRepository.saveCollections(next);
       error.value = '';
     }).catch(err => {
       error.value = err.message || t('书库保存失败，请重试');
@@ -220,7 +213,7 @@ export const useShelfStore = defineStore('shelf', () => {
   async function addBook(book: Book, source: BookSource, options: { onSaved?: (book: Book) => unknown | Promise<unknown>; [key: string]: unknown } = {}) {
     if (!source) throw new Error(t('缺少原文件来源'));
     try {
-      const result = await persistBook(book, source, options);
+      const result = await bookRepository.persistBook(book, source, options);
       if (options.onSaved) {
         try {
           await options.onSaved(book);
@@ -289,7 +282,7 @@ export const useShelfStore = defineStore('shelf', () => {
       if (!isCurrent()) return empty;
       let added = 0;
       if (toAdd.length) {
-        const result = await persistBooks(toAdd);
+        const result = await bookRepository.persistBooks(toAdd);
         if (result.saved.length) {
           added = result.saved.length;
           library.value = [
@@ -307,7 +300,7 @@ export const useShelfStore = defineStore('shelf', () => {
   async function addBooks(items: ImportEntry[], options: { onSaved?: (book: Book) => unknown | Promise<unknown>; [key: string]: unknown } = {}) {
     if (!items.length) return { saved: [], failed: [] };
     try {
-      const result = await persistBooks(items, options);
+      const result = await bookRepository.persistBooks(items, options);
       if (options.onSaved) {
         for (const book of result.saved) {
           try {
@@ -331,28 +324,24 @@ export const useShelfStore = defineStore('shelf', () => {
 
   async function removeBook(id: string) {
     try {
-      await runShelfMutation(() => runCollectionMutation(async () => {
-        const existing = library.value.find(b => b.id === id);
-        const previous = await HomuraStore.getSource(id).catch(() => null) as BookSource | null;
-        await HomuraStore.deleteBook(id);
-        if (previous?.kind === 'webdav' || existing?.remote) {
-          hideRemoteBook(id);
+      await bookRepository.deleteBook(id, {
+        runExclusive: action => runShelfMutation(() => runCollectionMutation(action)),
+        onCommitted: ({ previous }) => {
+          const existing = library.value.find(b => b.id === id);
+          if (previous?.kind === 'webdav' || existing?.remote) {
+            hideRemoteBook(id);
+          }
+          sampleSources.delete(id);
+          library.value = library.value.filter(b => b.id !== id);
+          collections.value = moveCollectionBooks(collections.value, [id], null);
+          forgetBookCover(id);
+          if (progressMap.value[id]) {
+            const next = { ...progressMap.value };
+            delete next[id];
+            progressMap.value = next;
+          }
         }
-        sampleSources.delete(id);
-        library.value = library.value.filter(b => b.id !== id);
-        collections.value = moveCollectionBooks(collections.value, [id], null);
-        forgetBookCover(id);
-        if (progressMap.value[id]) {
-          const next = { ...progressMap.value };
-          delete next[id];
-          progressMap.value = next;
-        }
-        await Promise.allSettled([
-          forgetSmartReading(id),
-          releaseUnusedReferences(nativeReferencesOf(previous)),
-          remoteRangeCache.evictBook(id)
-        ]);
-      }));
+      });
     } catch (err) {
       error.value = (err as Error).message || t('移除书本失败，请重试');
       console.error('[HOMURA] 移除书本失败', err);
@@ -361,19 +350,18 @@ export const useShelfStore = defineStore('shelf', () => {
   }
 
   async function clearShelf() {
-    return runShelfMutation(() => runCollectionMutation(async () => {
-      // 清空与导入共用互斥队列；清空完成后才允许下一批文件写入存储。
-      const tokens = await HomuraStore.listNativeReferences().catch(() => new Set<string>());
-      await HomuraStore.clear();
-      sampleSources.clear();
-      library.value = [];
-      forgetBookCovers();
-      progressMap.value = {};
-      collections.value = [];
-      activeCollectionId.value = null;
-      error.value = '';
-      await Promise.allSettled([forgetSmartReading(), releaseUnusedReferences(tokens), remoteRangeCache.clear(), clearDailyReadingEntries()]);
-    })).catch(err => {
+    return bookRepository.clearShelf({
+      runExclusive: action => runShelfMutation(() => runCollectionMutation(action)),
+      onCommitted: () => {
+        sampleSources.clear();
+        library.value = [];
+        forgetBookCovers();
+        progressMap.value = {};
+        collections.value = [];
+        activeCollectionId.value = null;
+        error.value = '';
+      }
+    }).catch(err => {
       error.value = err.message || t('清空书架失败，请重试');
       console.warn('[HOMURA] 清空书架失败', err);
       throw err;
@@ -382,7 +370,7 @@ export const useShelfStore = defineStore('shelf', () => {
 
   async function clearProgress() {
     try {
-      await HomuraStore.clearProgress();
+      await bookRepository.clearProgress();
       progressMap.value = {};
     } catch (err) {
       console.error('[HOMURA] 清空阅读进度失败', err);
@@ -392,7 +380,7 @@ export const useShelfStore = defineStore('shelf', () => {
 
   async function resetBookProgress(id: string) {
     return runShelfMutation(async () => {
-      if (!id.startsWith('demo_')) await HomuraStore.deleteProgress(id);
+      if (!id.startsWith('demo_')) await bookRepository.deleteProgress(id);
       if (progressMap.value[id]) {
         const next = { ...progressMap.value };
         delete next[id];
@@ -409,7 +397,7 @@ export const useShelfStore = defineStore('shelf', () => {
       const book = library.value.find(item => item.id === id);
       if (!book) throw new Error(t('书本已从书架移除'));
       const patch: Partial<BookMetadata> = { title, author };
-      if (!id.startsWith('demo_')) await HomuraStore.updateBookMeta(id, patch);
+      if (!id.startsWith('demo_')) await bookRepository.updateBookMeta(id, patch);
       const updated = { ...book, ...patch };
       touchBook(updated);
       void prewarmBookTitleKeys([updated]);
@@ -450,7 +438,7 @@ export const useShelfStore = defineStore('shelf', () => {
         touchBook(book);
         return { ...book, cover: coverFor(book), customCoverBlob: blob };
       }
-      const covers = await HomuraStore.updateBookCover(id, blob);
+      const covers = await bookRepository.updateBookCover(id, blob);
       const updated = updateStoredCover(id, covers, true);
       return updated && { ...updated, cover: coverFor(updated), customCoverBlob: covers.customCoverBlob };
     }) as Promise<Book | undefined>;
@@ -462,7 +450,7 @@ export const useShelfStore = defineStore('shelf', () => {
       if (!book) throw new Error(t('书本已从书架移除'));
       const favorite = change(!!book.favorite);
       if (favorite === !!book.favorite) return favorite;
-      if (!id.startsWith('demo_')) await HomuraStore.updateBookFavorite(id, favorite);
+      if (!id.startsWith('demo_')) await bookRepository.updateBookFavorite(id, favorite);
       library.value = library.value.map(item => item.id === id ? { ...item, favorite } : item);
       return favorite;
     });
@@ -508,7 +496,7 @@ export const useShelfStore = defineStore('shelf', () => {
   }
 
   async function optimizeStoredCover(id: string) {
-    const covers = await HomuraStore.readBookCovers(id);
+    const covers = await bookRepository.readBookCovers(id);
     if (!covers) return true;
     const patch: Partial<BookCovers> = {};
     for (const key of ['coverBlob', 'customCoverBlob'] as const) {
@@ -519,7 +507,7 @@ export const useShelfStore = defineStore('shelf', () => {
       if (thumbnail !== original) patch[key] = thumbnail;
     }
     if (Object.keys(patch).length) {
-      await HomuraStore.updateBookMeta(id, patch);
+      await bookRepository.updateBookMeta(id, patch);
       updateStoredCover(id, { ...covers, ...patch }, false);
     }
     return true;
@@ -589,12 +577,12 @@ export const useShelfStore = defineStore('shelf', () => {
   }
 
   async function loadLibrary() {
-    const restored = await restoreLibrary();
+    const restored = await bookRepository.restoreLibrary();
     progressMap.value = await loadProgressMap();
     if (restored === null) return false;
     sampleSources.clear();
     library.value = restored;
-    collections.value = restoreCollections(await HomuraStore.listCollections(), restored);
+    collections.value = restoreCollections(await bookRepository.listCollections(), restored);
     if (restored.length === 0 && collections.value.length === 0) {
       addSampleBook(createDemoNovel);
       addSampleBook(createDemoManga);
@@ -605,7 +593,7 @@ export const useShelfStore = defineStore('shelf', () => {
 
   async function refreshSyncedMetadata() {
     await Promise.all([collectionQueue, favoriteQueue]);
-    const snapshot = await HomuraStore.readSyncSnapshot();
+    const snapshot = await bookRepository.readSyncSnapshot();
     const favorites = new Map(snapshot.books.map(book => [book.id, !!book.favorite]));
     library.value = library.value.map(book => favorites.has(book.id) ? { ...book, favorite: favorites.get(book.id) } : book);
     progressMap.value = Object.fromEntries(snapshot.progress.map(record => [String(record.id), record]));

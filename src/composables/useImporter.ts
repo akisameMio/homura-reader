@@ -24,7 +24,7 @@ import {
   scanNativeImportPaths
 } from '../services/nativeImport.ts';
 import { pickNativeReferenceFiles, pickNativeReferenceFolder } from '../services/nativeReference.ts';
-import { releaseUnusedReferences } from '../services/bookStorage.ts';
+import { releaseUnusedImportReferences, releaseUnusedReferences } from '../services/bookRepository.ts';
 import {
   runImportPipeline,
   scheduleReferenceFingerprintBackfill,
@@ -131,7 +131,12 @@ export function useImporter() {
     // useImporter 会被 App 与 DragOverlay 分别实例化，锁必须放在模块级；
     // 否则拖拽入口能绕过锁，第二批会覆盖当前进度。
     if (activeImportBatch || importProgress.isRunning || !files.length) {
-      if (!retry && references.length) return runShelfMutation(() => releaseUnkept(references));
+      if (!retry && references.length) {
+        const retryTokens = new Set((importProgress.retryFiles as ImportFile[]).map(file => file.nativeReference));
+        return releaseUnusedImportReferences(references.filter(token => !retryTokens.has(token))).catch(error => {
+          console.warn('[HOMURA] 释放未使用的导入授权失败', error);
+        });
+      }
       return;
     }
 

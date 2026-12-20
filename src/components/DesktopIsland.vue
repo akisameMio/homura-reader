@@ -246,8 +246,7 @@ import {
 } from 'vue';
 import { useImportProgressStore } from '../stores/importProgress.ts';
 import { useUpdateStore } from '../stores/updates.ts';
-import { releaseUnusedReferences } from '../services/bookStorage.ts';
-import { runShelfMutation } from '../services/mutationQueue.ts';
+import { releaseUnusedImportReferences } from '../services/bookRepository.ts';
 import { useShelfDialogs } from '../composables/useShelfDialogs.ts';
 import { usePanelResizeTransition } from '../composables/usePanelResizeTransition.ts';
 import { DUPLICATE_SKIP_ALL, useDuplicateImport } from '../composables/useDuplicateImport.ts';
@@ -492,7 +491,7 @@ function finishImportDismissal() {
     const references = files.flatMap(file => file.nativeReference ? [file.nativeReference] : []);
     importProgress.dismiss();
     if (references.length) {
-      void runShelfMutation(() => releaseUnusedReferences(references)).catch(error => {
+      void releaseUnusedImportReferences(references).catch(error => {
         console.warn('[HOMURA] 释放未使用的导入授权失败', error);
       });
     }
