@@ -42,7 +42,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef, watch, type PropType } from 'vue';
 import { useI18n } from '../composables/useI18n.ts';
 import { WebDavBooksClient, type DavEntry } from '../services/webdavBooks.ts';
 import { normalizeWebDavUrl } from '../services/webdav.ts';
@@ -55,9 +55,22 @@ import { formatBytes } from '../services/platform.ts';
 import MdIcon from './MdIcon.vue';
 import { toast } from '../services/toast.ts';
 
+export interface WebDavBrowserPreview {
+  loaded: boolean;
+  busy?: boolean;
+  error?: string;
+  directory?: string;
+  entries?: DavEntry[];
+  openingName?: string;
+  adding?: boolean;
+  addingHref?: string;
+  shelvedHrefs?: string[];
+}
+
 const props = defineProps({
   url: { type: String, required: true }, username: { type: String, default: '' },
-  password: { type: String, default: '' }, disabled: { type: Boolean, default: false }, trust: Object
+  password: { type: String, default: '' }, disabled: { type: Boolean, default: false }, trust: Object,
+  preview: { type: Object as PropType<WebDavBrowserPreview | null>, default: null }
 });
 const emit = defineEmits(['busy']);
 const { t } = useI18n();
@@ -78,7 +91,11 @@ const addingHref = ref('');
 const saving = ref(false);
 const entryIds = shallowRef(new Map<string, string>());
 const shelfIds = computed(() => new Set(shelf.library.map(book => book.id)));
-const isShelved = (entry: DavEntry) => shelfIds.value.has(entryIds.value.get(entry.href) || '');
+const isShelved = (entry: DavEntry) => (
+  props.preview
+    ? Boolean(props.preview.shelvedHrefs?.includes(entry.href))
+    : shelfIds.value.has(entryIds.value.get(entry.href) || '')
+);
 let client: WebDavBooksClient | null = null;
 let generation = 0;
 let unmounted = false;
@@ -89,18 +106,46 @@ const pathLabel = computed(() => {
 });
 function setBusy(value: boolean) { busy.value = value; if (!unmounted) emit('busy', value); }
 function cancel() {
+  if (props.preview) {
+    busy.value = false;
+    openingName.value = '';
+    adding.value = false;
+    addingHref.value = '';
+    toast.info(t('预览操作：已取消模拟读取'));
+    return;
+  }
   generation++;
   client?.close(); client = null;
   setBusy(false); openingName.value = ''; adding.value = false; addingHref.value = '';
 }
 function reset() { cancel(); page.value = 1; entries.value = []; directory.value = ''; loaded.value = false; error.value = ''; }
-watch(() => [props.url, props.username, props.password, props.trust], reset);
+watch(
+  () => props.preview,
+  preview => {
+    if (!preview) return;
+    loaded.value = preview.loaded;
+    busy.value = Boolean(preview.busy);
+    error.value = preview.error ?? '';
+    directory.value = preview.directory ?? props.url;
+    entries.value = preview.entries ?? [];
+    openingName.value = preview.openingName ?? '';
+    adding.value = Boolean(preview.adding);
+    addingHref.value = preview.addingHref ?? '';
+    page.value = 1;
+  },
+  { immediate: true, deep: true }
+);
+watch(() => [props.url, props.username, props.password, props.trust], () => {
+  if (props.preview) return;
+  reset();
+});
 onBeforeUnmount(() => {
   unmounted = true;
   // 允许已点击的「添加到书架」在切回书架后继续落盘，避免页面切换误杀入架任务。
-  if (!adding.value) cancel();
+  if (!adding.value && !props.preview) cancel();
 });
 watch(visibleEntries, async visible => {
+  if (props.preview) return;
   const currentEntries = entries.value;
   const currentRoot = props.url;
   const pairs = await Promise.all(visible.filter(entry => canReadRemote(entry)).map(async entry => {
@@ -113,6 +158,10 @@ function createClient() {
   return new WebDavBooksClient({ url: props.url, username: props.username, password: props.password });
 }
 async function browse(href: string) {
+  if (props.preview) {
+    toast.info(t('预览操作：浏览远程目录（未发起请求）'));
+    return;
+  }
   if (busy.value || props.disabled) return;
   const token = ++generation;
   setBusy(true); error.value = '';
@@ -132,6 +181,10 @@ function up() {
   if (!atRoot.value) void browse(new URL('../', directory.value).href);
 }
 async function add(entry: DavEntry) {
+  if (props.preview) {
+    toast.info(t('预览操作：添加到书架（未改动书架）'));
+    return;
+  }
   if (busy.value || props.disabled || isShelved(entry)) return;
   const token = ++generation;
   setBusy(true); error.value = ''; openingName.value = entry.name; adding.value = true; addingHref.value = entry.href;
@@ -164,6 +217,10 @@ async function add(entry: DavEntry) {
 }
 
 async function read(entry: DavEntry) {
+  if (props.preview) {
+    toast.info(t('预览操作：在线阅读（未打开阅读器）'));
+    return;
+  }
   if (busy.value || props.disabled || reader.openingBook) return;
   const token = ++generation;
   setBusy(true); error.value = ''; openingName.value = entry.name;

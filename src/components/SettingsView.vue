@@ -1092,6 +1092,7 @@
               </section>
               <component :is="DevToastPreview" v-if="DevToastPreview" />
               <component :is="DevFlowPreviews" v-if="DevFlowPreviews" />
+              <component :is="DevSecondaryPreviews" v-if="DevSecondaryPreviews" />
             </template>
           </div>
           </div>
@@ -1332,6 +1333,9 @@ const DevToastPreview = import.meta.env.DEV
   : null;
 const DevFlowPreviews = import.meta.env.DEV
   ? defineAsyncComponent(() => import('./DevFlowPreviews.vue'))
+  : null;
+const DevSecondaryPreviews = import.meta.env.DEV
+  ? defineAsyncComponent(() => import('./DevSecondaryPreviews.vue'))
   : null;
 
 const transitionOptions = TRANSITION_OPTIONS;

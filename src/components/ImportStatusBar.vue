@@ -8,13 +8,13 @@
       aria-live="off"
     >
       <div class="px-4 py-2.5">
-        <template v-if="store.status === 'running'">
+        <template v-if="activeStore.status === 'running'">
           <div class="flex items-start gap-3">
             <button type="button" class="import-status-main min-w-0 flex-1" @click="openDetails">
               <span class="flex min-w-0 items-baseline gap-2">
                 <span class="shrink-0 text-[13px] font-semibold">
                   {{ t('导入中') }}
-                  <span class="ml-0.5 font-mono">{{ store.done }} / {{ store.total }}</span>
+                  <span class="ml-0.5 font-mono">{{ activeStore.done }} / {{ activeStore.total }}</span>
                 </span>
                 <span class="shrink-0 rounded-full bg-[var(--md-primary-container)] px-2 py-0.5 text-[11px] font-semibold text-[var(--md-on-primary-container)]">
                   {{ phaseLabel }}
@@ -24,24 +24,24 @@
                 </span>
               </span>
               <span class="mt-1 block min-w-0 truncate text-[11px] text-[var(--md-on-surface-variant)]">
-                {{ t('{0} · 导入到：{1}', { 0: store.currentName || t('准备下一本…'), 1: store.targetLabel }) }}
+                {{ t('{0} · 导入到：{1}', { 0: activeStore.currentName || t('准备下一本…'), 1: activeStore.targetLabel }) }}
               </span>
             </button>
             <button
               type="button"
               class="import-stop-button shrink-0"
-              :disabled="store.cancelRequested"
-              :title="store.cancelRequested ? t('正在停止导入') : t('停止导入')"
-              :aria-label="store.cancelRequested ? t('正在停止导入') : t('停止导入')"
-              @click="store.requestCancel()"
+              :disabled="activeStore.cancelRequested"
+              :title="activeStore.cancelRequested ? t('正在停止导入') : t('停止导入')"
+              :aria-label="activeStore.cancelRequested ? t('正在停止导入') : t('停止导入')"
+              @click="activeStore.requestCancel()"
             >
               <MdIcon name="stop" :size="16" />
-              <span>{{ store.cancelRequested ? t('正在停止…') : t('停止') }}</span>
+              <span>{{ activeStore.cancelRequested ? t('正在停止…') : t('停止') }}</span>
             </button>
           </div>
 
           <div class="mt-2 h-[3px] overflow-hidden rounded-full bg-[var(--md-surface-high)]" aria-hidden="true">
-            <div class="import-bar-fill h-full rounded-full bg-[var(--md-primary)]" :style="{ transform: `scaleX(${store.percent / 100})` }"></div>
+            <div class="import-bar-fill h-full rounded-full bg-[var(--md-primary)]" :style="{ transform: `scaleX(${activeStore.percent / 100})` }"></div>
           </div>
         </template>
 
@@ -52,12 +52,12 @@
                 {{ summaryTitle }}
               </span>
               <span class="mt-1 block truncate font-mono text-[11px] text-[var(--md-on-surface-variant)]">
-                {{ t('{0} · 导入到：{1}', { 0: bytesLabel, 1: store.targetLabel }) }}
+                {{ t('{0} · 导入到：{1}', { 0: bytesLabel, 1: activeStore.targetLabel }) }}
               </span>
             </button>
             <div class="flex shrink-0 items-center gap-1.5">
               <button
-                v-if="store.canRetry"
+                v-if="activeStore.canRetry"
                 type="button"
                 class="import-bar-action import-bar-action--primary"
                 @click="$emit('retry')"
@@ -67,7 +67,7 @@
               <button
                 type="button"
                 class="import-bar-action"
-                @click="store.dismiss()"
+                @click="activeStore.dismiss()"
               >
                 {{ t('关闭') }}
               </button>
@@ -81,7 +81,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch, type PropType } from 'vue';
 import {
   useImportProgressStore,
   importPhaseLabel,
@@ -90,23 +90,49 @@ import {
 import MdIcon from './MdIcon.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
+export interface ImportStatusBarSource {
+  status: string;
+  expanded: boolean;
+  total: number;
+  done: number;
+  percent: number;
+  bytesTotal: number;
+  bytesDone: number;
+  currentName: string;
+  phase: string;
+  saved: number;
+  skipped: number;
+  failed: number;
+  targetLabel: string;
+  cancelRequested: boolean;
+  canRetry: boolean;
+  isAutoDismissable: boolean;
+  requestCancel: () => void;
+  toggleExpanded: (value?: boolean) => void;
+  dismiss: () => void;
+}
+
 const { t } = useI18n();
 
+const props = defineProps({
+  source: { type: Object as PropType<ImportStatusBarSource | null>, default: null }
+});
 defineEmits(['retry']);
 
 const store = useImportProgressStore();
-const visible = computed(() => store.status !== 'idle' && !store.expanded);
-const phaseLabel = computed(() => importPhaseLabel(store.phase));
+const activeStore = computed(() => props.source ?? store);
+const visible = computed(() => activeStore.value.status !== 'idle' && !activeStore.value.expanded);
+const phaseLabel = computed(() => importPhaseLabel(activeStore.value.phase));
 const bytesLabel = computed(() => (
-  store.bytesTotal > 0
-    ? `${formatImportBytes(store.bytesDone)} / ${formatImportBytes(store.bytesTotal)}`
-    : formatImportBytes(store.bytesDone)
+  activeStore.value.bytesTotal > 0
+    ? `${formatImportBytes(activeStore.value.bytesDone)} / ${formatImportBytes(activeStore.value.bytesTotal)}`
+    : formatImportBytes(activeStore.value.bytesDone)
 ));
 const summaryTitle = computed(() => {
-  if (store.status === 'cancelled') {
-    return t('已停止 · 已添加 {0} · 跳过 {1} · 失败 {2}', { 0: store.saved, 1: store.skipped, 2: store.failed });
+  if (activeStore.value.status === 'cancelled') {
+    return t('已停止 · 已添加 {0} · 跳过 {1} · 失败 {2}', { 0: activeStore.value.saved, 1: activeStore.value.skipped, 2: activeStore.value.failed });
   }
-  return t('已添加 {0} · 跳过 {1} · 失败 {2}', { 0: store.saved, 1: store.skipped, 2: store.failed });
+  return t('已添加 {0} · 跳过 {1} · 失败 {2}', { 0: activeStore.value.saved, 1: activeStore.value.skipped, 2: activeStore.value.failed });
 });
 
 const liveMessage = ref('');
@@ -116,7 +142,7 @@ let dismissTimer = 0;
 
 function openDetails() {
   clearDismissTimer();
-  store.toggleExpanded(true);
+  activeStore.value.toggleExpanded(true);
 }
 
 function clearDismissTimer() {
@@ -126,32 +152,33 @@ function clearDismissTimer() {
 }
 
 watch(
-  () => [store.status, store.done] as [string, number],
+  () => [activeStore.value.status, activeStore.value.done] as [string, number],
   ([status, done]: [string, number]) => {
     const current = Date.now();
     if (status === 'running') {
       if (done - lastLiveDone < 5 && current - lastLiveAt < 2000) return;
-      liveMessage.value = t('正在导入，已完成 {0} / {1} 本，当前{2}。', { 0: done, 1: store.total, 2: phaseLabel.value });
+      liveMessage.value = t('正在导入，已完成 {0} / {1} 本，当前{2}。', { 0: done, 1: activeStore.value.total, 2: phaseLabel.value });
       lastLiveDone = done;
       lastLiveAt = current;
     } else if (status === 'done') {
-      liveMessage.value = t('导入完成，已添加 {0} 本，跳过 {1} 本，失败 {2} 本。', { 0: store.saved, 1: store.skipped, 2: store.failed });
+      liveMessage.value = t('导入完成，已添加 {0} 本，跳过 {1} 本，失败 {2} 本。', { 0: activeStore.value.saved, 1: activeStore.value.skipped, 2: activeStore.value.failed });
     } else if (status === 'cancelled') {
-      liveMessage.value = t('导入已停止，已添加 {0} 本。', { 0: store.saved });
+      liveMessage.value = t('导入已停止，已添加 {0} 本。', { 0: activeStore.value.saved });
     }
   }
 );
 
 watch(
-  () => store.status,
+  () => activeStore.value.status,
   () => {
     clearDismissTimer();
-    if (!store.isAutoDismissable || store.expanded) return;
+    if (props.source) return;
+    if (!activeStore.value.isAutoDismissable || activeStore.value.expanded) return;
     dismissTimer = window.setTimeout(() => {
       dismissTimer = 0;
-      if (store.expanded) return;
+      if (activeStore.value.expanded) return;
       if (document.activeElement?.closest?.('[data-import-status-bar]')) return;
-      store.dismiss();
+      activeStore.value.dismiss();
     }, 8000);
   }
 );

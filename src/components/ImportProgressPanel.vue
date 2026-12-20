@@ -18,12 +18,23 @@
     <Transition name="import-block-swap" mode="out-in">
       <div v-if="isRetryingInPlace" key="retrying" class="import-status-block">
         <p class="md-mobile-sheet-label">{{ t('正在重试 · {0} 本', { 0: display.retryItems.length }) }}</p>
-        <div class="md-mobile-sheet-card">
-          <div v-for="item in display.retryItems" :key="item.order" class="md-mobile-sheet-row">
+        <div class="md-mobile-sheet-card import-retry-card">
+          <div
+            v-for="item in display.retryItems"
+            :key="item.order"
+            class="md-mobile-sheet-row import-retry-row"
+            :class="{
+              'is-running': item.status === 'running',
+              'is-done': item.status === 'saved' || item.status === 'skipped',
+              'is-queued': item.status === 'queued',
+              'is-failed': item.status === 'failed'
+            }"
+          >
             <span
               class="md-mobile-sheet-icon"
               :class="{
-                'is-accent': item.status === 'running' || item.status === 'saved',
+                'is-accent': item.status === 'running',
+                'is-done': item.status === 'saved',
                 'is-danger': item.status === 'failed',
                 'is-retrying': item.status === 'running'
               }"
@@ -31,9 +42,10 @@
               <MdIcon :name="retryItemIcon(item.status)" />
             </span>
             <span class="md-mobile-sheet-copy">
-              <b class="import-failure-name" :title="item.name">{{ item.name }}</b>
+              <b class="import-retry-name" :title="item.name">{{ item.name }}</b>
               <small>{{ retryItemDetail(item) }}</small>
             </span>
+            <span v-if="item.status === 'running'" class="import-phase-pill">{{ shownPhaseLabel }}</span>
           </div>
         </div>
       </div>
@@ -394,13 +406,14 @@ function retryItemIcon(status: string) {
   if (status === 'saved') return 'check';
   if (status === 'failed') return 'warning';
   if (status === 'skipped') return 'remove';
+  if (status === 'queued') return 'schedule';
   return 'update';
 }
 function retryItemDetail(item: { status: string; reason: string }) {
   if (item.status === 'failed') return t(item.reason);
   if (item.status === 'saved') return t('已加入书架');
   if (item.status === 'skipped') return t('已跳过');
-  if (item.status === 'running') return `${t('正在重试…')} · ${shownPhaseLabel.value}`;
+  if (item.status === 'running') return t('正在重试');
   return t('等待重试');
 }
 const showFailureState = computed(() => !effectiveRunning.value && display.value.hasFailures);
@@ -651,11 +664,20 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial, displayStatus });
 }
 
 .import-copy-swap-leave-active,
-.import-row-swap-leave-active,
-.import-block-swap-leave-active {
+.import-row-swap-leave-active {
   transition:
     opacity 110ms var(--md-ease-emphasized),
     transform 110ms var(--md-ease-emphasized);
+}
+
+.import-block-swap-leave-active {
+  overflow: hidden;
+  max-height: 280px;
+  transition:
+    opacity 180ms var(--md-ease-emphasized),
+    transform 180ms var(--md-ease-emphasized),
+    max-height 220ms var(--md-ease-emphasized),
+    margin-bottom 220ms var(--md-ease-emphasized);
 }
 
 .import-copy-swap-enter-from {
@@ -685,6 +707,8 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial, displayStatus });
 
 .import-block-swap-leave-to {
   opacity: 0;
+  max-height: 0;
+  margin-bottom: 0;
   transform: translate3d(0, -4px, 0);
 }
 
@@ -694,7 +718,8 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial, displayStatus });
   .import-row-swap-enter-active,
   .import-row-swap-leave-active,
   .import-block-swap-enter-active,
-  .import-block-swap-leave-active {
+  .import-block-swap-leave-active,
+  .import-retry-row {
     transition: none;
   }
   .import-copy-swap-enter-from,
@@ -734,6 +759,50 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial, displayStatus });
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+
+.import-retry-card {
+  max-height: 212px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.import-retry-card::-webkit-scrollbar {
+  display: none;
+}
+
+.import-retry-row {
+  min-height: 48px;
+  padding-block: 9px;
+  transition:
+    background-color 180ms var(--md-ease-emphasized),
+    opacity 180ms var(--md-ease-emphasized);
+}
+
+.import-retry-row.is-running {
+  background: color-mix(in oklab, var(--md-primary) 8%, transparent);
+}
+
+.import-retry-row.is-done .md-mobile-sheet-copy {
+  opacity: 0.72;
+}
+
+.import-retry-row.is-done .md-mobile-sheet-icon.is-done {
+  background: color-mix(in oklab, var(--md-primary) 12%, transparent);
+  color: var(--md-primary);
+}
+
+.import-retry-row.is-queued {
+  opacity: 0.6;
+}
+
+.import-retry-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: no-preference) {

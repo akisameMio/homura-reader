@@ -20,7 +20,7 @@
         <div class="dev-toast-actions">
           <button type="button" class="md-tonal-button dev-toast-btn" @click="previewToastLoading('success')">{{ t('加载 → 成功') }}</button>
           <button type="button" class="md-tonal-button dev-toast-btn" @click="previewToastLoading('error')">{{ t('加载 → 失败') }}</button>
-          <button type="button" class="md-tonal-button dev-toast-btn" @click="previewToastCard">{{ t('卡片与按钮') }}</button>
+          <button type="button" class="md-tonal-button dev-toast-btn" @click="previewToastCard">{{ t('带操作按钮') }}</button>
           <button type="button" class="md-tonal-button dev-toast-btn" @click="previewToastStack">{{ t('连弹 3 条') }}</button>
         </div>
       </div>
@@ -89,8 +89,7 @@ function previewToastLoading(outcome: 'success' | 'error') {
     } else {
       toast.update('debug-toast-loading', {
         tone: 'error',
-        title: t('演示任务失败'),
-        description: t('请检查网络连接后重试')
+        title: t('演示任务失败')
       });
     }
   }, 1400);
@@ -99,7 +98,6 @@ function previewToastLoading(outcome: 'success' | 'error') {
 function previewToastCard() {
   toast.error(t('后台同步失败'), {
     id: 'debug-toast-card',
-    description: t('连接超时，点击右侧按钮可重新尝试。'),
     action: {
       label: t('重试'),
       onClick: () => { previewToastLoading('success'); }

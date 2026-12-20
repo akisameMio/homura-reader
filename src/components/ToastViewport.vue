@@ -12,6 +12,7 @@
         name="md-toast-item"
         tag="div"
         class="md-toast-stack"
+        @before-leave="onBeforeLeave"
         @after-leave="onAfterLeave"
       >
         <div
@@ -22,7 +23,8 @@
             `is-${item.tone}`,
             `is-accent-${item.accent}`,
             {
-              'is-card': Boolean(item.description || item.action),
+              'is-card': Boolean(item.description),
+              'has-controls': Boolean(item.action || item.showClose),
               'is-dragging': draggingId === item.id
             }
           ]"
@@ -123,13 +125,23 @@ function toneIcon(tone: ToastTone): string {
   }
 }
 
-function promoteToTopLayer() {
+function promoteToTopLayer(force = false) {
   const el = viewportRef.value;
   if (!el || !hasPopover || toastStore.items.length === 0) return;
+  let isOpen = false;
   try {
-    if (el.matches(':popover-open')) el.hidePopover();
+    isOpen = el.matches(':popover-open');
   } catch {
     // 忽略旧内核状态异常
+  }
+  // 已在 Top Layer 且无新弹窗遮挡时不重复 hide/show，避免 WebKit 重建合成层闪烁
+  if (isOpen && !force) return;
+  if (isOpen) {
+    try {
+      el.hidePopover();
+    } catch {
+      // 忽略旧内核状态异常
+    }
   }
   try {
     el.showPopover();
@@ -146,6 +158,18 @@ function hideFromTopLayer() {
   } catch {
     // 忽略已关闭状态
   }
+}
+
+function onBeforeLeave(el: Element) {
+  if (!(el instanceof HTMLElement)) return;
+  // 锁定退场项当前坐标与宽度，防止脱离文档流后跳回顶部重叠闪烁
+  const top = el.offsetTop;
+  el.style.top = `${top}px`;
+  el.style.left = `${el.offsetLeft}px`;
+  el.style.width = `${el.offsetWidth}px`;
+  el.style.pointerEvents = 'none';
+  // 底部/中段退场原地轻缩淡出，顶部/单条退场顺势上收避免与补位项迎面相撞
+  el.classList.toggle('is-leaving-lower', top > 4);
 }
 
 function onAfterLeave() {
@@ -272,7 +296,7 @@ onMounted(() => {
       for (const mutation of mutations) {
         const target = mutation.target;
         if (target instanceof HTMLDialogElement && target.open) {
-          promoteToTopLayer();
+          promoteToTopLayer(true);
           break;
         }
       }
@@ -337,22 +361,38 @@ onBeforeUnmount(() => {
 }
 
 .md-toast {
+  position: relative;
+  z-index: 1;
   pointer-events: auto;
   display: inline-flex;
+  transform-origin: center top;
+  will-change: transform, opacity;
   align-items: center;
   gap: 9px;
   max-width: 100%;
   min-height: 40px;
   padding: 8px 14px;
   border-radius: 999px;
-  background: var(--md-surface-highest);
+  background: var(--md-surface);
   color: var(--md-on-surface);
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 72%, transparent);
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 56%, transparent);
   box-shadow:
-    0 10px 28px color-mix(in oklab, var(--md-shadow-color) 16%, transparent),
-    0 2px 6px color-mix(in oklab, var(--md-shadow-color-soft) 14%, transparent);
+    0 6px 16px -6px color-mix(in oklab, var(--md-shadow-color) 9%, transparent),
+    0 2px 5px -2px color-mix(in oklab, var(--md-shadow-color-soft) 12%, transparent);
   touch-action: pan-x;
   user-select: none;
+}
+
+[data-mode="dark"] .md-toast {
+  background: var(--md-surface-high);
+  border-color: color-mix(in oklab, var(--md-outline-variant) 72%, transparent);
+  box-shadow:
+    0 8px 18px -6px color-mix(in oklab, var(--md-shadow-color) 24%, transparent),
+    0 2px 5px -2px color-mix(in oklab, var(--md-shadow-color-soft) 22%, transparent);
+}
+
+.md-toast.has-controls:not(.is-card) {
+  padding: 5px 8px 5px 14px;
 }
 
 .md-toast.is-card {
@@ -365,14 +405,14 @@ onBeforeUnmount(() => {
   transition: none !important;
 }
 
-:global(html[data-surface-material="frosted"]) .md-toast {
+[data-surface-material="frosted"] .md-toast {
   background: var(--md-glass-surface-strong);
   border-color: var(--md-glass-border);
-  backdrop-filter: blur(var(--md-glass-blur));
-  -webkit-backdrop-filter: blur(var(--md-glass-blur));
+  -webkit-backdrop-filter: var(--md-glass-blur);
+  backdrop-filter: var(--md-glass-blur);
 }
 
-:global(html[data-android-webview][data-surface-material="frosted"]) .md-toast {
+[data-android-webview][data-surface-material="frosted"] .md-toast {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -383,12 +423,18 @@ onBeforeUnmount(() => {
   border-color: color-mix(in oklab, var(--md-primary) 22%, transparent);
 }
 
-:global(html[data-surface-material="frosted"]) .md-toast.is-success.is-accent-primary {
+[data-surface-material="frosted"] .md-toast.is-success.is-accent-primary {
   background: color-mix(in oklab, var(--md-primary-container) 90%, transparent);
 }
 
 .md-toast.is-warning {
-  border-color: color-mix(in oklab, var(--md-tertiary) 36%, var(--md-outline-variant));
+  background: var(--md-warning-container);
+  color: var(--md-on-warning-container);
+  border-color: color-mix(in oklab, var(--md-warning) 26%, transparent);
+}
+
+[data-surface-material="frosted"] .md-toast.is-warning {
+  background: color-mix(in oklab, var(--md-warning-container) 92%, transparent);
 }
 
 .md-toast.is-error {
@@ -397,7 +443,7 @@ onBeforeUnmount(() => {
   border-color: color-mix(in oklab, var(--md-error) 34%, transparent);
 }
 
-:global(html[data-surface-material="frosted"]) .md-toast.is-error {
+[data-surface-material="frosted"] .md-toast.is-error {
   background: color-mix(in oklab, var(--md-error-container) 92%, transparent);
 }
 
@@ -411,11 +457,11 @@ onBeforeUnmount(() => {
 }
 
 .md-toast.is-success.is-accent-primary .md-toast-icon {
-  color: var(--md-on-primary-container);
+  color: var(--md-primary);
 }
 
 .md-toast.is-warning .md-toast-icon {
-  color: var(--md-tertiary);
+  color: var(--md-warning);
 }
 
 .md-toast.is-error .md-toast-icon {
@@ -469,6 +515,10 @@ onBeforeUnmount(() => {
   word-break: break-word;
 }
 
+.md-toast.is-warning .md-toast-desc {
+  color: color-mix(in oklab, var(--md-on-warning-container) 86%, transparent);
+}
+
 .md-toast.is-error .md-toast-desc {
   color: color-mix(in oklab, var(--md-on-error-container) 86%, transparent);
 }
@@ -498,6 +548,10 @@ onBeforeUnmount(() => {
   cursor: pointer;
   white-space: nowrap;
   transition: background-color 160ms var(--md-ease-emphasized);
+}
+
+.md-toast.is-warning .md-toast-action {
+  color: var(--md-warning);
 }
 
 .md-toast.is-error .md-toast-action {
@@ -554,26 +608,50 @@ onBeforeUnmount(() => {
 }
 
 .md-toast-item-enter-active {
-  transition:
-    opacity 220ms var(--md-ease-emphasized),
-    transform 260ms var(--md-ease-spring);
+  /* 用 keyframes 在首帧立即起跑，避免 TransitionGroup 等下一帧才撤掉 opacity: 0 造成顶部空闪 */
+  animation: md-toast-enter 300ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
 }
 
 .md-toast-item-leave-active {
   position: absolute;
+  z-index: 0;
   transition:
     opacity 180ms var(--md-ease-accelerate),
+    transform 210ms var(--md-ease-accelerate);
+}
+
+.md-toast-item-leave-active.is-leaving-lower {
+  transition:
+    opacity 150ms ease-out,
     transform 180ms var(--md-ease-accelerate);
 }
 
 .md-toast-item-move {
-  transition: transform 240ms var(--md-ease-emphasized);
+  transition: transform 280ms var(--md-ease-emphasized);
 }
 
-.md-toast-item-enter-from,
 .md-toast-item-leave-to {
   opacity: 0;
-  transform: translate3d(0, -10px, 0) scale(0.96);
+  transform: translate3d(0, -14px, 0) scale(0.94);
+}
+
+.md-toast-item-leave-to.is-leaving-lower {
+  opacity: 0;
+  transform: translate3d(0, 4px, 0) scale(0.94);
+}
+
+@keyframes md-toast-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scale(0.92);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 @keyframes md-toast-spin {
@@ -586,18 +664,21 @@ onBeforeUnmount(() => {
   .md-toast-viewport,
   .md-toast-action,
   .md-toast-close,
-  .md-toast-item-enter-active,
   .md-toast-item-leave-active,
   .md-toast-item-move {
     transition: none;
+  }
+
+  .md-toast-item-enter-active {
+    animation: none;
   }
 
   .md-toast-spinner {
     animation-duration: 1800ms;
   }
 
-  .md-toast-item-enter-from,
-  .md-toast-item-leave-to {
+  .md-toast-item-leave-to,
+  .md-toast-item-leave-to.is-leaving-lower {
     transform: none;
   }
 }

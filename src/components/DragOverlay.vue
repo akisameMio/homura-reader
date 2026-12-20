@@ -8,7 +8,7 @@
     leave-from-class="opacity-100"
     leave-to-class="opacity-0"
   >
-    <div v-if="active && !suppressed" class="fixed inset-0 z-[60] pointer-events-none bg-[var(--bg-canvas)] flex items-center justify-center p-8">
+    <div v-if="(active || preview) && !suppressed" class="fixed inset-0 z-[60] pointer-events-none bg-[var(--bg-canvas)] flex items-center justify-center p-8">
       <div class="w-full max-w-lg rounded-2xl border-2 border-dashed border-[var(--brand-primary)] bg-[var(--bg-card)] px-8 py-10 flex flex-col items-center text-center gap-3 shadow-[0_18px_40px_-18px_color-mix(in_oklab,var(--md-shadow-color-soft)_46%,transparent)]">
         <img
           :src="logoUrl"
@@ -29,7 +29,7 @@ import { useImporter } from '../composables/useImporter.ts';
 import { canDragImport } from '../services/platform.ts';
 import { useI18n } from '../composables/useI18n.ts';
 
-defineProps({ suppressed: Boolean });
+const props = defineProps({ suppressed: Boolean, preview: Boolean });
 
 const { t } = useI18n();
 const logoUrl = import.meta.env.BASE_URL + 'favicon.png';
@@ -68,16 +68,21 @@ async function onDrop(e: DragEvent) {
   await importer.handleDrop(e);
 }
 
+let listenersBound = false;
+
 // 触屏设备没有可用的拖拽入口，不挂监听，避免拖动页面时误触遮罩
 onMounted(() => {
-  if (!canDragImport) return;
+  if (!canDragImport || props.preview) return;
   window.addEventListener('dragenter', onDragEnter);
   window.addEventListener('dragover', onDragOver);
   window.addEventListener('dragleave', onDragLeave);
   window.addEventListener('drop', onDrop);
+  listenersBound = true;
 });
 
 onUnmounted(() => {
+  if (!listenersBound) return;
+  listenersBound = false;
   window.removeEventListener('dragenter', onDragEnter);
   window.removeEventListener('dragover', onDragOver);
   window.removeEventListener('dragleave', onDragLeave);

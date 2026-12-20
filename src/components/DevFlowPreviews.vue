@@ -66,6 +66,40 @@
     </div>
   </section>
 
+  <section class="dev-flow-group" aria-labelledby="settings-reader-overlay-preview-heading">
+    <h2 id="settings-reader-overlay-preview-heading" class="dev-flow-heading">
+      <MdIcon name="auto_stories" :size="16" class="dev-flow-heading-icon" />
+      <span>{{ t('阅读器与常用弹层样式测试') }}</span>
+    </h2>
+    <div class="dev-flow-card">
+      <div class="dev-flow-row">
+        <span class="dev-flow-label">{{ t('开书加载与失败') }}</span>
+        <div class="dev-flow-actions">
+          <button type="button" class="md-tonal-button dev-flow-btn" @click="openLoadingPreview('cover')">{{ t('有封面加载') }}</button>
+          <button type="button" class="md-tonal-button dev-flow-btn" @click="openLoadingPreview('plain')">{{ t('无封面加载') }}</button>
+          <button type="button" class="md-tonal-button dev-flow-btn" @click="openLoadingPreview('error-relink')">{{ t('加载失败（可重定位）') }}</button>
+          <button type="button" class="md-tonal-button dev-flow-btn" @click="openLoadingPreview('error')">{{ t('加载失败（普通）') }}</button>
+        </div>
+      </div>
+      <div class="dev-flow-row">
+        <span class="dev-flow-label">{{ t('常用书架弹窗') }}</span>
+        <div class="dev-flow-actions">
+          <button type="button" class="md-tonal-button dev-flow-btn" @click="openGuidePreview('danger-confirm')">{{ t('红色危险确认') }}</button>
+          <button type="button" class="md-tonal-button dev-flow-btn" @click="openGuidePreview('name')">{{ t('命名与校验') }}</button>
+          <button type="button" class="md-tonal-button dev-flow-btn" @click="openGuidePreview('move')">{{ t('移动到书库') }}</button>
+          <button type="button" class="md-tonal-button dev-flow-btn" @click="openGuidePreview('storage')">{{ t('书籍存储操作') }}</button>
+        </div>
+      </div>
+      <div class="dev-flow-row">
+        <span class="dev-flow-label">{{ t('全屏遮罩与看图') }}</span>
+        <div class="dev-flow-actions">
+          <button type="button" class="md-tonal-button dev-flow-btn" @click="openDragPreview">{{ t('拖拽入库遮罩') }}</button>
+          <button type="button" class="md-tonal-button dev-flow-btn" @click="openImagePreviewDemo">{{ t('插图大图预览') }}</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- 1. 导入进度预览（完全隔离的 mockImportSource，不碰真实导入队列） -->
   <MobileBottomSheet
     v-if="isCompact"
@@ -73,7 +107,7 @@
     :title="importSheetTitle"
     title-id="dev-import-progress-title"
     panel-id="dev-import-progress"
-    :aria-busy="mockImportSource.isRunning || undefined"
+    :aria-busy="importEffectiveRunning || undefined"
     @close="closeImportPreview"
     @cancel="closeImportPreview"
     @closed="clearImportPreview"
@@ -86,19 +120,19 @@
     />
     <template #footer>
       <button
-        v-if="mockImportSource.isRunning || importPanelAction"
+        v-if="importEffectiveRunning || importPanelAction"
         type="button"
-        :class="mockImportSource.isRunning || importPanelAction?.variant === 'primary' ? 'md-filled-button' : 'md-tonal-button'"
-        :disabled="!mockImportSource.isRunning && !!importPanelAction?.disabled"
-        @click="mockImportSource.isRunning ? closeImportPreview() : importPanelRef?.runPrimaryAction?.()"
+        :class="importEffectiveRunning || importPanelAction?.variant === 'primary' ? 'md-filled-button' : 'md-tonal-button'"
+        :disabled="!importEffectiveRunning && !!importPanelAction?.disabled"
+        @click="importEffectiveRunning ? closeImportPreview() : importPanelRef?.runPrimaryAction?.()"
       >
-        <template v-if="mockImportSource.isRunning">{{ t('收起，继续导入') }}</template>
+        <template v-if="importEffectiveRunning">{{ t('收起，继续导入') }}</template>
         <template v-else-if="importPanelAction">
           <MdIcon :name="importPanelAction.icon" />{{ importPanelAction.label }}
         </template>
       </button>
       <button
-        v-if="mockImportSource.isRunning && importPanelAction"
+        v-if="importEffectiveRunning && importPanelAction"
         type="button"
         class="md-text-button"
         :disabled="importPanelAction.disabled"
@@ -107,7 +141,7 @@
         <MdIcon :name="importPanelAction.icon" :size="18" />{{ importPanelAction.label }}
       </button>
       <button
-        v-else-if="!mockImportSource.isRunning && mockImportSource.canRetry"
+        v-else-if="!importEffectiveRunning && mockImportSource.canRetry"
         type="button"
         class="md-text-button"
         @click="closeImportPreview"
@@ -123,7 +157,7 @@
     :icon="importDialogIcon"
     :shape="importDialogShape"
     :tone="importDialogTone"
-    :busy="mockImportSource.isRunning"
+    :busy="importEffectiveRunning"
     :cancel-label="importDialogCancelLabel"
     :primary-action="importPanelAction"
     @close="closeImportPreview"
@@ -202,13 +236,15 @@
     </template>
   </SystemDialog>
 
-  <!-- 3. 导入引导 & 添加内容菜单预览 -->
+  <!-- 3. 导入引导 & 常用书架弹窗 & 添加内容菜单预览 -->
   <MobileBottomSheet
     v-if="isCompact"
     :open="guideOpen"
     :title="guideTitle"
     title-id="dev-guide-title"
     panel-id="dev-guide"
+    :keyboard-anchored="guideDisplayRequest?.kind === 'name'"
+    :backdrop-dismissible="guideDisplayRequest?.kind !== 'name'"
     @close="closeGuidePreview"
     @cancel="closeGuidePreview"
     @closed="clearGuideDisplay"
@@ -231,7 +267,10 @@
         <button
           v-if="guideDisplayRequest.kind !== 'move' && guidePrimaryAction"
           type="button"
-          :class="guidePrimaryAction.variant === 'tonal' ? 'md-tonal-button' : 'md-filled-button'"
+          :class="[
+            guidePrimaryAction.variant === 'tonal' ? 'md-tonal-button' : 'md-filled-button',
+            { 'md-mobile-sheet-danger': guidePrimaryAction.variant === 'danger' }
+          ]"
           :disabled="guidePrimaryAction.disabled"
           @click="guideContentRef?.runPrimaryAction?.()"
         >
@@ -262,9 +301,11 @@
     :open="guideOpen"
     :title="guideTitle"
     :icon="guideDialogIcon"
-    shape="clover-4"
+    :shape="guideIsDanger ? 'soft-burst' : 'clover-4'"
+    :tone="guideIsDanger ? 'danger' : 'default'"
+    :role="guideDisplayRequest?.kind === 'confirm' ? 'alertdialog' : 'dialog'"
     :cancel-label="t('取消')"
-    :primary-action="guideDisplayRequest ? guidePrimaryAction : guideMenuAction"
+    :primary-action="guideDisplayRequest ? (guideDisplayRequest.kind === 'move' ? undefined : guidePrimaryAction) : guideMenuAction"
     @close="closeGuidePreview"
     @cancel="closeGuidePreview"
     @closed="clearGuideDisplay"
@@ -356,6 +397,50 @@
     @close="closeChangelogPreview"
     @retry="simulateChangelogRetry"
   />
+
+  <!-- 6. 开书加载页 & 开书失败页预览 -->
+  <Teleport to="body">
+    <ReaderLoadingPage
+      v-if="loadingPageState.visible"
+      :key="loadingPageState.runKey"
+      :visible="loadingPageState.visible"
+      :phase="loadingPageState.phase"
+      :rendering="loadingPageState.rendering"
+      :title="loadingPageState.title"
+      :cover="loadingPageState.cover"
+      :can-relink="loadingPageState.canRelink"
+      :message="loadingPageState.message"
+      @retry="simulateLoadingRetry"
+      @relink="simulateLoadingRelink"
+      @cancel="closeLoadingPreview"
+    />
+    <button
+      v-if="loadingPageState.visible && loadingPageState.phase === 'loading'"
+      type="button"
+      class="md-filled-button dev-float-exit"
+      @click="closeLoadingPreview"
+    >
+      {{ t('退出加载预览 (Esc)') }}
+    </button>
+  </Teleport>
+
+  <!-- 7. 全屏拖拽入库遮罩预览 -->
+  <Teleport to="body">
+    <DragOverlay v-if="dragPreviewOpen" preview />
+    <button
+      v-if="dragPreviewOpen"
+      type="button"
+      class="md-filled-button dev-float-exit"
+      @click="closeDragPreview"
+    >
+      {{ t('退出拖拽预览 (Esc)') }}
+    </button>
+  </Teleport>
+
+  <!-- 8. 阅读器插图大图预览灯箱（仅未打开真实阅读器时按需挂载） -->
+  <Teleport to="body">
+    <ReaderImagePreview v-if="!reader.currentBook && imagePreviewMounted" />
+  </Teleport>
 </template>
 
 <script setup lang="ts">
@@ -366,7 +451,7 @@
    按需挂载；全部状态与动作均为独立假数据模拟，绝不触碰真实书库、网络或安装器。
    ========================================================================== */
 
-import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import MdIcon from './MdIcon.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import SystemDialog from './SystemDialog.vue';
@@ -377,12 +462,17 @@ import ImportMenuContent from './ImportMenuContent.vue';
 import UpdateIslandPanel from './UpdateIslandPanel.vue';
 import UpdateDialog from './UpdateDialog.vue';
 import ChangelogSheet from './ChangelogSheet.vue';
+import ReaderLoadingPage from './ReaderLoadingPage.vue';
+import DragOverlay from './DragOverlay.vue';
+import ReaderImagePreview from './ReaderImagePreview.vue';
 import { useI18n } from '../composables/useI18n.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import { DUPLICATE_SKIP_ALL, type DuplicatePending } from '../composables/useDuplicateImport.ts';
 import type { ShelfDialogOptions } from '../composables/useShelfDialogs.ts';
 import type { NormalizedRelease } from '../services/updates.ts';
 import { toast } from '../services/toast.ts';
+import { useUiStore } from '../stores/ui.ts';
+import { useReaderStore } from '../stores/reader.ts';
 
 type ImportPreviewPreset =
   | 'running'
@@ -393,7 +483,16 @@ type ImportPreviewPreset =
   | 'done-failed'
   | 'cancelled';
 
-type GuidePreviewPreset = 'folder' | 'collection' | 'copy' | 'menu';
+type GuidePreviewPreset =
+  | 'folder'
+  | 'collection'
+  | 'copy'
+  | 'menu'
+  | 'danger-confirm'
+  | 'name'
+  | 'move'
+  | 'storage';
+type LoadingPreviewPreset = 'cover' | 'plain' | 'error-relink' | 'error';
 type UpdatePreviewStatus =
   | 'loading'
   | 'latest'
@@ -505,6 +604,65 @@ function makeEmptyNotesRelease(): MockRelease {
 
 const { t } = useI18n();
 const { isCompact } = useViewport();
+const ui = useUiStore();
+const reader = useReaderStore();
+
+const MOCK_COVER_DATA_URL = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 840">' +
+  '<defs>' +
+  '<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">' +
+  '<stop offset="0%" stop-color="#6750A4"/>' +
+  '<stop offset="55%" stop-color="#8B6FCD"/>' +
+  '<stop offset="100%" stop-color="#E8B4D8"/>' +
+  '</linearGradient>' +
+  '<linearGradient id="card" x1="0" y1="0" x2="0" y2="1">' +
+  '<stop offset="0%" stop-color="rgba(255,255,255,0.28)"/>' +
+  '<stop offset="100%" stop-color="rgba(255,255,255,0.08)"/>' +
+  '</linearGradient>' +
+  '</defs>' +
+  '<rect width="600" height="840" fill="url(#bg)"/>' +
+  '<circle cx="480" cy="140" r="170" fill="rgba(255,255,255,0.16)"/>' +
+  '<circle cx="110" cy="700" r="210" fill="rgba(255,214,235,0.22)"/>' +
+  '<rect x="52" y="56" width="496" height="728" rx="34" fill="url(#card)" stroke="rgba(255,255,255,0.35)" stroke-width="2"/>' +
+  '<path d="M300 225 L322 288 L385 310 L322 332 L300 395 L278 332 L215 310 L278 288 Z" fill="#FFF8FF"/>' +
+  '<text x="300" y="510" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="44" fill="#FFFFFF">HOMURA</text>' +
+  '<text x="300" y="562" text-anchor="middle" font-family="sans-serif" font-size="22" fill="rgba(255,255,255,0.88)">DEMO COVER · VOL.01</text>' +
+  '<rect x="210" y="618" width="180" height="6" rx="3" fill="rgba(255,255,255,0.65)"/>' +
+  '</svg>'
+);
+
+const MOCK_ILLUSTRATION_DATA_URL = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1680">' +
+  '<defs>' +
+  '<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">' +
+  '<stop offset="0%" stop-color="#1E1B3A"/>' +
+  '<stop offset="48%" stop-color="#4A3F8F"/>' +
+  '<stop offset="82%" stop-color="#A67DB8"/>' +
+  '<stop offset="100%" stop-color="#F2B8C6"/>' +
+  '</linearGradient>' +
+  '<radialGradient id="moon" cx="50%" cy="50%" r="50%">' +
+  '<stop offset="0%" stop-color="#FFFCE8"/>' +
+  '<stop offset="70%" stop-color="#FFE8B6"/>' +
+  '<stop offset="100%" stop-color="rgba(255,232,182,0)"/>' +
+  '</radialGradient>' +
+  '</defs>' +
+  '<rect width="1200" height="1680" fill="url(#sky)"/>' +
+  '<circle cx="880" cy="360" r="240" fill="url(#moon)"/>' +
+  '<circle cx="880" cy="360" r="108" fill="#FFF9E2"/>' +
+  '<path d="M0 1120 Q300 960 620 1100 T1200 1030 V1680 H0 Z" fill="#2A2450"/>' +
+  '<path d="M0 1270 Q340 1140 700 1260 T1200 1190 V1680 H0 Z" fill="#1C1838"/>' +
+  '<path d="M230 270 L246 312 L288 328 L246 344 L230 386 L214 344 L172 328 L214 312 Z" fill="#FFF5FF"/>' +
+  '<path d="M540 180 L552 210 L582 222 L552 234 L540 264 L528 234 L498 222 L528 210 Z" fill="#E3D7FF"/>' +
+  '<path d="M360 540 L370 564 L394 574 L370 584 L360 608 L350 584 L326 574 L350 564 Z" fill="#FFD9F0"/>' +
+  '<g fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="2">' +
+  '<rect x="64" y="64" width="1072" height="1552" rx="28"/>' +
+  '<line x1="600" y1="64" x2="600" y2="120"/>' +
+  '<line x1="600" y1="1560" x2="600" y2="1616"/>' +
+  '</g>' +
+  '<text x="600" y="1480" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="48" fill="rgba(255,255,255,0.92)">HOMURA ILLUSTRATION</text>' +
+  '<text x="600" y="1536" text-anchor="middle" font-family="sans-serif" font-size="26" fill="rgba(255,255,255,0.72)">1200 × 1680 · 缩放 / 平移 / 旋转测试图</text>' +
+  '</svg>'
+);
 
 const timeouts = new Set<ReturnType<typeof setTimeout>>();
 const intervals = new Set<ReturnType<typeof setInterval>>();
@@ -591,25 +749,28 @@ function syncMockImportDerived() {
   }
 }
 
+const importEffectiveRunning = computed(() => (
+  (importPanelRef.value?.displayStatus ?? mockImportSource.status) === 'running'
+));
 const importSheetTitle = computed(() => {
-  if (mockImportSource.isRunning) return t('导入进度');
+  if (importEffectiveRunning.value) return t('导入进度');
   if (mockImportSource.status === 'cancelled') return t('导入已停止');
   return t('导入结果');
 });
 const importDialogIcon = computed(() => {
-  if (mockImportSource.isRunning) return 'upload_file';
+  if (importEffectiveRunning.value) return 'upload_file';
   if (mockImportSource.status === 'cancelled') return 'close';
   if (mockImportSource.hasFailures) return 'warning';
   return 'check_circle';
 });
 const importDialogShape = computed(() => (
-  mockImportSource.hasFailures && !mockImportSource.isRunning ? 'soft-burst' : 'cookie-9'
+  mockImportSource.hasFailures && !importEffectiveRunning.value ? 'soft-burst' : 'cookie-9'
 ));
 const importDialogTone = computed(() => (
-  mockImportSource.hasFailures && !mockImportSource.isRunning ? 'danger' : 'default'
+  mockImportSource.hasFailures && !importEffectiveRunning.value ? 'danger' : 'default'
 ));
 const importDialogCancelLabel = computed(() => (
-  mockImportSource.isRunning ? t('收起') : t('关闭')
+  importEffectiveRunning.value ? t('收起') : t('关闭')
 ));
 
 const SAMPLE_FILES = [
@@ -670,6 +831,8 @@ function startSimulatedImportRetry() {
   mockImportSource.retryCount++;
   mockImportSource.total = list.length;
   mockImportSource.done = 0;
+  mockImportSource.bytesDone = 0;
+  mockImportSource.phase = SAMPLE_PHASES[0];
   mockImportSource.failed = 0;
   mockImportSource.failures = [];
   mockImportSource.retryItems = list;
@@ -688,6 +851,11 @@ function startSimulatedImportRetry() {
       cursor++;
       mockImportSource.done = cursor;
       mockImportSource.saved++;
+      mockImportSource.bytesDone = Math.round((mockImportSource.bytesTotal * cursor) / next.length);
+      mockImportSource.phase = SAMPLE_PHASES[cursor % SAMPLE_PHASES.length];
+      mockImportSource.etaLabel = cursor < next.length
+        ? t('约 {0} 秒', { 0: Math.max(1, (next.length - cursor) * 2) })
+        : '';
       if (cursor < next.length) {
         next[cursor] = { ...next[cursor], status: 'running' };
       }
@@ -697,6 +865,7 @@ function startSimulatedImportRetry() {
     if (cursor >= next.length) {
       clearAllTimers();
       mockImportSource.status = 'done';
+      mockImportSource.bytesDone = mockImportSource.bytesTotal;
       mockImportSource.finishedAt = Date.now();
       mockImportSource.etaLabel = '';
       syncMockImportDerived();
@@ -883,10 +1052,15 @@ const guideMenuRef = shallowRef<InstanceType<typeof ImportMenuContent> | null>(n
 const guidePrimaryAction = computed(() => guideContentRef.value?.primaryAction ?? undefined);
 const guideMenuAction = computed(() => guideMenuRef.value?.primaryAction ?? undefined);
 const guideTitle = computed(() => guideDisplayRequest.value?.title || t('添加内容'));
+const guideIsDanger = computed(() => (
+  guideDisplayRequest.value?.kind === 'confirm' && guideDisplayRequest.value.intent === 'delete'
+));
 const guideDialogIcon = computed(() => {
   const kind = guideDisplayRequest.value?.kind;
   if (kind === 'folder') return 'folder_open';
-  if (kind === 'confirm') return 'content_copy';
+  if (kind === 'confirm') return guideIsDanger.value ? 'warning' : 'content_copy';
+  if (kind === 'name') return 'create_new_folder';
+  if (kind === 'move') return guideDisplayRequest.value?.options?.some(o => o.kind === 'action') ? 'database' : 'folder_open';
   return 'upload_file';
 });
 
@@ -911,6 +1085,73 @@ function openGuidePreview(preset: GuidePreviewPreset) {
       title: t('为这批作品创建书库'),
       bookCount: 5
     };
+  } else if (preset === 'danger-confirm') {
+    guideDisplayRequest.value = {
+      kind: 'confirm',
+      intent: 'delete',
+      removesFiles: true,
+      title: t('删除书本'),
+      message: t('将删除选中的 1 本作品、应用内存档与阅读记录。此操作无法撤销。'),
+      confirmLabel: t('确认删除')
+    };
+  } else if (preset === 'name') {
+    guideDisplayRequest.value = {
+      kind: 'name',
+      intent: 'rename',
+      title: t('重命名书库'),
+      initialName: t('示例漫画书库'),
+      message: t('输入「已存在书库」可预览输入框红字校验状态。'),
+      validate: (value: string) => value.trim() === t('已存在书库') ? t('已有同名书库，请换一个名称') : ''
+    };
+  } else if (preset === 'move') {
+    guideDisplayRequest.value = {
+      kind: 'move',
+      title: t('移动到书库'),
+      message: 'mono - 話066-070',
+      currentCollectionTitle: t('示例漫画书库'),
+      allowCreateCollection: false,
+      options: [
+        {
+          value: '',
+          title: t('书架首页'),
+          subtitle: t('移出当前书库'),
+          icon: 'local_library',
+          kind: 'home'
+        },
+        {
+          value: 'dev-col-1',
+          title: t('连载漫画'),
+          subtitle: t('日常'),
+          collectionId: 'dev-col-1',
+          bookCount: 12,
+          kind: 'collection'
+        },
+        {
+          value: 'dev-col-2',
+          title: t('完结珍藏'),
+          collectionId: 'dev-col-2',
+          bookCount: 6,
+          kind: 'collection'
+        },
+        {
+          value: 'dev-col-empty',
+          title: t('待整理'),
+          collectionId: 'dev-col-empty',
+          bookCount: 0,
+          kind: 'collection'
+        }
+      ]
+    };
+  } else if (preset === 'storage') {
+    guideDisplayRequest.value = {
+      kind: 'move',
+      title: t('书籍存储'),
+      message: 'mono - 話066-070',
+      options: [
+        { value: 'relink', title: t('重新定位原文件'), icon: 'file_open', kind: 'action' },
+        { value: 'keep', title: t('保留自动存档到 HOMURA'), icon: 'database', kind: 'action' }
+      ]
+    };
   } else {
     guideDisplayRequest.value = {
       kind: 'confirm',
@@ -929,10 +1170,28 @@ function openGuidePreview(preset: GuidePreviewPreset) {
 }
 
 function onGuideResolve(result?: string | boolean | null) {
+  const kind = guideDisplayRequest.value?.kind;
+  const isDanger = guideIsDanger.value;
   guideOpen.value = false;
-  if (result === true) toast.info(t('预览操作：确认主操作（未改动书架）'));
-  else if (result === 'reference') toast.info(t('预览操作：改用原位置入库（未改动书架）'));
-  else if (result === false) toast.info(t('预览操作：直接导入（未改动书架）'));
+  if (result === true) {
+    toast.info(isDanger ? t('预览操作：确认删除（未改动书架）') : t('预览操作：确认主操作（未改动书架）'));
+  } else if (result === 'reference') {
+    toast.info(t('预览操作：改用原位置入库（未改动书架）'));
+  } else if (result === 'relink') {
+    toast.info(t('预览操作：重新定位原文件（未打开选择器）'));
+  } else if (result === 'keep') {
+    toast.info(t('预览操作：保留自动存档（未改动书架）'));
+  } else if (result === false) {
+    toast.info(t('预览操作：直接导入（未改动书架）'));
+  } else if (typeof result === 'string') {
+    if (kind === 'name') {
+      toast.info(t('预览操作：已提交名称「{0}」（未改动书架）', { 0: result }));
+    } else if (!result) {
+      toast.info(t('预览操作：移回书架首页（未改动书架）'));
+    } else {
+      toast.info(t('预览操作：已选择目标书库（未改动书架）'));
+    }
+  }
 }
 
 function onGuideMenuAction(action: string) {
@@ -1205,7 +1464,151 @@ function closeChangelogPreview() {
   changelogOpen.value = false;
 }
 
+// ============================================================================
+// 6. 开书加载页 & 开书失败页预览
+// ============================================================================
+const loadingPageState = reactive<{
+  visible: boolean;
+  runKey: number;
+  phase: 'loading' | 'error';
+  rendering: boolean;
+  title: string;
+  cover: string;
+  canRelink: boolean;
+  message: string;
+}>({
+  visible: false,
+  runKey: 0,
+  phase: 'loading',
+  rendering: false,
+  title: 'mono - 話066-070',
+  cover: '',
+  canRelink: false,
+  message: ''
+});
+
+function openLoadingPreview(preset: LoadingPreviewPreset) {
+  clearAllTimers();
+  dragPreviewOpen.value = false;
+  loadingPageState.runKey++;
+  loadingPageState.title = 'mono - 話066-070';
+  loadingPageState.rendering = false;
+  if (preset === 'cover' || preset === 'plain') {
+    loadingPageState.phase = 'loading';
+    loadingPageState.cover = preset === 'cover' ? MOCK_COVER_DATA_URL : '';
+    loadingPageState.canRelink = false;
+    loadingPageState.message = '';
+    loadingPageState.visible = true;
+    addTimeout(() => {
+      if (loadingPageState.visible && loadingPageState.phase === 'loading') {
+        loadingPageState.rendering = true;
+      }
+    }, 1100);
+    return;
+  }
+  loadingPageState.phase = 'error';
+  loadingPageState.cover = MOCK_COVER_DATA_URL;
+  loadingPageState.canRelink = preset === 'error-relink';
+  loadingPageState.message = preset === 'error-relink'
+    ? t('找不到原文件，可能已被移动或删除。')
+    : t('无法加载这本书，请重试。');
+  loadingPageState.visible = true;
+}
+
+function simulateLoadingRetry() {
+  clearAllTimers();
+  loadingPageState.runKey++;
+  loadingPageState.phase = 'loading';
+  loadingPageState.rendering = false;
+  loadingPageState.canRelink = false;
+  addTimeout(() => {
+    if (!loadingPageState.visible) return;
+    loadingPageState.visible = false;
+    toast.success(t('预览操作：模拟重新加载完成'));
+  }, 1100);
+}
+
+function simulateLoadingRelink() {
+  toast.info(t('预览操作：重新定位原文件（未打开选择器）'));
+}
+
+function closeLoadingPreview() {
+  clearAllTimers();
+  loadingPageState.visible = false;
+}
+
+// ============================================================================
+// 7. 全屏拖拽遮罩预览
+// ============================================================================
+const dragPreviewOpen = ref(false);
+
+function openDragPreview() {
+  clearAllTimers();
+  loadingPageState.visible = false;
+  dragPreviewOpen.value = true;
+}
+
+function closeDragPreview() {
+  dragPreviewOpen.value = false;
+}
+
+// ============================================================================
+// 8. 阅读器插图大图预览灯箱
+// ============================================================================
+const imagePreviewMounted = ref(false);
+
+async function openImagePreviewDemo() {
+  if (reader.currentBook) {
+    toast.info(t('请先返回书架再预览插图灯箱'));
+    return;
+  }
+  imagePreviewMounted.value = true;
+  await nextTick();
+  ui.openImagePreview({
+    src: MOCK_ILLUSTRATION_DATA_URL,
+    alt: t('示例插图'),
+    sourceEl: null,
+    naturalWidth: 1200,
+    naturalHeight: 1680
+  });
+}
+
+watch(
+  () => ui.imagePreview,
+  value => {
+    if (!value && imagePreviewMounted.value) {
+      imagePreviewMounted.value = false;
+    }
+  }
+);
+
+function onPreviewEsc(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return;
+  if (loadingPageState.visible) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeLoadingPreview();
+  } else if (dragPreviewOpen.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeDragPreview();
+  }
+}
+
+watch(
+  () => loadingPageState.visible || dragPreviewOpen.value,
+  active => {
+    if (active) window.addEventListener('keydown', onPreviewEsc, true);
+    else window.removeEventListener('keydown', onPreviewEsc, true);
+  }
+);
+
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onPreviewEsc, true);
+  if (imagePreviewMounted.value) {
+    ui.clearImagePreview();
+    imagePreviewMounted.value = false;
+  }
   clearAllTimers();
 });
 </script>
@@ -1264,5 +1667,14 @@ onBeforeUnmount(() => {
   min-height: 34px;
   padding: 6px 12px;
   font-size: 12px;
+}
+
+.dev-float-exit {
+  position: fixed;
+  left: 50%;
+  bottom: calc(28px + var(--homura-safe-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 62;
+  box-shadow: 0 10px 26px color-mix(in oklab, var(--md-shadow-color) 24%, transparent);
 }
 </style>
