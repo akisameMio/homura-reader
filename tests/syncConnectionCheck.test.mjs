@@ -19,6 +19,7 @@ compiled = compiled.replace(/import \{ useSyncStore \} from '[^']+';/, 'const us
 compiled = compiled.replace(/import \{ useShelfStore \} from '[^']+';/, 'const useShelfStore = () => ({ library: [] });');
 compiled = compiled.replace(/import \{ useReaderStore \} from '[^']+';/, 'const useReaderStore = () => globalThis.connectionTestReader;');
 compiled = compiled.replace(/import \{ useI18n \} from '[^']+';/, "const useI18n = () => ({ t: globalThis.connectionTestTranslate, locale: { value: 'zh-CN' } });");
+compiled = compiled.replace(/import \{ toast \} from '[^']+';/, 'const toast = { info() {}, success() {}, warning() {}, error() {}, loading() {}, update() {}, dismiss() {}, dismissAll() {} };');
 compiled = compiled.replace("from '../services/webdav.ts'", `from '${new URL('../src/services/webdav.ts', import.meta.url).href}'`);
 compiled = compiled.replace("from '../services/nativeRuntime.ts'", `from '${new URL('../src/services/nativeRuntime.ts', import.meta.url).href}'`);
 compiled = compiled.replace(/import \{ WebDavBooksClient \} from '[^']+';/, 'const WebDavBooksClient = globalThis.connectionTestClient;');

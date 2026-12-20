@@ -37,8 +37,7 @@ import { applyRestoredProgress, scheduleProgressSave, flushProgress, restoreSour
 import { resolveEpubLink, findEpubLinkPage } from '../services/epubLinks.ts';
 import { openReadingUrl } from '../services/external.ts';
 import { logRuntimeOperation } from '../services/runtimeLogs.ts';
-import { isAndroid } from '../services/platform.ts';
-import { showAndroidToast } from '../services/androidToast.ts';
+import { toast } from '../services/toast.ts';
 import { collectionReadingOrder, spreadBounds } from '../services/collectionReading.ts';
 import { defaultReadingDirectionForBook } from '../services/shelfSections.ts';
 import { pageTurnTarget } from '../services/pageTurnGeometry.ts';
@@ -1536,8 +1535,11 @@ export const useReaderStore = defineStore('reader', () => {
     const vertical = layoutConfig.direction === 'vertical';
     const total = activePages.value.length;
     if (!vertical && isAtPagedBoundary(forward)) {
-      if (isAndroid && total > 0 && (!forward || !paginationPending.value)) {
-        void showAndroidToast(t(forward ? '已经是最后一页了' : '已经是第一页了'));
+      if (total > 0 && (!forward || !paginationPending.value)) {
+        toast.info(t(forward ? '已经是最后一页了' : '已经是第一页了'), {
+          id: 'reader-page-boundary',
+          duration: 1800
+        });
       }
       return;
     }

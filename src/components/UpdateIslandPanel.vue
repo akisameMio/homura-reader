@@ -202,18 +202,14 @@
       </div>
       </Transition>
     </div>
-
-    <p v-if="downloadError && (status === 'available' || status === 'downloaded')" class="update-inline-error" role="alert">
-      {{ t(downloadErrorMessage) }}
-    </p>
-    <p v-if="linkError" class="update-inline-error" role="alert">{{ linkError }}</p>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue';
+import { computed, shallowRef, watch } from 'vue';
 import type { PropType } from 'vue';
 import { openGitHubUrl } from '../services/external.ts';
+import { toast } from '../services/toast.ts';
 import { formatBytes } from '../services/platform.ts';
 import { getUpdateErrorMessage, RELEASES_PAGE_URL, type NormalizedRelease } from '../services/updates.ts';
 import { getDownloadErrorMessage } from '../services/updateDownload.ts';
@@ -263,8 +259,15 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'retry', 'changelog', 'download', 'cancel-download', 'install']);
 
-const linkError = ref('');
 const panelRef = shallowRef<HTMLElement | null>(null);
+watch(
+  () => props.downloadError,
+  err => {
+    if (err && (props.status === 'available' || props.status === 'downloaded')) {
+      toast.error(t(downloadErrorMessage.value), { id: 'update-download-error' });
+    }
+  }
+);
 
 const normalizedCurrentVersion = computed(() => String(props.currentVersion || '').replace(/^v/i, ''));
 
@@ -409,11 +412,10 @@ const primaryAction = computed(() => {
 });
 
 async function openReleasePage(url: string) {
-  linkError.value = '';
   try {
     await openGitHubUrl(url);
   } catch (error) {
-    linkError.value = t('无法打开系统浏览器，请稍后再试。');
+    toast.error(t('无法打开系统浏览器，请稍后再试。'), { id: 'external-link-error' });
     console.warn('打开更新链接失败', error);
   }
 }
@@ -1064,15 +1066,6 @@ html[data-surface-material="frosted"] .update-stage-card.is-error {
   font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11.5px;
   line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-/* 行内错误提示 */
-.update-inline-error {
-  margin: 10px 4px 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--md-error);
   overflow-wrap: anywhere;
 }
 

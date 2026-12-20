@@ -328,7 +328,10 @@ function isElementVisuallyShown(el: Element | null): boolean {
 
 export function hasVisibleCaptureOverlays(stage: HTMLElement): boolean {
   const root = stage.closest('.reader-dismiss-layer') ?? document;
-  if (root.querySelector('.md-reader-topbar') || root.querySelector('.md-reader-status') || root.querySelector('.md-reader-checkin-pill')) return true;
+  if (root.querySelector('.md-reader-topbar')) return true;
+  for (const toastEl of Array.from(document.querySelectorAll('.md-toast'))) {
+    if (isElementVisuallyShown(toastEl)) return true;
+  }
   const header = stage.querySelector('.reader-running-header');
   if (header && !header.classList.contains('is-hidden') && isElementVisuallyShown(header)) return true;
   const arrows = root.querySelectorAll('.reader-page-arrow');
@@ -408,8 +411,7 @@ const OVERLAY_ERASE_SELECTORS = [
   '.md-reader-footer-remaining',
   '.md-reader-footer-track',
   '.md-reader-footer-thumb',
-  '.md-reader-status',
-  '.md-reader-checkin-pill'
+  '.md-toast'
 ] as const;
 
 function intersectStageRect(a: StageRect, b: StageRect): StageRect | null {
@@ -507,12 +509,14 @@ export function collectOverlayEraseRects(
   const rawRects: StageRect[] = [];
 
   for (const selector of OVERLAY_ERASE_SELECTORS) {
-    const elements = root.querySelectorAll<HTMLElement>(selector);
+    const elements = selector === '.md-toast'
+      ? document.querySelectorAll<HTMLElement>(selector)
+      : root.querySelectorAll<HTMLElement>(selector);
     for (const el of Array.from(elements)) {
       if (selector === '.reader-running-header' && el.classList.contains('is-hidden')) continue;
       if (selector === '.md-reader-footer-track' && el.classList.contains('is-hidden')) continue;
       if (!isElementVisuallyShown(el)) continue;
-      const pad = selector === '.md-reader-status' ? 12 : selector === '.md-reader-footer-thumb' ? 6 : 3;
+      const pad = selector === '.md-toast' ? 12 : selector === '.md-reader-footer-thumb' ? 6 : 3;
       const local = toLocalStageRect(el.getBoundingClientRect(), stageBounds, stageW, stageH, pad);
       if (local) rawRects.push(local);
     }

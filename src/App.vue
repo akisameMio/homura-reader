@@ -98,7 +98,6 @@
           :aria-busy="importProgress.isRunning"
           data-app-scroll
         >
-          <p v-if="shelf.error || (!reader.currentBook && reader.openError)" role="alert" class="mx-4 min-[900px]:mx-7 mt-3 text-[13px] text-[var(--md-error)]">{{ t(shelf.error || reader.openError) }}</p>
           <BookShelf
             v-if="favoritesOnly || shelf.library.length || shelf.collections.length || shelfImportActive"
             ref="bookShelfRef"
@@ -287,6 +286,7 @@
     @pick-files="pickFiles"
     @pick-folder="openFolderPicker"
   />
+  <ToastViewport :below-reader-topbar="toastBelowReaderTopbar" />
 
   <!-- Offscreen Measurer for Smart Novel Screen-Fit Pagination -->
   <div ref="measurerRef" id="novelPaginationMeasurer" class="fixed -left-[9999px] top-0 pointer-events-none invisible z-[-1] epub-content md-reader-prose"></div>
@@ -349,6 +349,8 @@ import DuplicateImportSheet from './components/DuplicateImportSheet.vue';
 import ShelfDialogSheet from './components/ShelfDialogSheet.vue';
 import ShelfDialogContent from './components/ShelfDialogContent.vue';
 import SystemDialog from './components/SystemDialog.vue';
+import ToastViewport from './components/ToastViewport.vue';
+import { toast } from './services/toast.ts';
 import { useI18n } from './composables/useI18n.ts';
 import { keepSmartArchive, relinkBookSource } from './services/bookRepository.ts';
 import { scheduleSmartStorage } from './services/smartStorageRuntime.ts';
@@ -503,6 +505,37 @@ const readerLoadingPhase = computed(() => readerLoadingError.value ? 'error' : '
 const readerErrorVisible = computed(() => readerPhase.value === 'loading' && readerLoadingPhase.value === 'error');
 const readerErrorRevealed = ref(false);
 const readerBackLayerActive = computed(() => (!!reader.currentBook && !readerOpening.value) || (readerErrorVisible.value && readerErrorRevealed.value));
+const toastBelowReaderTopbar = computed(() => Boolean(reader.currentBook) && !readerOpening.value && !readerSuspended.value && ui.readerChromeVisible);
+
+let readerLoadingToastActive = false;
+watch(
+  [() => readerOpening.value, () => reader.openingBook, () => reader.openError],
+  ([opening, openingBook, openError]) => {
+    if (opening) {
+      if (readerLoadingToastActive) {
+        toast.dismiss('reader-status');
+        readerLoadingToastActive = false;
+      }
+      return;
+    }
+    if (openError) {
+      readerLoadingToastActive = false;
+      toast.show({ id: 'reader-status', tone: 'error', title: t(openError) });
+      reader.clearOpenError();
+      return;
+    }
+    if (openingBook) {
+      readerLoadingToastActive = true;
+      toast.loading(t('正在打开书本…'), { id: 'reader-status' });
+      return;
+    }
+    if (readerLoadingToastActive) {
+      toast.dismiss('reader-status');
+      readerLoadingToastActive = false;
+    }
+  },
+  { immediate: true }
+);
 const readerErrorBack = createReaderBackExit();
 const readerErrorDismissing = readerErrorBack.dismissing;
 const READER_OPEN_TIMEOUT = 15000;
@@ -545,17 +578,37 @@ async function manageBookStorage(id) {
   });
   if (!action || nativeImportPending) return;
   nativeImportPending = true;
+  const toastId = 'book-storage-action';
+  toast.loading(
+    action === 'relink' ? t('正在重新定位原文件…') : t('正在保留自动存档…'),
+    { id: toastId }
+  );
   let error;
   try {
-    if (action === 'relink') await relinkBookSource(book);
-    else if (!await keepSmartArchive(book)) error = t('这本书还没有自动生成的阅读存档。');
+    if (action === 'relink') {
+      const relinked = await relinkBookSource(book);
+      if (relinked) {
+        toast.update(toastId, { tone: 'success', title: t('已重新定位原文件') });
+      } else {
+        toast.dismiss(toastId);
+      }
+    } else if (!await keepSmartArchive(book)) {
+      error = t('这本书还没有自动生成的阅读存档。');
+      toast.update(toastId, { tone: 'warning', title: error });
+    } else {
+      toast.update(toastId, { tone: 'success', title: t('已保留自动存档') });
+    }
     shelf.touchBook(book);
   } catch (err) {
-    if (!isNativeImportCancelled(err)) error = t('无法更新书籍存储：{0}', { 0: err?.message || t('请检查本地存档') });
+    if (isNativeImportCancelled(err)) {
+      toast.dismiss(toastId);
+    } else {
+      error = t('无法更新书籍存储：{0}', { 0: err?.message || t('请检查本地存档') });
+      toast.update(toastId, { tone: 'error', title: error });
+    }
   } finally {
     nativeImportPending = false;
   }
-  if (error && !bookDetailOpen.value && !collectionDetailOpen.value) shelf.error = error;
   return error;
 }
 
@@ -1149,7 +1202,13 @@ async function createCollection() {
     validate: name => collectionNameError(name, shelf.collections, null, parentId)
   });
   if (title === null) return;
-  try { await shelf.createCollection(title, parentId); } catch (err) { console.warn('[HOMURA] 新建书库失败', err); }
+  try {
+    await shelf.createCollection(title, parentId);
+    toast.success(t('已创建书库'));
+  } catch (err) {
+    toast.error(err?.message || t('新建书库失败，请重试'));
+    console.warn('[HOMURA] 新建书库失败', err);
+  }
 }
 
 async function renameActiveCollection() {
@@ -1165,8 +1224,9 @@ async function renameActiveCollection() {
   if (title === null) return;
   try {
     await shelf.renameCollection(item.id, title);
+    toast.success(t('已重命名书库'));
   } catch (err) {
-    shelf.error = err.message || t('重命名书库失败，请重试');
+    toast.error(err?.message || t('重命名书库失败，请重试'), { id: 'collection-rename-error' });
     console.warn('[HOMURA] 重命名书库失败', err);
   }
 }
@@ -1223,14 +1283,17 @@ async function openFilePicker(targetId = null) {
       if (isNativeImportCancelled(err)) return;
       if (mode === 'reference') {
         console.warn('[HOMURA] 原位置入库选择失败', err);
-        shelf.error = t('无法读取原位置。请重新选择，或在「导入偏好」中关闭「原位置入库」后重试。');
+        toast.error(t('无法读取原位置。请重新选择，或在「导入偏好」中关闭「原位置入库」后重试。'), { id: 'import-picker-error' });
         return;
       }
       if (!shouldFallbackNativeImport(err) || err?.nativeSavedCount > 0) {
         console.warn('[HOMURA] 原生文件选择失败', err);
-        shelf.error = err?.nativeSavedCount > 0
-          ? t('部分文件已导入，其余文件读取失败，请选择剩余文件')
-          : t('读取所选文件失败，请重新选择');
+        toast.error(
+          err?.nativeSavedCount > 0
+            ? t('部分文件已导入，其余文件读取失败，请选择剩余文件')
+            : t('读取所选文件失败，请重新选择'),
+          { id: 'import-picker-error' }
+        );
         return;
       }
       console.warn('[HOMURA] 原生文件选择不可用，回退浏览器选择器', err);
@@ -1259,12 +1322,12 @@ async function openFolderPicker(targetId = null) {
     } catch (err) {
       if (isNativeImportCancelled(err)) return;
       if (mode === 'reference') {
-        shelf.error = t('无法读取原位置。请重新选择，或在「导入偏好」中关闭「原位置入库」后重试。');
+        toast.error(t('无法读取原位置。请重新选择，或在「导入偏好」中关闭「原位置入库」后重试。'), { id: 'import-picker-error' });
         return;
       }
       if (isAndroid || !shouldFallbackNativeImport(err)) {
         console.warn('[HOMURA] 原生文件夹导入失败', err);
-        shelf.error = t('读取所选文件夹失败，请重新选择');
+        toast.error(t('读取所选文件夹失败，请重新选择'), { id: 'import-picker-error' });
         return;
       }
       console.warn('[HOMURA] 桌面原生文件夹选择不可用，回退浏览器选择器', err);
@@ -1285,7 +1348,7 @@ async function openBrowserFolderPicker(targetId = null) {
     folderInput.value?.click();
   } catch (err) {
     console.warn('[HOMURA] 浏览器文件夹导入失败', err);
-    shelf.error = t('读取所选文件夹失败，请重新选择');
+    toast.error(t('读取所选文件夹失败，请重新选择'), { id: 'import-picker-error' });
   }
 }
 
@@ -1507,6 +1570,10 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   appUnmounted = true;
+  if (readerLoadingToastActive) {
+    toast.dismiss('reader-status');
+    readerLoadingToastActive = false;
+  }
   cancelPdfPreload();
   window.clearTimeout(startupUpdateTimer);
   readerErrorBack.cancel();

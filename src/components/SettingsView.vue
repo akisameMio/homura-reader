@@ -357,7 +357,6 @@
             </div>
           </div>
           <p class="settings-note settings-about-desc">{{ t('本地优先的 ACGN 阅读器') }}</p>
-          <p v-if="aboutLinkError" class="settings-note" role="alert">{{ aboutLinkError }}</p>
           <div class="settings-card-actions">
             <button type="button" class="settings-tonal-button" aria-haspopup="dialog"
               :aria-expanded="updates.updateDialogOpen" @click="openUpdatePanel($event, updates.handlePrimaryUpdateAction)">{{ hasPendingInstall ? t('继续安装') : t('检查更新') }}</button>
@@ -854,7 +853,7 @@
                       class="settings-text-button"
                       aria-haspopup="dialog"
                       :aria-expanded="dataActionOpen && dataAction?.kind === 'progress'"
-                      :aria-controls="dataAction?.kind === 'progress' ? 'settings-data-action' : undefined"
+                      :aria-controls="isCompact && dataAction?.kind === 'progress' ? 'settings-data-action' : undefined"
                       :disabled="progressCount === 0 || actionBusy"
                       @click="requestDataAction('progress', $event)"
                     >
@@ -871,7 +870,7 @@
                       class="settings-text-button"
                       aria-haspopup="dialog"
                       :aria-expanded="dataActionOpen && dataAction?.kind === 'stats'"
-                      :aria-controls="dataAction?.kind === 'stats' ? 'settings-data-action' : undefined"
+                      :aria-controls="isCompact && dataAction?.kind === 'stats' ? 'settings-data-action' : undefined"
                       :disabled="statsDaysCount === 0 || actionBusy"
                       @click="requestDataAction('stats', $event)"
                     >
@@ -888,7 +887,7 @@
                       class="settings-text-button"
                       aria-haspopup="dialog"
                       :aria-expanded="dataActionOpen && dataAction?.kind === 'shelf'"
-                      :aria-controls="dataAction?.kind === 'shelf' ? 'settings-data-action' : undefined"
+                      :aria-controls="isCompact && dataAction?.kind === 'shelf' ? 'settings-data-action' : undefined"
                       :disabled="shelf.library.length === 0 || actionBusy"
                       @click="requestDataAction('shelf', $event)"
                     >
@@ -973,7 +972,6 @@
                   </div>
                 </div>
                 <p class="settings-detail-note">© Leo NING · AkisameRin</p>
-                <p v-if="aboutLinkError" class="settings-detail-note" role="alert">{{ aboutLinkError }}</p>
               </section>
             </template>
             <template v-else-if="activeSection === 'import'">
@@ -1092,6 +1090,8 @@
                   <p v-if="debugNote" class="settings-detail-note">{{ debugNote }}</p>
                 </div>
               </section>
+              <component :is="DevToastPreview" v-if="DevToastPreview" />
+              <component :is="DevFlowPreviews" v-if="DevFlowPreviews" />
             </template>
           </div>
           </div>
@@ -1101,13 +1101,14 @@
     </section>
   </Teleport>
   <MobileBottomSheet
-    desktop-side
+    v-if="isCompact"
     :open="dataActionOpen"
     :title="dataAction?.title ?? ''"
     title-id="settings-data-action-title"
     panel-id="settings-data-action"
     description-id="settings-data-action-copy"
     :busy="actionBusy"
+    :backdrop-dismissible="false"
     @close="closeDataAction"
     @cancel="closeDataAction"
     @opened="focusDataActionOnOpen"
@@ -1120,7 +1121,6 @@
         <small v-if="dataAction?.irreversibleNote">{{ dataAction.irreversibleNote }}</small>
       </div>
     </div>
-    <p v-if="actionError" class="settings-data-action-error" role="alert">{{ actionError }}</p>
     <template #footer>
       <button
         type="button"
@@ -1141,6 +1141,31 @@
       </button>
     </template>
   </MobileBottomSheet>
+  <SystemDialog
+    v-else
+    ref="dataDialogRef"
+    :open="dataActionOpen"
+    :title="dataAction?.title ?? ''"
+    :subtitle="dataAction?.irreversibleNote ?? ''"
+    icon="warning"
+    tone="danger"
+    role="alertdialog"
+    :width="400"
+    :busy="actionBusy"
+    :close-disabled="actionBusy"
+    :dismiss-on-backdrop="false"
+    :cancel-label="t('取消')"
+    :primary-action="{ label: actionBusy ? t('正在清空') : t('确认清空'), variant: 'danger', disabled: actionBusy }"
+    @close="closeDataAction"
+    @cancel="closeDataAction"
+    @back="closeDataAction"
+    @primary="confirmDataAction"
+    @closed="finishDataAction"
+  >
+    <p v-if="dataAction?.description" class="settings-data-action-copy tabular-nums">
+      {{ dataAction.description }}
+    </p>
+  </SystemDialog>
 
   <MobileBottomSheet
     desktop-side
@@ -1212,29 +1237,21 @@
         />
       </div>
     </div>
-    <template #footer>
+    <div class="md-mobile-sheet-card is-reset-card">
       <button
         type="button"
-        class="md-tonal-button settings-glass-dialog-reset"
+        class="md-text-button md-sheet-reset-btn"
         :disabled="isDefaultGlassConfig"
         @click="theme.resetGlassConfig()"
       >
-        <MdIcon name="undo" :size="16" />
-        <span>{{ t('恢复默认') }}</span>
+        {{ t('恢复默认') }}
       </button>
-      <button
-        type="button"
-        class="md-filled-button"
-        @click="closeGlassDialog"
-      >
-        {{ t('完成') }}
-      </button>
-    </template>
+    </div>
   </MobileBottomSheet>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import packageInfo from '../../package.json';
 import { createDemoManga, createDemoNovel } from '../services/demo.ts';
@@ -1245,6 +1262,7 @@ import { buildStorageSegments, readDiskStorageStats } from '../services/storageS
 import type { DiskStorageStats } from '../services/storageStats.ts';
 import { formatBytes, isAndroid } from '../services/platform.ts';
 import { openGitHubUrl } from '../services/external.ts';
+import { toast } from '../services/toast.ts';
 import { LICENSE_PAGE_URL, REPOSITORY_URL } from '../services/updates.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useReaderStore } from '../stores/reader.ts';
@@ -1273,6 +1291,7 @@ import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
 import MdRange from './MdRange.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
+import SystemDialog from './SystemDialog.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdSegmentedRow from './MdSegmentedRow.vue';
 import MdSwitch from './MdSwitch.vue';
@@ -1307,8 +1326,13 @@ const appVersion = packageInfo.version;
 const { isCompact } = useViewport();
 const reader = useReaderStore();
 const readerDefaults = settings.readerDefaults;
-const aboutLinkError = ref('');
 const debugNote = ref('');
+const DevToastPreview = import.meta.env.DEV
+  ? defineAsyncComponent(() => import('./DevToastPreview.vue'))
+  : null;
+const DevFlowPreviews = import.meta.env.DEV
+  ? defineAsyncComponent(() => import('./DevFlowPreviews.vue'))
+  : null;
 
 const transitionOptions = TRANSITION_OPTIONS;
 const directionOptions = [
@@ -1475,7 +1499,6 @@ const nativeImportEnabled = canUseNativeImport();
 const nativeStorageEnabled = canUseNativeStorage();
 const storageLoading = ref(true);
 const actionNote = ref('');
-const actionError = ref('');
 const dataAction = shallowRef<{
   kind: 'progress' | 'stats' | 'shelf';
   title: string;
@@ -1487,6 +1510,7 @@ const dataActionOpen = computed(() => dataActionPhase.value === 'ready' || dataA
 const actionBusy = computed(() => dataActionPhase.value === 'submitting' || dataActionPhase.value === 'completed');
 const dataHeadingRef = shallowRef<HTMLElement | null>(null);
 const dataCancelRef = shallowRef<HTMLButtonElement | null>(null);
+const dataDialogRef = shallowRef<InstanceType<typeof SystemDialog> | null>(null);
 const dataTriggerRef = shallowRef<HTMLButtonElement | null>(null);
 let dataCancelVisibility: IntersectionObserver | null = null;
 
@@ -1621,11 +1645,10 @@ async function refreshStorage() {
 }
 
 async function openAboutGitHubLink(url: string, logLabel: string) {
-  aboutLinkError.value = '';
   try {
     await openGitHubUrl(url);
   } catch (error) {
-    aboutLinkError.value = t('无法打开系统浏览器，请稍后再试。');
+    toast.error(t('无法打开系统浏览器，请稍后再试。'), { id: 'external-link-error' });
     console.warn(logLabel, error);
   }
 }
@@ -1913,7 +1936,8 @@ function requestDataAction(kind: 'progress' | 'stats' | 'shelf', event: MouseEve
   dataAction.value = kind === 'shelf' ? {
     kind,
     title: t('清空书架与应用内存档？'),
-    description: t('将删除 {0} 部作品、应用内存档与阅读记录。此操作无法撤销。', { 0: shelf.library.length })
+    description: t('将删除 {0} 部作品、应用内存档与阅读记录。', { 0: shelf.library.length }),
+    irreversibleNote: t('此操作无法撤销')
   } : kind === 'stats' ? {
     kind,
     title: t('清空阅读统计日志？'),
@@ -1933,10 +1957,16 @@ function closeDataAction() {
 }
 
 function focusDataActionCancel() {
-  if (dataActionPhase.value === 'ready') dataCancelRef.value?.focus({ preventScroll: true });
+  if (dataActionPhase.value !== 'ready') return;
+  if (!isCompact.value) {
+    dataDialogRef.value?.surfaceRef?.focus({ preventScroll: true });
+    return;
+  }
+  if (dataTriggerRef.value) dataCancelRef.value?.focus({ preventScroll: true });
 }
 
 function focusDataActionOnOpen() {
+  if (!dataTriggerRef.value) return;
   const cancel = dataCancelRef.value;
   if (!cancel) return;
   if (typeof IntersectionObserver === 'undefined') {
@@ -1971,7 +2001,6 @@ async function finishDataAction() {
   const trigger = dataTriggerRef.value;
   dataAction.value = null;
   dataActionPhase.value = 'closed';
-  actionError.value = '';
   dataTriggerRef.value = null;
   await nextTick();
   if (!trigger || activeSection.value !== 'storage' || returningDetail.value || dataAction.value
@@ -1984,7 +2013,6 @@ async function confirmDataAction() {
   const action = dataAction.value;
   if (!action || dataActionPhase.value !== 'ready') return;
   dataActionPhase.value = 'submitting';
-  actionError.value = '';
   let failure = '';
   try {
     if (action.kind === 'shelf') await shelf.clearShelf();
@@ -1999,7 +2027,7 @@ async function confirmDataAction() {
     console.warn('[HOMURA] 刷新存储用量失败', error);
   });
   if (failure) {
-    actionError.value = failure;
+    toast.error(failure, { id: 'settings-data-action-error' });
     dataActionPhase.value = 'ready';
     await nextTick();
     focusDataActionCancel();
@@ -3105,12 +3133,12 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
   }
 }
 
-.settings-data-action-error {
-  margin: 12px 0 0;
-  color: var(--md-error);
-  font-size: 13px;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
+.settings-data-action-copy {
+  margin: 0;
+  text-align: center;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--md-on-surface-variant);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3407,23 +3435,13 @@ button.settings-list-row {
 .settings-glass-dialog-card {
   padding: 0;
   overflow: hidden;
-  --md-range-halo: var(--md-surface);
-}
-
-.settings-glass-dialog-card .settings-glass-sliders {
-  padding: 16px 18px 14px;
-}
-
-.settings-glass-dialog-card .settings-glass-tint-row {
-  padding: 10px 18px;
-  border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
 }
 
 .settings-glass-sliders {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: var(--settings-detail-card-padding-y) var(--settings-detail-card-padding-x);
+  padding: 14px 16px;
 }
 
 .settings-glass-slider-item {
@@ -3442,54 +3460,80 @@ button.settings-list-row {
 }
 
 .settings-glass-slider-head span {
-  color: var(--md-on-surface-variant);
+  color: var(--md-on-surface);
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .settings-glass-slider-head b {
-  color: var(--md-primary);
+  color: var(--md-on-surface-variant);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
 .settings-glass-tint-row {
+  position: relative;
   display: flex;
   align-items: center;
-  min-height: var(--settings-detail-row-min-height);
-  padding: var(--settings-detail-row-padding-y) var(--settings-detail-row-padding-x);
+  min-height: 48px;
+  padding: 7px 16px;
+}
+
+.settings-glass-tint-row::before {
+  position: absolute;
+  top: 0;
+  right: 16px;
+  left: 16px;
+  height: 1px;
+  background: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+  content: '';
 }
 
 .glass-tint-control {
   width: 100%;
-  --md-segmented-bg: var(--md-surface-high);
-  --md-segmented-selected-bg: var(--md-surface);
-  --md-segmented-selected-color: var(--md-on-surface);
 }
 
 .glass-tint-control :deep(.md-segmented-row-label) {
-  font-size: var(--settings-detail-row-title-size);
+  font-size: 13px;
   font-weight: 500;
 }
 
 .glass-tint-control :deep(.md-segmented-row-control) {
-  min-inline-size: min(204px, 100%);
-  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--md-outline-variant) 45%, transparent);
+  min-inline-size: min(164px, 100%);
 }
 
 .glass-tint-control :deep(.md-segmented-option) {
-  min-height: 34px;
-  padding: 4px 12px;
+  min-height: 32px;
+  padding: 4px 10px;
   font-size: 12px;
 }
 
-.glass-tint-control :deep(.md-segmented-thumb) {
-  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--md-outline-variant) 38%, transparent);
+.glass-tint-control :deep(button.md-segmented-option::after) {
+  inset: -6px 0;
 }
 
-.settings-glass-dialog-reset {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+@media (max-width: 899px) {
+  .settings-glass-sliders {
+    padding: 12px 14px;
+  }
+
+  .settings-glass-tint-row {
+    padding: 7px 14px;
+  }
+
+  .settings-glass-tint-row::before {
+    right: 14px;
+    left: 14px;
+  }
+
+  .glass-tint-control :deep(.md-segmented-row-control) {
+    min-inline-size: min(152px, 100%);
+  }
+
+  .glass-tint-control :deep(.md-segmented-option) {
+    padding: 4px 8px;
+  }
 }
 
 .settings-hero-copy {

@@ -482,6 +482,7 @@ function selectTab(tab: SettingsTab) {
   background: var(--md-surface);
   color: var(--md-on-surface);
 }
+.reader-settings-card:last-child { margin-bottom: 0; }
 
 .reader-settings-bg-slot {
   margin: 8px 0 14px;

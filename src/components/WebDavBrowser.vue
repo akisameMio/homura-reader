@@ -53,6 +53,7 @@ import { useShelfStore } from '../stores/shelf.ts';
 import { useReaderStore } from '../stores/reader.ts';
 import { formatBytes } from '../services/platform.ts';
 import MdIcon from './MdIcon.vue';
+import { toast } from '../services/toast.ts';
 
 const props = defineProps({
   url: { type: String, required: true }, username: { type: String, default: '' },
@@ -149,7 +150,9 @@ async function add(entry: DavEntry) {
     if (!unmounted) entryIds.value = new Map(entryIds.value).set(entry.href, prepared.book.id);
   } catch (failure) {
     if (prepared?.book.cover?.startsWith('blob:')) URL.revokeObjectURL(prepared.book.cover);
-    if (generation === token && !unmounted) error.value = failure instanceof Error ? failure.message : '添加云端书籍失败，请重试';
+    if (generation === token && !unmounted) {
+      toast.error(t(failure instanceof Error ? failure.message : '添加云端书籍失败，请重试'), { id: 'webdav-remote-book-error' });
+    }
   } finally {
     activeClient?.close();
     if (generation === token) {
@@ -178,7 +181,9 @@ async function read(entry: DavEntry) {
       throw new Error('无法打开远程书籍，请检查网络或文件格式');
     }
   } catch (failure) {
-    if (generation === token) error.value = failure instanceof Error ? failure.message : '无法打开远程书籍，请检查网络或文件格式';
+    if (generation === token) {
+      toast.error(t(failure instanceof Error ? failure.message : '无法打开远程书籍，请检查网络或文件格式'), { id: 'webdav-remote-book-error' });
+    }
   } finally {
     if (generation === token) { client?.close(); client = null; setBusy(false); openingName.value = ''; }
   }

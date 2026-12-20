@@ -98,12 +98,7 @@
       </div>
     </div>
 
-    <template v-if="!isCompact" #footer-start>
-      <p v-if="linkError" class="changelog-link-error is-dialog" role="alert">{{ linkError }}</p>
-    </template>
-
     <template v-if="isCompact" #footer>
-      <p v-if="linkError" class="changelog-link-error" role="alert">{{ linkError }}</p>
       <div class="changelog-actions">
         <button
           type="button"
@@ -120,8 +115,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch, type PropType } from 'vue';
+import { computed, shallowRef, watch, type PropType } from 'vue';
 import { openGitHubUrl } from '../services/external.ts';
+import { toast } from '../services/toast.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import MdIcon from './MdIcon.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
@@ -167,7 +163,6 @@ const props = defineProps({
 
 defineEmits(['close', 'retry']);
 
-const linkError = ref('');
 const live = computed(() => ({ status: props.status, releases: props.releases, error: props.error }));
 const snapshot = shallowRef<typeof live.value | null>(null);
 const display = computed(() => props.open ? live.value : snapshot.value ?? live.value);
@@ -220,11 +215,10 @@ function groupMeta(title: string) {
 }
 
 async function openReleaseUrl(url?: string) {
-  linkError.value = '';
   try {
     await openGitHubUrl(url || RELEASES_PAGE_URL);
   } catch (error) {
-    linkError.value = t('无法打开系统浏览器，请稍后再试。');
+    toast.error(t('无法打开系统浏览器，请稍后再试。'), { id: 'external-link-error' });
     console.warn('打开 Releases 页面失败', error);
   }
 }
@@ -232,10 +226,6 @@ async function openReleaseUrl(url?: string) {
 function openReleasesPage() {
   return openReleaseUrl(RELEASES_PAGE_URL);
 }
-
-watch(() => props.open, open => {
-  if (open) linkError.value = '';
-});
 </script>
 
 <style scoped>
@@ -593,18 +583,6 @@ html[data-surface-material="frosted"] .changelog-card {
   background: var(--md-surface);
   color: var(--md-on-surface-variant);
   min-height: 48px;
-}
-
-.changelog-link-error {
-  margin: 0 4px 8px;
-  color: var(--md-error);
-  font-size: 11px;
-  text-align: center;
-}
-
-.changelog-link-error.is-dialog {
-  margin: 0;
-  text-align: left;
 }
 
 @keyframes changelog-pulse {

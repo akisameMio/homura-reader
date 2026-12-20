@@ -210,8 +210,6 @@
                     </div>
                   </div>
                 </div>
-
-                <p v-if="actionError" class="book-detail-error" role="alert">{{ actionError }}</p>
               </div>
             </div>
           </div>
@@ -614,7 +612,6 @@
       <p class="book-detail-cover-book-title" :title="book?.title">{{ book?.title }}</p>
       <p class="book-detail-cover-note">{{ t('仅保存在本机') }} · {{ t('更换封面不会修改原书文件。') }}</p>
       <p v-if="book?.id.startsWith('demo_')" class="book-detail-cover-note">{{ t('示例书封面仅在本次打开期间保留。') }}</p>
-      <p v-if="coverError" role="alert" class="book-detail-cover-error">{{ coverError }}</p>
     </div>
     <template #footer>
       <button type="button" class="md-filled-button" :disabled="busy" @click="pickCover">
@@ -667,7 +664,6 @@
       </button>
       <p class="book-detail-cover-note">{{ t('仅保存在本机') }} · {{ t('更换封面不会修改原书文件。') }}</p>
       <p v-if="book?.id.startsWith('demo_')" class="book-detail-cover-note">{{ t('示例书封面仅在本次打开期间保留。') }}</p>
-      <p v-if="coverError" role="alert" class="book-detail-cover-error">{{ coverError }}</p>
     </div>
     <template v-if="hasCustomCover" #footer-start>
       <button type="button" class="md-surface-text-button" :disabled="busy" @click="restoreCoverFromEditor">
@@ -694,6 +690,7 @@ import { resolveBookCoverFontStack, resolveFontLabel } from '../services/readerL
 import { onBookLifecycle } from '../services/bookRepository.ts';
 import { HomuraStore } from '../services/storage.ts';
 import { resolveBookFormat } from '../services/utils.ts';
+import { toast } from '../services/toast.ts';
 import {
   getCachedEpubDetailPreview,
   loadEpubDetailPreview,
@@ -1067,11 +1064,9 @@ const readerOverlay = ref(false);
 const readerOverlayLeaving = ref(false);
 const busy = ref(false);
 const favoriteBusy = ref(false);
-const actionError = ref('');
 const moreMenuOpen = ref(false);
 const editingInfo = ref(false);
 const editingCover = ref(false);
-const coverError = ref('');
 const coverDragActive = ref(false);
 const editTitle = ref('');
 const editAuthor = ref('');
@@ -1117,8 +1112,6 @@ const detailSurface = useDetailSurface({
   onBeforeEnter: id => {
     const item = shelf.library.find(candidate => candidate.id === id);
     if (!item) return;
-    actionError.value = '';
-    coverError.value = '';
     resetTransientOverlays();
     entry.value = item;
     requestBookCover(item);
@@ -1229,8 +1222,6 @@ function openFromReader(id: string, focusTarget: HTMLElement | null) {
   readerOverlayLeaving.value = false;
   readerOverlayTrigger = focusTarget;
   resetTransientOverlays();
-  actionError.value = '';
-  coverError.value = '';
   detailSurface.resetForOverlay();
   if (!readerOverlay.value) {
     readerOverlayWasOpen = !!entry.value;
@@ -1322,8 +1313,6 @@ function switchToBook(item: BookMetadata) {
   if (!entry.value || item.id === book.value?.id || busy.value || returning.value) return;
   detailSurface.stopCoverFlight();
   resetTransientOverlays();
-  actionError.value = '';
-  coverError.value = '';
   detailSurface.clearHeldCover();
   detailSurface.setOrigin(null);
   entry.value = item;
@@ -1374,13 +1363,12 @@ function onKeydown(event: KeyboardEvent) {
 async function perform(action: (item: Book) => Promise<unknown>) {
   const item = book.value;
   if (!item || busy.value || props.blocked || returning.value) return;
-  actionError.value = '';
   busy.value = true;
   try {
     await action(item);
   } catch (error) {
     console.warn('[HOMURA] 书本操作失败', error);
-    actionError.value = (error as Error)?.message || t('书本操作失败，请重试');
+    toast.error((error as Error)?.message || t('书本操作失败，请重试'), { id: 'book-detail-error' });
   } finally {
     busy.value = false;
   }
@@ -1389,13 +1377,12 @@ async function perform(action: (item: Book) => Promise<unknown>) {
 async function toggleFavorite() {
   const item = book.value;
   if (!item || busy.value || favoriteBusy.value || props.blocked || returning.value) return;
-  actionError.value = '';
   favoriteBusy.value = true;
   try {
     await shelf.toggleFavorite(item.id);
   } catch (error) {
     console.warn('[HOMURA] 切换收藏状态失败', error);
-    actionError.value = (error as Error)?.message || t('书本操作失败，请重试');
+    toast.error((error as Error)?.message || t('书本操作失败，请重试'), { id: 'book-detail-error' });
   } finally {
     favoriteBusy.value = false;
   }
@@ -1403,7 +1390,6 @@ async function toggleFavorite() {
 
 function openCoverEditor() {
   if (!canEditCover.value || busy.value) return;
-  coverError.value = '';
   coverDragActive.value = false;
   editingCover.value = true;
 }
@@ -1411,13 +1397,11 @@ function openCoverEditor() {
 function closeCoverEditor() {
   if (busy.value) return;
   editingCover.value = false;
-  coverError.value = '';
   coverDragActive.value = false;
 }
 
 function pickCover() {
   if (!canEditCover.value || busy.value) return;
-  coverError.value = '';
   coverInput.value?.click();
 }
 
@@ -1455,17 +1439,16 @@ function restoreCoverFromEditor() {
 async function saveCover(file: File | null, fromEditor = false) {
   const item = book.value;
   if (!item || busy.value || props.blocked || returning.value) return;
-  if (fromEditor) coverError.value = '';
-  else actionError.value = '';
   busy.value = true;
   try {
     detailSurface.clearHeldCover();
     await shelf.setBookCover(item.id, file);
+    toast.success(file ? t('已更新封面') : t('已恢复默认封面'));
   } catch (error) {
     console.warn('[HOMURA] 封面保存失败', error);
-    const message = (error as Error)?.message || t('封面保存失败，请重试');
-    if (fromEditor || editingCover.value) coverError.value = message;
-    else actionError.value = message;
+    toast.error((error as Error)?.message || t('封面保存失败，请重试'), {
+      id: fromEditor || editingCover.value ? 'book-cover-error' : 'book-detail-error'
+    });
   } finally {
     busy.value = false;
   }
@@ -1488,7 +1471,6 @@ function startEditInfo() {
 
 function cancelEditInfo() {
   editingInfo.value = false;
-  actionError.value = '';
 }
 
 function saveBookInfo() {
@@ -1499,6 +1481,7 @@ function saveBookInfo() {
     });
     if (updated) entry.value = updated;
     editingInfo.value = false;
+    toast.success(t('已保存作品信息'));
   });
 }
 
@@ -1540,7 +1523,11 @@ function moveBook() {
       allowCreateCollection: true,
       options
     });
-    if (typeof destination === 'string') await shelf.moveBooks([item.id], destination || null);
+    if (typeof destination === 'string') {
+      await shelf.moveBooks([item.id], destination || null);
+      const targetTitle = destination ? (shelf.collectionsById.get(destination)?.title || t('未命名书库')) : '';
+      toast.success(destination ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出书库'));
+    }
   });
 }
 
@@ -1555,6 +1542,7 @@ function resetProgress() {
     });
     if (confirmed !== true) return;
     await shelf.resetBookProgress(item.id);
+    toast.success(t('已重置阅读进度'));
   });
 }
 
@@ -1577,6 +1565,7 @@ async function deleteBook() {
     }
   });
   if (!deletedId) return;
+  toast.success(t('已删除书本'));
   emit('deleted-book', deletedId);
   if (readerOverlay.value) {
     readerOverlayWasOpen = false;
@@ -1592,7 +1581,7 @@ async function deleteBook() {
 
 function manageStorage() {
   return perform(async item => {
-    actionError.value = await props.manageStorageAction(item.id) ?? '';
+    await props.manageStorageAction(item.id);
     sourceMetaCache.delete(item.id);
     if (book.value?.id === item.id) loadBookSource(item.id);
   });
@@ -2259,13 +2248,6 @@ defineExpose({
   transform: translateY(-6px) scale(0.94);
 }
 
-.book-detail-error {
-  margin: 12px 0 0;
-  font-size: 13px;
-  color: var(--md-error);
-  overflow-wrap: anywhere;
-}
-
 /* 下半区：M3 Expressive 阅读进度、时间线、排版速览与同书库分卷 */
 .book-detail-body {
   display: flex;
@@ -2875,11 +2857,6 @@ html[data-platform="android"] .book-detail-cover {
     margin-top: 2px;
   }
 
-  .book-detail-error {
-    grid-column: 1 / -1;
-    margin-top: 0;
-  }
-
   .book-detail-read {
     flex: 1 1 100%;
     max-width: none;
@@ -3091,14 +3068,6 @@ html[data-platform="android"] .book-detail-cover {
 }
 .book-detail-cover-note + .book-detail-cover-note {
   margin-top: 4px;
-}
-
-.book-detail-cover-error {
-  margin: 10px 0 0;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--md-error);
-  overflow-wrap: anywhere;
 }
 
 @media (prefers-reduced-motion: reduce) {

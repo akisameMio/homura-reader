@@ -342,8 +342,6 @@
                     </div>
                   </div>
                 </div>
-
-                <p v-if="actionError" class="collection-detail-error" role="alert">{{ actionError }}</p>
               </div>
             </div>
           </div>
@@ -625,6 +623,7 @@ import { canPickFolder, formatBytes } from '../services/platform.ts';
 import { resolveBookCoverFontStack, resolveFontLabel } from '../services/readerLayout.ts';
 import { makeAxis, prefersReducedMotion, runSpring, snapAxes } from '../services/spring.ts';
 import { resolveBookFormat } from '../services/utils.ts';
+import { toast } from '../services/toast.ts';
 import type { Book, Collection } from '../types.ts';
 import BookCard from './BookCard.vue';
 import CollectionCard from './CollectionCard.vue';
@@ -741,7 +740,6 @@ const selecting = ref(false);
 const selectedIds = ref<string[]>([]);
 const selectedCollectionIds = ref<string[]>([]);
 const busy = ref(false);
-const actionError = ref('');
 const moreMenuOpen = ref(false);
 const dragOverBack = ref(false);
 const headerScrolled = ref(false);
@@ -1118,7 +1116,6 @@ const detailSurface = useDetailSurface({
   onFlightStart: hideCardStack,
   onFlightEnd: restoreHiddenStack,
   onBeforeEnter: id => {
-    actionError.value = '';
     moreMenuOpen.value = false;
     cancelTouchCandidate();
     closeSelection();
@@ -1200,7 +1197,6 @@ function navigateToCollection(id: string, pushHistory = true) {
   closeSelection();
   resetSearchState();
   resetScrollHeader();
-  actionError.value = '';
   detailSurface.clearHeldCover();
   activeId.value = id;
   if (pushHistory) detailSurface.pushHistoryId(id);
@@ -1379,13 +1375,12 @@ function onKeydown(event: KeyboardEvent) {
 
 async function perform(action: () => Promise<unknown>) {
   if (busy.value || props.blocked || returning.value) return;
-  actionError.value = '';
   busy.value = true;
   try {
     await action();
   } catch (error) {
     console.warn('[HOMURA] 书库操作失败', error);
-    actionError.value = (error as Error)?.message || t('书库操作失败，请重试');
+    toast.error((error as Error)?.message || t('书库操作失败，请重试'), { id: 'collection-detail-error' });
   } finally {
     busy.value = false;
   }
@@ -1643,7 +1638,9 @@ function onBookDrag(event: DragEvent, id: string) {
 function moveDropped(ids: string[], target: string | null) {
   return perform(async () => {
     await shelf.moveBooks(ids, target);
+    const targetTitle = target ? (shelf.collectionsById.get(target)?.title || t('未命名书库')) : '';
     closeSelection();
+    toast.success(target ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出书库'));
   });
 }
 
@@ -1724,7 +1721,9 @@ async function moveSelection() {
   if (typeof target === 'string') {
     await perform(async () => {
       await shelf.moveBooks([...selectedIds.value], target || null);
+      const targetTitle = target ? (shelf.collectionsById.get(target)?.title || t('未命名书库')) : '';
       closeSelection();
+      toast.success(target ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出书库'));
     });
   } else if (target === true) {
     closeSelection();
@@ -1757,6 +1756,13 @@ async function deleteSelected() {
     for (const id of bookIds) await shelf.removeBook(id);
     for (const id of collectionIds) await shelf.deleteCollection(id);
     closeSelection();
+    if (bookIds.length && collectionIds.length) {
+      toast.success(t('已删除所选内容'));
+    } else if (collectionIds.length) {
+      toast.success(t('已删除 {0} 个书库', { 0: collectionIds.length }));
+    } else if (bookIds.length) {
+      toast.success(t('已删除 {0} 本作品', { 0: bookIds.length }));
+    }
   });
 }
 
@@ -1771,7 +1777,10 @@ function renameCurrentCollection() {
       initialName: item.title,
       validate: name => collectionNameError(name, shelf.collections, item.id, item.parentId)
     });
-    if (typeof title === 'string') await shelf.renameCollection(item.id, title);
+    if (typeof title === 'string') {
+      await shelf.renameCollection(item.id, title);
+      toast.success(t('已重命名书库'));
+    }
   });
 }
 
@@ -1785,7 +1794,10 @@ function createSubCollection() {
       initialName: availableCollectionName(t('新建书库'), shelf.collections, parentId),
       validate: name => collectionNameError(name, shelf.collections, null, parentId)
     });
-    if (typeof title === 'string') await shelf.createCollection(title, parentId);
+    if (typeof title === 'string') {
+      await shelf.createCollection(title, parentId);
+      toast.success(t('已创建子书库'));
+    }
   });
 }
 
@@ -1809,6 +1821,7 @@ async function deleteCurrentCollection() {
     deleted = true;
   });
   if (deleted) {
+    toast.success(t('已删除书库'));
     const parentId = item.parentId;
     if (detailSurface.readHistoryId() === item.id) dismissBack();
     else if (parentId && shelf.collectionsById.has(parentId)) navigateToCollection(parentId, false);
@@ -2807,13 +2820,6 @@ html[data-platform="android"] .collection-detail-cover {
   transform: translateY(-6px) scale(0.94);
 }
 
-.collection-detail-error {
-  margin: 12px 0 0;
-  font-size: 13px;
-  color: var(--md-error);
-  overflow-wrap: anywhere;
-}
-
 .collection-detail-body {
   display: flex;
   flex-direction: column;
@@ -3350,11 +3356,6 @@ html[data-platform="android"] .collection-detail-cover {
   .collection-detail-actions {
     grid-column: 1 / -1;
     margin-top: 2px;
-  }
-
-  .collection-detail-error {
-    grid-column: 1 / -1;
-    margin-top: 0;
   }
 
   .collection-detail-read {

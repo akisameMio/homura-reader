@@ -6,6 +6,7 @@
    ========================================================================== */
 
 import { t } from './useI18n.ts';
+import { toast } from '../services/toast.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useSettingsStore } from '../stores/settings.ts';
 import { useImportProgressStore, importFailureReason, isImportFailureRetryable } from '../stores/importProgress.ts';
@@ -441,7 +442,7 @@ export function useImporter() {
       const selection = await pickNativeReferenceFolder();
       if (!selection) return false;
       if (!selection.files.length) {
-        shelf.error = t('该文件夹内没有可导入的文件');
+        toast.error(t('该文件夹内没有可导入的文件'), { id: 'import-empty-folder' });
         return true;
       }
       await handleFiles(selection.files, { sourceKey: selection.key, folderSelection: true, targetId: options.targetId });
@@ -451,7 +452,7 @@ export function useImporter() {
       const files = await pickNativeUriImportFolder();
       if (!files) return false;
       if (files.length === 0) {
-        shelf.error = t('该文件夹内没有可导入的文件');
+        toast.error(t('该文件夹内没有可导入的文件'), { id: 'import-empty-folder' });
         return true;
       }
       shelf.error = '';

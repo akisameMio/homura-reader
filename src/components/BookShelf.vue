@@ -59,6 +59,7 @@ import { useViewport } from '../composables/useViewport.ts';
 import { compareBookTitles, normalizeBookTitle } from '../services/bookTitles.ts';
 import { collectionPath } from '../services/collections.ts';
 import { bookProgressRatio, groupShelfBooks } from '../services/shelfSections.ts';
+import { toast } from '../services/toast.ts';
 import BookCard from './BookCard.vue';
 import CollectionCard from './CollectionCard.vue';
 import MdIcon from './MdIcon.vue';
@@ -249,7 +250,14 @@ function openBook(id: string, cover: HTMLElement | null) {
 async function perform(action: () => unknown) {
   if (busy.value) return;
   busy.value = true;
-  try { await action(); } catch (err) { console.warn('[HOMURA] 书库操作失败', err); } finally { busy.value = false; }
+  try {
+    await action();
+  } catch (err) {
+    console.warn('[HOMURA] 书库操作失败', err);
+    toast.error((err as Error)?.message || t('书库操作失败，请重试'), { id: 'shelf-action-error' });
+  } finally {
+    busy.value = false;
+  }
 }
 
 async function chooseDestination() {
@@ -338,15 +346,32 @@ async function deleteSelected() {
     if (failedBooks.length || failedCollections.length) {
       selectedIds.value = failedBooks;
       selectedCollectionIds.value = failedCollections;
-      shelf.error = removingFavorites ? t('部分作品取消收藏失败，请重试') : t('部分内容删除失败，请重试');
+      toast.error(
+        removingFavorites ? t('部分作品取消收藏失败，请重试') : t('部分内容删除失败，请重试'),
+        { id: 'shelf-batch-delete-error' }
+      );
       return;
     }
     closeSelection();
+    if (removingFavorites) {
+      toast.success(t('已取消收藏 {0} 本作品', { 0: bookIds.length }));
+    } else if (bookIds.length && collectionIds.length) {
+      toast.success(t('已删除所选内容'));
+    } else if (collectionIds.length) {
+      toast.success(t('已删除 {0} 个书库', { 0: collectionIds.length }));
+    } else if (bookIds.length) {
+      toast.success(t('已删除 {0} 本作品', { 0: bookIds.length }));
+    }
   });
 }
 
 async function moveSelected(target: string | null) {
-  await perform(async () => { await shelf.moveBooks(selectedIds.value, target); closeSelection(); });
+  await perform(async () => {
+    await shelf.moveBooks(selectedIds.value, target);
+    const targetTitle = target ? (shelf.collectionsById.get(target)?.title || t('未命名书库')) : '';
+    closeSelection();
+    toast.success(target ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出书库'));
+  });
 }
 
 function onBookDrag(event: DragEvent, id: string) {
@@ -356,7 +381,12 @@ function onBookDrag(event: DragEvent, id: string) {
 }
 
 async function moveDropped(ids: string[], target: string | null) {
-  await perform(async () => { await shelf.moveBooks(ids, target); closeSelection(); });
+  await perform(async () => {
+    await shelf.moveBooks(ids, target);
+    const targetTitle = target ? (shelf.collectionsById.get(target)?.title || t('未命名书库')) : '';
+    closeSelection();
+    toast.success(target ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出书库'));
+  });
 }
 
 function bookTrigger(target: EventTarget | null): BookTrigger | null {

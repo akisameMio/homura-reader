@@ -112,7 +112,7 @@
           </div>
         </section>
       </form>
-      <div v-if="displayError" class="sync-feedback is-error" role="alert">
+      <div v-if="displayError" class="sync-feedback sync-sheet-feedback is-error" role="alert">
         <MdIcon name="warning" :size="18" />
         <span>{{ t(displayError) }}</span>
       </div>
@@ -152,7 +152,6 @@
           <div class="connection-copy">
             <strong>{{ t('书架已同步 {0} 本云端作品', { 0: remoteShelfCount }) }}</strong>
             <span v-if="remoteBusy">{{ t('正在扫描远程书目…') }}</span>
-            <span v-else-if="sync.remoteSyncError" class="remote-sync-error">{{ t(sync.remoteSyncError) }}</span>
             <span v-else-if="remoteNotice">{{ remoteNotice }}</span>
             <span v-else>{{ t('在书架直接点开即可按需阅读') }}</span>
           </div>
@@ -195,8 +194,6 @@
     <WebDavBrowser v-if="sync.config.url" :trust="sync.trust" :url="sync.config.url" :username="sync.config.username"
       :password="sync.password" :disabled="dirty || editorBusy" />
 
-    <p v-if="displayError && !editorOpen && (!sync.config.url || !sync.enabled)" class="sync-feedback is-error sync-standalone-error" role="alert">{{ t(displayError) }}</p>
-
     <section v-if="sync.config.url && sync.enabled" class="sync-group" aria-labelledby="sync-status-title">
       <h2 id="sync-status-title"><MdIcon name="sync" :size="16" class="sync-group-icon" />{{ t('同步状态') }}<MdInfoHint v-if="sync.remoteOnlyCount > 0" :label="t('同步状态')">{{ t('在本机导入对应作品后，才能应用远端记录。') }}</MdInfoHint></h2>
       <div class="sync-card sync-status" aria-live="polite">
@@ -213,7 +210,6 @@
           <div><dt>{{ t('仅远端有记录') }}</dt><dd>{{ sync.remoteOnlyCount }}</dd></div>
         </dl>
         <p v-if="displayError && !editorOpen" class="sync-feedback is-error" role="alert">{{ t(displayError) }}</p>
-        <p v-else-if="notice" class="sync-feedback" role="status">{{ t(notice) }}</p>
         <div class="sync-actions">
           <button type="button" class="md-filled-button" :class="{ 'is-loading-action': syncBusy }" :disabled="editorBusy || syncBusy || dirty" @click="synchronize">
             {{ syncBusy ? t('正在同步…') : t('立即同步') }}
@@ -230,6 +226,7 @@ import { useReaderStore } from '../stores/reader.ts';
 import { useSyncStore } from '../stores/sync.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useI18n } from '../composables/useI18n.ts';
+import { toast } from '../services/toast.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
@@ -278,7 +275,6 @@ const saving = ref(false);
 const performingSync = ref(false);
 const clearingRemoteCache = ref(false);
 const remoteCacheUsedBytes = ref(0);
-const notice = ref('');
 const remoteNotice = ref('');
 const localError = ref('');
 const remoteShelfCount = computed(() => shelf.library.filter(book => book.remote && book.remoteShelf).length);
@@ -432,24 +428,20 @@ async function savePreferences() {
     if (!sync.error) localError.value = '';
   } catch (error) {
     hydrate();
-    localError.value = sync.error ? '' : error instanceof Error ? error.message : '同步操作失败，请重试。';
+    const message = sync.error || (error instanceof Error ? error.message : '同步操作失败，请重试。');
+    localError.value = sync.error ? '' : message;
+    toast.error(t(message), { id: 'webdav-prefs-error' });
   } finally {
     saving.value = false;
   }
 }
 async function refreshRemoteLibrary() {
   if (editorBusy.value || remoteBusy.value || dirty.value) return;
+  remoteNotice.value = '';
   try {
-    const result = await sync.syncRemoteLibrary();
-    if (result) {
-      remoteNotice.value = result.limited
-        ? t('已达到扫描上限，可手动浏览其他目录')
-        : result.added > 0
-        ? t('已新增 {0} 本云端作品到书架', { 0: result.added })
-        : t('远程书目已是最新');
-    }
+    await sync.syncRemoteLibrary({ source: 'manual' });
   } catch {
-    // 错误已写入 sync.remoteSyncError
+    // 错误已写入 sync.remoteSyncError 并通过全局 Toast 提示
   }
 }
 async function restoreHiddenRemote() {
@@ -564,11 +556,9 @@ function recheckConnection() {
 async function synchronize() {
   if (editorBusy.value || syncBusy.value || dirty.value || !sync.enabled || !sync.config.url) return;
   performingSync.value = true;
-  notice.value = '';
   localError.value = '';
   try {
-    await sync.syncNow();
-    if (!sync.error) notice.value = '同步完成。';
+    await sync.syncNow({ source: 'manual' });
   } catch (error) {
     localError.value = sync.error ? '' : error instanceof Error ? error.message : '同步操作失败，请重试。';
   } finally {
@@ -585,7 +575,6 @@ async function disconnect() {
     await sync.clearConfig();
     if (!sync.error) {
       editorOpen.value = false;
-      notice.value = '';
     }
   } catch (error) {
     localError.value = sync.error ? '' : error instanceof Error ? error.message : '同步操作失败，请重试。';
@@ -610,7 +599,7 @@ async function disconnect() {
 .connection-dot.is-connected { background: var(--md-primary); }
 .connection-dot.is-failed { background: var(--md-error); }
 .connection-delete { color: var(--md-error); }
-.remote-sync-error { color: var(--md-error) !important; }
+.connection-delete.md-text-button { min-height: 40px; }
 .remote-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
 .remote-library-card { overflow: hidden; }
 .remote-cache-usage {
@@ -623,7 +612,6 @@ async function disconnect() {
   font-variant-numeric: tabular-nums;
 }
 .remote-cache-clear { min-height: 32px; padding: 0 10px; font-size: 12px; }
-.sync-standalone-error { margin: 0 0 28px; }
 .sync-form .sync-group { margin-bottom: 0; }
 .sync-form .sync-group > h2 { display: none; }
 
@@ -633,12 +621,22 @@ async function disconnect() {
 .sync-group > h2 { display: flex; align-items: center; gap: 3px; margin: 0 16px 10px; color: var(--md-on-surface-variant); font-size: var(--settings-detail-section-title-size, 13.5px); font-weight: 600; }
 .sync-group-icon { margin-inline-end: 3px; color: var(--md-on-surface-variant); }
 .sync-card { min-width: 0; border-radius: var(--settings-detail-card-radius, 20px); background: var(--md-surface); color: var(--md-on-surface); }
-.sync-fields { overflow: hidden; padding: 0; border-radius: var(--settings-detail-card-radius, 20px); }
-.sync-trust { margin-top: 14px; border-radius: var(--settings-detail-card-radius, 20px); }
+.sync-fields { overflow: hidden; padding: 0; border-radius: 20px; }
+.sync-trust { margin-top: 14px; border-radius: 20px; }
 .sync-trust-warning { margin: 0; padding: 0 16px 12px; color: var(--md-on-surface-variant); font-size: 12px; }
-.sync-certificate { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 14px 8px 16px; }
+.sync-trust > :deep(.md-switch-row) { min-height: 48px; padding: 4px 16px; font-size: 13px; font-weight: 500; }
+.sync-trust > :deep(.md-switch-row .md-switch-track) { width: 44px; height: 26px; }
+.sync-trust > :deep(.md-switch-row .md-switch-thumb) {
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  transform: translate3d(calc(18px * var(--switch-progress)), -50%, 0);
+}
+.sync-certificate { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 52px; padding: 8px 12px 8px 16px; }
 .sync-certificate-copy { display: grid; flex: 1; min-width: 0; font-size: 13px; }
-.sync-certificate-copy span { overflow-wrap: anywhere; color: var(--md-on-surface-variant); }
+.sync-certificate-copy b { font-weight: 500; }
+.sync-certificate-copy span { overflow-wrap: anywhere; color: var(--md-on-surface-variant); font-size: 12px; }
+.sync-certificate .md-tonal-button { min-height: 36px; padding: 0 14px; font-size: 12px; }
 .sync-field {
   position: relative;
   display: grid;
@@ -646,8 +644,8 @@ async function disconnect() {
   align-items: center;
   gap: 12px;
   min-width: 0;
-  min-height: 54px;
-  padding: 4px 16px;
+  min-height: 48px;
+  padding: 2px 16px;
   transition: background-color var(--md-duration-short) var(--md-ease-emphasized);
 }
 .sync-field + .sync-field::before {
@@ -667,7 +665,7 @@ html[data-surface-material="frosted"] .sync-field:focus-within {
 }
 .sync-field > label {
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--md-on-surface-variant);
   overflow-wrap: anywhere;
   transition: color var(--md-duration-short) var(--md-ease-emphasized);
@@ -694,7 +692,7 @@ html[data-surface-material="frosted"] .sync-field:focus-within {
   background: transparent;
   color: var(--md-on-surface);
   font: inherit;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 450;
   text-align: left;
   caret-color: var(--md-primary);
@@ -730,6 +728,11 @@ html[data-surface-material="frosted"] .sync-field:focus-within {
 .sync-feedback { display: flex; align-items: flex-start; gap: 10px; margin: 14px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--md-surface-high); color: var(--md-on-surface); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .sync-feedback > .md3-icon { flex: none; margin-top: 1px; }
 .sync-feedback.is-error { color: var(--md-on-error-container); background: var(--md-error-container); }
+.sync-sheet-feedback { padding: 14px 16px; border-radius: 20px; }
+html[data-surface-material="frosted"] .sync-sheet-feedback.is-error {
+  background: color-mix(in oklab, var(--md-error-container) 78%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-error) 22%, transparent);
+}
 .sync-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
 .sync-actions > button { min-height: var(--settings-detail-action-height, 40px); }
 .sync-settings button.is-loading-action,
@@ -740,7 +743,8 @@ html[data-surface-material="frosted"] .sync-field:focus-within {
 }
 @media (max-width: 899px) {
   .sync-fields,
-  .sync-trust { border-radius: var(--settings-detail-card-radius, 18px); }
+  .sync-trust,
+  .sync-sheet-feedback { border-radius: 18px; }
   .sync-trust { margin-top: 12px; }
   .sync-field { grid-template-columns: minmax(48px, 18%) minmax(0, 1fr); gap: 8px; min-height: 48px; padding: 2px 14px; }
   .sync-field + .sync-field::before { right: 14px; left: 14px; }

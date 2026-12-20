@@ -144,11 +144,6 @@
         </div>
       </div>
 
-      <div v-if="logActionNote" class="logs-feedback" role="status">
-        <MdIcon name="check_circle" :size="15" />
-        <span>{{ logActionNote }}</span>
-      </div>
-
       <div class="logs-body">
         <template v-if="groupedLogs.length">
           <div ref="logsStreamRef" class="logs-stream" @scroll.passive="onStreamScroll">
@@ -327,6 +322,7 @@ import {
 import { useRuntimeLogStore } from '../stores/runtimeLogs.ts';
 import { useSettingsStore } from '../stores/settings.ts';
 import { useI18n } from '../composables/useI18n.ts';
+import { toast } from '../services/toast.ts';
 import DesktopScrollbar from './DesktopScrollbar.vue';
 import MdIcon from './MdIcon.vue';
 import MdInfoHint from './MdInfoHint.vue';
@@ -356,12 +352,10 @@ const isScrolled = ref(false);
 const logsClearArmed = ref(false);
 const logExporting = ref(false);
 const reportCopied = ref(false);
-const logActionNote = ref('');
 const copiedId = ref('');
 const expandedDetailIds = ref<Set<string>>(new Set());
 
 let logsClearTimer: ReturnType<typeof setTimeout> | null = null;
-let logActionNoteTimer: ReturnType<typeof setTimeout> | null = null;
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 let reportCopiedTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -536,37 +530,23 @@ function requestLogClear() {
   disarmLogClear();
 }
 
-function setLogActionNote(text: string) {
-  logActionNote.value = text;
-  if (logActionNoteTimer) clearTimeout(logActionNoteTimer);
-  logActionNoteTimer = setTimeout(() => {
-    logActionNote.value = '';
-    logActionNoteTimer = null;
-  }, 5000);
-}
-
-function clearLogActionNote() {
-  logActionNote.value = '';
-  if (logActionNoteTimer) {
-    clearTimeout(logActionNoteTimer);
-    logActionNoteTimer = null;
-  }
-}
-
 async function copyEntry(entry: RuntimeLogEntry) {
   const text = formatRuntimeLogEntries([entry]);
   const copied = await copyRuntimeLogText(text);
-  if (!copied) return;
+  if (!copied) {
+    toast.error(t('复制失败，请重试'), { id: 'runtime-log-copy' });
+    return;
+  }
   copiedId.value = entry.id;
   if (copyResetTimer) clearTimeout(copyResetTimer);
   copyResetTimer = setTimeout(() => {
     copiedId.value = '';
     copyResetTimer = null;
   }, 1600);
+  toast.success(t('已复制到剪贴板'), { id: 'runtime-log-copy', duration: 2000 });
 }
 
 async function copyDiagnosticReport() {
-  clearLogActionNote();
   const priorityEntries = hasActiveFilter.value
     ? filteredLogs.value
     : (() => {
@@ -595,7 +575,7 @@ async function copyDiagnosticReport() {
 
   const copied = await copyRuntimeLogText(report);
   if (!copied) {
-    setLogActionNote(t('复制失败，请重试'));
+    toast.error(t('复制失败，请重试'), { id: 'runtime-log-report' });
     return;
   }
   reportCopied.value = true;
@@ -604,13 +584,12 @@ async function copyDiagnosticReport() {
     reportCopied.value = false;
     reportCopiedTimer = null;
   }, 1800);
-  setLogActionNote(t('诊断报告已复制到剪贴板'));
+  toast.success(t('诊断报告已复制到剪贴板'), { id: 'runtime-log-report' });
 }
 
 async function exportLogs() {
   if (logExporting.value || !filteredLogs.value.length) return;
   logExporting.value = true;
-  clearLogActionNote();
   try {
     const now = new Date();
     const filterLabel = filterPills.value.find(option => option.value === logFilter.value)?.label || '全部';
@@ -625,13 +604,18 @@ async function exportLogs() {
     const contents = `${header}\n${formatRuntimeLogEntries(filteredLogs.value)}\n`;
     const outcome = await deliverRuntimeLogExport(contents, runtimeLogExportFileName(now));
     if (outcome === 'cancelled') return;
+    if (outcome === 'failed') {
+      toast.error(t('导出失败，请重试'), { id: 'runtime-log-export' });
+      return;
+    }
     const notes: Record<string, string> = {
       saved: '日志已导出',
       downloaded: '日志已下载',
-      copied: '日志已复制到剪贴板',
-      failed: '导出失败，请重试'
+      copied: '日志已复制到剪贴板'
     };
-    setLogActionNote(t(notes[outcome] || '导出失败，请重试'));
+    const key = notes[outcome];
+    if (key) toast.success(t(key), { id: 'runtime-log-export' });
+    else toast.error(t('导出失败，请重试'), { id: 'runtime-log-export' });
   } finally {
     logExporting.value = false;
   }
@@ -654,7 +638,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown);
   disarmLogClear();
-  clearLogActionNote();
   if (copyResetTimer) {
     clearTimeout(copyResetTimer);
     copyResetTimer = null;
@@ -1002,19 +985,6 @@ onBeforeUnmount(() => {
 .logs-clear-btn:disabled {
   opacity: 0.36;
   cursor: default;
-}
-
-.logs-feedback {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 18px;
-  border-bottom: 1px solid color-mix(in oklab, var(--md-outline-variant) 50%, transparent);
-  background: color-mix(in oklab, var(--md-primary-container) 45%, var(--md-surface));
-  color: var(--md-on-primary-container);
-  font-size: 12px;
-  font-weight: 500;
 }
 
 /* 稳定高度的主体区域：无论有日志还是空态都保持一致，切换筛选绝不跳动 */

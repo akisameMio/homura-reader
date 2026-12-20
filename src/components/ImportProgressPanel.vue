@@ -80,7 +80,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef, watch, type PropType } from 'vue';
 import {
   useImportProgressStore,
   importPhaseLabel,
@@ -93,42 +93,75 @@ import { prefersReducedMotion } from '../services/spring.ts';
 import MdIcon from './MdIcon.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
+export interface ImportProgressSource {
+  status: string;
+  expanded: boolean;
+  total: number;
+  done: number;
+  percent: number;
+  bytesTotal: number;
+  bytesDone: number;
+  currentName: string;
+  phase: string;
+  saved: number;
+  skipped: number;
+  failed: number;
+  failures: { name: string; reason: string; kind: string }[];
+  retryItems: { order: number; name: string; status: 'queued' | 'running' | 'saved' | 'skipped' | 'failed'; reason: string }[];
+  targetLabel: string;
+  startedAt: number;
+  finishedAt: number;
+  cancelRequested: boolean;
+  isRunning: boolean;
+  etaLabel: string;
+  hasFailures: boolean;
+  canRetry: boolean;
+  retryCount: number;
+  requestCancel: () => void;
+}
+
 const { t } = useI18n();
 
-defineProps({ desktop: { type: Boolean, default: false } });
+const props = defineProps({
+  desktop: { type: Boolean, default: false },
+  source: { type: Object as PropType<ImportProgressSource | null>, default: null }
+});
 const emit = defineEmits(['retry', 'close']);
 
 const store = useImportProgressStore();
+const activeStore = () => props.source ?? store;
 const panelRef = shallowRef<HTMLElement | null>(null);
 function readProgress() {
+  const s = activeStore();
   return {
-    status: store.status,
-    total: store.total,
-    done: store.done,
-    percent: store.percent,
-    bytesTotal: store.bytesTotal,
-    bytesDone: store.bytesDone,
-    currentName: store.currentName,
-    phase: store.phase,
-    saved: store.saved,
-    skipped: store.skipped,
-    failed: store.failed,
-    failures: store.failures,
-    retryItems: store.retryItems,
-    targetLabel: store.targetLabel,
-    startedAt: store.startedAt,
-    finishedAt: store.finishedAt,
-    cancelRequested: store.cancelRequested,
-    isRunning: store.isRunning,
-    etaLabel: store.etaLabel,
-    hasFailures: store.hasFailures,
-    canRetry: store.canRetry,
-    retryCount: store.retryCount
+    status: s.status,
+    total: s.total,
+    done: s.done,
+    percent: s.percent,
+    bytesTotal: s.bytesTotal,
+    bytesDone: s.bytesDone,
+    currentName: s.currentName,
+    phase: s.phase,
+    saved: s.saved,
+    skipped: s.skipped,
+    failed: s.failed,
+    failures: s.failures,
+    retryItems: s.retryItems,
+    targetLabel: s.targetLabel,
+    startedAt: s.startedAt,
+    finishedAt: s.finishedAt,
+    cancelRequested: s.cancelRequested,
+    isRunning: s.isRunning,
+    etaLabel: s.etaLabel,
+    hasFailures: s.hasFailures,
+    canRetry: s.canRetry,
+    retryCount: s.retryCount
   };
 }
-const display = computed<ReturnType<typeof readProgress>>(previous => (
-  previous && (!store.expanded || store.status === 'idle') ? previous : readProgress()
-));
+const display = computed<ReturnType<typeof readProgress>>(previous => {
+  const s = activeStore();
+  return previous && (!s.expanded || s.status === 'idle') ? previous : readProgress();
+});
 
 // 统一走 0% → 100% 确定进度动画；即使导入很快完成，也先顺滑跑满 100% 再切到结果态。
 const visualFill = ref(0);
@@ -427,11 +460,12 @@ function close() {
 }
 
 function runPrimaryAction() {
-  if (store.status === 'running') {
-    store.requestCancel();
+  const s = activeStore();
+  if (s.status === 'running') {
+    s.requestCancel();
     return;
   }
-  if (store.canRetry) {
+  if (s.canRetry) {
     emit('retry');
     return;
   }

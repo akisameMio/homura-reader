@@ -105,8 +105,6 @@
             </div>
           </div>
         </template>
-
-        <p v-if="saveFailed || failed" role="alert" class="bg-error">{{ t('背景图片不可用，请重新选择。') }}</p>
       </div>
     </template>
 
@@ -192,8 +190,6 @@
             </button>
           </div>
 
-          <p v-if="saveFailed || failed" role="alert" class="bg-error">{{ t('背景图片不可用，请重新选择。') }}</p>
-
           <div v-if="hasImage" class="bg-sliders" :class="{ 'is-dimmed': !prefs.enabled }">
             <div class="bg-slider-item">
               <div class="bg-slider-head">
@@ -264,6 +260,7 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useI18n } from '../composables/useI18n.ts';
 import { useBackground } from '../composables/useBackground.ts';
+import { toast } from '../services/toast.ts';
 import type { BackgroundConfig, BackgroundTarget } from '../services/backgroundStorage.ts';
 import { useThemeStore } from '../stores/theme.ts';
 import MdSegmentedControl from './MdSegmentedControl.vue';
@@ -289,8 +286,9 @@ const prefs = computed(() => target.value === 'home' ? theme.homeBackground : th
 const hasImage = computed(() => Boolean(prefs.value.assetId));
 const { background, failed } = useBackground(() => prefs.value, () => theme.effectiveSurfaceMode === 'dark');
 const picker = shallowRef<HTMLInputElement>();
-const saveFailed = ref(false);
-watch(target, () => { saveFailed.value = false; });
+watch(failed, isFailed => {
+  if (isFailed) toast.error(t('背景图片不可用，请重新选择。'), { id: 'background-error' });
+});
 
 function update(patch: Partial<Omit<BackgroundConfig, 'assetId'>>) {
   theme.updateBackground(target.value, patch);
@@ -308,11 +306,10 @@ function chooseImage() {
 }
 
 async function replace(file: File | null) {
-  saveFailed.value = false;
   try {
     await theme.replaceBackground(target.value, file);
   } catch (error) {
-    saveFailed.value = true;
+    toast.error(t('背景图片不可用，请重新选择。'), { id: 'background-error' });
     console.warn('[HOMURA] 背景保存失败', error);
   }
 }
@@ -712,13 +709,6 @@ async function replace(file: File | null) {
   pointer-events: none;
 }
 
-.bg-error {
-  margin: 0;
-  color: var(--md-error);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
 /* 阅读器设置抽屉快捷模式：与 SurfaceModePreview 底部「跟随设置外观」同源的同心圆通栏卡 */
 .bg-quick-card {
   display: flex;
@@ -985,10 +975,6 @@ async function replace(file: File | null) {
     opacity: 0;
     transform: translate3d(0, -3px, 0);
   }
-}
-
-.background-settings.is-quick .bg-error {
-  padding: 8px 6px 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {

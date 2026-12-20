@@ -161,7 +161,6 @@
     panel-id="shelf-filter-sheet"
     :title="t('筛选与排序')"
     title-id="shelf-filter-title"
-    footer-class="shelf-filter-footer"
     @close="$emit('update:filterOpen', false)"
     @cancel="$emit('update:filterOpen', false)"
   >
@@ -246,16 +245,16 @@
       </div>
     </div>
 
-    <template #footer>
+    <div class="md-mobile-sheet-card is-reset-card">
       <button
         type="button"
-        class="md-text-button shelf-filter-reset"
+        class="md-text-button md-sheet-reset-btn"
         :disabled="!hasCustomFilterOrSort"
         @click="resetFilterAndSort"
       >
         {{ t('恢复默认') }}
       </button>
-    </template>
+    </div>
   </MobileBottomSheet>
 </template>
 
@@ -746,29 +745,8 @@ html[data-macos-webkit] .library-pill-track.is-morphing .library-selection-field
   }
 }
 
-:global(.md-mobile-sheet-footer.shelf-filter-footer) {
-  flex-direction: row;
-  justify-content: flex-end;
-  padding: 8px 16px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
-}
-@media (max-width: 899px) {
-  :global(.md-mobile-sheet-footer.shelf-filter-footer) {
-    padding-inline: 14px;
-  }
-}
-.md-mobile-sheet-footer.shelf-filter-footer .shelf-filter-reset {
-  width: auto;
-  min-height: 44px;
-  padding: 8px 14px;
-  font-size: 13px;
-  font-weight: 550;
-  cursor: pointer;
-}
-.md-mobile-sheet-footer.shelf-filter-footer .shelf-filter-reset:disabled {
-  cursor: default;
-}
 .shelf-filter-card {
-  padding: 8px 12px;
+  padding: 10px 14px;
 }
 .shelf-filter-chips {
   display: flex;

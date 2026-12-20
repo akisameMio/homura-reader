@@ -744,3 +744,27 @@ test('关闭自定义背景时等待淡出结束，避免把残影缓存为无�
   await captureNativeStageSnapshot(stage);
   assert.equal(calls, 1);
 }));
+
+test('截屏遮罩擦除包含 Teleport 到 body 的 .md-toast 节点', () => fixture(async ({ stage }) => {
+  const layer = document.createElement('div');
+  layer.className = 'reader-dismiss-layer';
+  stage.parentNode.insertBefore(layer, stage);
+  layer.appendChild(stage);
+
+  const toastEl = document.createElement('div');
+  toastEl.className = 'md-toast';
+  toastEl.getBoundingClientRect = () => ({ left: 100, top: 40, width: 200, height: 48 });
+  document.body.appendChild(toastEl);
+
+  try {
+    const { eraseRects } = collectOverlayEraseRects(stage, { left: 0, top: 0 }, 900, 800, false);
+    const containsPoint = (x, y) => eraseRects.some(r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
+    assert.equal(containsPoint(200, 64), true);
+    assert.equal(containsPoint(92, 64), true);
+    assert.equal(containsPoint(200, 200), false);
+  } finally {
+    toastEl.remove();
+    layer.parentNode?.insertBefore(stage, layer);
+    layer.remove();
+  }
+}));

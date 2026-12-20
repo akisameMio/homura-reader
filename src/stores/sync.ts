@@ -19,6 +19,8 @@ import { WebDavClient, needsWebDavHttpApproval, normalizeWebDavUrl, webDavNative
 import { canUseNativeBridge, invokeNativeCommand } from '../services/nativeRuntime.ts';
 import { runShelfMutation } from '../services/mutationQueue.ts';
 import { remoteRangeCache } from '../services/remoteRangeCache.ts';
+import { toast } from '../services/toast.ts';
+import { t } from '../composables/useI18n.ts';
 import { useShelfStore } from './shelf.ts';
 import { useReaderStore } from './reader.ts';
 
@@ -194,7 +196,7 @@ export const useSyncStore = defineStore('sync', () => {
     const delay = Math.max(1500, AUTO_SYNC_DELAY - (Date.now() - lastAttempt));
     networkTimer = setTimeout(() => {
       networkTimer = null;
-      if (canAutoSync()) void syncNow().catch(() => {});
+      if (canAutoSync()) void syncNow({ source: 'background' }).catch(() => {});
     }, delay);
   }
 
@@ -319,18 +321,22 @@ export const useSyncStore = defineStore('sync', () => {
       await captureChanges();
       scheduleNetwork();
       if (config.value.url && syncRemoteBooks.value && sessionReady && navigator.onLine !== false) {
-        void syncRemoteLibrary().catch(() => {});
+        void syncRemoteLibrary({ source: 'background' }).catch(() => {});
       }
     })();
     return initialized;
   }
 
-  async function syncRemoteLibrary() {
+  async function syncRemoteLibrary(options: { source?: 'manual' | 'background' } = {}) {
     await initialize();
+    const isManual = (options.source ?? 'manual') === 'manual';
     if (!config.value.url || remoteSyncStatus.value === 'syncing') return null;
     if (config.value.username && !sessionReady) {
       remoteSyncError.value = '请在 WebDAV 设置中重新填写并保存本次会话密码';
       remoteSyncStatus.value = 'error';
+      if (isManual) {
+        toast.error(t('远程书目同步失败'), { id: 'webdav-remote-sync', description: t(remoteSyncError.value) });
+      }
       return null;
     }
     const current = generation;
@@ -338,24 +344,64 @@ export const useSyncStore = defineStore('sync', () => {
     const activeUser = config.value.username;
     remoteSyncStatus.value = 'syncing';
     remoteSyncError.value = '';
+    if (isManual) {
+      toast.loading(t('正在刷新远程书目…'), { id: 'webdav-remote-sync' });
+    }
     let client: WebDavBooksClient | null = null;
     try {
       client = new WebDavBooksClient({ url: activeRoot, username: activeUser, password: password.value });
       remoteScan = client;
       const { makeRemoteShelfPlaceholder, scanRemoteLibraryEntries } = await import('../services/remoteBooks.ts');
-      if (generation !== current) return null;
+      if (generation !== current) {
+        if (isManual) toast.dismiss('webdav-remote-sync');
+        return null;
+      }
       const { entries, limited } = await scanRemoteLibraryEntries(client);
-      if (generation !== current) return null;
+      if (generation !== current) {
+        if (isManual) toast.dismiss('webdav-remote-sync');
+        return null;
+      }
       const placeholders = await Promise.all(entries.map(entry => makeRemoteShelfPlaceholder({ url: activeRoot, username: activeUser }, entry)));
       const result = await shelf.syncRemoteBooks(placeholders, activeRoot, activeUser, () => generation === current);
-      if (generation !== current) return null;
+      if (generation !== current) {
+        if (isManual) toast.dismiss('webdav-remote-sync');
+        return null;
+      }
       retryFailedRemoteCovers();
       remoteSyncStatus.value = 'idle';
+      toast.dismiss('webdav-bg-remote');
+      if (isManual) {
+        const summary = limited
+          ? t('已达到扫描上限，可手动浏览其他目录')
+          : result.added > 0
+            ? t('已新增 {0} 本云端作品到书架', { 0: result.added })
+            : t('远程书目已是最新');
+        toast.update('webdav-remote-sync', { tone: 'success', title: summary });
+      }
       return { ...result, limited };
     } catch (failure) {
-      if (generation !== current) return null;
+      if (generation !== current) {
+        if (isManual) toast.dismiss('webdav-remote-sync');
+        return null;
+      }
       remoteSyncError.value = message(failure);
       remoteSyncStatus.value = 'error';
+      if (isManual) {
+        toast.update('webdav-remote-sync', {
+          tone: 'error',
+          title: t('远程书目同步失败'),
+          description: t(remoteSyncError.value)
+        });
+      } else {
+        toast.error(t('后台同步远程书目失败'), {
+          id: 'webdav-bg-remote',
+          description: t(remoteSyncError.value),
+          action: {
+            label: t('重试'),
+            onClick: () => { void syncRemoteLibrary({ source: 'manual' }).catch(() => {}); }
+          }
+        });
+      }
       throw failure;
     } finally {
       client?.close();
@@ -407,7 +453,7 @@ export const useSyncStore = defineStore('sync', () => {
       await captureChanges();
       scheduleNetwork();
       if (url && nextSyncRemoteBooks) {
-        void syncRemoteLibrary().catch(() => {});
+        void syncRemoteLibrary({ source: 'background' }).catch(() => {});
       }
     } catch (failure) {
       error.value = message(failure);
@@ -436,11 +482,13 @@ export const useSyncStore = defineStore('sync', () => {
     }
   }
 
-  async function syncNow() {
+  async function syncNow(options: { source?: 'manual' | 'background' } = {}) {
     await initialize();
+    const isManual = (options.source ?? 'manual') === 'manual';
     if (status.value === 'syncing' || status.value === 'testing') return;
     if (!enabled.value || !engine.value) {
       error.value = '请先保存并启用 WebDAV 同步';
+      if (isManual) toast.error(t('同步失败'), { id: 'webdav-sync', description: t(error.value) });
       throw new Error(error.value);
     }
     const current = generation;
@@ -451,22 +499,53 @@ export const useSyncStore = defineStore('sync', () => {
     activePhase.value = { phase: 'preparing' };
     error.value = '';
     lastAttempt = Date.now();
+    if (isManual) {
+      toast.loading(t('正在同步…'), { id: 'webdav-sync' });
+    }
     try {
       const client = new WebDavClient({ ...config.value, password: password.value });
       const stats = await exclusive(() => target.sync(client, phase => {
         if (generation === current) activePhase.value = phase;
       }));
-      if (current !== generation) return;
+      if (current !== generation) {
+        if (isManual) toast.dismiss('webdav-sync');
+        return;
+      }
       applyStats(stats);
       activePhase.value = { phase: 'refreshing' };
       await shelf.refreshSyncedMetadata();
-      if (current !== generation) return;
+      if (current !== generation) {
+        if (isManual) toast.dismiss('webdav-sync');
+        return;
+      }
       sessionReady = true;
       status.value = 'idle';
+      toast.dismiss('webdav-bg-sync');
+      if (isManual) {
+        toast.update('webdav-sync', { tone: 'success', title: t('同步完成') });
+      }
     } catch (failure) {
       if (current === generation) {
         error.value = message(failure);
         status.value = 'error';
+        if (isManual) {
+          toast.update('webdav-sync', {
+            tone: 'error',
+            title: t('同步失败'),
+            description: t(error.value)
+          });
+        } else {
+          toast.error(t('后台同步失败'), {
+            id: 'webdav-bg-sync',
+            description: t(error.value),
+            action: {
+              label: t('重试'),
+              onClick: () => { void syncNow({ source: 'manual' }).catch(() => {}); }
+            }
+          });
+        }
+      } else if (isManual) {
+        toast.dismiss('webdav-sync');
       }
       throw failure;
     } finally {
