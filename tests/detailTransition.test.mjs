@@ -302,6 +302,12 @@ test('playSharedCoverFlight 支持静态阴影层淡入淡出、暂停同步起�
       };
       return el;
     };
+    const origSourceClone = source.cloneNode.bind(source);
+    source.cloneNode = deep => {
+      const cloned = origSourceClone(deep);
+      cloned.animate = ctx.animate;
+      return cloned;
+    };
     const origTargetClone = target.cloneNode.bind(target);
     target.cloneNode = deep => {
       const cloned = origTargetClone(deep);
@@ -364,7 +370,8 @@ test('playSharedCoverFlight 支持静态阴影层淡入淡出、暂停同步起�
     assert.ok(androidFlight);
     assert.equal(target.classList.contains('is-flight-slot'), true);
     assert.equal(source.style.opacity, '0');
-    const sampledMovement = ctx.effects[0];
+    const sampledMovement = ctx.effects.find(anim => anim.targetElement.className === 'book-detail-flying-cover');
+    assert.ok(sampledMovement);
     assert.equal(sampledMovement.keyframes.length, 17);
     assert.equal(sampledMovement.options.easing, 'linear');
 

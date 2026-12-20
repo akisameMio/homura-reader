@@ -205,6 +205,8 @@ export function useImporter() {
       const folderImport = retryFolderImports.get(files[0]);
       return folderImport ? importFolderBooks(files, folderImport, { retry: true }) : importIntoCurrent();
     }
+    // 指定目标书库（例如「导入到此书库」）时跳过多层目录拆分，直接平铺归入当前书库。
+    if (targetId) return importIntoCurrent();
     if (!folderSelection && !settings.importCollectionPrompt) return importIntoCurrent();
     const plan = planFolderCollections(files);
     if (plan.hasDirectories) {
@@ -396,7 +398,7 @@ export function useImporter() {
       if (result === 'switch-in-place') {
         settings.setImportInPlace(true);
         return options.folderSelection
-          ? pickNativeFolder('reference')
+          ? pickNativeFolder('reference', { targetId: options.targetId })
           : pickNativeFiles({ ...options, mode: 'reference' });
       }
       if (result !== true) return false;
@@ -429,7 +431,7 @@ export function useImporter() {
     return importPickedCopies(files, options);
   }
 
-  async function pickNativeFolder(mode = 'copy'): Promise<boolean> {
+  async function pickNativeFolder(mode = 'copy', options: { targetId?: string | null } = {}): Promise<boolean> {
     if (mode === 'reference') {
       const selection = await pickNativeReferenceFolder();
       if (!selection) return false;
@@ -437,7 +439,7 @@ export function useImporter() {
         shelf.error = t('该文件夹内没有可导入的文件');
         return true;
       }
-      await handleFiles(selection.files, { sourceKey: selection.key, folderSelection: true });
+      await handleFiles(selection.files, { sourceKey: selection.key, folderSelection: true, targetId: options.targetId });
       return true;
     }
     if (isAndroid) {
@@ -449,7 +451,7 @@ export function useImporter() {
       }
       shelf.error = '';
       const sourceKey = files[0].nativePath?.split('/document/', 1)[0];
-      return importPickedCopies(files, { mode, sourceKey, folderSelection: true });
+      return importPickedCopies(files, { mode, sourceKey, folderSelection: true, targetId: options.targetId });
     }
     const paths = await pickNativeImportPaths({ directory: true, multiple: false, title: t('导入文件夹') });
     if (!paths || paths.length === 0) return false;
@@ -459,10 +461,10 @@ export function useImporter() {
       console.warn('[HOMURA] 该文件夹内没有可导入的文件');
       return true;
     }
-    return importPickedCopies(files, { mode, sourceKey: paths[0], folderSelection: true });
+    return importPickedCopies(files, { mode, sourceKey: paths[0], folderSelection: true, targetId: options.targetId });
   }
 
-  async function pickFolderViaFSA() {
+  async function pickFolderViaFSA(options: { targetId?: string | null } = {}) {
     let dirHandle: FsDirectoryHandle | null = null;
     try {
       dirHandle = (await window.showDirectoryPicker({ mode: 'read' })) as unknown as FsDirectoryHandle;
@@ -472,7 +474,7 @@ export function useImporter() {
     if (!dirHandle) return;
     const files: ImportFile[] = [];
     await collectFilesFromDirHandle(dirHandle, dirHandle.name + '/', files);
-    if (files.length > 0) await handleFiles(files, { folderSelection: true });
+    if (files.length > 0) await handleFiles(files, { folderSelection: true, targetId: options.targetId });
     else console.warn('[HOMURA] 该文件夹内没有可导入的文件');
   }
 

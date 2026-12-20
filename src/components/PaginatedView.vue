@@ -7,6 +7,7 @@
     @click.stop.prevent="onClick"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
+    @pointerleave="onPointerLeave"
     @pointerup="onPointerUp"
     @pointercancel="onPointerCancel"
     @lostpointercapture="onPointerCancel"
@@ -94,7 +95,7 @@ import { createPriorityQueue, type TaskPriority } from '../services/priorityQueu
 import { ensurePageUrlLoaded, decodePageImage, releaseDistantPageUrls, type MangaPageItem } from '../services/pagination.ts';
 import { resolveProseStyle, resolveReaderMetrics, resolveReaderFolios, type ReaderFolio } from '../services/readerLayout.ts';
 import { epubLinkAtPoint } from '../services/epubLinks.ts';
-import { readerImageAtPoint, shouldOpenPreviewOnTap, type ReaderImagePreviewTarget } from '../services/readerImagePreview.ts';
+import { readerImageAtPoint, shouldOpenPreviewOnTap } from '../services/readerImagePreview.ts';
 import { classifyReaderGesture } from '../services/readerGestures.ts';
 import { logRuntimeOperation } from '../services/runtimeLogs.ts';
 import { createPageTurn, type PageTurnController } from '../services/pageTurn.ts';
@@ -1272,29 +1273,40 @@ function turnFromCanvas(zone: 'left' | 'right', originY: number) {
   }
 }
 
-let lastMangaImgTap: { t: number; x: number; y: number; target: ReaderImagePreviewTarget } | null = null;
-
-function tryOpenAndroidImagePreview(x: number, y: number, bounds: DOMRect) {
-  if (!isAndroid) return false;
+function tryOpenImagePreview(x: number, y: number, bounds: DOMRect) {
   const target = readerImageAtPoint(activeStageEl(), x, y);
   if (!target) return false;
-  if (shouldOpenPreviewOnTap(target, x, bounds.left, bounds.width)) {
-    ui.openImagePreview(target);
+  if (!shouldOpenPreviewOnTap(target, x, y, bounds)) return false;
+  if (ui.readerChromeVisible) {
+    ui.hideChrome();
     return true;
   }
-  if (target.isMangaImage) {
-    const now = Date.now();
-    const previous = lastMangaImgTap;
-    const isDoubleTap = previous && previous.target.sourceEl === target.sourceEl && previous.target.src === target.src
-      && now - previous.t <= 300 && Math.hypot(x - previous.x, y - previous.y) <= 32;
-    if (isDoubleTap) {
-      lastMangaImgTap = null;
-      ui.openImagePreview(target);
-      return true;
-    }
-    lastMangaImgTap = { t: now, x, y, target };
+  ui.openImagePreview(target);
+  return true;
+}
+
+function setGestureCursor(cursor: string) {
+  const el = gestureEl.value;
+  if (el && el.style.cursor !== cursor) el.style.cursor = cursor;
+}
+
+function updateHoverCursor(e: PointerEvent) {
+  if (e.pointerType !== 'mouse' || e.buttons) return;
+  if (!reader.currentBook || reader.openingBook || pendingRender || ui.readerDrawerOpen || ui.imagePreview || ui.readerChromeVisible) {
+    setGestureCursor('');
+    return;
   }
-  return false;
+  const bounds = gestureEl.value?.getBoundingClientRect();
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
+    setGestureCursor('');
+    return;
+  }
+  const target = readerImageAtPoint(activeStageEl(), e.clientX, e.clientY);
+  setGestureCursor(target && shouldOpenPreviewOnTap(target, e.clientX, e.clientY, bounds) ? 'zoom-in' : '');
+}
+
+function onPointerLeave() {
+  setGestureCursor('');
 }
 
 function onPointerDown(e: PointerEvent) {
@@ -1379,7 +1391,11 @@ function endPointer() {
 }
 
 function onPointerMove(e: PointerEvent) {
-  if (!drag.active || e.pointerId !== drag.pointerId) return;
+  if (!drag.active) {
+    updateHoverCursor(e);
+    return;
+  }
+  if (e.pointerId !== drag.pointerId) return;
   if (ui.readerDrawerOpen) { onPointerCancel(e); return; }
   samplePointer(e);
   drag.dx = e.clientX - drag.startX;
@@ -1474,7 +1490,7 @@ function onPointerUp(e: PointerEvent) {
       if (isAndroid && ui.readerChromeVisible) ui.hideChrome();
       return;
     }
-    if (result.type === 'tap' && tryOpenAndroidImagePreview(e.clientX, e.clientY, bounds)) return;
+    if (result.type === 'tap' && tryOpenImagePreview(e.clientX, e.clientY, bounds)) return;
     if (result.zone === 'left' || result.zone === 'right') {
       if (isAndroid && ui.readerChromeVisible) ui.hideChrome();
       turnFromCanvas(result.zone, drag.startY - bounds.top);
@@ -1547,6 +1563,7 @@ function onClick(e: MouseEvent) {
   if (activateLink(e.clientX, e.clientY)) return;
   const bounds = gestureEl.value?.getBoundingClientRect();
   if (!bounds || bounds.width <= 0) return;
+  if (tryOpenImagePreview(e.clientX, e.clientY, bounds)) return;
   const zone = classifyReaderGesture({ dx: 0, dy: 0, duration: 0, width: bounds.width, x: e.clientX - bounds.left }).zone;
   if (zone === 'left' || zone === 'right') {
     turnFromCanvas(zone, e.clientY - bounds.top);

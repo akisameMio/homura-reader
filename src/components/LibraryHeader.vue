@@ -40,6 +40,7 @@
                 preserve-user-activation
                 hover-layer
                 class="library-tool"
+                :class="{ 'is-active': ui.fullscreen }"
                 :aria-label="fullscreenLabel"
                 :aria-pressed="ui.fullscreen"
                 @click="ui.toggleFullscreen()"
@@ -54,6 +55,7 @@
               <MdIconButton
                 hover-layer
                 class="library-tool"
+                :class="{ 'is-active': hasCustomFilterOrSort }"
                 :aria-label="t('筛选与排序')"
                 :aria-expanded="filterOpen"
                 aria-haspopup="dialog"
@@ -74,7 +76,7 @@
                 :disabled="!selectable"
                 @click="emit('start-selection')"
               >
-                <MdIcon name="double_circle" :size="20" />
+                <MdIcon name="check_circle" :size="20" />
               </MdIconButton>
             </ShelfToolTooltip>
             <ShelfToolTooltip :label="t('搜索书名、作者')" align-end>
@@ -83,7 +85,7 @@
                 preserve-user-activation
                 hover-layer
                 class="library-tool"
-                :class="{ 'is-tonal': !!query }"
+                :class="{ 'is-active': !!query }"
                 :aria-label="t('搜索书名、作者')"
                 aria-controls="library-toolbar-search"
                 :aria-expanded="searchOpen"
@@ -554,8 +556,13 @@ button.library-title-text {
 .library-pill-surface {
   border-radius: 9999px;
   background: var(--md-surface);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 38%, transparent),
-    var(--md-elevation-level1);
+  transition: box-shadow var(--md-duration-short) var(--md-ease-emphasized);
+}
+:global(html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])) .library-pill-surface {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+}
+:global(html:not([data-surface-material="frosted"])) .library-toolbar.is-pill-expanded .library-pill-surface {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-primary) 26%, var(--md-outline-variant));
 }
 .library-tool {
   display: grid;
@@ -565,12 +572,20 @@ button.library-title-text {
   place-items: center;
   box-sizing: border-box;
   padding: 4px;
-  border-radius: 16px;
-  color: var(--md-on-surface);
+  border-radius: 999px;
+  color: var(--md-on-surface-variant);
+  transition: color var(--md-duration-short) var(--md-ease-emphasized);
 }
-.library-tool.is-tonal {
-  --icon-button-background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
+.library-tool::before {
+  border-radius: 999px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .library-tool:not(:disabled, .is-active):hover {
+    color: var(--md-on-surface);
+  }
+}
+.library-tool.is-active {
+  color: var(--md-primary);
 }
 .library-tool:disabled {
   opacity: 0.45;
@@ -594,7 +609,7 @@ button.library-title-text {
   --library-pill-clip-start: calc((100% - var(--library-pill-rest)) * (1 - var(--library-pill-progress)));
   position: absolute;
   inset: 0;
-  clip-path: inset(0 0 -32px var(--library-pill-clip-start) round 22px 22px 0 0);
+  clip-path: inset(0 0 -40px var(--library-pill-clip-start) round 22px 22px 0 0);
 }
 .library-pill-buttons,
 .library-search-field,
@@ -611,7 +626,7 @@ button.library-title-text {
 }
 .library-pill-buttons > :first-child :deep(.shelf-tool-tooltip-label) {
   left: 0;
-  transform: none;
+  --tooltip-x: 0;
 }
 .library-toolbar-title:not([inert]) > button,
 .library-pill-buttons:not([inert]),
@@ -662,11 +677,7 @@ html[data-macos-webkit] .library-pill-track.is-morphing .library-selection-field
   width: 20px;
   height: 20px;
   place-items: center;
-  color: color-mix(
-    in oklab,
-    var(--md-on-surface) calc((1 - var(--library-pill-progress)) * 100%),
-    var(--md-on-surface-variant)
-  );
+  color: var(--md-on-surface-variant);
   opacity: 0;
   pointer-events: none;
 }

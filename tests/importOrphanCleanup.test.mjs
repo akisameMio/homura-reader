@@ -44,12 +44,14 @@ function stubStore(t) {
   const originals = {
     requestPersistence: HomuraStore.requestPersistence,
     saveBook: HomuraStore.saveBook,
-    saveBooks: HomuraStore.saveBooks
+    saveBooks: HomuraStore.saveBooks,
+    saveCollections: HomuraStore.saveCollections
   };
   const entries = [];
   HomuraStore.requestPersistence = async () => ({ supported: true, persisted: true });
   HomuraStore.saveBook = async (meta, source) => { entries.push({ meta, source }); };
   HomuraStore.saveBooks = async batch => { entries.push(...batch); };
+  HomuraStore.saveCollections = async list => list;
   t.after(() => Object.assign(HomuraStore, originals));
   return entries;
 }
@@ -260,4 +262,30 @@ test('桌面 PDF 回退通过已打开的句柄检查实际大小，超出上限
   assert.ok(calls.some(call => call.command === 'plugin:fs|fstat'));
   assert.ok(!calls.some(call => call.command === 'plugin:fs|read' || call.command === 'plugin:fs|read_file'));
   assert.ok(calls.some(call => call.command === 'plugin:resources|close'));
+});
+
+test('指定目标书库导入含子目录的文件夹时，跳过层级弹窗并直接平铺归入当前书库', async t => {
+  silenceLogs(t);
+  calls.length = 0;
+  setActivePinia(createPinia());
+  stubStore(t);
+  const { useShelfDialogs } = await import('../src/composables/useShelfDialogs.ts');
+  const { pendingShelfDialog } = useShelfDialogs();
+  const shelf = useShelfStore();
+  const importer = useImporter();
+
+  const target = { id: 'col_target', title: '药物少女呢喃', bookIds: [], createdAt: 1, updatedAt: 1 };
+  shelf.collections.push(target);
+
+  const f1 = new File(['第一章\n内容一'], 'vol1.txt');
+  Object.defineProperty(f1, 'customRelativePath', { value: '药物少女呢喃/第一卷/vol1.txt', writable: false });
+  const f2 = new File(['第二章\n内容二'], 'vol2.txt');
+  Object.defineProperty(f2, 'customRelativePath', { value: '药物少女呢喃/第二卷/vol2.txt', writable: false });
+
+  const ids = await importer.handleFiles([f1, f2], { targetId: target.id, folderSelection: true });
+
+  assert.equal(pendingShelfDialog.value, null, '指定目标书库时不应弹出目录层级预览');
+  assert.equal(ids.length, 2, '两卷都应成功导入');
+  assert.equal(shelf.collections.length, 1, '不应额外创建子书库');
+  assert.deepEqual(shelf.collections[0].bookIds.slice().sort(), ids.slice().sort(), '所有导入书籍应直接归入当前书库');
 });

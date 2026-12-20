@@ -604,10 +604,11 @@
     }
 
     html[data-surface-material="frosted"] .library-pill-surface {
-      box-shadow:
-        inset 0 0 0 1px var(--md-glass-border),
-        0 0 0 1px var(--md-glass-outline),
-        var(--md-elevation-level1);
+      box-shadow: inset 0 0 0 1px var(--md-glass-border);
+    }
+
+    html[data-surface-material="frosted"] .library-toolbar.is-pill-expanded .library-pill-surface {
+      box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-primary) 28%, var(--md-glass-border));
     }
 
     html[data-surface-material="frosted"] .continue-card {

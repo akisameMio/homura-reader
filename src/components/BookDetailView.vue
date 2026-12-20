@@ -55,7 +55,7 @@
               <div class="book-detail-cover-wrap">
                 <div ref="heroCoverEl" class="book-detail-cover">
                   <img v-if="coverUrl" :src="coverUrl" alt="" draggable="false" />
-                  <span v-else aria-hidden="true">{{ book.title }}</span>
+                  <span v-else aria-hidden="true" :style="coverFontStyleFor(book.id)">{{ book.title }}</span>
                 </div>
                 <button
                   v-if="canEditCover"
@@ -399,7 +399,7 @@
                 >
                   <div class="book-detail-sibling-cover">
                     <img v-if="shelf.coverFor(item)" :src="shelf.coverFor(item)!" alt="" draggable="false" />
-                    <span v-else aria-hidden="true">{{ item.title }}</span>
+                    <span v-else aria-hidden="true" :style="coverFontStyleFor(item.id)">{{ item.title }}</span>
                     <span v-if="item.id === book.id" class="book-detail-sibling-current-tag">{{ t('当前卷') }}</span>
                     <div
                       v-else-if="shelf.progressInfoFor(item.id)"
@@ -607,7 +607,7 @@
           <img v-if="coverUrl" :src="coverUrl" :alt="t('当前书本封面')" draggable="false" />
           <div v-else class="book-detail-cover-placeholder" aria-hidden="true">
             <MdIcon name="auto_stories" :size="30" />
-            <span>{{ book?.title }}</span>
+            <span :style="coverFontStyleFor(book?.id)">{{ book?.title }}</span>
           </div>
         </div>
       </button>
@@ -661,7 +661,7 @@
           <img v-if="coverUrl" :src="coverUrl" :alt="t('当前书本封面')" draggable="false" />
           <div v-else class="book-detail-cover-placeholder" aria-hidden="true">
             <MdIcon name="auto_stories" :size="30" />
-            <span>{{ book?.title }}</span>
+            <span :style="coverFontStyleFor(book?.id)">{{ book?.title }}</span>
           </div>
         </div>
       </button>
@@ -679,6 +679,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type PropType } from 'vue';
+import { useSettingsStore } from '../stores/settings.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import { useShelfDialogs, type ShelfMoveOption } from '../composables/useShelfDialogs.ts';
@@ -705,7 +706,7 @@ import { hasCustomBookCover, requestBookCover, retainBookCover } from '../servic
 import { collectionPath } from '../services/collections.ts';
 import { canUseNativeImport } from '../services/nativeImport.ts';
 import { formatBytes, isAndroid } from '../services/platform.ts';
-import { resolveFontLabel } from '../services/readerLayout.ts';
+import { resolveBookCoverFontStack, resolveFontLabel } from '../services/readerLayout.ts';
 import { playSharedCoverFlight } from '../services/readerTransition.ts';
 import { HomuraStore } from '../services/storage.ts';
 import { resolveBookFormat } from '../services/utils.ts';
@@ -744,7 +745,14 @@ const emit = defineEmits<{
 }>();
 const { t, locale } = useI18n();
 const shelf = useShelfStore();
+const settings = useSettingsStore();
 const { pendingShelfDialog, askShelfDialog } = useShelfDialogs();
+
+function coverFontStyleFor(bookId: string | undefined) {
+  return {
+    fontFamily: resolveBookCoverFontStack(bookId ? shelf.progressMap[bookId] : undefined, settings.readerDefaults)
+  };
+}
 const { isCompact } = useViewport();
 
 const entry = shallowRef<Book | null>(null);
@@ -2238,7 +2246,9 @@ defineExpose({
   max-width: calc(100% - 24px);
   overflow: hidden;
   font-weight: 650;
+  line-height: 1.48;
   text-align: center;
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 
@@ -3133,7 +3143,9 @@ defineExpose({
   overflow: hidden;
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.48;
   text-align: center;
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 
@@ -3421,7 +3433,8 @@ html[data-platform="android"] .book-detail-cover {
   -webkit-line-clamp: 3;
   font-size: 13px;
   font-weight: 600;
-  line-height: 1.45;
+  line-height: 1.48;
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 

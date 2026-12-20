@@ -486,100 +486,38 @@
                   <MdInfoHint :label="t('界面材质')">{{ t('界面材质独立于自定义背景生效；未设置背景图片时，磨砂玻璃会自动铺设柔和的莫奈流光底纹。') }}</MdInfoHint>
                 </h2>
                 <div class="settings-list" role="group" :aria-label="t('界面材质')">
-                  <button
+                  <div
                     v-for="option in surfaceMaterialOptions"
                     :key="option.value"
-                    type="button"
-                    class="settings-list-row settings-surface-row"
-                    :aria-pressed="theme.surfaceMaterial === option.value"
-                    @click="theme.setSurfaceMaterial(option.value)"
+                    class="settings-material-row"
                   >
-                    <SettingsInterfacePreview :material="option.value" thumbnail />
-                    <span class="settings-value-copy">
-                      <b>{{ t(option.label) }}</b>
-                      <span>{{ t(option.note) }}</span>
-                    </span>
-                    <MdIcon v-if="theme.surfaceMaterial === option.value" name="check" class="settings-row-check" />
-                  </button>
-                </div>
-                <div class="settings-glass-collapse" :class="{ 'is-open': theme.surfaceMaterial === 'frosted' }" :aria-hidden="theme.surfaceMaterial !== 'frosted'">
-                  <div class="settings-glass-collapse-inner">
-                    <div class="settings-list settings-glass-panel">
-                      <div class="settings-glass-sliders">
-                        <div class="settings-glass-slider-item">
-                          <div class="settings-glass-slider-head">
-                            <span>{{ t('磨砂通透度') }}</span>
-                            <b>{{ theme.glassConfig.translucency }}%</b>
-                          </div>
-                          <MdRange
-                            :model-value="theme.glassConfig.translucency"
-                            :min="0"
-                            :max="100"
-                            show-value-indicator
-                            :value-label="theme.glassConfig.translucency + '%'"
-                            :disabled="theme.surfaceMaterial !== 'frosted'"
-                            :aria-label="t('磨砂通透度')"
-                            :aria-value-text="theme.glassConfig.translucency + '%'"
-                            @update:model-value="theme.updateGlassConfig({ translucency: $event })"
-                          />
-                        </div>
-                        <div class="settings-glass-slider-item">
-                          <div class="settings-glass-slider-head">
-                            <span>{{ t('磨砂模糊度') }}</span>
-                            <b>{{ t('{0} px', { 0: theme.glassConfig.blur }) }}</b>
-                          </div>
-                          <MdRange
-                            :model-value="theme.glassConfig.blur"
-                            :min="0"
-                            :max="36"
-                            show-value-indicator
-                            :value-label="t('{0} px', { 0: theme.glassConfig.blur })"
-                            :disabled="theme.surfaceMaterial !== 'frosted'"
-                            :aria-label="t('磨砂模糊度')"
-                            :aria-value-text="t('{0} px', { 0: theme.glassConfig.blur })"
-                            @update:model-value="theme.updateGlassConfig({ blur: $event })"
-                          />
-                        </div>
-                        <div class="settings-glass-slider-item">
-                          <div class="settings-glass-slider-head">
-                            <span>{{ t('透色饱和度') }}</span>
-                            <b>{{ theme.glassConfig.saturation }}%</b>
-                          </div>
-                          <MdRange
-                            :model-value="theme.glassConfig.saturation"
-                            :min="100"
-                            :max="220"
-                            show-value-indicator
-                            :value-label="theme.glassConfig.saturation + '%'"
-                            :disabled="theme.surfaceMaterial !== 'frosted'"
-                            :aria-label="t('透色饱和度')"
-                            :aria-value-text="theme.glassConfig.saturation + '%'"
-                            @update:model-value="theme.updateGlassConfig({ saturation: $event })"
-                          />
-                        </div>
-                      </div>
-                      <div class="settings-glass-tint-row">
-                        <MdSegmentedRow
-                          class="glass-tint-control"
-                          label="玻璃色调"
-                          :model-value="theme.glassConfig.tint"
-                          :options="glassTintOptions"
-                          :disabled="theme.surfaceMaterial !== 'frosted'"
-                          @update:model-value="theme.updateGlassConfig({ tint: $event })"
-                        />
-                      </div>
-                      <div class="settings-glass-footer">
-                        <button
-                          type="button"
-                          class="settings-text-button settings-glass-reset"
-                          :disabled="theme.surfaceMaterial !== 'frosted' || isDefaultGlassConfig"
-                          @click="theme.resetGlassConfig()"
-                        >
-                          <MdIcon name="undo" :size="16" />
-                          <span>{{ t('恢复默认') }}</span>
-                        </button>
-                      </div>
-                    </div>
+                    <button
+                      type="button"
+                      class="settings-list-row settings-surface-row"
+                      :class="{ 'has-trailing-action': option.value === 'frosted' && theme.surfaceMaterial === 'frosted' }"
+                      :aria-pressed="theme.surfaceMaterial === option.value"
+                      @click="selectSurfaceMaterial(option.value)"
+                    >
+                      <SettingsInterfacePreview :material="option.value" thumbnail />
+                      <span class="settings-value-copy">
+                        <b>{{ t(option.label) }}</b>
+                        <span>{{ t(option.note) }}</span>
+                      </span>
+                      <MdIcon v-if="theme.surfaceMaterial === option.value" name="check" class="settings-row-check" />
+                    </button>
+                    <MdIconButton
+                      v-if="option.value === 'frosted' && theme.surfaceMaterial === 'frosted'"
+                      type="button"
+                      class="settings-material-tune"
+                      :title="t('调整磨砂玻璃参数')"
+                      :aria-label="t('调整磨砂玻璃参数')"
+                      aria-haspopup="dialog"
+                      :aria-expanded="glassDialogOpen"
+                      aria-controls="settings-glass-dialog"
+                      @click="openGlassDialog"
+                    >
+                      <MdIcon name="tune" :size="18" />
+                    </MdIconButton>
                   </div>
                 </div>
               </section>
@@ -1203,6 +1141,96 @@
       </button>
     </template>
   </MobileBottomSheet>
+
+  <MobileBottomSheet
+    desktop-side
+    :open="glassDialogOpen"
+    :title="t('磨砂玻璃设置')"
+    title-id="settings-glass-dialog-title"
+    panel-id="settings-glass-dialog"
+    @close="closeGlassDialog"
+    @cancel="closeGlassDialog"
+  >
+    <div class="md-mobile-sheet-card settings-glass-dialog-card">
+      <div class="settings-glass-sliders">
+        <div class="settings-glass-slider-item">
+          <div class="settings-glass-slider-head">
+            <span>{{ t('磨砂通透度') }}</span>
+            <b>{{ theme.glassConfig.translucency }}%</b>
+          </div>
+          <MdRange
+            :model-value="theme.glassConfig.translucency"
+            :min="0"
+            :max="100"
+            show-value-indicator
+            :value-label="theme.glassConfig.translucency + '%'"
+            :aria-label="t('磨砂通透度')"
+            :aria-value-text="theme.glassConfig.translucency + '%'"
+            @update:model-value="theme.updateGlassConfig({ translucency: $event })"
+          />
+        </div>
+        <div class="settings-glass-slider-item">
+          <div class="settings-glass-slider-head">
+            <span>{{ t('磨砂模糊度') }}</span>
+            <b>{{ t('{0} px', { 0: theme.glassConfig.blur }) }}</b>
+          </div>
+          <MdRange
+            :model-value="theme.glassConfig.blur"
+            :min="0"
+            :max="36"
+            show-value-indicator
+            :value-label="t('{0} px', { 0: theme.glassConfig.blur })"
+            :aria-label="t('磨砂模糊度')"
+            :aria-value-text="t('{0} px', { 0: theme.glassConfig.blur })"
+            @update:model-value="theme.updateGlassConfig({ blur: $event })"
+          />
+        </div>
+        <div class="settings-glass-slider-item">
+          <div class="settings-glass-slider-head">
+            <span>{{ t('透色饱和度') }}</span>
+            <b>{{ theme.glassConfig.saturation }}%</b>
+          </div>
+          <MdRange
+            :model-value="theme.glassConfig.saturation"
+            :min="100"
+            :max="220"
+            show-value-indicator
+            :value-label="theme.glassConfig.saturation + '%'"
+            :aria-label="t('透色饱和度')"
+            :aria-value-text="theme.glassConfig.saturation + '%'"
+            @update:model-value="theme.updateGlassConfig({ saturation: $event })"
+          />
+        </div>
+      </div>
+      <div class="settings-glass-tint-row">
+        <MdSegmentedRow
+          class="glass-tint-control"
+          label="玻璃色调"
+          :model-value="theme.glassConfig.tint"
+          :options="glassTintOptions"
+          @update:model-value="theme.updateGlassConfig({ tint: $event })"
+        />
+      </div>
+    </div>
+    <template #footer>
+      <button
+        type="button"
+        class="md-tonal-button settings-glass-dialog-reset"
+        :disabled="isDefaultGlassConfig"
+        @click="theme.resetGlassConfig()"
+      >
+        <MdIcon name="undo" :size="16" />
+        <span>{{ t('恢复默认') }}</span>
+      </button>
+      <button
+        type="button"
+        class="md-filled-button"
+        @click="closeGlassDialog"
+      >
+        {{ t('完成') }}
+      </button>
+    </template>
+  </MobileBottomSheet>
 </template>
 
 <script setup lang="ts">
@@ -1410,6 +1438,24 @@ const isDefaultGlassConfig = computed(() => (
   && theme.glassConfig.saturation === DEFAULT_GLASS_CONFIG.saturation
   && theme.glassConfig.tint === DEFAULT_GLASS_CONFIG.tint
 ));
+const glassDialogOpen = ref(false);
+function openGlassDialog() {
+  if (theme.surfaceMaterial !== 'frosted') return;
+  glassDialogOpen.value = true;
+}
+function closeGlassDialog() {
+  glassDialogOpen.value = false;
+}
+function selectSurfaceMaterial(value: (typeof surfaceMaterialOptions)[number]['value']) {
+  if (value === 'frosted' && theme.surfaceMaterial === 'frosted') {
+    openGlassDialog();
+    return;
+  }
+  theme.setSurfaceMaterial(value);
+}
+watch(() => theme.surfaceMaterial, material => {
+  if (material !== 'frosted') glassDialogOpen.value = false;
+});
 const mobileNavStyleOptions = MOBILE_NAV_STYLE_OPTIONS;
 const surfaceOptions = SURFACE_MODE_OPTIONS.map(option => ({
   ...option,
@@ -1691,7 +1737,7 @@ function clearBackRequest() {
 }
 
 function showPreviousSection() {
-  if (dataAction.value || openingAnchor.value || returningDetail.value || !readSettingsSection(window.history.state) || backRequestTimer !== undefined) return;
+  if (dataAction.value || glassDialogOpen.value || openingAnchor.value || returningDetail.value || !readSettingsSection(window.history.state) || backRequestTimer !== undefined) return;
   selectBack.value?.();
   try {
     window.history.back();
@@ -1731,6 +1777,7 @@ function onSectionPopState(event: PopStateEvent) {
   const previous = activeSection.value;
   if (!previous) return;
   selectBack.value?.();
+  closeGlassDialog();
   closeDataAction();
   if (motion) {
     detailSettled.value = false;
@@ -1756,7 +1803,7 @@ function onSectionPopState(event: PopStateEvent) {
 
 function leaveDetail(navigate: () => void) {
   if (!activeSection.value) return false;
-  if (dataAction.value || openingAnchor.value || returningDetail.value) return true;
+  if (dataAction.value || glassDialogOpen.value || openingAnchor.value || returningDetail.value) return true;
   afterReturn = navigate;
   showPreviousSection();
   return true;
@@ -1765,6 +1812,10 @@ function leaveDetail(navigate: () => void) {
 function dismissBack() {
   if (dataAction.value) {
     closeDataAction();
+    return true;
+  }
+  if (glassDialogOpen.value) {
+    closeGlassDialog();
     return true;
   }
   if (selectBack.value) {
@@ -1778,7 +1829,7 @@ function dismissBack() {
 }
 
 function canUsePredictiveBack() {
-  return !!activeSection.value && !openingAnchor.value && !returningDetail.value && !dataAction.value && !selectBack.value;
+  return !!activeSection.value && !openingAnchor.value && !returningDetail.value && !dataAction.value && !glassDialogOpen.value && !selectBack.value;
 }
 
 function onPredictiveBack(event: NativeBackEvent) {
@@ -1959,7 +2010,7 @@ async function confirmDataAction() {
 
 function onSettingsKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && !event.defaultPrevented && activeSection.value && !reader.currentBook
-    && !dataAction.value && !updates.changelogOpen && !updates.updateDialogOpen) {
+    && !dataAction.value && !glassDialogOpen.value && !updates.changelogOpen && !updates.updateDialogOpen) {
     event.preventDefault();
     showPreviousSection();
   }
@@ -3331,45 +3382,41 @@ button.settings-list-row {
   gap: 14px;
 }
 
-.settings-glass-collapse {
+.settings-material-row {
+  position: relative;
+}
+
+.settings-surface-row.has-trailing-action .settings-value-copy {
+  padding-inline-end: 44px;
+}
+
+.settings-material-tune {
+  position: absolute;
+  inset-inline-end: calc(var(--settings-detail-row-padding-x) + var(--settings-detail-row-check-size) + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
   display: grid;
-  grid-template-rows: 0fr;
-  visibility: hidden;
-  transition:
-    grid-template-rows var(--md-duration-medium) var(--md-ease-emphasized),
-    visibility 0s linear var(--md-duration-medium);
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--md-on-surface-variant);
 }
 
-.settings-glass-collapse.is-open {
-  grid-template-rows: 1fr;
-  visibility: visible;
-  transition:
-    grid-template-rows var(--md-duration-medium) var(--md-ease-emphasized),
-    visibility 0s linear 0s;
-}
-
-.settings-glass-collapse-inner {
+.settings-glass-dialog-card {
+  padding: 0;
   overflow: hidden;
-  min-height: 0;
-}
-
-.settings-glass-panel {
-  margin-top: var(--settings-detail-stack-gap);
-  border-radius: var(--settings-detail-card-radius);
   --md-range-halo: var(--md-surface);
-  opacity: 0;
-  transform: translate3d(0, -6px, 0);
-  transition:
-    opacity var(--md-duration-short) var(--md-ease-emphasized),
-    transform var(--md-duration-medium) var(--md-ease-emphasized);
 }
 
-.settings-glass-collapse.is-open .settings-glass-panel {
-  opacity: 1;
-  transform: translate3d(0, 0, 0);
-  transition:
-    opacity var(--md-duration-short) var(--md-ease-emphasized) 40ms,
-    transform var(--md-duration-medium) var(--md-ease-emphasized);
+.settings-glass-dialog-card .settings-glass-sliders {
+  padding: 16px 18px 14px;
+}
+
+.settings-glass-dialog-card .settings-glass-tint-row {
+  padding: 10px 18px;
+  border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
 }
 
 .settings-glass-sliders {
@@ -3439,22 +3486,10 @@ button.settings-list-row {
   box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--md-outline-variant) 38%, transparent);
 }
 
-.settings-glass-footer {
-  display: flex;
-  justify-content: flex-end;
-  padding: 6px 12px;
-}
-
-.settings-glass-reset {
-  min-height: var(--settings-detail-action-height);
-  padding-inline: 12px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .settings-glass-collapse,
-  .settings-glass-panel {
-    transition: none;
-  }
+.settings-glass-dialog-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .settings-hero-copy {

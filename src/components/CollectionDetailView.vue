@@ -79,7 +79,7 @@
                       <MdIconButton
                         hover-layer
                         class="collection-detail-pill-tool"
-                        :class="{ 'is-tonal': sortKey !== 'title' }"
+                        :class="{ 'is-active': sortKey !== 'title' }"
                         :aria-label="sortButtonTitle"
                         @click="cycleSortKey"
                       >
@@ -97,7 +97,7 @@
                         :disabled="busy || !canSelect"
                         @click="startSelection"
                       >
-                        <MdIcon name="double_circle" :size="20" />
+                        <MdIcon name="check_circle" :size="20" />
                       </MdIconButton>
                     </ShelfToolTooltip>
                     <ShelfToolTooltip :label="t('搜索')" align-end>
@@ -106,7 +106,7 @@
                         preserve-user-activation
                         hover-layer
                         class="collection-detail-pill-tool"
-                        :class="{ 'is-tonal': !!query }"
+                        :class="{ 'is-active': !!query }"
                         :aria-label="t('搜索')"
                         aria-controls="collection-detail-toolbar-search"
                         :aria-expanded="searchOpen"
@@ -219,7 +219,7 @@
                   <img v-if="leadCoverUrl" :src="leadCoverUrl" alt="" draggable="false" />
                   <div v-else class="collection-detail-cover-fallback" aria-hidden="true">
                     <MdIcon name="collections_bookmark" :size="44" />
-                    <span v-if="leadBook">{{ leadBook.title }}</span>
+                    <span v-if="leadBook" :style="leadCoverFontStyle">{{ leadBook.title }}</span>
                   </div>
                 </div>
               </div>
@@ -611,6 +611,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { useSettingsStore } from '../stores/settings.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import { useShelfDialogs, type ShelfMoveOption } from '../composables/useShelfDialogs.ts';
@@ -635,8 +636,8 @@ import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
 import { compareBookTitles, matchesBookQuery, normalizeBookTitle, sortShelfBooks } from '../services/bookTitles.ts';
 import { hasStoredBookCover, requestBookCover, retainBookCover } from '../services/bookCover.ts';
 import { availableCollectionName, collectionNameError, collectionPath } from '../services/collections.ts';
-import { formatBytes, isAndroid } from '../services/platform.ts';
-import { resolveFontLabel } from '../services/readerLayout.ts';
+import { canPickFolder, formatBytes, isAndroid } from '../services/platform.ts';
+import { resolveBookCoverFontStack, resolveFontLabel } from '../services/readerLayout.ts';
 import { playSharedCoverFlight } from '../services/readerTransition.ts';
 import { makeAxis, prefersReducedMotion, runSpring, snapAxes } from '../services/spring.ts';
 import { resolveBookFormat } from '../services/utils.ts';
@@ -661,10 +662,12 @@ const emit = defineEmits<{
   read: [id: string, cover: HTMLElement | null];
   'book-detail': [id: string, cover: HTMLElement | null, trigger: HTMLElement | null];
   'import-files': [collectionId: string];
+  'import-folder': [collectionId: string];
 }>();
 
 const { t, locale } = useI18n();
 const shelf = useShelfStore();
+const settings = useSettingsStore();
 const { pendingShelfDialog, askShelfDialog } = useShelfDialogs();
 const { isCompact } = useViewport();
 
@@ -886,6 +889,9 @@ const leadBook = computed(() => (
   branchBooks.value.find(book => book.cover || hasStoredBookCover(book)) ?? branchBooks.value[0] ?? null
 ));
 const leadCoverUrl = computed(() => heldCover.value || shelf.coverFor(leadBook.value));
+const leadCoverFontStyle = computed(() => ({
+  fontFamily: resolveBookCoverFontStack(leadBook.value ? shelf.progressMap[leadBook.value.id] : undefined, settings.readerDefaults)
+}));
 
 const stackBackCovers = computed(() => {
   const leadId = leadBook.value?.id;
@@ -1801,10 +1807,38 @@ function bookRowLayoutChips(item: Book): string[] {
   return chips;
 }
 
-function importIntoCollection() {
-  if (busy.value || props.importing || !collection.value) return;
+async function importIntoCollection() {
+  const current = collection.value;
+  if (busy.value || props.importing || !current) return;
   moreMenuOpen.value = false;
-  emit('import-files', collection.value.id);
+  const options: ShelfMoveOption[] = [
+    {
+      value: 'files',
+      title: t('选择文件'),
+      subtitle: t('EPUB、CBZ、PDF 等'),
+      icon: 'upload_file',
+      kind: 'action'
+    }
+  ];
+  if (canPickFolder) {
+    options.push({
+      value: 'folder',
+      title: t('导入文件夹'),
+      subtitle: t('图片目录会合并为一本漫画'),
+      icon: 'folder_open',
+      kind: 'action'
+    });
+  }
+  const choice = await askShelfDialog({
+    kind: 'move',
+    intent: 'import',
+    title: t('导入到此书库'),
+    message: current.title || t('未命名书库'),
+    options
+  });
+  if (busy.value || props.importing || activeId.value !== current.id) return;
+  if (choice === 'files') emit('import-files', current.id);
+  else if (choice === 'folder') emit('import-folder', current.id);
 }
 
 function bookTriggerFromEvent(target: EventTarget | null): BookTrigger | null {
@@ -2594,8 +2628,15 @@ html[data-android-webview] .collection-detail-header-bar::before {
   width: calc(var(--collection-pill-rest) + (100% - var(--collection-pill-rest)) * var(--collection-pill-progress));
   border-radius: 9999px;
   background: var(--md-surface);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 38%, transparent),
-    var(--md-elevation-level1);
+  transition: box-shadow var(--md-duration-short) var(--md-ease-emphasized);
+}
+
+:global(html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])) .collection-detail-pill-surface {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+}
+
+:global(html:not([data-surface-material="frosted"])) .collection-detail-header.is-pill-expanded .collection-detail-pill-surface {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-primary) 26%, var(--md-outline-variant));
 }
 
 .collection-detail-pill-content {
@@ -2603,7 +2644,7 @@ html[data-android-webview] .collection-detail-header-bar::before {
   --collection-pill-clip-start: calc((100% - var(--collection-pill-rest)) * (1 - var(--collection-pill-progress)));
   position: absolute;
   inset: 0;
-  clip-path: inset(0 0 -32px var(--collection-pill-clip-start) round 22px 22px 0 0);
+  clip-path: inset(0 0 -40px var(--collection-pill-clip-start) round 22px 22px 0 0);
 }
 
 .collection-detail-pill-buttons,
@@ -2624,7 +2665,7 @@ html[data-android-webview] .collection-detail-header-bar::before {
 
 .collection-detail-pill-buttons > :first-child :deep(.shelf-tool-tooltip-label) {
   left: 0;
-  transform: none;
+  --tooltip-x: 0;
 }
 
 .collection-detail-pill-buttons:not([inert]),
@@ -2669,13 +2710,23 @@ html[data-macos-webkit] .collection-detail-pill-track.is-morphing .collection-de
   place-items: center;
   box-sizing: border-box;
   padding: 4px;
-  border-radius: 16px;
-  color: var(--md-on-surface);
+  border-radius: 999px;
+  color: var(--md-on-surface-variant);
+  transition: color var(--md-duration-short) var(--md-ease-emphasized);
 }
 
-.collection-detail-pill-tool.is-tonal {
-  --icon-button-background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
+.collection-detail-pill-tool::before {
+  border-radius: 999px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .collection-detail-pill-tool:not(:disabled, .is-active):hover {
+    color: var(--md-on-surface);
+  }
+}
+
+.collection-detail-pill-tool.is-active {
+  color: var(--md-primary);
 }
 
 .collection-detail-pill-tool:disabled {
@@ -2700,11 +2751,7 @@ html[data-macos-webkit] .collection-detail-pill-track.is-morphing .collection-de
   width: 20px;
   height: 20px;
   place-items: center;
-  color: color-mix(
-    in oklab,
-    var(--md-on-surface) calc((1 - var(--collection-pill-progress)) * 100%),
-    var(--md-on-surface-variant)
-  );
+  color: var(--md-on-surface-variant);
   opacity: 0;
   pointer-events: none;
 }
@@ -2853,6 +2900,8 @@ html[data-platform="android"] .collection-detail-cover {
   overflow: hidden;
   font-size: 13px;
   font-weight: 650;
+  line-height: 1.48;
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 

@@ -16,7 +16,7 @@ export interface ShelfDialogOptions {
   title: string;
   returnToImportMenu?: boolean;
   message?: string;
-  intent?: 'create' | 'rename' | 'delete' | 'favorite';
+  intent?: 'create' | 'rename' | 'delete' | 'favorite' | 'import';
   removesFiles?: boolean;
   bookCount?: number;
   shelfBookCount?: number;

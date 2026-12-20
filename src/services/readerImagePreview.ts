@@ -38,13 +38,99 @@ function extractSvgImageHref(node: Element) {
   ).trim();
 }
 
-function hitInRect(rect: DOMRect, x: number, y: number) {
+function hitInRect(rect: PreviewRect, x: number, y: number) {
   return rect.width >= MIN_HIT_DIMENSION
     && rect.height >= MIN_HIT_DIMENSION
     && x >= rect.left
-    && x <= rect.right
+    && x <= rect.left + rect.width
     && y >= rect.top
-    && y <= rect.bottom;
+    && y <= rect.top + rect.height;
+}
+
+function parseObjectPositionAxis(
+  token: string | undefined,
+  extraSpace: number,
+  axis: 'x' | 'y'
+): number {
+  if (!token || token === 'center') return extraSpace * 0.5;
+  if ((axis === 'x' && token === 'left') || (axis === 'y' && token === 'top')) return 0;
+  if ((axis === 'x' && token === 'right') || (axis === 'y' && token === 'bottom')) return extraSpace;
+  if (token.endsWith('%')) {
+    const pct = Number.parseFloat(token);
+    if (Number.isFinite(pct)) return extraSpace * (pct / 100);
+  }
+  if (token.endsWith('px')) {
+    const px = Number.parseFloat(token);
+    if (Number.isFinite(px)) return px;
+  }
+  return extraSpace * 0.5;
+}
+
+function resolveObjectFitAndPosition(img: HTMLImageElement) {
+  let fit = '';
+  let position = '';
+  if (typeof getComputedStyle === 'function') {
+    try {
+      const style = getComputedStyle(img);
+      fit = (style.objectFit || '').trim().toLowerCase();
+      position = (style.objectPosition || '').trim().toLowerCase();
+    } catch {}
+  }
+  if (!fit && (img.classList.contains('object-contain') || img.classList.contains('manga-page-img'))) {
+    fit = 'contain';
+  }
+  if (!position) {
+    const posX = img.classList.contains('object-left')
+      ? 'left'
+      : img.classList.contains('object-right')
+        ? 'right'
+        : 'center';
+    const posY = img.classList.contains('object-top')
+      ? 'top'
+      : img.classList.contains('object-bottom')
+        ? 'bottom'
+        : 'center';
+    position = `${posX} ${posY}`;
+  }
+  return { fit, position };
+}
+
+/**
+ * 计算图片元素在屏幕上的真实可见画面矩形：
+ * 对 object-fit: contain / scale-down 扣除留白并结合 object-position 定位，
+ * 确保命中热区与 shared-element 动画落点严格贴合实际纸面像素。
+ */
+export function computeRenderedImageRect(
+  img: HTMLImageElement,
+  box?: PreviewRect | DOMRect
+): PreviewRect {
+  const rect = box ?? img.getBoundingClientRect();
+  const base: PreviewRect = {
+    left: rect.left,
+    top: rect.top,
+    width: rect.width,
+    height: rect.height
+  };
+  if (base.width <= 0 || base.height <= 0 || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+    return base;
+  }
+  const { fit, position } = resolveObjectFitAndPosition(img);
+  if (fit !== 'contain' && fit !== 'scale-down') {
+    return base;
+  }
+  const containScale = Math.min(base.width / img.naturalWidth, base.height / img.naturalHeight);
+  const scale = fit === 'scale-down' ? Math.min(1, containScale) : containScale;
+  const width = img.naturalWidth * scale;
+  const height = img.naturalHeight * scale;
+  const tokens = position.split(/\s+/).filter(Boolean);
+  const offsetX = parseObjectPositionAxis(tokens[0], base.width - width, 'x');
+  const offsetY = parseObjectPositionAxis(tokens[1] ?? tokens[0], base.height - height, 'y');
+  return {
+    left: base.left + offsetX,
+    top: base.top + offsetY,
+    width,
+    height
+  };
 }
 
 function findImageInContainer(
@@ -53,10 +139,10 @@ function findImageInContainer(
   y: number,
   clipRect?: DOMRect
 ): ReaderImagePreviewTarget | null {
-  const inClip = (rect: DOMRect) => !clipRect || (
+  const inClip = (rect: PreviewRect) => !clipRect || (
     x >= clipRect.left && x <= clipRect.right && y >= clipRect.top && y <= clipRect.bottom
-    && rect.left < clipRect.right && rect.right > clipRect.left
-    && rect.top < clipRect.bottom && rect.bottom > clipRect.top
+    && rect.left < clipRect.right && (rect.left + rect.width) > clipRect.left
+    && rect.top < clipRect.bottom && (rect.top + rect.height) > clipRect.top
   );
 
   const images = container.querySelectorAll<HTMLImageElement>('img');
@@ -64,7 +150,7 @@ function findImageInContainer(
     const img = images[i];
     const src = (img.currentSrc || img.getAttribute('src') || '').trim();
     if (!src || !img.naturalWidth || !img.naturalHeight) continue;
-    const rect = img.getBoundingClientRect();
+    const rect = computeRenderedImageRect(img);
     if (!hitInRect(rect, x, y) || !inClip(rect)) continue;
     return {
       src,
@@ -118,24 +204,51 @@ export function readerImageAtPoint(
   return null;
 }
 
+export interface TapPreviewBounds {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+const MANGA_TOP_CHROME_RATIO = 0.15;
+
 /**
- * 翻页模式下单击图片是否应直接打开预览：
- * - 小说普通插图：任意位置单击即开；
- * - 小说全宽彩插（>= 78% 舞台宽度）：保留左右各 20% 窄边给翻页，中间 60% 单击即开；
- * - 漫画页：不抢单击（保留左右翻页与中间呼出顶栏），由双击触发预览。
+ * 单击图片是否应触发图片预览（安卓端与桌面端统一）：
+ * - 翻页模式小说普通插图（< 78% 舞台宽度）：任意位置单击即开；
+ * - 翻页模式小说宽幅/整页插图（>= 78% 舞台宽度）：保留左右各 20% 窄边给翻页，中间 60% 单击即开；
+ * - 翻页模式漫画页：保留左右各 20% 窄边给翻页、顶部 15% 区域给唤出顶栏，其余中间区域单击即开；
+ * - 纵向滚动/条漫模式：小说插图任意位置单击即开，漫画页保留顶部 15% 区域给唤出顶栏，其余区域单击即开。
  */
 export function shouldOpenPreviewOnTap(
   target: ReaderImagePreviewTarget,
   x: number,
-  stageLeft: number,
-  stageWidth: number
+  y: number,
+  bounds: TapPreviewBounds,
+  options: { vertical?: boolean } = {}
 ): boolean {
-  if (target.isMangaImage) return false;
-  const rect = target.sourceEl?.getBoundingClientRect();
-  if (!rect || stageWidth <= 0) return true;
-  if (rect.width < stageWidth * 0.78) return true;
-  const ratio = (x - stageLeft) / stageWidth;
-  return ratio >= 0.2 && ratio <= 0.8;
+  const { vertical = false } = options;
+  if (bounds.width <= 0 || bounds.height <= 0) return true;
+
+  if (target.isMangaImage) {
+    const ratioY = (y - bounds.top) / bounds.height;
+    if (ratioY < MANGA_TOP_CHROME_RATIO) return false;
+    if (vertical) return true;
+    const ratioX = (x - bounds.left) / bounds.width;
+    return ratioX >= 0.2 && ratioX <= 0.8;
+  }
+
+  if (vertical) return true;
+  const sourceEl = target.sourceEl;
+  const rect = sourceEl
+    ? ('naturalWidth' in sourceEl
+      ? computeRenderedImageRect(sourceEl as HTMLImageElement)
+      : sourceEl.getBoundingClientRect())
+    : null;
+  if (!rect) return true;
+  if (rect.width < bounds.width * 0.78) return true;
+  const ratioX = (x - bounds.left) / bounds.width;
+  return ratioX >= 0.2 && ratioX <= 0.8;
 }
 
 /** 计算图片在全屏视口中按 object-contain 居中适配后的目标矩形。 */
@@ -157,6 +270,31 @@ export function computeFittedRect(
     top: (vh - height) / 2,
     width,
     height
+  };
+}
+
+/** 计算旋转 90° 整数倍后的有效视口适配尺寸与基础缩放倍率。 */
+export function computeRotatedFit(
+  viewportW: number,
+  viewportH: number,
+  naturalW: number,
+  naturalH: number,
+  fitted: PreviewRect,
+  rotationSteps: number
+) {
+  const quarterTurned = Math.abs(rotationSteps) % 2 === 1;
+  if (!quarterTurned) {
+    return {
+      width: fitted.width,
+      height: fitted.height,
+      fitScale: 1
+    };
+  }
+  const rotated = computeFittedRect(viewportW, viewportH, naturalH, naturalW);
+  return {
+    width: rotated.width,
+    height: rotated.height,
+    fitScale: rotated.width / Math.max(1, fitted.height)
   };
 }
 

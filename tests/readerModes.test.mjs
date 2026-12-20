@@ -755,3 +755,84 @@ test('切换到本地书会取消正在打开的 WebDAV 会话', { timeout: 5000
     setRemoteBookCredentialsProvider(() => { throw new Error('无 WebDAV 配置'); });
   }
 }));
+
+test('长篇小说以条漫首次打开后切回滑动分页，立即按当前章重排并后台补齐页数', t => fixture(async ({ reader, settings, shelf }) => {
+  window.innerWidth = 390;
+  const clock = paginationClock(t);
+  const longText = `<p>${'药师少女的独语正文内容。'.repeat(160)}</p>`;
+  setSampleBooks(shelf, [paginationBook('scroll-first-novel', { 0: longText, 2: longText, 5: longText })]);
+  settings.setTransitionStyle('scroll');
+
+  assert.equal(await reader.openBook('scroll-first-novel', { deferPagination: true }), true);
+  assert.equal(reader.layoutConfig.direction, 'vertical');
+  assert.equal(reader.activePages.length, 9);
+
+  reader.onSliderInput(2);
+  assert.equal(reader.currentIndex, 2);
+
+  reader.setTransitionStyle('slide');
+  assert.equal(reader.layoutConfig.direction, 'ltr');
+  assert.equal(reader.activePages[reader.currentIndex].chapterIndex, 2);
+  assert.ok(reader.activePages.length > 9, '切回滑动后当前章应立即真实分页而不是停留在章节数');
+  assert.equal(reader.paginationPending, true);
+
+  clock.until(() => !reader.paginationPending);
+  assertFinalPagination(reader);
+  assert.equal(reader.activePages[reader.currentIndex].chapterIndex, 2);
+}));
+
+test('合集内切书在同大类间继承上一本完整排版，跨漫画与小说大类保持隔离', () => fixture(async ({ reader, shelf }) => {
+  window.innerWidth = 1440;
+  const novelA = {
+    id: 'novel-a', title: '小说 A', type: 'novel', format: 'epub',
+    chapters: [{ title: '第一章', htmlContent: '<p>正文 A。</p>', shadowHtml: '<p>原书 A。</p>' }]
+  };
+  const novelB = {
+    id: 'novel-b', title: '小说 B', type: 'novel', format: 'epub',
+    chapters: [{ title: '第一章', htmlContent: '<p>正文 B。</p>', shadowHtml: '<p>原书 B。</p>' }]
+  };
+  const mangaC = { ...manga('manga-c'), title: '漫画 C' };
+  setSampleBooks(shelf, [novelA, novelB, mangaC]);
+  shelf.collections = [{ id: 'mixed-collection', title: '混合合集', bookIds: ['novel-a', 'novel-b', 'manga-c'] }];
+  shelf.progressMap = {
+    'novel-b': {
+      id: 'novel-b',
+      ratio: 0,
+      layout: { direction: 'ltr', spread: 1, coverOffset: true, fontSize: 16, fontFamily: 'system', lineHeight: 'tight', pageMargin: 'narrow', verticalText: false, followBookLayout: true }
+    },
+    'manga-c': {
+      id: 'manga-c',
+      type: 'manga',
+      ratio: 0,
+      layout: { direction: 'ltr', spread: 1, coverOffset: true, webtoonFit: 'screen' }
+    }
+  };
+
+  assert.equal(await reader.openBook('novel-a'), true);
+  reader.setDirection('rtl');
+  reader.setSpreadCount(2);
+  reader.toggleCoverOffset();
+  reader.setFontSize(22);
+  reader.setFontFamily('song');
+  reader.setLineHeight('loose');
+  reader.setPageMargin('wide');
+  reader.setVerticalText(true);
+  reader.setFollowBookLayout(false);
+
+  assert.equal(await reader.openCollectionBook('novel-b'), true);
+  assert.equal(reader.layoutConfig.direction, 'rtl');
+  assert.equal(reader.layoutConfig.pagedDirection, 'rtl');
+  assert.equal(reader.layoutConfig.spread, 2);
+  assert.equal(reader.layoutConfig.coverOffset, false);
+  assert.equal(reader.layoutConfig.fontSize, 22);
+  assert.equal(reader.layoutConfig.fontFamily, 'song');
+  assert.equal(reader.layoutConfig.lineHeight, 'loose');
+  assert.equal(reader.layoutConfig.pageMargin, 'wide');
+  assert.equal(reader.layoutConfig.verticalText, true);
+  assert.equal(reader.layoutConfig.followBookLayout, false);
+
+  assert.equal(await reader.openCollectionBook('manga-c'), true);
+  assert.equal(reader.layoutConfig.direction, 'ltr');
+  assert.equal(reader.layoutConfig.spread, 1);
+  assert.equal(reader.layoutConfig.coverOffset, true);
+}));

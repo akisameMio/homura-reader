@@ -750,7 +750,7 @@ export const useReaderStore = defineStore('reader', () => {
   }
 
   function* planNovelPages(book: Book, layout: ReaderLayout, anchorOverride?: { chapterIndex: number; ratio: number }, measurer = measurerEl.value as HTMLElement): Generator<void, { pages: ReaderPage[]; incremental: boolean; job: NovelPaginationJob | null; restoredIndex: number; key: string }> {
-    const key = getNovelPaginationKey(layout);
+    const key = book.type === 'manga' || layout.direction === 'vertical' ? '' : getNovelPaginationKey(layout);
     if (!shouldUseIncrementalNovelPagination(book, layout)) {
       return { pages: yield* buildActivePageSteps(book, layout, measurer), incremental: false, job: null, restoredIndex: -1, key };
     }
@@ -1129,9 +1129,27 @@ export const useReaderStore = defineStore('reader', () => {
       if (!book) throw new Error(t('本地存档无法读取，请重新导入'));
       const collection = shelf.collections.find(item => item.bookIds.includes(id));
       const nextLayout = applyLayoutForBook(book);
-      if (options.preserveCollectionOrder && collection?.id === readingCollectionId.value && layoutConfig.direction === 'vertical') {
-        nextLayout.direction = 'vertical';
+      const inheritCollectionLayout = Boolean(
+        options.preserveCollectionOrder
+        && currentBook.value
+        && collection?.id === readingCollectionId.value
+        && (currentBook.value.type === 'manga') === (book.type === 'manga')
+      );
+      if (inheritCollectionLayout) {
+        nextLayout.direction = layoutConfig.direction;
+        nextLayout.pagedDirection = layoutConfig.pagedDirection;
+        nextLayout.verticalText = layoutConfig.verticalText;
+        nextLayout.followBookLayout = layoutConfig.followBookLayout;
+        nextLayout.spread = layoutConfig.spread;
+        nextLayout.coverOffset = layoutConfig.coverOffset;
+        nextLayout.fontSize = layoutConfig.fontSize;
         nextLayout.webtoonFit = layoutConfig.webtoonFit;
+        nextLayout.fontFamily = layoutConfig.fontFamily;
+        nextLayout.latinFontFamily = layoutConfig.latinFontFamily;
+        nextLayout.lineHeight = layoutConfig.lineHeight;
+        nextLayout.pageMargin = layoutConfig.pageMargin;
+        nextLayout.imageEnhance = layoutConfig.imageEnhance;
+        if (nextLayout.direction === 'rtl') nextLayout.rtlInvertButtons = true;
       }
       let targetChapterIndex = -1;
       if (options.targetSourcePath && book.chapters?.length) {
@@ -1211,7 +1229,7 @@ export const useReaderStore = defineStore('reader', () => {
       if (previousSession) retireSession(previousSession);
       if (!remoteBook) shelf.updateReadMetadata(book);
       previousLocation.value = null;
-      activeNovelPaginationKey = pagePlan.key || '';
+      activeNovelPaginationKey = book.type === 'manga' || nextLayout.direction === 'vertical' ? '' : (pagePlan.key || '');
       deferOpeningPagination = options.deferPagination === true;
       if (pagePlan.job && openingMeasurer) {
         pagePlan.job.releaseMeasurer = openingMeasurer.remove.bind(openingMeasurer);
@@ -1336,6 +1354,8 @@ export const useReaderStore = defineStore('reader', () => {
     if (getNovelPaginationKey(layoutConfig) === activeNovelPaginationKey) return;
     preservedSpread.value = null;
     cancelNovelPagination();
+    deferOpeningPagination = false;
+    effectiveDouble.value = canUseDoubleSpread();
     const pagePlan = finishPagination(planNovelPages(book, layoutConfig, anchor ?? undefined));
     activeNovelPaginationKey = pagePlan.key || '';
     activePages.value = pagePlan.pages;

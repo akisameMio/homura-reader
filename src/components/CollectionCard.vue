@@ -5,7 +5,7 @@
       <div ref="coverEl" class="md-shelf-cover" :class="{ 'is-selected': selected }">
         <img v-if="coverUrl" :src="coverUrl" class="md-shelf-cover-image" alt="" loading="lazy" decoding="async" draggable="false" />
         <div v-else class="md-shelf-cover-fallback" aria-hidden="true">
-          <span v-if="leadBook" class="md-shelf-cover-title line-clamp-3">{{ leadBook.title }}</span>
+          <span v-if="leadBook" class="md-shelf-cover-title line-clamp-3" :style="leadCoverFontStyle">{{ leadBook.title }}</span>
           <MdIcon v-else name="collections_bookmark" :size="36" />
         </div>
         <span v-if="!selecting" class="md-collection-badges" aria-hidden="true">
@@ -32,7 +32,9 @@ import { computed, ref, shallowRef } from 'vue';
 import type { PropType } from 'vue';
 import { sortShelfBooks } from '../services/bookTitles.ts';
 import { hasStoredBookCover } from '../services/bookCover.ts';
+import { resolveBookCoverFontStack } from '../services/readerLayout.ts';
 import { useVisibleBookCover } from '../composables/useVisibleBookCover.ts';
+import { useSettingsStore } from '../stores/settings.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import MdIcon from './MdIcon.vue';
 import type { Book, Collection } from '../types.ts';
@@ -44,6 +46,7 @@ const props = defineProps({ collection: { type: Object as PropType<Collection>, 
 const emit = defineEmits(['open', 'toggle', 'move']);
 const hovering = ref(false);
 const shelf = useShelfStore();
+const settings = useSettingsStore();
 const highlighted = computed(() => hovering.value || props.touchOver);
 const leadBook = computed(() => {
   const orderedBooks = sortShelfBooks(props.books, props.sortKey, shelf.progressMap);
@@ -52,6 +55,9 @@ const leadBook = computed(() => {
 const openBtnEl = shallowRef<HTMLButtonElement | null>(null);
 const coverEl = shallowRef<HTMLElement | null>(null);
 const coverUrl = useVisibleBookCover(coverEl, () => leadBook.value);
+const leadCoverFontStyle = computed(() => ({
+  fontFamily: resolveBookCoverFontStack(leadBook.value ? shelf.progressMap[leadBook.value.id] : undefined, settings.readerDefaults)
+}));
 
 function onCardClick() {
   if (props.selecting) emit('toggle', props.collection.id);

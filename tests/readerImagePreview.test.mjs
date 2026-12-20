@@ -6,6 +6,7 @@ import { useUiStore } from '../src/stores/ui.ts';
 import {
   clampPreviewPan,
   computeFittedRect,
+  computeRenderedImageRect,
   computeSourceTransform,
   readerImageAtPoint,
   rubberBandRange,
@@ -72,11 +73,12 @@ test('shouldDismissImagePreview 同时支持下滑位移与甩手速度判定', 
 });
 
 test('readerImageAtPoint 命中有效插图并按宽度区分单击预览与边缘翻页', () => {
-  const { window } = new JSDOM('<div id="stage"><img id="pic" src="blob:demo" /><img id="manga" class="manga-page-img" src="blob:page" /></div>');
+  const { window } = new JSDOM('<div id="stage"><img id="pic" src="blob:demo" /><img id="manga" class="manga-page-img object-contain" src="blob:page" /></div>');
   try {
     const stage = window.document.querySelector('#stage');
     const pic = window.document.querySelector('#pic');
     const manga = window.document.querySelector('#manga');
+    const bounds = { left: 0, top: 0, width: 400, height: 800 };
     Object.defineProperty(pic, 'naturalWidth', { value: 600 });
     Object.defineProperty(pic, 'naturalHeight', { value: 400 });
     pic.getBoundingClientRect = () => ({ left: 50, top: 100, right: 350, bottom: 300, width: 300, height: 200 });
@@ -84,20 +86,50 @@ test('readerImageAtPoint 命中有效插图并按宽度区分单击预览与边�
     Object.defineProperty(manga, 'naturalHeight', { value: 1200 });
     manga.getBoundingClientRect = () => ({ left: 0, top: 0, right: 400, bottom: 800, width: 400, height: 800 });
 
+    // 竖屏 object-fit: contain 实际画面位于 y: [100, 700]，上下留白不命中
+    assert.equal(readerImageAtPoint(stage, 200, 50), null);
+    assert.equal(readerImageAtPoint(stage, 200, 750), null);
+
     const hitManga = readerImageAtPoint(stage, 200, 400);
     assert.equal(hitManga?.src, 'blob:page');
     assert.equal(hitManga?.isMangaImage, true);
-    assert.equal(shouldOpenPreviewOnTap(hitManga, 200, 0, 400), false);
+    assert.equal(shouldOpenPreviewOnTap(hitManga, 200, 400, bounds), true);
+    assert.equal(shouldOpenPreviewOnTap(hitManga, 40, 400, bounds), false);
+    assert.equal(shouldOpenPreviewOnTap(hitManga, 200, 110, bounds), false);
 
     manga.getBoundingClientRect = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 });
     const hitPic = readerImageAtPoint(stage, 200, 200);
     assert.equal(hitPic?.src, 'blob:demo');
     assert.equal(hitPic?.isMangaImage, false);
-    assert.equal(shouldOpenPreviewOnTap(hitPic, 60, 0, 400), true);
+    assert.equal(shouldOpenPreviewOnTap(hitPic, 60, 200, bounds), true);
 
     pic.getBoundingClientRect = () => ({ left: 0, top: 100, right: 360, bottom: 300, width: 360, height: 200 });
-    assert.equal(shouldOpenPreviewOnTap(hitPic, 30, 0, 400), false);
-    assert.equal(shouldOpenPreviewOnTap(hitPic, 200, 0, 400), true);
+    assert.equal(shouldOpenPreviewOnTap(hitPic, 30, 200, bounds), false);
+    assert.equal(shouldOpenPreviewOnTap(hitPic, 200, 200, bounds), true);
+  } finally {
+    window.close();
+  }
+});
+
+test('双页漫画按 object-position 贴合真实纸面热区，左右留白不误触发预览', () => {
+  const { window } = new JSDOM('<div id="stage"><img id="left" class="manga-page-img object-contain object-right" src="blob:left" /><img id="right" class="manga-page-img object-contain object-left" src="blob:right" /></div>');
+  try {
+    const stage = window.document.querySelector('#stage');
+    const left = window.document.querySelector('#left');
+    const right = window.document.querySelector('#right');
+    for (const img of [left, right]) {
+      Object.defineProperty(img, 'naturalWidth', { value: 600 });
+      Object.defineProperty(img, 'naturalHeight', { value: 1000 });
+    }
+    left.getBoundingClientRect = () => ({ left: 0, top: 0, right: 720, bottom: 900, width: 720, height: 900 });
+    right.getBoundingClientRect = () => ({ left: 720, top: 0, right: 1440, bottom: 900, width: 720, height: 900 });
+
+    assert.deepEqual(computeRenderedImageRect(left), { left: 180, top: 0, width: 540, height: 900 });
+    assert.deepEqual(computeRenderedImageRect(right), { left: 720, top: 0, width: 540, height: 900 });
+    assert.equal(readerImageAtPoint(stage, 100, 450), null);
+    assert.equal(readerImageAtPoint(stage, 400, 450)?.src, 'blob:left');
+    assert.equal(readerImageAtPoint(stage, 1000, 450)?.src, 'blob:right');
+    assert.equal(readerImageAtPoint(stage, 1320, 450), null);
   } finally {
     window.close();
   }

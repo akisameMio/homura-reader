@@ -157,6 +157,30 @@ export function resolveFontStack(value: unknown, latinValue?: unknown) {
   return latinName ? `"${latinName}", ${cjkStack}` : cjkStack;
 }
 
+/**
+ * 解析无封面书本的封面文字字体栈：
+ * 优先遵循该书保存的阅读字体，未单独设置时回退到应用默认阅读字体。
+ */
+export function resolveBookCoverFontStack(
+  progressRecord: unknown,
+  defaults?: { fontFamily?: unknown; latinFontFamily?: unknown } | null
+): string {
+  const rec = (progressRecord && typeof progressRecord === 'object'
+    ? progressRecord
+    : null) as (Record<string, unknown> & { layout?: Record<string, unknown> }) | null;
+  const layout = (rec?.layout && typeof rec.layout === 'object' ? rec.layout : rec) as Record<string, unknown> | null;
+  const bookFont = typeof layout?.fontFamily === 'string' && layout.fontFamily
+    ? layout.fontFamily
+    : undefined;
+  const bookLatin = typeof layout?.latinFontFamily === 'string' && layout.latinFontFamily
+    ? layout.latinFontFamily
+    : undefined;
+  return resolveFontStack(
+    bookFont ?? defaults?.fontFamily,
+    bookLatin ?? defaults?.latinFontFamily
+  );
+}
+
 export function resolveLineHeight(value: unknown) {
   const match = READER_LINE_HEIGHT_OPTIONS.find((option) => option.value === value);
   return (match || READER_LINE_HEIGHT_OPTIONS[1]).ratio;

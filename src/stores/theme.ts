@@ -448,7 +448,7 @@ export const useThemeStore = defineStore('theme', () => {
   }
 
   function setReaderImagePreviewActive(active: boolean) {
-    if (!isAndroidTauri || readerImagePreviewActive === active) return;
+    if (readerImagePreviewActive === active) return;
     readerImagePreviewActive = active;
     syncSurfaceChrome();
   }

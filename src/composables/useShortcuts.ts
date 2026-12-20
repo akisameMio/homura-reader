@@ -113,7 +113,7 @@ export function useShortcuts(
 
   // Mouse Wheel Page Turn Support（条漫模式让位原生滚动）
   function onWheel(e: WheelEvent) {
-    if (!reader.currentBook || opening() || e.ctrlKey) return;
+    if (!reader.currentBook || opening() || e.ctrlKey || ui.imagePreview) return;
     // 抽屉打开时滚轮属于抽屉内容，不能截成阅读器翻页
     if (ui.readerDrawerOpen) return;
     if (reader.layoutConfig.direction === 'vertical') return;

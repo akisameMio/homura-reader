@@ -132,6 +132,7 @@
     @read="openBookWithTransition"
     @book-detail="openBookDetail"
     @import-files="pickFiles"
+    @import-folder="openFolderPicker"
   />
   <BookDetailView
     ref="bookDetailRef"
@@ -222,7 +223,7 @@
   </SystemDialog>
 
   <input ref="fileInput" type="file" multiple :accept="fileAccept" class="hidden" @change="onFileChange" @cancel="clearFileInputTarget" />
-  <input v-if="canPickFolder && !isAndroid" ref="folderInput" type="file" webkitdirectory directory multiple class="hidden" @change="onFileChange" />
+  <input v-if="canPickFolder && !isAndroid" ref="folderInput" type="file" webkitdirectory directory multiple class="hidden" @change="onFileChange" @cancel="clearFolderInputTarget" />
 
   <ImportProgressSheet v-if="isCompact" @retry="retryFailedImport" />
   <DragOverlay :suppressed="readerOpening" />
@@ -960,7 +961,8 @@ const shelfSystemIcon = computed(() => {
     return request.confirmIcon || 'info';
   }
   if (request.kind === 'name') return request.intent === 'rename' ? 'edit' : 'create_new_folder';
-  if (request.kind === 'move' || request.kind === 'folder') return 'folder_open';
+  if (request.kind === 'move') return request.intent === 'import' ? 'upload_file' : 'folder_open';
+  if (request.kind === 'folder') return 'folder_open';
   return 'info';
 });
 const shelfSystemShape = computed(() => {
@@ -1197,9 +1199,14 @@ const shelfImportActive = computed(() => (
 // Tauri 的 Activity 结果回调只有一个槽位，文件与文件夹选择不能同时启动。
 let nativeImportPending = false;
 let pendingFileInputTargetId = null;
+let pendingFolderInputTargetId = null;
 
 function clearFileInputTarget() {
   pendingFileInputTargetId = null;
+}
+
+function clearFolderInputTarget() {
+  pendingFolderInputTargetId = null;
 }
 
 async function openFilePicker(targetId = null) {
@@ -1239,14 +1246,15 @@ async function openFilePicker(targetId = null) {
   fileInput.value && fileInput.value.click();
 }
 
-async function openFolderPicker() {
+async function openFolderPicker(targetId = null) {
   if (importProgress.isRunning || nativeImportPending || !canPickFolder) return;
   if (isCompact.value) importMenuOpen.value = false;
+  const resolvedTargetId = (typeof targetId === 'string' ? targetId : null) ?? shelf.activeCollectionId;
   if (canUseNativeImport()) {
     const mode = importMode.value;
     nativeImportPending = true;
     try {
-      await importer.pickNativeFolder(mode);
+      await importer.pickNativeFolder(mode, { targetId: resolvedTargetId });
       return;
     } catch (err) {
       if (isNativeImportCancelled(err)) return;
@@ -1264,15 +1272,16 @@ async function openFolderPicker() {
       nativeImportPending = false;
     }
   }
-  await openBrowserFolderPicker();
+  await openBrowserFolderPicker(resolvedTargetId);
 }
 
-async function openBrowserFolderPicker() {
+async function openBrowserFolderPicker(targetId = null) {
   try {
     if (window.showDirectoryPicker) {
-      await importer.pickFolderViaFSA();
+      await importer.pickFolderViaFSA({ targetId });
       return;
     }
+    pendingFolderInputTargetId = targetId ?? shelf.activeCollectionId;
     folderInput.value?.click();
   } catch (err) {
     console.warn('[HOMURA] 浏览器文件夹导入失败', err);
@@ -1282,8 +1291,13 @@ async function openBrowserFolderPicker() {
 
 async function onFileChange(event) {
   const input = event.target;
-  const targetId = input === fileInput.value ? pendingFileInputTargetId ?? shelf.activeCollectionId : shelf.activeCollectionId;
+  const targetId = input === fileInput.value
+    ? pendingFileInputTargetId ?? shelf.activeCollectionId
+    : input === folderInput.value
+      ? pendingFolderInputTargetId ?? shelf.activeCollectionId
+      : shelf.activeCollectionId;
   if (input === fileInput.value) clearFileInputTarget();
+  if (input === folderInput.value) clearFolderInputTarget();
   try {
     await importer.handleFiles(input.files, { offerCollection: isCompact.value, targetId, folderSelection: input.hasAttribute('webkitdirectory') });
   } finally {

@@ -404,6 +404,7 @@ export function playSharedCoverFlight({
   flight.append(shadowLayer);
 
   const face = (cloneElement ?? target).cloneNode(true) as HTMLElement;
+  face.classList.remove('is-flight-slot', 'is-selected');
   Object.assign(face.style, {
     position: 'relative',
     zIndex: '1',
@@ -414,6 +415,7 @@ export function playSharedCoverFlight({
     boxShadow: 'none',
     transform: 'none',
     transition: 'none',
+    contentVisibility: 'visible',
     opacity: '1'
   });
   const faceImg = face.querySelector<HTMLImageElement>(':scope > img');
@@ -425,6 +427,87 @@ export function playSharedCoverFlight({
       height: '100%',
       objectFit: 'cover'
     });
+  }
+
+  let fromTextAnim: Animation | null = null;
+  let toTextAnim: Animation | null = null;
+  const isCoverlessCrossfade = !fadeOutOnLand
+    && !source.querySelector('img')
+    && !target.querySelector('img');
+  if (isCoverlessCrossfade) {
+    const COVER_OVERLAY_SELECTOR = ':scope > .md-collection-badges, :scope > .book-badges, :scope > .book-progress-track, :scope > .md-select-badge, :scope > .md-collection-drop';
+    const prepareTextClone = (node: HTMLElement) => {
+      const clone = node.cloneNode(true) as HTMLElement;
+      clone.classList.remove('is-flight-slot', 'is-selected');
+      for (const overlay of clone.querySelectorAll(COVER_OVERLAY_SELECTOR)) {
+        overlay.remove();
+      }
+      Object.assign(clone.style, {
+        position: 'absolute',
+        inset: '0',
+        width: '100%',
+        height: '100%',
+        aspectRatio: 'auto',
+        margin: '0',
+        borderRadius: '0',
+        background: 'transparent',
+        boxShadow: 'none',
+        transform: 'none',
+        transition: 'none',
+        contentVisibility: 'visible',
+        pointerEvents: 'none',
+        willChange: 'opacity, transform'
+      });
+      return clone;
+    };
+
+    face.replaceChildren();
+    const fromStage = document.createElement('div');
+    fromStage.setAttribute('aria-hidden', 'true');
+    Object.assign(fromStage.style, {
+      position: 'absolute',
+      left: '50%',
+      top: '50%',
+      width: `${from.width}px`,
+      height: `${from.height}px`,
+      transform: `translate(-50%, -50%) scale(${1 / scale})`,
+      transformOrigin: 'center center',
+      pointerEvents: 'none',
+      zIndex: '2'
+    });
+    const fromLayer = prepareTextClone(source);
+    fromStage.append(fromLayer);
+
+    const toStage = document.createElement('div');
+    toStage.setAttribute('aria-hidden', 'true');
+    Object.assign(toStage.style, {
+      position: 'absolute',
+      inset: '0',
+      pointerEvents: 'none',
+      zIndex: '3'
+    });
+    const toLayer = prepareTextClone(target);
+    toStage.append(toLayer);
+
+    face.append(fromStage, toStage);
+    fromTextAnim = fromLayer.animate(
+      [
+        { opacity: 1, transform: 'scale(1)', offset: 0 },
+        { opacity: 1, transform: 'scale(1)', offset: 0.15, easing: 'cubic-bezier(0.3, 0, 0.8, 0.15)' },
+        { opacity: 0, transform: 'scale(0.985)', offset: 0.72 },
+        { opacity: 0, transform: 'scale(0.985)', offset: 1 }
+      ],
+      { duration, fill: 'both' }
+    );
+    toTextAnim = toLayer.animate(
+      [
+        { opacity: 0, transform: 'scale(0.985)', offset: 0 },
+        { opacity: 0, transform: 'scale(0.985)', offset: 0.15, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)' },
+        { opacity: 1, transform: 'scale(1)', offset: 0.72 },
+        { opacity: 1, transform: 'scale(1)', offset: 1 }
+      ],
+      { duration, fill: 'both' }
+    );
   }
 
   let overlayAnim: Animation | null = null;
@@ -577,7 +660,7 @@ export function playSharedCoverFlight({
     );
   }
 
-  const allAnims = [movement, secondary, shadowAnim, landFadeAnim, overlayAnim].filter((anim): anim is Animation => !!anim);
+  const allAnims = [movement, secondary, shadowAnim, landFadeAnim, overlayAnim, fromTextAnim, toTextAnim].filter((anim): anim is Animation => !!anim);
   if (paused) {
     for (const anim of allAnims) {
       anim.pause();

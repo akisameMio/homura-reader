@@ -13,7 +13,7 @@
         draggable="false"
       />
       <div v-else class="md-shelf-cover-fallback" aria-hidden="true">
-        <span class="md-shelf-cover-title line-clamp-3">{{ book.title }}</span>
+        <span class="md-shelf-cover-title line-clamp-3" :style="coverFontStyle">{{ book.title }}</span>
       </div>
 
       <Transition name="md-select-badge">
@@ -43,12 +43,17 @@
 import { computed, shallowRef } from 'vue';
 import type { PropType } from 'vue';
 import type { Book } from '../types.ts';
+import { resolveBookCoverFontStack } from '../services/readerLayout.ts';
 import { resolveBookFormat } from '../services/utils.ts';
+import { useSettingsStore } from '../stores/settings.ts';
+import { useShelfStore } from '../stores/shelf.ts';
 import MdIcon from './MdIcon.vue';
 import { useI18n } from '../composables/useI18n.ts';
 import { useVisibleBookCover } from '../composables/useVisibleBookCover.ts';
 
 const { t } = useI18n();
+const shelf = useShelfStore();
+const settings = useSettingsStore();
 
 const props = defineProps({
   book: { type: Object as PropType<Book>, required: true },
@@ -62,6 +67,9 @@ const emit = defineEmits(['open', 'drag']);
 
 const coverEl = shallowRef<HTMLElement | null>(null);
 const coverUrl = useVisibleBookCover(coverEl, () => props.book);
+const coverFontStyle = computed(() => ({
+  fontFamily: resolveBookCoverFontStack(shelf.progressMap[props.book.id], settings.readerDefaults)
+}));
 
 function onOpen() {
   emit('open', props.book.id, coverEl.value);
