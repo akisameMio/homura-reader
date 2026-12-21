@@ -8,6 +8,7 @@ import { defineStore } from 'pinia';
 import { ref, shallowRef, computed } from 'vue';
 import { isAndroid } from '../services/platform.ts';
 import type { ReaderImagePreviewTarget } from '../services/readerImagePreview.ts';
+import type { ReaderFootnotePreview } from '../services/epubFootnotes.ts';
 
 const AUTO_HIDE_DELAY = 2200;
 
@@ -23,6 +24,8 @@ export const useUiStore = defineStore('ui', () => {
   const readerBookDetailOpen = ref(false);
   const imagePreview = shallowRef<ReaderImagePreviewTarget | null>(null);
   const imagePreviewClosing = ref(false);
+  const imagePreviewChromeMorph = ref<'idle' | 'opening' | 'closing'>('idle');
+  const footnotePreview = shallowRef<ReaderFootnotePreview | null>(null);
   // 拖动阅读滑条等连续操作期间钉住工具栏，避免 2.2 秒自动隐藏打断手指
   const chromePinned = ref(false);
   const readerDrawerOpen = computed(() => settingsOpen.value || tocOpen.value || fontMenuOpen.value || readerBookDetailOpen.value || !!imagePreview.value);
@@ -74,6 +77,7 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   function openSettings(returningFromFontMenu = false) {
+    footnotePreview.value = null;
     fontMenuFromSettings.value = returningFromFontMenu;
     fontMenuOpen.value = false;
     settingsOpen.value = true;
@@ -88,6 +92,7 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   function openToc() {
+    footnotePreview.value = null;
     fontMenuOpen.value = false;
     tocOpen.value = true;
     settingsOpen.value = false;
@@ -102,6 +107,7 @@ export const useUiStore = defineStore('ui', () => {
 
   // 字体抽屉与其他阅读抽屉互斥，打开时钉住工具栏。
   function openFontMenu(tab?: 'cjk' | 'latin') {
+    footnotePreview.value = null;
     if (tab) fontMenuTab.value = tab;
     fontMenuFromSettings.value = false;
     settingsOpen.value = false;
@@ -137,12 +143,34 @@ export const useUiStore = defineStore('ui', () => {
 
   function openImagePreview(target: ReaderImagePreviewTarget) {
     if (imagePreview.value) return;
+    footnotePreview.value = null;
+    imagePreviewChromeMorph.value = readerChromeVisible.value ? 'opening' : 'idle';
     settingsOpen.value = false;
     tocOpen.value = false;
     fontMenuOpen.value = false;
     readerChromeVisible.value = false;
     clearHideTimer();
     imagePreview.value = target;
+  }
+
+  function openFootnotePreview(preview: ReaderFootnotePreview) {
+    settingsOpen.value = false;
+    tocOpen.value = false;
+    fontMenuOpen.value = false;
+    footnotePreview.value = preview;
+  }
+
+  function closeFootnotePreview() {
+    footnotePreview.value = null;
+  }
+
+  function revealChromeFromImagePreview() {
+    imagePreviewChromeMorph.value = 'closing';
+    showChrome();
+  }
+
+  function clearImagePreviewChromeMorph() {
+    imagePreviewChromeMorph.value = 'idle';
   }
 
   function closeImagePreview() {
@@ -155,6 +183,7 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   function openReaderBookDetail() {
+    footnotePreview.value = null;
     settingsOpen.value = false;
     tocOpen.value = false;
     fontMenuOpen.value = false;
@@ -186,6 +215,8 @@ export const useUiStore = defineStore('ui', () => {
   // 打开/关闭书籍时复位，避免抽屉状态残留到下一本
   function resetReaderUi() {
     clearImagePreview();
+    footnotePreview.value = null;
+    imagePreviewChromeMorph.value = 'idle';
     fontMenuOpen.value = false;
     fontMenuFromSettings.value = false;
     readerBookDetailOpen.value = false;
@@ -249,9 +280,15 @@ export const useUiStore = defineStore('ui', () => {
     setCloseReaderBookDetailHandler,
     imagePreview,
     imagePreviewClosing,
+    imagePreviewChromeMorph,
+    footnotePreview,
     openImagePreview,
     closeImagePreview,
     clearImagePreview,
+    revealChromeFromImagePreview,
+    clearImagePreviewChromeMorph,
+    openFootnotePreview,
+    closeFootnotePreview,
     fullscreen,
     showChrome,
     hideChrome,

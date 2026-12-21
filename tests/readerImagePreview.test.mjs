@@ -40,6 +40,44 @@ test('预览退场期间保持阅读手势锁定，退场结束后解锁', () =>
   }
 });
 
+test('顶栏与图片预览进出场同步标记书签/关闭图标切换状态', () => {
+  const { window } = new JSDOM();
+  const previousDocument = globalThis.document;
+  globalThis.document = window.document;
+  const pinia = createPinia();
+  try {
+    const ui = useUiStore(pinia);
+    const target = { src: 'blob:page', sourceEl: null, naturalWidth: 800, naturalHeight: 1200 };
+
+    ui.showChrome();
+    assert.equal(ui.readerChromeVisible, true);
+
+    ui.openImagePreview(target);
+    assert.equal(ui.imagePreviewChromeMorph, 'opening');
+    assert.equal(ui.readerChromeVisible, false);
+
+    ui.clearImagePreviewChromeMorph();
+    assert.equal(ui.imagePreviewChromeMorph, 'idle');
+
+    ui.revealChromeFromImagePreview();
+    assert.equal(ui.imagePreviewChromeMorph, 'closing');
+    assert.equal(ui.readerChromeVisible, true);
+
+    ui.clearImagePreviewChromeMorph();
+    assert.equal(ui.imagePreviewChromeMorph, 'idle');
+
+    ui.clearImagePreview();
+    ui.hideChrome();
+    ui.openImagePreview(target);
+    assert.equal(ui.imagePreviewChromeMorph, 'idle');
+  } finally {
+    disposePinia(pinia);
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+    window.close();
+  }
+});
+
 test('computeFittedRect 与 computeSourceTransform 准确对齐原图飞入几何', () => {
   const fitted = computeFittedRect(400, 800, 1000, 500);
   assert.deepEqual(fitted, { left: 0, top: 300, width: 400, height: 200 });

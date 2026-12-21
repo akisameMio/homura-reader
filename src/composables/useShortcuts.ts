@@ -42,19 +42,26 @@ export function useShortcuts(
     if (ui.readerDrawerOpen && e.key !== 'Escape') return;
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
+      if (ui.footnotePreview) ui.closeFootnotePreview();
       reader.onLeftButtonClick();
     } else if (e.key === 'ArrowRight') {
       e.preventDefault();
+      if (ui.footnotePreview) ui.closeFootnotePreview();
       reader.onRightButtonClick();
     } else if (e.key === 'ArrowDown' || e.key === ' ') {
       e.preventDefault();
+      if (ui.footnotePreview) ui.closeFootnotePreview();
       reader.goNextPage();
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
+      if (ui.footnotePreview) ui.closeFootnotePreview();
       reader.goPrevPage();
     } else if (e.key === 'Escape') {
-      // 逐层退出：先关抽屉，再唤出工具栏，最后关闭阅读器
-      if (ui.fontMenuOpen) {
+      // 逐层退出：先关脚注卡与抽屉，再唤出工具栏，最后关闭阅读器
+      if (ui.footnotePreview) {
+        e.preventDefault();
+        ui.closeFootnotePreview();
+      } else if (ui.fontMenuOpen) {
         ui.closeFontMenu();
       } else if (ui.settingsOpen) {
         ui.closeSettings();
@@ -113,7 +120,7 @@ export function useShortcuts(
 
   // Mouse Wheel Page Turn Support（条漫模式让位原生滚动）
   function onWheel(e: WheelEvent) {
-    if (!reader.currentBook || opening() || e.ctrlKey || ui.imagePreview) return;
+    if (!reader.currentBook || opening() || e.ctrlKey || ui.imagePreview || ui.footnotePreview) return;
     // 抽屉打开时滚轮属于抽屉内容，不能截成阅读器翻页
     if (ui.readerDrawerOpen) return;
     if (reader.layoutConfig.direction === 'vertical') return;

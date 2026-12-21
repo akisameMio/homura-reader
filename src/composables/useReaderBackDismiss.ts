@@ -148,11 +148,13 @@ interface UiLike {
   fontMenuOpen?: boolean;
   readerBookDetailOpen?: boolean;
   imagePreview?: unknown;
+  footnotePreview?: unknown;
   closeSettings: () => void;
   closeToc: () => void;
   closeFontMenu?: () => void;
   closeReaderBookDetail?: () => void;
   closeImagePreview?: () => void;
+  closeFootnotePreview?: () => void;
 }
 export interface ReaderMorphDismissOptions {
   getClipEl: () => HTMLElement | null;
@@ -528,12 +530,13 @@ export function useReaderBackDismiss(
   }
 
   function hasOpenDrawer() {
-    return ui.readerDrawerOpen;
+    return ui.readerDrawerOpen || Boolean(ui.footnotePreview);
   }
 
   function closeOpenDrawer() {
     if (ui.readerBookDetailOpen) ui.closeReaderBookDetail?.();
     else if (ui.imagePreview) ui.closeImagePreview?.();
+    else if (ui.footnotePreview) ui.closeFootnotePreview?.();
     else if (ui.fontMenuOpen) ui.closeFontMenu?.();
     else if (ui.settingsOpen) ui.closeSettings();
     else if (ui.tocOpen) ui.closeToc();

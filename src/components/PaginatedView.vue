@@ -1277,10 +1277,6 @@ function tryOpenImagePreview(x: number, y: number, bounds: DOMRect) {
   const target = readerImageAtPoint(activeStageEl(), x, y);
   if (!target) return false;
   if (!shouldOpenPreviewOnTap(target, x, y, bounds)) return false;
-  if (ui.readerChromeVisible) {
-    ui.hideChrome();
-    return true;
-  }
   ui.openImagePreview(target);
   return true;
 }
@@ -1292,7 +1288,7 @@ function setGestureCursor(cursor: string) {
 
 function updateHoverCursor(e: PointerEvent) {
   if (e.pointerType !== 'mouse' || e.buttons) return;
-  if (!reader.currentBook || reader.openingBook || pendingRender || ui.readerDrawerOpen || ui.imagePreview || ui.readerChromeVisible) {
+  if (!reader.currentBook || reader.openingBook || pendingRender || ui.readerDrawerOpen || ui.imagePreview) {
     setGestureCursor('');
     return;
   }
@@ -1529,6 +1525,23 @@ function onPointerUp(e: PointerEvent) {
   }
 }
 
+function openContentLink(link: HTMLAnchorElement, point?: { x: number; y: number }) {
+  const chapterIndex = Number(link.closest('[data-chapter-index]')?.getAttribute('data-chapter-index'));
+  const href = link.getAttribute('href') || '';
+  if (typeof reader.tryOpenFootnotePreview !== 'function') {
+    void reader.followEpubLink(href, chapterIndex);
+    return;
+  }
+  const result = reader.tryOpenFootnotePreview(link, chapterIndex, point);
+  if (result && typeof (result as PromiseLike<boolean>).then === 'function') {
+    void (result as PromiseLike<boolean>).then(opened => {
+      if (!opened) void reader.followEpubLink(href, chapterIndex);
+    });
+    return;
+  }
+  if (!result) void reader.followEpubLink(href, chapterIndex);
+}
+
 function onContentLink(event: MouseEvent) {
   const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
   const link = (path.find((node): node is HTMLAnchorElement => node instanceof Element && node.matches('a[href]'))
@@ -1537,16 +1550,14 @@ function onContentLink(event: MouseEvent) {
   event.preventDefault();
   event.stopPropagation();
   if (reader.currentBook?.format !== 'epub' && reader.currentBook?.format !== 'chm') return;
-  const chapterIndex = Number(link.closest('[data-chapter-index]')?.getAttribute('data-chapter-index'));
-  reader.followEpubLink(link.getAttribute('href') || '', chapterIndex);
+  void openContentLink(link, { x: event.clientX, y: event.clientY });
 }
 
 function activateLink(x: number, y: number) {
   const link = pressedLink;
   pressedLink = null;
   if (!link || link !== epubLinkAtPoint(activeStageEl(), x, y)) return false;
-  const chapterIndex = Number(link.closest('[data-chapter-index]')?.getAttribute('data-chapter-index'));
-  reader.followEpubLink(link.getAttribute('href') || '', chapterIndex);
+  void openContentLink(link, { x, y });
   return true;
 }
 

@@ -86,7 +86,15 @@ function createReaderSurfaceTree({ surfaceBg = 'rgb(232, 240, 225)', contentBg =
   const backButton = document.createElement('button');
   backButton.className = 'md-icon-button';
   setBounds(backButton, { left: 20, top: 16, width: 36, height: 36, right: 56, bottom: 52 });
-  topbar.appendChild(backButton);
+  const titleEl = document.createElement('p');
+  titleEl.className = 'md-reader-topbar-title';
+  titleEl.textContent = 'Test PDF';
+  setBounds(titleEl, { left: 500, top: 14, width: 200, height: 18, right: 700, bottom: 32 });
+  const chapterEl = document.createElement('p');
+  chapterEl.className = 'md-reader-topbar-chapter';
+  chapterEl.textContent = 'Chapter 1';
+  setBounds(chapterEl, { left: 520, top: 34, width: 160, height: 15, right: 680, bottom: 49 });
+  topbar.append(backButton, titleEl, chapterEl);
 
   const prevArrow = document.createElement('button');
   prevArrow.className = 'reader-page-arrow is-prev';
@@ -98,7 +106,7 @@ function createReaderSurfaceTree({ surfaceBg = 'rgb(232, 240, 225)', contentBg =
   root.appendChild(clip);
   document.body.appendChild(root);
 
-  return { root, surface, content, viewport, backButton, prevArrow };
+  return { root, surface, content, viewport, backButton, titleEl, chapterEl, prevArrow };
 }
 
 test('parseOpaqueRgb 忽略透明色并正确解析不透明 RGB 颜色', () => {
@@ -131,7 +139,7 @@ test('useReaderChromeContrast 在浅色护眼绿纸面上将留白区控件设�
   localStorage.clear();
   rafQueue.clear();
   const pinia = createPinia();
-  const { root, surface, viewport, backButton, prevArrow } = createReaderSurfaceTree({
+  const { root, surface, viewport, backButton, titleEl, chapterEl, prevArrow } = createReaderSurfaceTree({
     surfaceBg: 'rgb(232, 240, 225)',
     contentBg: 'rgba(0, 0, 0, 0)',
     rootBg: 'rgba(0, 0, 0, 0)'
@@ -164,6 +172,8 @@ test('useReaderChromeContrast 在浅色护眼绿纸面上将留白区控件设�
     flushRaf();
 
     assert.equal(backButton.dataset.readerContrast, 'black');
+    assert.equal(titleEl.dataset.readerContrast, 'black');
+    assert.equal(chapterEl.dataset.readerContrast, 'black');
     assert.equal(prevArrow.dataset.readerContrast, 'black');
 
     surface.style.backgroundColor = 'rgb(15, 17, 21)';
@@ -173,6 +183,8 @@ test('useReaderChromeContrast 在浅色护眼绿纸面上将留白区控件设�
     flushRaf();
 
     assert.equal(backButton.dataset.readerContrast, 'white');
+    assert.equal(titleEl.dataset.readerContrast, 'white');
+    assert.equal(chapterEl.dataset.readerContrast, 'white');
     assert.equal(prevArrow.dataset.readerContrast, 'white');
   } finally {
     app.unmount();

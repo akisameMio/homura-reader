@@ -138,7 +138,19 @@ function onContentLink(event: MouseEvent) {
   const rawChapterIndex = link.closest('[data-chapter-index]')?.getAttribute('data-chapter-index')
     ?? (event.currentTarget as HTMLElement | null)?.getAttribute('data-chapter-index');
   const chapterIndex = Number(rawChapterIndex);
-  reader.followEpubLink(link.getAttribute('href') || '', chapterIndex);
+  const href = link.getAttribute('href') || '';
+  if (typeof reader.tryOpenFootnotePreview !== 'function') {
+    void reader.followEpubLink(href, chapterIndex);
+    return;
+  }
+  const result = reader.tryOpenFootnotePreview(link, chapterIndex, { x: event.clientX, y: event.clientY });
+  if (result && typeof (result as PromiseLike<boolean>).then === 'function') {
+    void (result as PromiseLike<boolean>).then(opened => {
+      if (!opened) void reader.followEpubLink(href, chapterIndex);
+    });
+    return;
+  }
+  if (!result) void reader.followEpubLink(href, chapterIndex);
 }
 
 const scrollRoot = shallowRef<HTMLElement | null>(null);

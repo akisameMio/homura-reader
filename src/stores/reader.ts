@@ -16,6 +16,7 @@ import { useShelfStore } from './shelf.ts';
 import { useSettingsStore } from './settings.ts';
 import { useStatsStore } from './stats.ts';
 import { TRANSITION_OPTIONS, useThemeStore } from './theme.ts';
+import { useUiStore } from './ui.ts';
 import { readStoredBook } from '../services/bookSourceOpen.ts';
 import { createReadingSession, releaseReadingResources, type ReadingSession } from '../services/readingSession.ts';
 import { buildActivePages, buildActivePageSteps, finishPagination, createNovelPaginator, ensureChapterImagesResolved, ensurePageUrlLoaded, getNovelPaginationKey, type MangaPageItem } from '../services/pagination.ts';
@@ -35,6 +36,14 @@ import {
 } from '../services/readerLayout.ts';
 import { applyRestoredProgress, scheduleProgressSave, flushProgress, restoreSourceChapterPosition } from '../services/progress.ts';
 import { resolveEpubLink, findEpubLinkPage } from '../services/epubLinks.ts';
+import {
+  extractFootnoteContent,
+  formatFootnoteLabel,
+  getLinkAnchorRect,
+  isLikelyFootnoteLink,
+  protectInlineFootnoteMarkersHtml,
+  type FootnoteAnchorRect
+} from '../services/epubFootnotes.ts';
 import { openReadingUrl } from '../services/external.ts';
 import { logRuntimeOperation } from '../services/runtimeLogs.ts';
 import { toast } from '../services/toast.ts';
@@ -118,6 +127,7 @@ const RETURN_LOCATION_BUTTON_DURATION_MS = 5_000;
 export const useReaderStore = defineStore('reader', () => {
   const settings = useSettingsStore();
   const theme = useThemeStore();
+  const ui = useUiStore();
   const currentBook = shallowRef<Book | null>(null);
   const shelf = useShelfStore();
   const openingBook = ref(false);
@@ -967,7 +977,7 @@ export const useReaderStore = defineStore('reader', () => {
             nextPages[pageIdx] = {
               ...nextPages[pageIdx],
               title: chap.title || nextPages[pageIdx].title,
-              html: chap.chmLazy ? '' : chap.htmlContent,
+              html: chap.chmLazy ? '' : protectInlineFootnoteMarkersHtml(chap.htmlContent || ''),
               ...(typeof chap.shadowHtml === 'string' && !chap.chmLazy ? { shadowHtml: chap.shadowHtml } : {}),
               provisional: !!chap.chmLazy
             };
@@ -1634,6 +1644,49 @@ export const useReaderStore = defineStore('reader', () => {
     return activePages.value.findIndex(page => page.chapterIndex === targetChapter);
   }
 
+  function tryOpenFootnotePreview(
+    link: HTMLAnchorElement,
+    sourceChapterIndex: number,
+    options: { x?: number; y?: number; anchorRect?: FootnoteAnchorRect } = {}
+  ): boolean | Promise<boolean> {
+    const book = currentBook.value;
+    if (!book || (book.format !== 'epub' && book.format !== 'chm') || openingBook.value) return false;
+    const href = (link.getAttribute('href') || '').trim();
+    if (!href || /^https?:\/\//i.test(href)) return false;
+    const chapters = book.chapters || [];
+    const source = chapters[sourceChapterIndex];
+    if (!source) return false;
+    const target = resolveEpubLink(href, source, chapters);
+    if (!target || !isLikelyFootnoteLink(link, target)) return false;
+    const targetChapter = target.chapterIndex;
+    const openFromChapters = (anchorRect?: FootnoteAnchorRect) => {
+      const content = extractFootnoteContent(target, chapters, {
+        sourceLinkId: link.id || link.getAttribute('name') || undefined,
+        linkText: link.textContent || ''
+      });
+      if (!content) return false;
+      ui.openFootnotePreview({
+        label: formatFootnoteLabel(link.textContent || ''),
+        chapterTitle: content.chapterTitle,
+        html: content.html,
+        targetHref: href,
+        sourceChapterIndex,
+        targetChapterIndex: targetChapter,
+        targetFragment: target.fragment,
+        anchorRect: anchorRect ?? options.anchorRect ?? getLinkAnchorRect(link, options.x, options.y)
+      });
+      return true;
+    };
+    if (book.format === 'chm' && chapters[targetChapter]?.chmLazy) {
+      const anchorRect = options.anchorRect ?? getLinkAnchorRect(link, options.x, options.y);
+      return ensureChmChapterReady(targetChapter, { render: false }).then(() => {
+        if (currentBook.value !== book || openingBook.value || chapters[targetChapter]?.chmLazy) return false;
+        return openFromChapters(anchorRect);
+      });
+    }
+    return openFromChapters();
+  }
+
   async function followEpubLink(href: string, sourceChapterIndex: number) {
     const book = currentBook.value;
     if (!book || (book.format !== 'epub' && book.format !== 'chm') || openingBook.value) return;
@@ -1949,6 +2002,7 @@ export const useReaderStore = defineStore('reader', () => {
     flushCurrentProgress,
     ensureChmChapterReady,
     jumpToWebtoonRatio,
+    tryOpenFootnotePreview,
     followEpubLink,
     returnToPreviousLocation,
     currentBookmarks,

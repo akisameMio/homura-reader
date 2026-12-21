@@ -27,22 +27,32 @@
         @load="onImageLoad"
       />
     </div>
-    <button
+    <div
+      class="reader-image-preview-edge-top"
+      :class="{ 'is-hidden': !chromeVisible || !closeReady || closeLeaving }"
+      aria-hidden="true"
+    ></div>
+    <div
+      class="reader-image-preview-edge-bottom"
+      :class="{ 'is-hidden': !chromeVisible || !closeReady || closeLeaving }"
+      aria-hidden="true"
+    ></div>
+    <MdIconButton
       type="button"
       class="reader-image-preview-close"
-      :class="{ 'is-hidden': !chromeVisible }"
-      :inert="!chromeVisible"
+      :class="{ 'is-entering': !closeReady && !closeLeaving, 'is-leaving': closeLeaving, 'is-hidden': !chromeVisible && !closeLeaving }"
+      :inert="!chromeVisible || closeLeaving"
       :aria-label="t('关闭图片预览')"
       :title="t('关闭 (Esc)')"
       @pointerdown.stop
-      @click.stop="closeWithSpring()"
+      @click.stop="closeWithSpring(0, 0, { revealTopBar: true })"
     >
-      <MdIcon name="close" :size="22" />
-    </button>
+      <MdIcon name="close" :size="19" />
+    </MdIconButton>
     <div
       class="reader-image-preview-toolbar"
-      :class="{ 'is-hidden': !chromeVisible }"
-      :inert="!chromeVisible"
+      :class="{ 'is-hidden': !chromeVisible || !closeReady || closeLeaving }"
+      :inert="!chromeVisible || closeLeaving"
       role="toolbar"
       :aria-label="t('图片预览控制')"
       @pointerdown.stop
@@ -124,6 +134,7 @@ import {
   type ReaderImagePreviewTarget
 } from '../services/readerImagePreview.ts';
 import MdIcon from './MdIcon.vue';
+import MdIconButton from './MdIconButton.vue';
 
 const MIN_SCALE = 1;
 const MAX_SCALE = 4;
@@ -139,6 +150,8 @@ const { t } = useI18n();
 
 const active = shallowRef<ReaderImagePreviewTarget | null>(null);
 const chromeVisible = ref(true);
+const closeReady = ref(false);
+const closeLeaving = ref(false);
 const scalePercent = ref(100);
 const isZoomed = ref(false);
 const isDragging = ref(false);
@@ -185,6 +198,14 @@ let lastTapTime = 0;
 let lastTapX = 0;
 let lastTapY = 0;
 let tapTimer: ReturnType<typeof setTimeout> | null = null;
+let enterFrame = 0;
+
+function cancelEnterFrame() {
+  if (enterFrame) {
+    cancelAnimationFrame(enterFrame);
+    enterFrame = 0;
+  }
+}
 
 function cancelSpring() {
   stopSpring?.();
@@ -343,12 +364,15 @@ function animateTo(
 
 function openPreview(item: ReaderImagePreviewTarget) {
   cancelSpring();
+  cancelEnterFrame();
   if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; }
   pointers.clear();
   lastTapTime = 0;
   rotationSteps = 0;
   mode = 'idle';
   closing = false;
+  closeLeaving.value = false;
+  closeReady.value = prefersReducedMotion();
   isDragging.value = false;
   isZoomed.value = false;
   isPanned.value = false;
@@ -359,6 +383,14 @@ function openPreview(item: ReaderImagePreviewTarget) {
 
   void nextTick(() => {
     if (active.value !== item || closing) return;
+    if (!closeReady.value) {
+      enterFrame = requestAnimationFrame(() => {
+        enterFrame = requestAnimationFrame(() => {
+          enterFrame = 0;
+          if (active.value === item && !closing) closeReady.value = true;
+        });
+      });
+    }
     updateFittedRect();
     const sourceRect = readSourceRect(item.sourceEl);
     hideSourceElement(item.sourceEl);
@@ -400,6 +432,7 @@ function openPreview(item: ReaderImagePreviewTarget) {
 
 function resetPreview() {
   cancelSpring();
+  cancelEnterFrame();
   if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; }
   restoreSourceVisibility();
   theme.setReaderImagePreviewActive(false);
@@ -407,6 +440,8 @@ function resetPreview() {
   rotationSteps = 0;
   mode = 'idle';
   closing = false;
+  closeReady.value = false;
+  closeLeaving.value = false;
   isDragging.value = false;
   isZoomed.value = false;
   isPanned.value = false;
@@ -423,11 +458,14 @@ function clampVelocity(v: number) {
   return Math.max(-1800, Math.min(1800, v));
 }
 
-function closeWithSpring(initialVx = 0, initialVy = 0) {
+function closeWithSpring(initialVx = 0, initialVy = 0, options: { revealTopBar?: boolean } = {}) {
   if (!active.value || closing) return;
   closing = true;
+  cancelEnterFrame();
+  closeLeaving.value = true;
   isDragging.value = false;
   chromeVisible.value = false;
+  if (options.revealTopBar) ui.revealChromeFromImagePreview();
   theme.setReaderImagePreviewActive(false);
   if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; }
 
@@ -886,6 +924,7 @@ window.addEventListener('keydown', onWindowKeydown);
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onWindowResize);
   window.removeEventListener('keydown', onWindowKeydown);
+  cancelEnterFrame();
   if (tapTimer) clearTimeout(tapTimer);
   cancelSpring();
   restoreSourceVisibility();
@@ -918,7 +957,7 @@ onBeforeUnmount(() => {
 .reader-image-preview-backdrop {
   position: absolute;
   inset: 0;
-  background: var(--md-shadow-color);
+  background: color-mix(in oklab, var(--md-shadow-color) 82%, transparent);
   opacity: 0;
   will-change: opacity;
 }
@@ -940,63 +979,132 @@ onBeforeUnmount(() => {
   -webkit-user-drag: none;
 }
 
+.reader-image-preview-edge-top,
+.reader-image-preview-edge-bottom {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 2;
+  pointer-events: none;
+  transition: opacity 220ms var(--md-ease-emphasized);
+}
+
+.reader-image-preview-edge-top {
+  top: 0;
+  height: calc(max(var(--homura-safe-top, 0px), var(--homura-window-titlebar-inset, 0px)) + 72px);
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--md-shadow-color) 48%, transparent) 0%,
+    color-mix(in oklab, var(--md-shadow-color) 18%, transparent) 52%,
+    transparent 100%
+  );
+}
+
+.reader-image-preview-edge-bottom {
+  bottom: 0;
+  height: calc(76px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  background: linear-gradient(
+    to top,
+    color-mix(in oklab, var(--md-shadow-color) 58%, transparent) 0%,
+    color-mix(in oklab, var(--md-shadow-color) 24%, transparent) 54%,
+    transparent 100%
+  );
+}
+
+.reader-image-preview-edge-top.is-hidden,
+.reader-image-preview-edge-bottom.is-hidden {
+  opacity: 0;
+}
+
 .reader-image-preview-close {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 14px);
-  right: 16px;
-  z-index: 2;
+  top: calc(max(var(--homura-safe-top, 0px), var(--homura-window-titlebar-inset, 0px)) + 4px);
+  right: 20px;
+  z-index: 3;
   display: grid;
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   place-items: center;
+  padding: 0;
   border: 0;
   border-radius: 50%;
-  background: color-mix(in oklab, var(--md-surface-high) 76%, transparent);
-  color: var(--md-on-surface);
+  background: transparent;
+  color: color-mix(in oklab, var(--md-canvas-light) 92%, transparent);
   cursor: pointer;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  transition: opacity 180ms var(--md-ease-emphasized), transform 180ms var(--md-ease-emphasized);
+  transform: rotate(0deg) scale(1);
+  transition:
+    opacity 220ms var(--md-ease-emphasized),
+    transform 220ms var(--md-ease-emphasized),
+    color var(--md-duration-short) var(--md-ease-emphasized);
 }
 
-.reader-image-preview-toolbar {
-  position: absolute;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
-  left: 50%;
-  z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 44px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--md-surface-high) 76%, transparent);
-  color: var(--md-on-surface);
-  transform: translateX(-50%);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  transition: opacity 180ms var(--md-ease-emphasized), transform 180ms var(--md-ease-emphasized);
+.reader-image-preview-close .md3-icon {
+  width: 19px;
+  height: 19px;
+  font-size: 19px;
 }
 
-html[data-android-webview] .reader-image-preview-close,
-html[data-android-webview] .reader-image-preview-toolbar {
-  background: var(--md-surface-high);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+.reader-image-preview-close.is-entering {
+  opacity: 0;
+  transform: rotate(-45deg) scale(0.65);
+  pointer-events: none;
 }
 
-html[data-window-controls="right"] .reader-image-preview-close {
-  top: max(calc(env(safe-area-inset-top, 0px) + 14px), var(--homura-window-titlebar-inset));
+.reader-image-preview-close.is-leaving {
+  opacity: 0;
+  transform: rotate(45deg) scale(0.65);
+  pointer-events: none;
 }
 
-.reader-image-preview-close.is-hidden,
-.reader-image-preview-toolbar.is-hidden {
+.reader-image-preview-close.is-hidden {
   opacity: 0;
   pointer-events: none;
 }
 
-.reader-image-preview-close:active {
-  transform: scale(0.92);
+.reader-image-preview-close:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--md-canvas-light) 80%, transparent);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .reader-image-preview-close:hover:not(:disabled) {
+    --icon-button-background: color-mix(in oklab, var(--md-canvas-light) 12%, transparent);
+  }
+}
+
+.reader-image-preview-toolbar {
+  position: absolute;
+  bottom: calc(12px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  left: 50%;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 2px;
+  border-radius: 999px;
+  background: transparent;
+  color: color-mix(in oklab, var(--md-canvas-light) 92%, transparent);
+  transform: translate3d(-50%, 0, 0);
+  transition:
+    opacity 220ms var(--md-ease-emphasized),
+    transform 220ms var(--md-ease-emphasized);
+}
+
+.reader-image-preview-toolbar.is-hidden {
+  opacity: 0;
+  transform: translate3d(-50%, 4px, 0);
+  pointer-events: none;
+}
+
+@media (max-width: 899px) {
+  .reader-image-preview-close {
+    right: 12px;
+  }
+
+  .reader-image-preview-toolbar {
+    bottom: calc(10px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  }
 }
 
 .reader-image-preview-tool,
@@ -1004,7 +1112,7 @@ html[data-window-controls="right"] .reader-image-preview-close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 34px;
+  height: 32px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -1014,23 +1122,23 @@ html[data-window-controls="right"] .reader-image-preview-close {
 }
 
 .reader-image-preview-tool {
-  width: 34px;
+  width: 32px;
   padding: 0;
 }
 
 .reader-image-preview-zoom-readout {
-  min-width: 54px;
+  min-width: 48px;
   padding: 0 8px;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .reader-image-preview-tool:hover:not(:disabled),
   .reader-image-preview-zoom-readout:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--md-on-surface) 12%, transparent);
+    background: color-mix(in oklab, var(--md-canvas-light) 12%, transparent);
   }
 }
 
@@ -1041,24 +1149,26 @@ html[data-window-controls="right"] .reader-image-preview-close {
 
 .reader-image-preview-tool:disabled,
 .reader-image-preview-zoom-readout:disabled {
-  opacity: 0.42;
+  opacity: 0.4;
   cursor: default;
 }
 
 .reader-image-preview-toolbar-divider {
   width: 1px;
-  height: 18px;
+  height: 14px;
   margin: 0 4px;
-  background: color-mix(in oklab, var(--md-on-surface) 18%, transparent);
+  background: color-mix(in oklab, var(--md-canvas-light) 20%, transparent);
 }
 
 .reader-image-preview-rotate-icon {
-  width: 19px;
-  height: 19px;
+  width: 18px;
+  height: 18px;
   fill: currentColor;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .reader-image-preview-edge-top,
+  .reader-image-preview-edge-bottom,
   .reader-image-preview-close,
   .reader-image-preview-toolbar,
   .reader-image-preview-tool,

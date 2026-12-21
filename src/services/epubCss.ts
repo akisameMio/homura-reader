@@ -344,7 +344,9 @@ export function buildEpubUserOverrideCss(options: EpubUserOverrideOptions = {}):
     '.epub-doc :is(img, svg) { border-radius: 0 !important; }',
     '.epub-doc[data-epub-media-only="true"] { margin: 0 !important; padding: 0 !important; border-radius: 0 !important; }',
     '.epub-doc[data-epub-media-only="true"] :is(div, p, figure, section, main, article, center, a, span) { margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; height: auto !important; min-height: 0 !important; max-height: var(--reader-flow-height, 100%) !important; break-before: auto !important; page-break-before: auto !important; break-after: auto !important; page-break-after: auto !important; }',
-    '.epub-doc[data-epub-media-only="true"] :is(img, svg) { max-width: 100% !important; max-height: var(--reader-flow-height, 100%) !important; margin-block: 0 !important; margin-inline: auto !important; break-before: auto !important; page-break-before: auto !important; break-after: auto !important; page-break-after: auto !important; }'
+    '.epub-doc[data-epub-media-only="true"] :is(img, svg) { max-width: 100% !important; max-height: var(--reader-flow-height, 100%) !important; margin-block: 0 !important; margin-inline: auto !important; break-before: auto !important; page-break-before: auto !important; break-after: auto !important; page-break-after: auto !important; }',
+    '.epub-doc [data-homura-note-anchor="true"] { display: inline !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: transparent !important; text-indent: 0 !important; }',
+    '.epub-doc :is([data-homura-noteref="true"], [data-homura-note-anchor="true"]), .epub-doc :is([data-homura-noteref="true"], [data-homura-note-anchor="true"]) * { white-space: nowrap !important; word-break: keep-all !important; overflow-wrap: normal !important; }'
   ];
   if (options.chmCompat) {
     // CHM 原书 CSS 面向宽屏 IE 滚动窗口，兜底约束固定宽与长代码/长表分栏防裁切

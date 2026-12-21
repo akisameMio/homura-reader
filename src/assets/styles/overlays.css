@@ -47,17 +47,15 @@
     .md-icon-button.is-favorite {
       color: var(--md-favorite);
     }
-    .md-reader-topbar .md-icon-button.is-bookmarked {
-      color: var(--md-primary);
-    }
     .md-icon-button:disabled {
       opacity: 0.38;
       cursor: default;
     }
-    /* 阅读器书眉：悬浮在纸面顶部，左右工具组自带半透明胶囊，书眉底保持透明 */
+    /* 阅读器书眉：无框极简书卷风，小说模式呼出时铺极柔纸色渐隐托底，漫画保持纯透明 */
     .md-reader-topbar {
       position: absolute;
       z-index: 30;
+      isolation: isolate;
       top: max(var(--homura-safe-top), var(--homura-window-titlebar-inset));
       right: 0;
       left: 0;
@@ -65,26 +63,46 @@
       grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
       align-items: center;
       gap: 14px;
-      padding: 10px 20px;
+      padding: 4px 20px 14px;
       color: var(--md-reader-ink);
       -webkit-user-select: none;
       user-select: none;
       background: transparent;
+    }
+    .md-reader-topbar:not(.is-manga)::before {
+      content: '';
+      position: absolute;
+      z-index: -1;
+      top: calc(-1 * max(var(--homura-safe-top, 0px), var(--homura-window-titlebar-inset, 0px)));
+      right: 0;
+      bottom: -14px;
+      left: 0;
+      background: linear-gradient(
+        to bottom,
+        var(--md-reader-paper) 0%,
+        color-mix(in oklab, var(--md-reader-paper) 92%, transparent) 62%,
+        transparent 100%
+      );
+      pointer-events: none;
+    }
+    html[data-reader-background] .md-reader-topbar:not(.is-manga)::before {
+      background: linear-gradient(
+        to bottom,
+        color-mix(in oklab, var(--md-reader-paper) 82%, transparent) 0%,
+        color-mix(in oklab, var(--md-reader-paper) 54%, transparent) 62%,
+        transparent 100%
+      );
     }
     .md-reader-topbar-side {
       display: flex;
       grid-column: 1;
       min-width: 0;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
     }
     .md-reader-topbar-side.is-end {
       grid-column: 3;
       justify-content: flex-end;
-    }
-    .reader-page-arrow,
-    .md-reader-topbar-group {
-      background: color-mix(in oklab, var(--md-reader-ink) 6%, transparent);
     }
     [data-reader-contrast="black"] {
       --reader-chrome-ink: black;
@@ -97,19 +115,30 @@
       align-items: center;
       gap: 2px;
       margin-left: 0;
-      padding: 3px;
-      border-radius: 999px;
+      padding: 0;
     }
-    /* 顶栏图标收轻一档，与书眉标题和正文第一行保持舒展比例 */
+    /* 无底裸图标直接浮在纸面上，随漫画画布动态黑白反色 */
     .md-reader-topbar .md-icon-button {
-      width: 34px;
-      height: 34px;
+      width: 36px;
+      height: 36px;
       color: var(--reader-chrome-ink, var(--md-reader-ink));
+      transition:
+        color var(--md-duration-short) var(--md-ease-emphasized),
+        opacity var(--md-duration-short) var(--md-ease-emphasized);
     }
     .md-reader-topbar .md-icon-button .md3-icon {
-      width: 18px;
-      height: 18px;
-      font-size: 18px;
+      width: 19px;
+      height: 19px;
+      font-size: 19px;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .md-reader-topbar .md-icon-button:hover:not(:disabled) {
+        --icon-button-background: color-mix(in oklab, var(--md-reader-ink) 7%, transparent);
+      }
+    }
+    .md-reader-topbar .md-icon-button:focus-visible {
+      outline: 2px solid var(--md-primary);
+      outline-offset: -2px;
     }
     .md-reader-topbar-divider {
       width: 1px;
@@ -126,11 +155,11 @@
       min-width: 0;
       margin: 0;
       overflow: hidden;
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 600;
-      line-height: 1.3;
-      letter-spacing: 0.02em;
-      text-indent: 0.02em;
+      line-height: 1.25;
+      letter-spacing: 0.025em;
+      text-indent: 0.025em;
       color: var(--reader-chrome-ink, var(--md-reader-ink));
       text-align: center;
       text-overflow: ellipsis;
@@ -138,39 +167,72 @@
     }
     .md-reader-topbar-chapter {
       min-width: 0;
-      margin: 2px 0 0;
+      margin: 1px 0 0;
       overflow: hidden;
       color: var(--reader-chrome-ink, var(--md-reader-ink-soft));
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 500;
-      line-height: 1.3;
+      line-height: 1.25;
+      letter-spacing: 0.03em;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
     .md-reader-topbar .md-reader-type-button {
-      width: 34px;
+      width: 36px;
       padding: 0;
       border-radius: 999px;
     }
     .md-reader-topbar .md-reader-type-button.is-active,
-    .md-reader-topbar .md-icon-button.is-active {
+    .md-reader-topbar .md-icon-button.is-active,
+    .md-reader-topbar .md-icon-button.is-bookmarked {
       color: var(--reader-chrome-ink, var(--md-primary));
+      --icon-button-background: color-mix(in oklab, var(--md-primary) 10%, transparent);
     }
 
-    /* 阅读器底栏：页脚直接浮在纸面上，不铺底、不描边，避免和正文分成两块 */
+    /* 阅读器底栏：常态纯纸面页码，呼出时平滑互换为干净单行底栏 */
     .md-reader-footer {
-      --reader-footer-inline-pad: 24px;
+      --reader-footer-inline-pad: 20px;
       position: absolute;
       z-index: 35;
+      isolation: isolate;
       right: 0;
       bottom: 0;
       left: 0;
-      padding: 4px var(--reader-footer-inline-pad) calc(10px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+      padding: 6px var(--reader-footer-inline-pad) calc(12px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
       color: var(--md-reader-ink);
       background: transparent;
       font-family: var(--font-sans, system-ui, sans-serif);
       -webkit-user-select: none;
       user-select: none;
+    }
+    .md-reader-footer:not(.is-manga, .is-vertical)::before {
+      content: '';
+      position: absolute;
+      z-index: -1;
+      top: -16px;
+      right: 0;
+      bottom: 0;
+      left: 0;
+      background: linear-gradient(
+        to top,
+        var(--md-reader-paper) 0%,
+        color-mix(in oklab, var(--md-reader-paper) 92%, transparent) 62%,
+        transparent 100%
+      );
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 220ms var(--md-ease-emphasized);
+    }
+    .md-reader-footer.is-bar-active:not(.is-manga, .is-vertical)::before {
+      opacity: 1;
+    }
+    html[data-reader-background] .md-reader-footer:not(.is-manga, .is-vertical)::before {
+      background: linear-gradient(
+        to top,
+        color-mix(in oklab, var(--md-reader-paper) 82%, transparent) 0%,
+        color-mix(in oklab, var(--md-reader-paper) 54%, transparent) 62%,
+        transparent 100%
+      );
     }
     .md-reader-footer-row {
       position: relative;
@@ -178,7 +240,15 @@
       grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
       align-items: center;
       gap: 16px;
-      min-height: 28px;
+      min-height: 32px;
+      transition:
+        opacity 220ms var(--md-ease-emphasized),
+        transform 220ms var(--md-ease-emphasized);
+    }
+    .md-reader-footer-row.is-yielded {
+      opacity: 0;
+      transform: translate3d(0, -2px, 0);
+      pointer-events: none;
     }
     .md-reader-footer-side {
       display: flex;
@@ -191,46 +261,71 @@
     }
     .md-reader-footer-history {
       display: inline-flex;
+      flex: none;
       align-items: center;
-      gap: 6px;
-      padding: 3px 10px 3px 4px;
+      gap: 4px;
+      padding: 4px 8px 4px 4px;
       border: 0;
       border-radius: 999px;
-      background: color-mix(in oklab, var(--md-reader-ink) 7%, transparent);
-      color: var(--md-reader-ink);
+      background: transparent;
+      box-shadow: none;
+      color: var(--md-reader-ink-soft);
       font-family: inherit;
-      font-size: 12.5px;
-      font-weight: 600;
+      font-size: 11.5px;
+      font-weight: 500;
       line-height: 1;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
       cursor: pointer;
       transition:
         background-color var(--md-duration-short) var(--md-ease-emphasized),
-        opacity 180ms var(--md-ease-emphasized);
+        color var(--md-duration-short) var(--md-ease-emphasized),
+        opacity 220ms var(--md-ease-emphasized),
+        transform 220ms var(--md-ease-emphasized),
+        visibility 0s linear 0s;
+    }
+    .md-reader-footer-row .md-reader-footer-history {
+      position: relative;
+      z-index: 3;
     }
     .md-reader-footer-history.is-quiet {
-      opacity: 0.48;
+      opacity: 0.56;
+    }
+    .md-reader-footer-history.is-hidden {
+      opacity: 0;
+      visibility: hidden;
+      transform: translate3d(-4px, 0, 0);
+      pointer-events: none;
+      transition:
+        background-color var(--md-duration-short) var(--md-ease-emphasized),
+        color var(--md-duration-short) var(--md-ease-emphasized),
+        opacity 220ms var(--md-ease-emphasized),
+        transform 220ms var(--md-ease-emphasized),
+        visibility 0s linear 220ms;
     }
     .md-reader-footer-history-icon {
       display: grid;
-      width: 22px;
-      height: 22px;
+      width: 18px;
+      height: 18px;
       place-items: center;
       border-radius: 50%;
-      color: var(--md-reader-ink);
-      background: color-mix(in oklab, var(--md-reader-ink) 11%, transparent);
+      color: currentColor;
+      background: transparent;
       transition: transform var(--md-duration-short) var(--md-ease-emphasized);
     }
     @media (hover: hover) and (pointer: fine) {
-      .md-reader-footer-history:hover {
+      .md-reader-footer-history:hover:not(.is-hidden, :disabled) {
         opacity: 1;
-        background: color-mix(in oklab, var(--md-reader-ink) 12%, transparent);
+        color: var(--md-reader-ink);
+        background: color-mix(in oklab, var(--md-reader-ink) 7%, transparent);
       }
-      .md-reader-footer-history:hover .md-reader-footer-history-icon {
+      .md-reader-footer-history:hover:not(.is-hidden, :disabled) .md-reader-footer-history-icon {
         transform: scale(1.06);
       }
     }
     .md-reader-footer-history:focus-visible {
       opacity: 1;
+      color: var(--md-reader-ink);
       outline: 2px solid var(--md-primary);
       outline-offset: 2px;
     }
@@ -242,7 +337,7 @@
       transition: opacity var(--md-duration-short) var(--md-ease-emphasized);
     }
     .md-reader-footer-row.is-scrubbing .md-reader-footer-pages,
-    .md-reader-footer-row.is-scrubbing .md-reader-footer-remaining {
+    .md-reader-footer-row.is-scrubbing .md-reader-footer-remaining:not(.is-hidden) {
       opacity: 0.35;
     }
     .md-reader-footer-folio {
@@ -264,26 +359,145 @@
     .md-reader-footer-page-label,
     .md-reader-footer-remaining {
       color: var(--md-reader-ink-faint);
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 500;
       font-variant-numeric: tabular-nums;
-      letter-spacing: 0.02em;
+      letter-spacing: 0.03em;
       line-height: 1.2;
     }
     .md-reader-footer-remaining {
       overflow: hidden;
       white-space: nowrap;
       text-overflow: ellipsis;
+      transition:
+        opacity 220ms var(--md-ease-emphasized),
+        transform 220ms var(--md-ease-emphasized),
+        visibility 0s linear 0s;
     }
-    /* 滑条：透明原生 input 负责键盘 / 触控语义，视觉轨道单独绘制 */
+    .md-reader-footer-remaining.is-hidden {
+      opacity: 0;
+      visibility: hidden;
+      transform: translate3d(4px, 0, 0);
+      pointer-events: none;
+      transition:
+        opacity 220ms var(--md-ease-emphasized),
+        transform 220ms var(--md-ease-emphasized),
+        visibility 0s linear 220ms;
+    }
+    /* 呼出态单行控制条：与纸面页码行叠在同一水平带，平滑互换 */
+    .md-reader-footer-bar {
+      position: absolute;
+      z-index: 2;
+      inset: 6px var(--reader-footer-inline-pad) calc(12px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+      display: flex;
+      align-items: center;
+      transition:
+        opacity 220ms var(--md-ease-emphasized),
+        transform 220ms var(--md-ease-emphasized);
+    }
+    .md-reader-footer-bar.is-hidden {
+      opacity: 0;
+      transform: translate3d(0, 3px, 0);
+      pointer-events: none;
+    }
+    /* 隐藏时保留轨道指针命中区，支持桌面鼠标移近底边与触屏轻点唤出 */
+    .md-reader-footer-bar.is-hidden .md-reader-footer-track {
+      pointer-events: auto;
+    }
+    /* 左右动态子组件：0fr ↔ 1fr 平滑横向展开/收起，进度滑条同步伸缩不瞬移 */
+    .md-reader-footer-slot {
+      display: grid;
+      flex: none;
+      grid-template-columns: 0fr;
+      align-items: center;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition:
+        grid-template-columns 220ms var(--md-ease-emphasized),
+        margin 220ms var(--md-ease-emphasized),
+        opacity 220ms var(--md-ease-emphasized),
+        visibility 0s linear 220ms;
+    }
+    .md-reader-footer-slot.is-open {
+      grid-template-columns: 1fr;
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transition:
+        grid-template-columns 220ms var(--md-ease-emphasized),
+        margin 220ms var(--md-ease-emphasized),
+        opacity 220ms var(--md-ease-emphasized),
+        visibility 0s linear 0s;
+    }
+    .md-reader-footer-slot-inner {
+      display: inline-flex;
+      min-width: 0;
+      overflow: hidden;
+      align-items: center;
+      white-space: nowrap;
+      transition: transform 220ms var(--md-ease-emphasized);
+    }
+    .md-reader-footer-bar-history-slot.is-open {
+      margin-inline-end: 12px;
+    }
+    .md-reader-footer-bar-history-slot .md-reader-footer-slot-inner {
+      transform: translate3d(-6px, 0, 0);
+    }
+    .md-reader-footer-bar-history-slot.is-open .md-reader-footer-slot-inner {
+      transform: translate3d(0, 0, 0);
+    }
+    .md-reader-footer-bar-history-slot .md-reader-footer-history.is-hidden {
+      transform: none;
+      visibility: inherit;
+      opacity: inherit;
+      transition:
+        background-color var(--md-duration-short) var(--md-ease-emphasized),
+        color var(--md-duration-short) var(--md-ease-emphasized);
+    }
+    .md-reader-footer-meta {
+      display: inline-flex;
+      flex: none;
+      align-items: center;
+      margin-inline-start: 14px;
+      color: var(--md-reader-ink-soft);
+      font-size: 11px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.02em;
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+    .md-reader-footer-meta-remaining-slot .md-reader-footer-slot-inner {
+      gap: 6px;
+      transform: translate3d(4px, 0, 0);
+    }
+    .md-reader-footer-meta-remaining-slot.has-page .md-reader-footer-slot-inner {
+      padding-inline-start: 6px;
+    }
+    .md-reader-footer-meta-remaining-slot.is-open .md-reader-footer-slot-inner {
+      transform: translate3d(0, 0, 0);
+    }
+    .md-reader-footer-meta-sep {
+      opacity: 0.55;
+    }
+    @media (max-width: 699px) {
+      .md-reader-footer-meta-remaining-slot {
+        display: none;
+      }
+    }
+    /* 极简无壳进度轨道：常态 2px 纸墨细线，交互加粗并亮起主题色 */
     .md-reader-footer-track {
       position: relative;
-      height: 14px;
-      margin: 4px 0 0;
+      flex: 1;
+      min-width: 0;
+      height: 24px;
+      margin: 0;
+      padding: 0;
       cursor: pointer;
       touch-action: none;
     }
-    /* 命中区抬到 30px（视觉轨道仍 14px），手机上手指更容易按中 */
+    /* 命中区抬到 32px，手机上手指更容易按中 */
     .md-reader-footer-range {
       position: absolute;
       z-index: 2;
@@ -291,7 +505,7 @@
       right: 0;
       left: 0;
       width: 100%;
-      height: 30px;
+      height: 32px;
       transform: translateY(-50%);
       margin: 0;
       opacity: 0;
@@ -306,34 +520,34 @@
       position: absolute;
       top: 50%;
       left: 0;
-      height: 3px;
+      height: 2px;
       border-radius: 999px;
       transform: translateY(-50%);
       pointer-events: none;
       transition:
-        height 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+        height 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+        background-color var(--md-duration-short) var(--md-ease-emphasized),
         opacity 180ms var(--md-ease-emphasized);
     }
     .md-reader-footer-track-rail {
       right: 0;
-      background: color-mix(in oklab, var(--md-reader-ink) 11%, transparent);
+      background: color-mix(in oklab, var(--md-reader-ink) 12%, transparent);
     }
     .md-reader-footer-track-fill {
       width: var(--reader-footer-progress, 0%);
-      background: color-mix(in oklab, var(--md-reader-ink) 32%, transparent);
-      transition: background-color var(--md-duration-short) var(--md-ease-emphasized);
+      background: color-mix(in oklab, var(--md-reader-ink) 36%, transparent);
     }
     .md-reader-footer-tick {
       position: absolute;
       top: 50%;
       width: 2px;
-      height: 5px;
+      height: 4px;
       border-radius: 999px;
-      background: color-mix(in oklab, var(--md-reader-ink) 26%, transparent);
+      background: color-mix(in oklab, var(--md-reader-ink) 22%, transparent);
       transform: translate(-50%, -50%);
       pointer-events: none;
       transition:
-        height 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+        height 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
         background-color 180ms var(--md-ease-emphasized),
         opacity 180ms var(--md-ease-emphasized);
     }
@@ -342,111 +556,116 @@
       z-index: 1;
       top: 50%;
       left: var(--reader-footer-progress, 0%);
-      width: 10px;
-      height: 10px;
+      width: 8px;
+      height: 8px;
       border-radius: 50%;
       background: var(--md-reader-ink);
-      box-shadow:
-        0 0 0 2px var(--md-reader-paper),
-        0 1px 4px color-mix(in oklab, var(--md-shadow-color-soft) 35%, transparent);
-      transform: translate(-50%, -50%);
-      opacity: 0.78;
+      box-shadow: none;
+      transform: translate(-50%, -50%) scale(0.5);
+      opacity: 0;
       pointer-events: none;
       transition:
         width var(--md-duration-short) var(--md-ease-emphasized),
         height var(--md-duration-short) var(--md-ease-emphasized),
+        background-color var(--md-duration-short) var(--md-ease-emphasized),
+        box-shadow var(--md-duration-short) var(--md-ease-emphasized),
         transform var(--md-duration-short) var(--md-ease-emphasized),
         opacity 180ms var(--md-ease-emphasized);
     }
-    .md-reader-footer-track.is-hidden .md-reader-footer-track-rail,
-    .md-reader-footer-track.is-hidden .md-reader-footer-track-fill,
-    .md-reader-footer-track.is-hidden .md-reader-footer-tick,
-    .md-reader-footer-track.is-hidden .md-reader-footer-thumb {
-      opacity: 0;
-    }
     @media (hover: hover) and (pointer: fine) {
+      .md-reader-footer-track:hover .md-reader-footer-track-rail,
+      .md-reader-footer-track:hover .md-reader-footer-track-fill {
+        height: 3px;
+      }
       .md-reader-footer-track:hover .md-reader-footer-thumb {
-        width: 13px;
-        height: 13px;
+        width: 8px;
+        height: 8px;
         opacity: 1;
+        transform: translate(-50%, -50%) scale(1);
+        background: var(--md-reader-ink);
+        box-shadow: none;
       }
       .md-reader-footer-track:hover .md-reader-footer-track-fill {
-        background: color-mix(in oklab, var(--md-reader-ink) 42%, transparent);
+        background: color-mix(in oklab, var(--md-reader-ink) 52%, transparent);
       }
       .md-reader-footer-track:not(.is-dragging) .md-reader-footer-tick.is-snap-target {
-        height: 9px;
-        background: color-mix(in oklab, var(--md-reader-ink) 68%, transparent);
+        height: 8px;
+        background: color-mix(in oklab, var(--md-primary) 24%, var(--md-reader-ink));
       }
     }
-    .md-reader-footer-track.is-scrubbing .md-reader-footer-thumb {
-      width: 14px;
-      height: 14px;
+    .md-reader-footer-track.is-scrubbing .md-reader-footer-thumb,
+    .md-reader-footer-track.is-dragging .md-reader-footer-thumb {
+      width: 10px;
+      height: 10px;
       opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+      background: color-mix(in oklab, var(--md-primary) 22%, var(--md-reader-ink));
+      box-shadow: none;
     }
     .md-reader-footer-track.is-dragging .md-reader-footer-track-rail,
     .md-reader-footer-track.is-dragging .md-reader-footer-track-fill {
-      height: 7px;
+      height: 4px;
     }
     .md-reader-footer-track.is-dragging .md-reader-footer-tick {
-      height: 7px;
+      height: 6px;
       background: color-mix(in oklab, var(--md-reader-paper) 65%, var(--md-reader-ink));
     }
     .md-reader-footer-track.is-snapped .md-reader-footer-thumb {
-      transform: translate(-50%, -50%) scale(1.14);
+      width: 10px;
+      height: 10px;
+      opacity: 1;
+      background: color-mix(in oklab, var(--md-primary) 26%, var(--md-reader-ink));
+      transform: translate(-50%, -50%) scale(1.1);
+      box-shadow: none;
     }
     .md-reader-footer-track.is-snapped .md-reader-footer-tick.is-snap-target {
-      height: 9px;
-      background: color-mix(in oklab, var(--md-reader-ink) 72%, transparent);
+      height: 8px;
+      background: color-mix(in oklab, var(--md-primary) 24%, var(--md-reader-ink));
     }
-    .md-reader-footer-track.is-scrubbing .md-reader-footer-track-fill {
-      background: color-mix(in oklab, var(--md-reader-ink) 46%, transparent);
-      transition:
-        height 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
-        background-color 180ms var(--md-ease-emphasized),
-        opacity 180ms var(--md-ease-emphasized);
+    .md-reader-footer-track.is-scrubbing .md-reader-footer-track-fill,
+    .md-reader-footer-track.is-dragging .md-reader-footer-track-fill {
+      background: color-mix(in oklab, var(--md-reader-ink) 76%, transparent);
     }
     @media (prefers-reduced-motion: reduce) {
       .md-reader-footer-track.is-dragging .md-reader-footer-track-rail,
       .md-reader-footer-track.is-dragging .md-reader-footer-track-fill,
       .md-reader-footer-track.is-dragging .md-reader-footer-tick {
         transition: none;
-        height: 7px;
+        height: 4px;
       }
     }
+    .md-reader-footer-range:focus-visible ~ .md-reader-footer-track-fill {
+      background: color-mix(in oklab, var(--md-reader-ink) 76%, transparent);
+    }
     .md-reader-footer-range:focus-visible ~ .md-reader-footer-thumb {
-      width: 14px;
-      height: 14px;
+      width: 10px;
+      height: 10px;
       opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+      background: color-mix(in oklab, var(--md-primary) 22%, var(--md-reader-ink));
       box-shadow:
         0 0 0 2px var(--md-reader-paper),
-        0 0 0 5px color-mix(in oklab, var(--md-primary) 28%, transparent),
-        0 1px 4px color-mix(in oklab, var(--md-shadow-color-soft) 35%, transparent);
+        0 0 0 4px color-mix(in oklab, var(--md-primary) 28%, transparent);
     }
-    /* 拖动气泡：位于轨道坐标系内跟随手柄，显示目标章节、页码与百分比 */
+    /* 拖动气泡：纯净纸面微抬升小卡，避免灰底磨砂发脏 */
     .md-reader-footer-bubble {
       position: absolute;
       z-index: 3;
       bottom: calc(100% + 12px);
-      left: clamp(120px, var(--reader-footer-bubble-progress, var(--reader-footer-progress, 0%)), calc(100% - 120px));
+      left: clamp(88px, var(--reader-footer-bubble-progress, var(--reader-footer-progress, 0%)), calc(100% - 88px));
       min-width: 176px;
       max-width: min(72vw, 310px);
       padding: 10px 18px 9px;
-      border: 1px solid color-mix(in oklab, var(--md-reader-ink) 10%, transparent);
-      border-radius: 14px;
+      border: 1px solid color-mix(in oklab, var(--md-reader-ink) 12%, transparent);
+      border-radius: 12px;
       color: var(--md-reader-ink);
-      background: color-mix(in oklab, var(--md-reader-paper) 92%, var(--md-reader-ink) 8%);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
+      background: var(--md-reader-paper);
       box-shadow:
-        0 12px 28px -14px color-mix(in oklab, var(--md-shadow-color-soft) 42%, transparent),
-        0 2px 6px color-mix(in oklab, var(--md-shadow-color-soft) 18%, transparent);
+        0 2px 6px color-mix(in oklab, var(--md-shadow-color-soft) 14%, transparent),
+        0 10px 24px -10px color-mix(in oklab, var(--md-shadow-color-soft) 32%, transparent);
       text-align: center;
       transform: translateX(-50%);
       pointer-events: none;
-    }
-    html[data-android-webview] .md-reader-footer-bubble {
-      -webkit-backdrop-filter: none;
-      backdrop-filter: none;
     }
     .md-reader-footer-bubble-title {
       margin: 0;
@@ -461,6 +680,7 @@
       margin: 3px 0 0;
       color: var(--md-reader-ink-soft);
       font-size: 11px;
+      font-variant-numeric: tabular-nums;
       line-height: 1.2;
     }
     /* 从右到左（RTL）阅读模式：进度条从右侧 0% 向左侧 100% 填充，手柄与气泡同步镜像 */
@@ -472,36 +692,41 @@
       left: calc(100% - var(--reader-footer-progress, 0%));
     }
     .md-reader-footer.is-rtl .md-reader-footer-bubble {
-      left: clamp(120px, calc(100% - var(--reader-footer-bubble-progress, var(--reader-footer-progress, 0%))), calc(100% - 120px));
+      left: clamp(88px, calc(100% - var(--reader-footer-bubble-progress, var(--reader-footer-progress, 0%))), calc(100% - 88px));
     }
     @media (max-width: 899px) {
       .md-reader-footer {
-        --reader-footer-inline-pad: 20px;
+        --reader-footer-inline-pad: 16px;
         bottom: 0;
         padding: 4px var(--reader-footer-inline-pad) calc(10px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
       }
+      .md-reader-footer-bar {
+        inset: 4px var(--reader-footer-inline-pad) calc(10px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+      }
+      .md-reader-footer-bar-history-slot.is-open {
+        margin-inline-end: 8px;
+      }
+      .md-reader-footer-meta {
+        margin-inline-start: 10px;
+      }
       .md-reader-footer-row {
         gap: 10px;
-        min-height: 26px;
-      }
-      .md-reader-footer-page-label,
-      .md-reader-footer-remaining {
-        font-size: 11px;
+        min-height: 28px;
       }
       .md-reader-footer-history {
-        gap: 6px;
-        font-size: 12.5px;
+        gap: 4px;
+        font-size: 11.5px;
       }
       .md-reader-footer-history-icon {
-        width: 22px;
-        height: 22px;
+        width: 18px;
+        height: 18px;
       }
       .md-reader-footer-bubble {
-        left: clamp(130px, var(--reader-footer-bubble-progress, var(--reader-footer-progress, 0%)), calc(100% - 130px));
+        left: clamp(88px, var(--reader-footer-bubble-progress, var(--reader-footer-progress, 0%)), calc(100% - 88px));
         max-width: min(80vw, 260px);
       }
       .md-reader-footer.is-rtl .md-reader-footer-bubble {
-        left: clamp(130px, calc(100% - var(--reader-footer-bubble-progress, var(--reader-footer-progress, 0%))), calc(100% - 130px));
+        left: clamp(88px, calc(100% - var(--reader-footer-bubble-progress, var(--reader-footer-progress, 0%))), calc(100% - 88px));
       }
     }
     @media (max-width: 560px) {
@@ -509,11 +734,14 @@
         display: none;
       }
     }
-    /* 条漫 / 长卷模式：进度滑条竖向固定在右侧边缘，页码行留在底部 */
+    /* 条漫 / 长卷模式：bar 透明化，无壳细长竖轨固定在右侧边缘 */
     .md-reader-footer.is-vertical {
       inset: 0;
       padding: 0;
       pointer-events: none;
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-bar {
+      display: contents;
     }
     .md-reader-footer.is-vertical .md-reader-footer-row {
       position: absolute;
@@ -527,13 +755,22 @@
     }
     .md-reader-footer.is-vertical .md-reader-footer-track {
       position: absolute;
+      flex: none;
       top: max(84px, calc(var(--homura-safe-top) + 64px));
-      right: max(16px, env(safe-area-inset-right, 0px));
+      right: max(14px, env(safe-area-inset-right, 0px));
       bottom: calc(52px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
       width: 14px;
       height: auto;
       margin: 0;
+      padding: 0;
       pointer-events: auto;
+      transition:
+        opacity 180ms var(--md-ease-emphasized),
+        transform 180ms var(--md-ease-emphasized);
+    }
+    .md-reader-footer.is-vertical .md-reader-footer-track.is-hidden {
+      opacity: 0;
+      transform: translate3d(4px, 0, 0);
     }
     .md-reader-footer.is-vertical .md-reader-footer-range {
       top: 0;
@@ -549,11 +786,12 @@
       top: 0;
       right: auto;
       left: 50%;
-      width: 3px;
+      width: 2px;
       height: auto;
       transform: translateX(-50%);
       transition:
-        width 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+        width 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+        background-color var(--md-duration-short) var(--md-ease-emphasized),
         opacity 180ms var(--md-ease-emphasized);
     }
     .md-reader-footer.is-vertical .md-reader-footer-track-rail {
@@ -561,18 +799,14 @@
     }
     .md-reader-footer.is-vertical .md-reader-footer-track-fill {
       height: var(--reader-footer-progress, 0%);
-      transition:
-        width 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
-        background-color var(--md-duration-short) var(--md-ease-emphasized),
-        opacity 180ms var(--md-ease-emphasized);
     }
     .md-reader-footer.is-vertical .md-reader-footer-tick {
       top: auto;
       left: 50%;
-      width: 5px;
+      width: 4px;
       height: 2px;
       transition:
-        width 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+        width 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
         background-color 180ms var(--md-ease-emphasized),
         opacity 180ms var(--md-ease-emphasized);
     }
@@ -581,14 +815,22 @@
       left: 50%;
     }
     @media (hover: hover) and (pointer: fine) {
+      .md-reader-footer.is-vertical .md-reader-footer-track:hover .md-reader-footer-track-rail,
+      .md-reader-footer.is-vertical .md-reader-footer-track:hover .md-reader-footer-track-fill {
+        width: 3px;
+        height: auto;
+      }
+      .md-reader-footer.is-vertical .md-reader-footer-track:hover .md-reader-footer-track-fill {
+        height: var(--reader-footer-progress, 0%);
+      }
       .md-reader-footer.is-vertical .md-reader-footer-track:not(.is-dragging) .md-reader-footer-tick.is-snap-target {
-        width: 9px;
+        width: 8px;
         height: 2px;
       }
     }
     .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-track-rail,
     .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-track-fill {
-      width: 7px;
+      width: 4px;
     }
     .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-track-rail {
       height: auto;
@@ -597,11 +839,11 @@
       height: var(--reader-footer-progress, 0%);
     }
     .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-tick {
-      width: 7px;
+      width: 6px;
       height: 2px;
     }
     .md-reader-footer.is-vertical .md-reader-footer-track.is-snapped .md-reader-footer-tick.is-snap-target {
-      width: 9px;
+      width: 8px;
       height: 2px;
     }
     .md-reader-footer.is-vertical .md-reader-footer-bubble {
@@ -620,6 +862,7 @@
         top: max(76px, calc(var(--homura-safe-top) + 56px));
         right: max(10px, env(safe-area-inset-right, 0px));
         bottom: calc(52px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+        width: 14px;
       }
       .md-reader-footer.is-vertical .md-reader-footer-bubble {
         right: calc(100% + 12px);
@@ -633,8 +876,16 @@
       }
     }
     @media (prefers-reduced-motion: reduce) {
+      .md-reader-footer::before,
+      .md-reader-footer-row,
+      .md-reader-footer-bar,
+      .md-reader-footer-slot,
+      .md-reader-footer-slot-inner,
+      .md-reader-footer-remaining,
+      .md-reader-footer-track,
       .md-reader-footer-history,
       .md-reader-footer-history-icon,
+      .md-reader-footer-track-rail,
       .md-reader-footer-track-fill,
       .md-reader-footer-tick,
       .md-reader-footer-thumb {
@@ -644,7 +895,7 @@
       .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-track-fill,
       .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-tick {
         transition: none;
-        width: 7px;
+        width: 4px;
       }
       .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-track-rail {
         height: auto;
@@ -707,13 +958,15 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 38px;
-      height: 56px;
+      width: 36px;
+      height: 36px;
       padding: 0;
       border: 0;
-      border-radius: 999px;
-      font-size: 20px;
+      border-radius: 50%;
+      background: transparent;
+      box-shadow: none;
       color: var(--reader-chrome-ink, var(--md-reader-ink));
+      --reader-arrow-opacity: 0.56;
       opacity: 0;
       visibility: hidden;
       pointer-events: none;
@@ -726,14 +979,19 @@
         visibility 0s linear var(--md-duration-short);
       cursor: pointer;
     }
+    .reader-page-arrow .md3-icon {
+      width: 20px;
+      height: 20px;
+      font-size: 20px;
+    }
     .reader-page-arrow.is-prev {
-      left: max(14px, env(safe-area-inset-left, 0px));
+      left: max(16px, env(safe-area-inset-left, 0px));
     }
     .reader-page-arrow.is-next {
-      right: max(14px, env(safe-area-inset-right, 0px));
+      right: max(16px, env(safe-area-inset-right, 0px));
     }
     .reader-stage-shell.is-chrome-visible:not(.is-obscured) .reader-page-arrow {
-      opacity: var(--reader-arrow-opacity, 1);
+      opacity: var(--reader-arrow-opacity, 0.56);
       visibility: visible;
       pointer-events: auto;
       transform: translate3d(0, -50%, 0) scale(1);
@@ -741,12 +999,26 @@
     }
     @media (hover: hover) and (pointer: fine) {
       .reader-stage-shell.is-chrome-visible:not(.is-obscured) .reader-page-arrow:not(.is-dim):hover {
-        background: color-mix(in oklab, var(--md-reader-ink) 11%, transparent);
-        transform: translate3d(0, -50%, 0) scale(1.04);
+        opacity: 1;
+        background: color-mix(in oklab, var(--md-reader-ink) 7%, transparent);
+      }
+      .reader-stage-shell.is-chrome-visible:not(.is-obscured) .reader-page-arrow.is-prev:not(.is-dim):hover {
+        transform: translate3d(-2px, -50%, 0);
+      }
+      .reader-stage-shell.is-chrome-visible:not(.is-obscured) .reader-page-arrow.is-next:not(.is-dim):hover {
+        transform: translate3d(2px, -50%, 0);
       }
     }
+    .reader-stage-shell.is-chrome-visible:not(.is-obscured) .reader-page-arrow:not(.is-dim):active {
+      transform: translate3d(0, -50%, 0) scale(0.94);
+    }
+    .reader-page-arrow:focus-visible {
+      opacity: 1;
+      outline: 2px solid var(--md-primary);
+      outline-offset: 2px;
+    }
     .reader-page-arrow.is-dim {
-      --reader-arrow-opacity: 0.35;
+      --reader-arrow-opacity: 0.22;
       cursor: default;
     }
 
@@ -765,15 +1037,15 @@
     @media (max-width: 899px) {
       .md-reader-topbar {
         gap: 10px;
-        padding: 8px 14px;
+        padding: 4px 12px 10px;
       }
       .md-reader-topbar-heading {
         max-width: min(44vw, 240px);
       }
       .md-reader-topbar-title {
-        font-size: 13.5px;
-        letter-spacing: 0.02em;
-        text-indent: 0.02em;
+        font-size: 13px;
+        letter-spacing: 0.025em;
+        text-indent: 0.025em;
       }
       .md-reader-topbar-chapter {
         display: none;
@@ -822,6 +1094,39 @@
       transition:
         transform var(--md-duration-short) var(--md-ease-emphasized),
         opacity var(--md-duration-short) var(--md-ease-emphasized);
+    }
+
+    /* 图片预览与阅读页顶栏衔接：书眉原地淡入淡出，书签键原地 ±45° 旋转交错 */
+    .md-reader-bar-morph-enter-active,
+    .md-reader-bar-morph-leave-active {
+      transition: opacity 220ms var(--md-ease-emphasized);
+    }
+    .md-reader-bar-morph-enter-from,
+    .md-reader-bar-morph-leave-to {
+      opacity: 0;
+    }
+    .md-reader-bar-morph-enter-to,
+    .md-reader-bar-morph-leave-from {
+      opacity: 1;
+    }
+    .md-reader-bar-morph-enter-active .md-reader-topbar-bookmark,
+    .md-reader-bar-morph-leave-active .md-reader-topbar-bookmark {
+      transition:
+        transform 220ms var(--md-ease-emphasized),
+        opacity 220ms var(--md-ease-emphasized);
+    }
+    .md-reader-bar-morph-enter-from .md-reader-topbar-bookmark {
+      opacity: 0;
+      transform: rotate(-45deg) scale(0.65);
+    }
+    .md-reader-bar-morph-leave-to .md-reader-topbar-bookmark {
+      opacity: 0;
+      transform: rotate(45deg) scale(0.65);
+    }
+    .md-reader-bar-morph-enter-to .md-reader-topbar-bookmark,
+    .md-reader-bar-morph-leave-from .md-reader-topbar-bookmark {
+      opacity: 1;
+      transform: rotate(0deg) scale(1);
     }
 
     .md-drawer {
@@ -1113,6 +1418,10 @@
       .md-icon-button,
       .md-reader-bar-enter-active,
       .md-reader-bar-leave-active,
+      .md-reader-bar-morph-enter-active,
+      .md-reader-bar-morph-leave-active,
+      .md-reader-bar-morph-enter-active .md-reader-topbar-bookmark,
+      .md-reader-bar-morph-leave-active .md-reader-topbar-bookmark,
       .md-drawer-list-item,
       .md-drawer-tab-panel,
       .md-toc-page,

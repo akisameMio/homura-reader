@@ -946,3 +946,38 @@ test('旧式 CHM 用 center 或 font 包裹整章块级段落时可正确拆分�
   assert.equal(measurer.style.getPropertyValue('--reader-font-size'), '24px');
   assert.equal(measurer.style.getPropertyValue('--reader-line-height'), '1.95');
 });
+
+test('collectNovelBlocks 与 splitLongParagraph 将短脚注角标作为不可跨页拆分原子', () => {
+  const html = '<p>前文内容甲乙丙丁戊己，尊称张氏<sup><a href="#fn108">[108]</a></sup>，后续正文继续。</p>';
+  const blocks = collectNovelBlocks(html);
+  assert.equal(blocks.length, 1);
+  assert.match(blocks[0].html, /data-homura-note-anchor="true"/);
+
+  const measurer = document.createElement('div');
+  Object.defineProperty(measurer, 'scrollHeight', {
+    get() {
+      return this.textContent.length * 10;
+    }
+  });
+  Object.defineProperty(measurer, 'lastElementChild', {
+    get() {
+      return null;
+    }
+  });
+
+  // 设 maxHeight=150（15 字符）：前文 14 字为 “前文内容甲乙丙丁戊己，尊称张”，第 15-20 字为 “氏[108]”
+  const parts = splitLongParagraph(blocks[0].html, measurer, 150);
+  assert.ok(parts.length >= 2);
+  const holder = document.createElement('div');
+  holder.innerHTML = parts.join('');
+  assert.equal(holder.textContent, '前文内容甲乙丙丁戊己，尊称张氏[108]，后续正文继续。');
+  for (const part of parts) {
+    const box = document.createElement('div');
+    box.innerHTML = part;
+    const text = box.textContent || '';
+    if (text.includes('氏') || text.includes('[108]')) {
+      assert.ok(text.includes('氏[108]'), `分片不应拆开“氏”与“[108]”：${text}`);
+      assert.ok(box.querySelector('[data-homura-note-anchor="true"]'), '完整角标包裹应保留在同一分片内');
+    }
+  }
+});

@@ -97,13 +97,14 @@
       </template>
 
       <Transition
-        enter-active-class="md-reader-bar-enter-active"
-        enter-from-class="-translate-y-2 opacity-0"
-        enter-to-class="translate-y-0 opacity-100"
-        leave-active-class="md-reader-bar-leave-active"
-        leave-from-class="translate-y-0 opacity-100"
-        leave-to-class="-translate-y-2 opacity-0"
-        @after-enter="updateChromeContrast"
+        :enter-active-class="topBarMorphing ? 'md-reader-bar-morph-enter-active' : 'md-reader-bar-enter-active'"
+        :enter-from-class="topBarMorphing ? 'md-reader-bar-morph-enter-from' : '-translate-y-2 scale-[0.985] opacity-0'"
+        :enter-to-class="topBarMorphing ? 'md-reader-bar-morph-enter-to' : 'translate-y-0 scale-100 opacity-100'"
+        :leave-active-class="topBarMorphing ? 'md-reader-bar-morph-leave-active' : 'md-reader-bar-leave-active'"
+        :leave-from-class="topBarMorphing ? 'md-reader-bar-morph-leave-from' : 'translate-y-0 scale-100 opacity-100'"
+        :leave-to-class="topBarMorphing ? 'md-reader-bar-morph-leave-to' : '-translate-y-2 scale-[0.985] opacity-0'"
+        @after-enter="onTopBarAfterEnter"
+        @after-leave="ui.clearImagePreviewChromeMorph()"
       >
         <ReaderTopBar
           v-if="readerChromeVisible"
@@ -115,6 +116,7 @@
       <ReaderTocDrawer />
       <ReaderSettingsDrawer />
       <ReaderFontDrawer />
+      <ReaderFootnotePopover />
       <ReaderImagePreview />
         </div>
       </div>
@@ -152,6 +154,7 @@ import { isAndroid } from '../services/platform.ts';
 import { readerImageAtPoint, shouldOpenPreviewOnTap } from '../services/readerImagePreview.ts';
 import ReaderSettingsDrawer from './ReaderSettingsDrawer.vue';
 import ReaderFontDrawer from './ReaderFontDrawer.vue';
+import ReaderFootnotePopover from './ReaderFootnotePopover.vue';
 import ReaderImagePreview from './ReaderImagePreview.vue';
 import PaginatedView from './PaginatedView.vue';
 import WebtoonView from './WebtoonView.vue';
@@ -218,6 +221,11 @@ const contentEl = shallowRef<HTMLElement | null>(null);
 const viewportRef = shallowRef<HTMLElement | null>(null);
 const { setContrastPage, updateChromeContrast } = useReaderChromeContrast(viewportRef, isOpening, surfaceEl);
 const readerChromeVisible = computed(() => Boolean(reader.currentBook) && !props.opening && ui.readerChromeVisible);
+const topBarMorphing = computed(() => ui.imagePreviewChromeMorph !== 'idle');
+function onTopBarAfterEnter() {
+  ui.clearImagePreviewChromeMorph();
+  updateChromeContrast();
+}
 const coverSlide = () => (theme.transitionStyle === 'slide' || theme.transitionStyle === 'push') && reader.layoutConfig.direction !== 'vertical';
 const leftArrowInverted = computed(() => reader.isNavigationInverted());
 const leftArrowDim = computed(() => leftArrowInverted.value ? reader.atLastPage : reader.atFirstPage);
@@ -327,7 +335,7 @@ function updateWebtoonHoverCursor(e: PointerEvent) {
   if (reader.layoutConfig.direction !== 'vertical' || e.pointerType !== 'mouse' || e.buttons) return;
   const scrollEl = viewportRef.value?.querySelector<HTMLElement>('[data-reader-scroll]');
   if (!scrollEl) return;
-  if (!reader.currentBook || props.opening || reader.openingBook || ui.readerDrawerOpen || ui.imagePreview || ui.readerChromeVisible) {
+  if (!reader.currentBook || props.opening || reader.openingBook || ui.readerDrawerOpen || ui.imagePreview) {
     if (scrollEl.style.cursor) scrollEl.style.cursor = '';
     return;
   }
@@ -370,10 +378,6 @@ function onTouchEnd(e: PointerEvent) {
   if (result.type === 'tap') {
     const target = readerImageAtPoint(viewportRef.value?.querySelector('[data-reader-scroll]'), e.clientX, e.clientY);
     if (target && shouldOpenPreviewOnTap(target, e.clientX, e.clientY, bounds, { vertical: true })) {
-      if (ui.readerChromeVisible) {
-        ui.hideChrome();
-        return;
-      }
       ui.openImagePreview(target);
       return;
     }
@@ -468,6 +472,10 @@ watch(() => reader.currentBook?.id, id => {
   if (!id) toast.dismiss('reader-daily-checkin');
   document.documentElement.classList.toggle('reader-active', !!id);
   ui.resetReaderUi();
+});
+
+watch(() => reader.currentIndex, () => {
+  if (ui.footnotePreview) ui.closeFootnotePreview();
 });
 
 onBeforeUnmount(() => {

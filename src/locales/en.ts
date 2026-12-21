@@ -1362,4 +1362,9 @@ export default {
   '已打开 Storybook 窗口': 'Storybook window opened',
   '无法打开 Storybook': 'Failed to open Storybook',
   '正在打开…': 'Opening…',
+  '脚注预览': 'Footnote preview',
+  '关闭脚注预览': 'Close footnote preview',
+  '注释': 'Note',
+  '注 {0}': 'Note {0}',
+  '跳转原页': 'Go to note',
 } satisfies Readonly<Record<string, string>>;

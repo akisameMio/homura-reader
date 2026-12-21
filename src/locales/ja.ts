@@ -1362,4 +1362,9 @@ export default {
   '已打开 Storybook 窗口': 'Storybook ウィンドウを開きました',
   '无法打开 Storybook': 'Storybook を開けませんでした',
   '正在打开…': '開いています…',
+  '脚注预览': '脚注プレビュー',
+  '关闭脚注预览': '脚注プレビューを閉じる',
+  '注释': '注',
+  '注 {0}': '注 {0}',
+  '跳转原页': '該当ページへ',
 } satisfies Readonly<Record<string, string>>;

@@ -3,28 +3,31 @@
     v-if="reader.currentBook"
     v-show="ui.readerChromeEngaged"
     class="md-reader-footer"
-    :class="{ 'is-vertical': isVerticalTrack, 'is-rtl': isRtlTrack }"
+    :class="{ 'is-vertical': isVerticalTrack, 'is-rtl': isRtlTrack, 'is-manga': isMangaBook, 'is-bar-active': barActive }"
     :aria-label="t('阅读进度')"
     :style="{ '--reader-footer-progress': `${progress}%` }"
     @pointerdown.stop
     @touchstart.stop
     @click.stop
   >
-    <div class="md-reader-footer-row" :class="{ 'is-scrubbing': scrubbing || hoveredTick !== null }">
+    <div class="md-reader-footer-row" :class="{ 'is-scrubbing': scrubbing || hoveredTick !== null, 'is-yielded': barActive }">
       <div class="md-reader-footer-side is-start">
         <button
-          v-if="previousPageNumber"
+          v-if="displayPreviousPageNumber"
           type="button"
           class="md-reader-footer-history"
-          :class="{ 'is-quiet': !ui.readerChromeVisible && !scrubbing }"
-          :title="t('回到上次位置（第 {0} 页）', { 0: previousPageNumber })"
-          :aria-label="t('回到上次位置，第 {0} 页', { 0: previousPageNumber })"
-          @click="reader.returnToPreviousLocation()"
+          :class="{ 'is-quiet': !ui.readerChromeVisible && !scrubbing, 'is-hidden': !previousPageNumber }"
+          :disabled="!previousPageNumber"
+          :tabindex="previousPageNumber ? undefined : -1"
+          :aria-hidden="!previousPageNumber || undefined"
+          :title="previousPageNumber ? t('回到上次位置（第 {0} 页）', { 0: displayPreviousPageNumber }) : undefined"
+          :aria-label="t('回到上次位置，第 {0} 页', { 0: displayPreviousPageNumber })"
+          @click="previousPageNumber && reader.returnToPreviousLocation()"
         >
           <span class="md-reader-footer-history-icon" aria-hidden="true">
-            <MdIcon name="history" :size="18" />
+            <MdIcon name="history" :size="16" />
           </span>
-          <span>{{ previousPageNumber }}</span>
+          <span>{{ displayPreviousPageNumber }}</span>
         </button>
       </div>
 
@@ -41,69 +44,117 @@
       </div>
 
       <div class="md-reader-footer-side is-end">
-        <span v-if="showChapterRemaining" class="md-reader-footer-remaining">{{ t('本章还剩 {0} 页', { 0: chapterRemaining }) }}</span>
+        <span
+          v-if="reader.currentBook?.type !== 'manga' && displayChapterRemaining > 0"
+          class="md-reader-footer-remaining"
+          :class="{ 'is-hidden': !showChapterRemaining }"
+          :aria-hidden="!showChapterRemaining || undefined"
+        >{{ t('本章还剩 {0} 页', { 0: displayChapterRemaining }) }}</span>
       </div>
     </div>
 
-    <div
-      class="md-reader-footer-track"
-      :class="{ 'is-scrubbing': scrubbing, 'is-dragging': dragging, 'is-snapped': touchSnapTickIndex !== null, 'is-hidden': !trackVisible }"
-      @pointerenter="onTrackPointerEnter"
-      @pointermove="onTrackPointerMove"
-      @pointerleave="onTrackPointerLeave"
-    >
-      <input
-        ref="rangeEl"
-        class="md-reader-footer-range"
-        type="range"
-        min="0"
-        :max="continuousSingleSection ? 100 : maxIndex"
-        step="any"
-        :value="rangeValue"
-        :dir="isRtlTrack ? 'rtl' : 'ltr'"
-        :disabled="maxIndex === 0 && !continuousSingleSection"
-        :aria-label="t('阅读进度')"
-        :aria-orientation="isVerticalTrack ? 'vertical' : 'horizontal'"
-        :aria-valuetext="rangeValueText"
-        @input="onInput"
-        @change="onRangeChange"
-        @touchstart="onRangeTouchStart"
-        @contextmenu.prevent
-        @pointerdown="onPointerDown"
-        @lostpointercapture="onRangeLostPointerCapture"
-        @focus="onFocus"
-        @blur="onBlur"
-        @keydown="onKeydown"
-      />
-      <span class="md-reader-footer-track-rail" aria-hidden="true"></span>
-      <span class="md-reader-footer-track-fill" aria-hidden="true"></span>
-      <span
-        v-for="tick in chapterTicks"
-        :key="tick.pageIndex"
-        class="md-reader-footer-tick"
-        :class="{ 'is-snap-target': (!dragging && hoveredTickIndex === tick.pageIndex) || touchSnapTickIndex === tick.pageIndex }"
-        :style="isVerticalTrack ? { top: `${tick.percent}%` } : { left: `${isRtlTrack ? 100 - tick.percent : tick.percent}%` }"
-        aria-hidden="true"
-      ></span>
-      <span class="md-reader-footer-thumb" aria-hidden="true"></span>
-      <Transition
-        enter-active-class="md-fade-enter-active"
-        enter-from-class="opacity-0"
-        enter-to-class="opacity-100"
-        leave-active-class="md-fade-leave-active"
-        leave-from-class="opacity-100"
-        leave-to-class="opacity-0"
+    <div class="md-reader-footer-bar" :class="{ 'is-hidden': !barActive }">
+      <div
+        v-if="!isVerticalTrack"
+        class="md-reader-footer-slot md-reader-footer-bar-history-slot"
+        :class="{ 'is-open': Boolean(previousPageNumber) }"
       >
-        <div
-          v-if="bubbleVisible"
-          class="md-reader-footer-bubble"
-          :style="{ '--reader-footer-bubble-progress': `${bubbleProgress}%` }"
-          aria-hidden="true"
-        >
-          <p class="md-reader-footer-bubble-title">{{ bubbleChapterTitle }}</p>
-          <p class="md-reader-footer-bubble-page">{{ bubblePageLabel }}</p>
+        <div class="md-reader-footer-slot-inner">
+          <button
+            v-if="displayPreviousPageNumber"
+            type="button"
+            class="md-reader-footer-history is-bar-history"
+            :class="{ 'is-hidden': !previousPageNumber }"
+            :disabled="!previousPageNumber"
+            :tabindex="previousPageNumber ? undefined : -1"
+            :aria-hidden="!previousPageNumber || undefined"
+            :title="previousPageNumber ? t('回到上次位置（第 {0} 页）', { 0: displayPreviousPageNumber }) : undefined"
+            :aria-label="t('回到上次位置，第 {0} 页', { 0: displayPreviousPageNumber })"
+            @click="previousPageNumber && reader.returnToPreviousLocation()"
+          >
+            <span class="md-reader-footer-history-icon" aria-hidden="true">
+              <MdIcon name="history" :size="16" />
+            </span>
+            <span>{{ displayPreviousPageNumber }}</span>
+          </button>
         </div>
-      </Transition>
+      </div>
+
+      <div
+        class="md-reader-footer-track"
+        :class="{ 'is-scrubbing': scrubbing, 'is-dragging': dragging, 'is-snapped': touchSnapTickIndex !== null, 'is-hidden': !trackVisible }"
+        @pointerenter="onTrackPointerEnter"
+        @pointermove="onTrackPointerMove"
+        @pointerleave="onTrackPointerLeave"
+      >
+        <input
+          ref="rangeEl"
+          class="md-reader-footer-range"
+          type="range"
+          min="0"
+          :max="continuousSingleSection ? 100 : maxIndex"
+          step="any"
+          :value="rangeValue"
+          :dir="isRtlTrack ? 'rtl' : 'ltr'"
+          :disabled="maxIndex === 0 && !continuousSingleSection"
+          :aria-label="t('阅读进度')"
+          :aria-orientation="isVerticalTrack ? 'vertical' : 'horizontal'"
+          :aria-valuetext="rangeValueText"
+          @input="onInput"
+          @change="onRangeChange"
+          @touchstart="onRangeTouchStart"
+          @contextmenu.prevent
+          @pointerdown="onPointerDown"
+          @lostpointercapture="onRangeLostPointerCapture"
+          @focus="onFocus"
+          @blur="onBlur"
+          @keydown="onKeydown"
+        />
+        <span class="md-reader-footer-track-rail" aria-hidden="true"></span>
+        <span class="md-reader-footer-track-fill" aria-hidden="true"></span>
+        <span
+          v-for="tick in chapterTicks"
+          :key="tick.pageIndex"
+          class="md-reader-footer-tick"
+          :class="{ 'is-snap-target': (!dragging && hoveredTickIndex === tick.pageIndex) || touchSnapTickIndex === tick.pageIndex }"
+          :style="isVerticalTrack ? { top: `${tick.percent}%` } : { left: `${isRtlTrack ? 100 - tick.percent : tick.percent}%` }"
+          aria-hidden="true"
+        ></span>
+        <span class="md-reader-footer-thumb" aria-hidden="true"></span>
+        <Transition
+          enter-active-class="md-fade-enter-active"
+          enter-from-class="opacity-0"
+          enter-to-class="opacity-100"
+          leave-active-class="md-fade-leave-active"
+          leave-from-class="opacity-100"
+          leave-to-class="opacity-0"
+        >
+          <div
+            v-if="bubbleVisible"
+            class="md-reader-footer-bubble"
+            :style="{ '--reader-footer-bubble-progress': `${bubbleProgress}%` }"
+            aria-hidden="true"
+          >
+            <p class="md-reader-footer-bubble-title">{{ bubbleChapterTitle }}</p>
+            <p class="md-reader-footer-bubble-page">{{ bubblePageLabel }}</p>
+          </div>
+        </Transition>
+      </div>
+
+      <div v-if="!isVerticalTrack" class="md-reader-footer-meta">
+        <span v-if="compactPageLabel" class="md-reader-footer-meta-page">{{ compactPageLabel }}</span>
+        <div
+          v-if="reader.currentBook?.type !== 'manga'"
+          class="md-reader-footer-slot md-reader-footer-meta-remaining-slot"
+          :class="{ 'is-open': showChapterRemaining, 'has-page': Boolean(compactPageLabel) }"
+          :aria-hidden="!showChapterRemaining || undefined"
+        >
+          <div class="md-reader-footer-slot-inner">
+            <span v-if="compactPageLabel" class="md-reader-footer-meta-sep" aria-hidden="true">·</span>
+            <span v-if="displayChapterRemaining > 0" class="md-reader-footer-meta-remaining">{{ t('本章还剩 {0} 页', { 0: displayChapterRemaining }) }}</span>
+          </div>
+        </div>
+      </div>
     </div>
   </footer>
 </template>
@@ -166,6 +217,8 @@ let lastSilentRemap = reader.silentRemapCount;
 
 const isVerticalTrack = computed(() => reader.layoutConfig.direction === 'vertical');
 const isRtlTrack = computed(() => reader.layoutConfig.direction === 'rtl');
+const isMangaBook = computed(() => reader.currentBook?.type === 'manga');
+const barActive = computed(() => !isVerticalTrack.value && trackVisible.value);
 const isContinuousVertical = computed(() => isVerticalTrack.value
   && typeof reader.webtoonScrollRatio === 'number'
   && typeof reader.jumpToWebtoonRatio === 'function');
@@ -244,6 +297,19 @@ function folioLabelText(pageNumber: number) {
   return pageCountVisible.value ? `${pageNumber} / ${total.value}` : String(pageNumber);
 }
 
+const compactPageLabel = computed(() => {
+  if (isNovelPaginating.value && stableNovelProgress.value !== null) {
+    return `${Math.round(stableNovelProgress.value)}%`;
+  }
+  const folios = visibleFolios.value;
+  if (!folios.length || total.value <= 0) return '';
+  if (folios.length > 1) {
+    const nums = folios.map(folio => folio.pageNumber).sort((a, b) => a - b);
+    return `${nums[0]}–${nums[nums.length - 1]} / ${total.value}`;
+  }
+  return `${folios[0]!.pageNumber} / ${total.value}`;
+});
+
 function isSplitContinuationChapter(bookChapters: Array<{ splitContinuation?: boolean; sourceChapterIndex?: number }>, chapterIdx: number, prevIdx: number) {
   const curr = bookChapters[chapterIdx];
   if (curr?.splitContinuation) return true;
@@ -277,6 +343,10 @@ const chapterRemaining = computed(() => {
 });
 
 const showChapterRemaining = computed(() => reader.currentBook?.type !== 'manga' && chapterRemaining.value > 0);
+const displayChapterRemaining = ref(showChapterRemaining.value ? chapterRemaining.value : 0);
+watch([showChapterRemaining, chapterRemaining], ([show, remaining]) => {
+  if (show && remaining > 0) displayChapterRemaining.value = remaining;
+}, { immediate: true, flush: 'sync' });
 
 const returnLocationVisible = ref(false);
 watch(() => reader.previousLocation?.expiresAt, (expiresAt, _, onCleanup) => {
@@ -292,6 +362,10 @@ const previousPageNumber = computed<number | null>(() => {
   const pageNumber = Number(reader.previousLocation?.pageNumber);
   return Number.isFinite(pageNumber) && pageNumber > 0 ? pageNumber : null;
 });
+const displayPreviousPageNumber = ref<number | null>(previousPageNumber.value);
+watch(previousPageNumber, value => {
+  if (value !== null) displayPreviousPageNumber.value = value;
+}, { immediate: true, flush: 'sync' });
 
 const progress = computed(() => {
   if (verticalRatio.value !== null) return Math.min(100, Math.max(0, verticalRatio.value * 100));
@@ -426,6 +500,8 @@ watch(() => reader.currentBook?.id, () => {
   }
   hoveredTickIndex.value = null;
   sliderValue.value = Math.min(reader.currentIndex, maxIndex.value);
+  displayPreviousPageNumber.value = previousPageNumber.value;
+  displayChapterRemaining.value = showChapterRemaining.value ? chapterRemaining.value : 0;
 });
 
 function pageNumberFor(page: ReaderPage | undefined, index: number) {

@@ -12,6 +12,7 @@ import { hasArchiveSource, readArchiveBlobByPath, readArchivePageBlob } from './
 import { ensureNativePageAsset, shouldFallbackNativeArchive } from './nativeArchive.ts';
 import { isAndroid } from './platform.ts';
 import { createEpubColumnPaginator, shouldUseEpubColumns } from './epubColumns.ts';
+import { protectInlineFootnoteMarkers, protectInlineFootnoteMarkersHtml } from './epubFootnotes.ts';
 import { isIgnorableInlineAnchor, isTocLinkNode, normalizeInlineLinkLists } from './sanitize.ts';
 import type { Book, ChapterItem, ReaderPage, ReaderLayoutConfig } from '../types.ts';
 
@@ -748,7 +749,12 @@ function* splitLongParagraphSteps(html: string, measurer: HTMLElement, maxHeight
         length += textNode.length;
       } else if (child.nodeType === Node.ELEMENT_NODE) {
         const element = child as Element;
-        if (element.tagName === 'BR' || element.tagName === 'RUBY') {
+        if (
+          element.tagName === 'BR'
+          || element.tagName === 'RUBY'
+          || element.hasAttribute('data-homura-note-anchor')
+          || element.hasAttribute('data-homura-noteref')
+        ) {
           atoms.push({ type: 'break', node: element, start: length, end: length + 1 });
           length += 1;
         } else {
@@ -887,6 +893,7 @@ export function collectNovelBlocks(html: string) {
   const wrapper = document.createElement('div');
   wrapper.innerHTML = html || '';
   normalizeInlineLinkLists(wrapper);
+  protectInlineFootnoteMarkers(wrapper);
   const blocks: Array<{ type: string; text?: string; html: string }> = [];
 
   function hasDirectText(node: Node) {
@@ -1321,7 +1328,7 @@ export function* buildActivePageSteps(book: Book, layoutConfig: ReaderLayoutConf
     return (book.chapters || []).map((chap: ChapterItem, idx) => ({
       pageNumber: idx + 1,
       title: chap.title || `第 ${idx + 1} 节`,
-      html: chap.chmLazy ? '' : chap.htmlContent,
+      html: chap.chmLazy ? '' : protectInlineFootnoteMarkersHtml(chap.htmlContent || ''),
       ...(typeof chap.shadowHtml === 'string' ? { shadowHtml: chap.shadowHtml } : {}),
       chapterIndex: idx,
       ...(chap.chmLazy ? { provisional: true } : {})

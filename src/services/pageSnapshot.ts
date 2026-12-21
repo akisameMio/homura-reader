@@ -332,6 +332,8 @@ export function hasVisibleCaptureOverlays(stage: HTMLElement): boolean {
   for (const toastEl of Array.from(document.querySelectorAll('.md-toast'))) {
     if (isElementVisuallyShown(toastEl)) return true;
   }
+  const footnote = document.querySelector('.reader-footnote-popover');
+  if (footnote && isElementVisuallyShown(footnote)) return true;
   const header = stage.querySelector('.reader-running-header');
   if (header && !header.classList.contains('is-hidden') && isElementVisuallyShown(header)) return true;
   const arrows = root.querySelectorAll('.reader-page-arrow');
@@ -407,6 +409,7 @@ const OVERLAY_ERASE_SELECTORS = [
   '.reader-page-arrow',
   '.reader-running-header',
   '.md-reader-topbar',
+  '.md-reader-footer-bar',
   '.md-reader-footer-history',
   '.md-reader-footer-remaining',
   '.md-reader-footer-track',
@@ -515,8 +518,19 @@ export function collectOverlayEraseRects(
     for (const el of Array.from(elements)) {
       if (selector === '.reader-running-header' && el.classList.contains('is-hidden')) continue;
       if (selector === '.md-reader-footer-track' && el.classList.contains('is-hidden')) continue;
+      if (selector === '.md-reader-footer-bar' && el.classList.contains('is-hidden')) continue;
       if (!isElementVisuallyShown(el)) continue;
-      const pad = selector === '.md-toast' ? 12 : selector === '.md-reader-footer-thumb' ? 6 : 3;
+      const pad = selector === '.md-toast'
+        ? 12
+        : selector === '.md-reader-footer-thumb'
+          ? 6
+          : (selector === '.md-reader-topbar'
+            || selector === '.reader-page-arrow'
+            || selector === '.md-reader-footer-track'
+            || selector === '.md-reader-footer-history'
+            || selector === '.md-reader-footer-bar')
+            ? 4
+            : 3;
       const local = toLocalStageRect(el.getBoundingClientRect(), stageBounds, stageW, stageH, pad);
       if (local) rawRects.push(local);
     }
@@ -864,7 +878,7 @@ export async function captureNativeStageSnapshot(
 ): Promise<PageSnapshotTexture | null> {
   const valid = () => options.valid?.() !== false
     && document.visibilityState !== 'hidden'
-    && !document.querySelector('dialog[open], [data-reader-sheet-open], .reader-image-preview');
+    && !document.querySelector('dialog[open], [data-reader-sheet-open], .reader-image-preview, .reader-footnote-popover');
   if (!canUseNativeBridge() || nativeCaptureActive || !valid()) return null;
   // 关闭背景后配置已清空，但离场图层仍可能出现在原生截屏里。
   if (stage.querySelector('.custom-background-fade-enter-active, .custom-background-fade-leave-active')) return null;

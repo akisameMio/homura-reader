@@ -7,6 +7,7 @@
    ========================================================================== */
 
 import { buildEpubBaseCss, buildEpubUserOverrideCss, type EpubUserOverrideOptions } from './epubCss.ts';
+import { protectInlineFootnoteMarkers } from './epubFootnotes.ts';
 import { resolveFontStack, resolveLineHeight, resolveReaderMetrics } from './readerLayout.ts';
 import type { Book, ChapterItem, ReaderLayoutConfig, ReaderPage } from '../types.ts';
 
@@ -310,6 +311,7 @@ export function mountEpubScrollChapterDom(
   }
   doc.setAttribute('data-chapter-index', String(chapterIndex));
   doc.innerHTML = shadowHtml || '<p>（本章无正文内容）</p>';
+  protectInlineFootnoteMarkers(doc);
   return doc;
 }
 
@@ -358,6 +360,7 @@ export function mountEpubChapterDom(
 
   doc.setAttribute('data-chapter-index', String(chapterIndex));
   doc.innerHTML = shadowHtml || '<p>（本章无正文内容）</p>';
+  protectInlineFootnoteMarkers(doc);
   if (isMediaOnlyElement(doc)) {
     doc.setAttribute('data-epub-media-only', 'true');
   } else {

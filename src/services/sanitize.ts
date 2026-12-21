@@ -146,6 +146,18 @@ function sanitizeAttributes(el: Element, tagName: string, isSvg: boolean, option
       }
       continue;
     }
+    if (name === 'epub:type') {
+      const safeType = sanitizeClassList(value);
+      el.removeAttribute(attr.name);
+      if (safeType) el.setAttribute('data-epub-type', safeType);
+      continue;
+    }
+    if (name === 'data-epub-type') {
+      const safeType = sanitizeClassList(value);
+      if (safeType) attr.value = safeType;
+      else el.removeAttribute(attr.name);
+      continue;
+    }
     if (name.startsWith('aria-')) continue;
 
     if (name === 'href' || name === 'xlink:href') {

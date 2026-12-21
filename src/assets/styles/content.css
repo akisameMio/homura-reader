@@ -28,6 +28,20 @@
       line-height: 1.6;
     }
     .epub-content { overflow-wrap: anywhere; }
+    .epub-content [data-homura-note-anchor="true"] {
+      display: inline;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      text-indent: 0;
+    }
+    .epub-content :is([data-homura-noteref="true"], [data-homura-note-anchor="true"]),
+    .epub-content :is([data-homura-noteref="true"], [data-homura-note-anchor="true"]) * {
+      white-space: nowrap;
+      word-break: keep-all;
+      overflow-wrap: normal;
+    }
     .epub-content p {
       margin-bottom: 0.75em;
       text-indent: 2em;

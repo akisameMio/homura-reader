@@ -1,6 +1,10 @@
 <template>
   <!-- 阅读器顶栏：通栏书眉，左导航胶囊 / 中书眉与章节 / 右排版与书签胶囊 -->
-  <header class="md-reader-topbar" :aria-label="t('阅读器工具栏')">
+  <header
+    class="md-reader-topbar"
+    :class="{ 'is-manga': reader.currentBook?.type === 'manga' }"
+    :aria-label="t('阅读器工具栏')"
+  >
     <div class="md-reader-topbar-side">
       <div class="md-reader-topbar-group">
         <MdIconButton
@@ -34,6 +38,19 @@
 
     <div class="md-reader-topbar-side is-end">
       <div class="md-reader-topbar-group">
+        <!-- 全屏切换：默认仅 Windows 桌面显示，移动端窗口本身即全屏，不占位 -->
+        <MdIconButton
+          v-if="settings.showFullscreenButton"
+          type="button"
+          preserve-user-activation
+          @click="ui.toggleFullscreen()"
+          class="md-icon-button is-desktop-only"
+          :title="ui.fullscreen ? t('退出全屏 (F)') : t('全屏 (F)')"
+          :aria-label="ui.fullscreen ? t('退出全屏 (F)') : t('全屏 (F)')"
+          :aria-pressed="ui.fullscreen"
+        >
+          <MdIcon :name="ui.fullscreen ? 'fullscreen_exit' : 'fullscreen'" />
+        </MdIconButton>
         <!-- 打开当前书本详情页，所有格式通用 -->
         <MdIconButton
           type="button"
@@ -62,7 +79,7 @@
         </MdIconButton>
         <MdIconButton
           type="button"
-          class="md-icon-button"
+          class="md-icon-button md-reader-topbar-bookmark"
           :class="{ 'is-bookmarked': reader.isCurrentBookmarked }"
           :title="reader.isCurrentBookmarked ? t('移除书签') : t('添加书签')"
           :aria-label="reader.isCurrentBookmarked ? t('移除书签') : t('添加书签')"
@@ -70,19 +87,6 @@
           @click="reader.toggleCurrentBookmark()"
         >
           <MdIcon name="bookmark" :filled="reader.isCurrentBookmarked" />
-        </MdIconButton>
-        <!-- 全屏切换：默认仅 Windows 桌面显示，移动端窗口本身即全屏，不占位 -->
-        <MdIconButton
-          v-if="settings.showFullscreenButton"
-          type="button"
-          preserve-user-activation
-          @click="ui.toggleFullscreen()"
-          class="md-icon-button is-desktop-only"
-          :title="ui.fullscreen ? t('退出全屏 (F)') : t('全屏 (F)')"
-          :aria-label="ui.fullscreen ? t('退出全屏 (F)') : t('全屏 (F)')"
-          :aria-pressed="ui.fullscreen"
-        >
-          <MdIcon :name="ui.fullscreen ? 'fullscreen_exit' : 'fullscreen'" />
         </MdIconButton>
       </div>
     </div>
