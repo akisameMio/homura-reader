@@ -1,0 +1,82 @@
+<script>
+  (function () {
+    var STORAGE_KEY = 'homura_storybook_return';
+    function isAllowedReturnUrl(raw) {
+      if (!raw || typeof raw !== 'string') return false;
+      try {
+        var parsed = new URL(raw);
+        if (parsed.protocol !== 'http:') return false;
+        var host = parsed.hostname;
+        if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return true;
+        var parts = host.split('.');
+        if (parts.length !== 4) return false;
+        var octets = parts.map(function (n) { return /^\d+$/.test(n) ? Number(n) : -1; });
+        if (octets.some(function (n) { return n < 0 || n > 255; })) return false;
+        if (octets[0] === 10) return true;
+        if (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) return true;
+        if (octets[0] === 192 && octets[1] === 168) return true;
+        if (octets[0] === 169 && octets[1] === 254) return true;
+        return false;
+      } catch (err) {
+        return false;
+      }
+    }
+
+    var params = new URLSearchParams(window.location.search);
+    var incoming = params.get('homuraReturn');
+    if (incoming && isAllowedReturnUrl(incoming)) {
+      try {
+        window.sessionStorage.setItem(STORAGE_KEY, incoming);
+      } catch (err) {}
+    }
+
+    var returnUrl = '';
+    try {
+      var saved = window.sessionStorage.getItem(STORAGE_KEY);
+      if (saved && isAllowedReturnUrl(saved)) returnUrl = saved;
+    } catch (err) {}
+    if (!returnUrl) return;
+
+    function mountReturnButton() {
+      if (document.getElementById('homura-storybook-return-btn')) return;
+      var btn = document.createElement('button');
+      btn.id = 'homura-storybook-return-btn';
+      btn.type = 'button';
+      btn.textContent = '← 返回 HOMURA';
+      btn.setAttribute('aria-label', '返回 HOMURA');
+      btn.style.cssText = [
+        'position:fixed',
+        'right:16px',
+        'bottom:calc(env(safe-area-inset-bottom, 0px) + 16px)',
+        'z-index:99999',
+        'display:inline-flex',
+        'align-items:center',
+        'gap:6px',
+        'height:40px',
+        'padding:0 16px',
+        'border:1px solid rgba(108,74,178,0.28)',
+        'border-radius:999px',
+        'background:rgba(108,74,178,0.94)',
+        'color:#FFFFFF',
+        'font:600 13px/1 system-ui,-apple-system,sans-serif',
+        'box-shadow:0 8px 24px -8px rgba(0,0,0,0.38)',
+        'cursor:pointer',
+        'backdrop-filter:blur(10px)',
+        '-webkit-backdrop-filter:blur(10px)'
+      ].join(';');
+      btn.addEventListener('click', function () {
+        try {
+          window.sessionStorage.removeItem(STORAGE_KEY);
+        } catch (err) {}
+        window.location.href = returnUrl;
+      });
+      document.body.appendChild(btn);
+    }
+
+    if (document.body) {
+      mountReturnButton();
+    } else {
+      window.addEventListener('DOMContentLoaded', mountReturnButton, { once: true });
+    }
+  })();
+</script>

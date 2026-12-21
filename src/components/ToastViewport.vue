@@ -1,10 +1,10 @@
 <template>
-  <Teleport to="body">
+  <Teleport to="body" :disabled="inline">
     <div
       ref="viewportRef"
       class="md-toast-viewport"
-      :class="{ 'is-below-reader-topbar': belowReaderTopbar }"
-      :popover="hasPopover ? 'manual' : undefined"
+      :class="{ 'is-inline': inline, 'is-below-reader-topbar': !inline && belowReaderTopbar }"
+      :popover="!inline && hasPopover ? 'manual' : undefined"
       role="region"
       :aria-label="t('系统提示')"
     >
@@ -16,7 +16,7 @@
         @after-leave="onAfterLeave"
       >
         <div
-          v-for="item in toastStore.items"
+          v-for="item in visibleItems"
           :key="item.id"
           class="md-toast"
           :class="[
@@ -33,7 +33,7 @@
           aria-atomic="true"
           @pointerenter="onPointerEnter(item.id, $event)"
           @pointerleave="onPointerLeave(item.id, $event)"
-          @focusin="toastStore.pause(item.id)"
+          @focusin="onFocusIn(item.id)"
           @focusout="onFocusOut(item.id, $event)"
           @pointerdown="onPointerDown(item, $event)"
           @pointermove="onPointerMove(item.id, $event)"
@@ -52,10 +52,19 @@
           <div class="md-toast-body">
             <p class="md-toast-title">{{ item.title }}</p>
             <p v-if="item.description" class="md-toast-desc">{{ item.description }}</p>
+            <div v-if="item.description && item.action" class="md-toast-card-actions">
+              <button
+                type="button"
+                class="md-toast-action"
+                @click="onActionClick(item)"
+              >
+                {{ item.action.label }}
+              </button>
+            </div>
           </div>
-          <div v-if="item.action || item.showClose" class="md-toast-controls">
+          <div v-if="(!item.description && item.action) || item.showClose" class="md-toast-controls">
             <button
-              v-if="item.action"
+              v-if="!item.description && item.action"
               type="button"
               class="md-toast-action"
               @click="onActionClick(item)"
@@ -67,7 +76,7 @@
               type="button"
               class="md-toast-close"
               :aria-label="t('关闭')"
-              @click="toastStore.dismiss(item.id)"
+              @click="onDismissClick(item.id)"
             >
               <MdIcon name="close" :size="16" aria-hidden="true" />
             </button>
@@ -86,17 +95,21 @@
    之上；新 dialog 打开时自动重提层级。不支持 popover 的环境回退 z-index: 65。
    ========================================================================== */
 
-import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import MdIcon from './MdIcon.vue';
 import { useI18n } from '../composables/useI18n.ts';
 import { useToastStore, type ToastRecord, type ToastTone } from '../stores/toast.ts';
 
-defineProps<{
+const props = defineProps<{
   belowReaderTopbar?: boolean;
+  inline?: boolean;
+  previewItems?: ToastRecord[];
 }>();
 
 const { t } = useI18n();
 const toastStore = useToastStore();
+const isPreview = computed(() => props.previewItems !== undefined);
+const visibleItems = computed(() => props.previewItems ?? toastStore.items);
 const viewportRef = shallowRef<HTMLElement | null>(null);
 const draggingId = ref<string | null>(null);
 const hasPopover = typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype;
@@ -126,6 +139,7 @@ function toneIcon(tone: ToastTone): string {
 }
 
 function promoteToTopLayer(force = false) {
+  if (props.inline || isPreview.value) return;
   const el = viewportRef.value;
   if (!el || !hasPopover || toastStore.items.length === 0) return;
   let isOpen = false;
@@ -173,25 +187,40 @@ function onBeforeLeave(el: Element) {
 }
 
 function onAfterLeave() {
+  if (props.inline || isPreview.value) return;
   if (toastStore.items.length === 0) hideFromTopLayer();
 }
 
 function onPointerEnter(id: string, event: PointerEvent) {
+  if (isPreview.value) return;
   if (event.pointerType === 'mouse') toastStore.pause(id);
 }
 
 function onPointerLeave(id: string, event: PointerEvent) {
+  if (isPreview.value) return;
   if (event.pointerType === 'mouse') toastStore.resume(id);
 }
 
+function onFocusIn(id: string) {
+  if (isPreview.value) return;
+  toastStore.pause(id);
+}
+
 function onFocusOut(id: string, event: FocusEvent) {
+  if (isPreview.value) return;
   const current = event.currentTarget as HTMLElement | null;
   const next = event.relatedTarget as Node | null;
   if (current && next && current.contains(next)) return;
   toastStore.resume(id);
 }
 
+function onDismissClick(id: string) {
+  if (isPreview.value) return;
+  toastStore.dismiss(id);
+}
+
 function onActionClick(item: ToastRecord) {
+  if (isPreview.value) return;
   const action = item.action;
   if (!action) return;
   const dismissAfter = action.dismissOnClick !== false;
@@ -216,6 +245,7 @@ function resetSwipe(el: HTMLElement | null) {
 }
 
 function onPointerDown(item: ToastRecord, event: PointerEvent) {
+  if (isPreview.value) return;
   if (!item.dismissible || event.pointerType === 'mouse') return;
   const target = event.target as Element | null;
   if (target?.closest('button')) return;
@@ -289,6 +319,7 @@ watch(
 );
 
 onMounted(() => {
+  if (props.inline || isPreview.value) return;
   if (toastStore.items.length > 0) promoteToTopLayer();
   if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
     dialogObserver = new MutationObserver(mutations => {
@@ -334,6 +365,18 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: center;
   transition: top 220ms var(--md-ease-emphasized);
+}
+
+.md-toast-viewport.is-inline {
+  position: static;
+  inset: auto;
+  width: 100%;
+  padding: 0;
+  pointer-events: auto;
+}
+
+.md-toast-viewport.is-inline .md-toast-stack {
+  width: 100%;
 }
 
 .md-toast-viewport.is-below-reader-topbar {
@@ -397,7 +440,9 @@ onBeforeUnmount(() => {
 
 .md-toast.is-card {
   width: 100%;
-  padding: 10px 12px 10px 14px;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 12px 12px 14px;
   border-radius: 18px;
 }
 
@@ -478,12 +523,21 @@ onBeforeUnmount(() => {
   animation: md-toast-spin 720ms linear infinite;
 }
 
+.md-toast.is-card .md-toast-icon,
+.md-toast.is-card .md-toast-spinner {
+  margin-top: 1px;
+}
+
 .md-toast-body {
   min-width: 0;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.md-toast.is-card .md-toast-body {
+  gap: 4px;
 }
 
 .md-toast-title {
@@ -501,6 +555,8 @@ onBeforeUnmount(() => {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .md-toast-desc {
@@ -516,15 +572,21 @@ onBeforeUnmount(() => {
 }
 
 .md-toast.is-warning .md-toast-desc {
-  color: color-mix(in oklab, var(--md-on-warning-container) 86%, transparent);
+  color: color-mix(in oklab, var(--md-on-warning-container) 76%, transparent);
 }
 
 .md-toast.is-error .md-toast-desc {
-  color: color-mix(in oklab, var(--md-on-error-container) 86%, transparent);
+  color: color-mix(in oklab, var(--md-on-error-container) 76%, transparent);
 }
 
 .md-toast.is-success.is-accent-primary .md-toast-desc {
-  color: color-mix(in oklab, var(--md-on-primary-container) 86%, transparent);
+  color: color-mix(in oklab, var(--md-on-primary-container) 76%, transparent);
+}
+
+.md-toast-card-actions {
+  display: flex;
+  align-items: center;
+  margin-top: 4px;
 }
 
 .md-toast-controls {
@@ -533,6 +595,12 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 2px;
   margin-left: 4px;
+}
+
+.md-toast.is-card .md-toast-controls {
+  margin-top: -4px;
+  margin-right: -2px;
+  margin-left: 2px;
 }
 
 .md-toast-action {
@@ -550,6 +618,11 @@ onBeforeUnmount(() => {
   transition: background-color 160ms var(--md-ease-emphasized);
 }
 
+.md-toast.is-card .md-toast-action {
+  padding: 6px 12px;
+  background: color-mix(in oklab, currentColor 11%, transparent);
+}
+
 .md-toast.is-warning .md-toast-action {
   color: var(--md-warning);
 }
@@ -564,6 +637,10 @@ onBeforeUnmount(() => {
 
 .md-toast-action:focus-visible {
   background: color-mix(in oklab, currentColor 10%, transparent);
+}
+
+.md-toast.is-card .md-toast-action:focus-visible {
+  background: color-mix(in oklab, currentColor 17%, transparent);
 }
 
 .md-toast-close {
@@ -593,6 +670,10 @@ onBeforeUnmount(() => {
 @media (hover: hover) and (pointer: fine) {
   .md-toast-action:hover {
     background: color-mix(in oklab, currentColor 10%, transparent);
+  }
+
+  .md-toast.is-card .md-toast-action:hover {
+    background: color-mix(in oklab, currentColor 17%, transparent);
   }
 
   .md-toast-close:hover {

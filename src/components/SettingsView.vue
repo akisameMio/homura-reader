@@ -1090,9 +1090,7 @@
                   <p v-if="debugNote" class="settings-detail-note">{{ debugNote }}</p>
                 </div>
               </section>
-              <component :is="DevToastPreview" v-if="DevToastPreview" />
-              <component :is="DevFlowPreviews" v-if="DevFlowPreviews" />
-              <component :is="DevSecondaryPreviews" v-if="DevSecondaryPreviews" />
+              <component :is="DevStorybookEntry" v-if="DevStorybookEntry" />
             </template>
           </div>
           </div>
@@ -1328,14 +1326,8 @@ const { isCompact } = useViewport();
 const reader = useReaderStore();
 const readerDefaults = settings.readerDefaults;
 const debugNote = ref('');
-const DevToastPreview = import.meta.env.DEV
-  ? defineAsyncComponent(() => import('./DevToastPreview.vue'))
-  : null;
-const DevFlowPreviews = import.meta.env.DEV
-  ? defineAsyncComponent(() => import('./DevFlowPreviews.vue'))
-  : null;
-const DevSecondaryPreviews = import.meta.env.DEV
-  ? defineAsyncComponent(() => import('./DevSecondaryPreviews.vue'))
+const DevStorybookEntry = import.meta.env.DEV
+  ? defineAsyncComponent(() => import('./DevStorybookEntry.vue'))
   : null;
 
 const transitionOptions = TRANSITION_OPTIONS;

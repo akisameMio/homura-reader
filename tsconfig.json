@@ -26,6 +26,6 @@
     // 允许 `from './foo.js'` 指向 `foo.ts` 源文件（迁移期关键）
     "allowImportingTsExtensions": true
   },
-  "include": ["src/**/*.ts", "src/**/*.js", "src/**/*.vue", "tests/**/*.mjs"],
+  "include": ["src/**/*.ts", "src/**/*.js", "src/**/*.vue", "tests/**/*.mjs", ".storybook/**/*.ts", "stories/**/*.ts", "stories/**/*.vue"],
   "exclude": ["node_modules", "dist", "src-tauri", "public"]
 }

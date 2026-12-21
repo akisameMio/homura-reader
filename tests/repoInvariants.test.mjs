@@ -34,7 +34,7 @@ export function validateStartupWindow(tauriConf, libRs) {
   assert.ok(mainWin, '必须存在 main 窗口配置');
   assert.equal(mainWin.visible, false, '主窗口启动必须保持 visible: false，防止黑屏');
   assert.equal(mainWin.minWidth, 900, '桌面主窗口 minWidth 必须锁在 900');
-  assert.match(libRs, /PageLoadEvent::Finished[\s\S]{0,200}\.show\(\)/, 'lib.rs 必须在 PageLoadEvent::Finished 后调用 window.show()');
+  assert.match(libRs, /PageLoadEvent::Finished[\s\S]{0,320}\.show\(\)/, 'lib.rs 必须在 PageLoadEvent::Finished 后调用 window.show()');
 }
 
 export function validateBootIndexHtml(indexHtml) {

@@ -57,4 +57,5 @@ commands.allow = [
   "export_runtime_logs",
   "storage_stats",
   "capture_page_snapshot",
+  "open_storybook_window",
 ]

@@ -165,7 +165,7 @@ export function buildEpubColumnLayoutCss(geometry: EpubColumnGeometry): string {
   return [
     `.epub-viewport { position: relative; width: ${geometry.width}px; height: ${geometry.height}px; overflow: hidden; contain: layout style paint; }`,
     `.epub-columns { width: ${geometry.width}px; height: ${geometry.height}px; column-width: ${columnWidth}px; column-gap: ${geometry.gap}px; column-fill: auto; -webkit-column-width: ${columnWidth}px; -webkit-column-gap: ${geometry.gap}px; }`,
-    '.epub-end-sentinel { display: inline-block; width: 0; height: 0; overflow: hidden; visibility: hidden; }'
+    '.epub-end-sentinel { display: inline-block; width: 0; height: 0; line-height: 0; font-size: 0; overflow: hidden; visibility: hidden; vertical-align: top; }'
   ].join('\n');
 }
 
@@ -313,6 +313,24 @@ export function mountEpubScrollChapterDom(
   return doc;
 }
 
+/** 判断章节容器是否仅包含图片/SVG 等媒体元素（忽略空白与 SVG title/desc 元文本）。 */
+export function isMediaOnlyElement(root: Element): boolean {
+  if (!root.querySelector('img, svg, image')) return false;
+  const walker = root.ownerDocument.createTreeWalker(root, typeof NodeFilter !== 'undefined' ? NodeFilter.SHOW_TEXT : 4);
+  let node = walker.nextNode();
+  while (node) {
+    const parent = node.parentElement;
+    const tag = (parent?.localName || parent?.tagName || '').toLowerCase();
+    if (tag !== 'title' && tag !== 'desc' && tag !== 'style' && tag !== 'script' && !parent?.closest('.epub-end-sentinel')) {
+      if ((node.textContent || '').replace(/[\s\u00a0\u200b-\u200d\ufeff]+/g, '').length > 0) {
+        return false;
+      }
+    }
+    node = walker.nextNode();
+  }
+  return true;
+}
+
 /** 在指定 ShadowRoot 内挂载（或复用）视口、列流与 .epub-doc 正文容器。 */
 export function mountEpubChapterDom(
   shadowRoot: ShadowRoot,
@@ -340,6 +358,11 @@ export function mountEpubChapterDom(
 
   doc.setAttribute('data-chapter-index', String(chapterIndex));
   doc.innerHTML = shadowHtml || '<p>（本章无正文内容）</p>';
+  if (isMediaOnlyElement(doc)) {
+    doc.setAttribute('data-epub-media-only', 'true');
+  } else {
+    doc.removeAttribute('data-epub-media-only');
+  }
   if (includeSentinel) {
     const sentinel = owner.createElement('span');
     sentinel.className = 'epub-end-sentinel';
@@ -371,6 +394,61 @@ export function resolveEpubUserOptions(
   };
 }
 
+/** 过滤真实布局下没有任何可见文字或媒体元素的空栏（无真实布局时保留全部栏）。 */
+export function resolveNonEmptyColumns(
+  doc: Element,
+  columns: Element,
+  columnCount: number,
+  geometry: EpubColumnGeometry
+): number[] {
+  const colsRect = columns.getBoundingClientRect();
+  const hasRealLayout = geometry.vertical ? colsRect.height > 0 : colsRect.width > 0;
+  const all = Array.from({ length: columnCount }, (_, i) => i);
+  if (!hasRealLayout || columnCount <= 1) return all;
+
+  const baseStart = geometry.vertical ? colsRect.top : colsRect.left;
+  const occupied = new Set<number>();
+
+  const markRect = (rect: DOMRect | DOMRectReadOnly | null | undefined) => {
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const rawStart = (geometry.vertical ? rect.top : rect.left) - baseStart;
+    const rawEnd = (geometry.vertical ? rect.bottom : rect.right) - baseStart;
+    if (rawEnd <= COLUMN_EXTENT_EPSILON) return;
+    const startCol = Math.max(0, Math.min(columnCount - 1, Math.floor((rawStart + COLUMN_EXTENT_EPSILON) / geometry.stride)));
+    const endCol = Math.max(startCol, Math.min(columnCount - 1, Math.floor((rawEnd - COLUMN_EXTENT_EPSILON) / geometry.stride)));
+    for (let col = startCol; col <= endCol; col++) {
+      occupied.add(col);
+    }
+  };
+
+  doc.querySelectorAll('img, svg, image, video, canvas, hr, table, iframe').forEach(el => {
+    markRect(el.getBoundingClientRect());
+  });
+
+  if (typeof doc.ownerDocument?.createRange === 'function') {
+    const walker = doc.ownerDocument.createTreeWalker(doc, typeof NodeFilter !== 'undefined' ? NodeFilter.SHOW_TEXT : 4);
+    let node = walker.nextNode();
+    while (node) {
+      const parent = node.parentElement;
+      const tag = (parent?.localName || parent?.tagName || '').toLowerCase();
+      if (tag !== 'title' && tag !== 'desc' && tag !== 'style' && tag !== 'script' && !parent?.closest('.epub-end-sentinel')) {
+        if ((node.textContent || '').replace(/[\s\u00a0\u200b-\u200d\ufeff]+/g, '').length > 0) {
+          const range = doc.ownerDocument.createRange();
+          range.selectNodeContents(node);
+          const rects = typeof range.getClientRects === 'function' ? range.getClientRects() : [];
+          for (const rect of Array.from(rects)) {
+            markRect(rect);
+          }
+        }
+      }
+      node = walker.nextNode();
+    }
+  }
+
+  if (occupied.size === 0) return [0];
+  return Array.from(occupied).sort((a, b) => a - b);
+}
+
 /** 测量单章在 CSS Multi-column 下的总栏数，并收集每个带 id 锚点所在的栏索引。 */
 export function measureEpubChapterColumns(
   book: Book,
@@ -379,7 +457,7 @@ export function measureEpubChapterColumns(
   measurer: HTMLElement,
   geometry: EpubColumnGeometry,
   userOptions: EpubUserOverrideOptions
-): { columnCount: number; anchorsByColumn: Map<number, string[]> } {
+): { columnCount: number; columnIndices: number[]; anchorsByColumn: Map<number, string[]> } {
   const host = measurer.ownerDocument.createElement('div');
   host.style.cssText = `position:relative;width:${geometry.width}px;height:${geometry.height}px;overflow:hidden;`;
   host.style.setProperty('--reader-flow-height', `${geometry.height}px`);
@@ -403,7 +481,8 @@ export function measureEpubChapterColumns(
     extent = Math.max(columns.scrollWidth, sentinelSpan, geometry.width);
   }
 
-  const columnCount = Math.max(1, Math.ceil((extent + geometry.gap - COLUMN_EXTENT_EPSILON) / geometry.stride));
+  const rawColumnCount = Math.max(1, Math.ceil((extent + geometry.gap - COLUMN_EXTENT_EPSILON) / geometry.stride));
+  const columnIndices = resolveNonEmptyColumns(doc, columns, rawColumnCount, geometry);
 
   // 记录各带 id 锚点对应的栏索引，供目录/脚注跳转 O(1) 定位
   const anchorsByColumn = new Map<number, string[]>();
@@ -412,11 +491,12 @@ export function measureEpubChapterColumns(
   doc.querySelectorAll<HTMLElement>('[id]').forEach(el => {
     const id = el.id;
     if (!id) return;
-    let col = 0;
+    let col = columnIndices[0] ?? 0;
     if (hasRealLayout) {
       const rect = el.getBoundingClientRect();
       const offset = (geometry.vertical ? rect.top : rect.left) - baseStart;
-      col = Math.max(0, Math.min(columnCount - 1, Math.floor((offset + COLUMN_EXTENT_EPSILON) / geometry.stride)));
+      const rawCol = Math.max(0, Math.min(rawColumnCount - 1, Math.floor((offset + COLUMN_EXTENT_EPSILON) / geometry.stride)));
+      col = columnIndices.includes(rawCol) ? rawCol : (columnIndices.find(c => c >= rawCol) ?? columnIndices[columnIndices.length - 1] ?? 0);
     }
     let list = anchorsByColumn.get(col);
     if (!list) {
@@ -427,7 +507,7 @@ export function measureEpubChapterColumns(
   });
 
   measurer.innerHTML = '';
-  return { columnCount, anchorsByColumn };
+  return { columnCount: columnIndices.length, columnIndices, anchorsByColumn };
 }
 
 function computeEpubColumnMetrics(layoutConfig: ReaderLayoutConfig) {
@@ -499,7 +579,7 @@ export function createEpubColumnPaginator(
     if (!chapter || chapter.chmLazy) return;
     if (chapterPages[chapterIndex]) return chapterPages[chapterIndex]!;
     const title = chapter.title || `第 ${chapterIndex + 1} 章`;
-    const { columnCount, anchorsByColumn } = measureEpubChapterColumns(
+    const { columnIndices, anchorsByColumn } = measureEpubChapterColumns(
       book,
       chapter,
       chapterIndex,
@@ -508,14 +588,15 @@ export function createEpubColumnPaginator(
       userOptions
     );
     const pages: EpubColumnPageEntry[] = [];
-    for (let col = 0; col < columnCount; col++) {
+    for (let i = 0; i < columnIndices.length; i++) {
+      const col = columnIndices[i];
       const anchors = anchorsByColumn.get(col);
       pages.push({
         type: 'epub-column',
         title,
         chapterIndex,
         columnIndex: col,
-        pageNumber: col + 1,
+        pageNumber: i + 1,
         ...(anchors?.length ? { anchorIds: anchors } : {})
       });
     }

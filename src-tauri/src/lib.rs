@@ -11,6 +11,7 @@ mod backgrounds;
 mod chm_archive;
 mod cover_thumb;
 mod desktop_archive;
+mod dev_storybook;
 mod log_export;
 mod metadata_store;
 mod mobi_parser;
@@ -115,6 +116,7 @@ pub fn run() {
         .manage(chm_archive::ChmArchiveState::default())
         .manage(native_reference::NativeReferenceState::default())
         .manage(metadata_store::MetadataState::default())
+        .manage(dev_storybook::StorybookDevState::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -182,6 +184,7 @@ pub fn run() {
             backgrounds::resolve_background,
             backgrounds::delete_background,
             page_snapshot::capture_page_snapshot,
+            dev_storybook::open_storybook_window,
         ])
         .setup(|app| {
             #[cfg(desktop)]
@@ -206,6 +209,9 @@ pub fn run() {
             {
                 if payload.event() == tauri::webview::PageLoadEvent::Finished {
                     let window = webview.window();
+                    if window.label() != "main" {
+                        return;
+                    }
                     let position = window_state::position_before_show(&window);
                     if let Err(err) = window.show() {
                         eprintln!("显示主窗口失败: {err}");
@@ -225,6 +231,11 @@ pub fn run() {
                 if let Some(window) = app.get_webview_window("main") {
                     window_state::save_current(&window);
                 }
+                app.state::<dev_storybook::StorybookDevState>().cleanup();
+            }
+            #[cfg(desktop)]
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<dev_storybook::StorybookDevState>().cleanup();
             }
             #[cfg(not(desktop))]
             let _ = (app, event);

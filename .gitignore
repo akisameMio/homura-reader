@@ -11,4 +11,5 @@ src-tauri/gen/
 .DS_Store
 .playwright-mcp/
 /HOMURA-test.exe
+storybook-static/
 
