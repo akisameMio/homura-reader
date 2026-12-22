@@ -1,7 +1,7 @@
 /* ============================================================================
    HOMURA · 原生元数据后端
    ----------------------------------------------------------------------------
-   桌面与 Android 的 Tauri 包把书目、书库与阅读进度镜像到 SQLite；封面仍以
+   桌面与 Android 的 Tauri 包把书目、合集与阅读进度镜像到 SQLite；封面仍以
    Blob 形式随记录一起写入。IndexedDB 始终是完整兜底，这里只负责数据形状
    转换与原生命令调用，不决定何时回退。
    ========================================================================== */
@@ -89,7 +89,7 @@ function normalizeBook(record: unknown): BookMetadata {
 
 function normalizeCollection(record: unknown): Collection {
   const rec = record as Record<string, unknown> | null;
-  if (typeof rec?.id !== 'string') throw invalidResponse('SQLite 中存在无效书库');
+  if (typeof rec?.id !== 'string') throw invalidResponse('SQLite 中存在无效合集');
   return {
     id: rec.id,
     title: String(rec.title || ''),
@@ -152,7 +152,7 @@ export async function loadNativeMetadata() {
     revision: result.initialized && typeof result.revision === 'string' ? result.revision : null,
     initialized: !!result.initialized,
     books: requireArray(result.books, '书目').map(normalizeBook),
-    collections: requireArray(result.collections, '书库').map(normalizeCollection),
+    collections: requireArray(result.collections, '合集').map(normalizeCollection),
     progress: requireArray(result.progress, '阅读进度').filter((record): record is ReadingProgress =>
       !!record && typeof record === 'object' && 'id' in record && typeof record.id === 'string'
     )

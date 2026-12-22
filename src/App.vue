@@ -161,7 +161,7 @@
   <SystemDialog
     v-if="!isCompact && (bookDetailOpen || collectionDetailOpen || ui.readerBookDetailOpen)"
     :open="!!pendingShelfDialog"
-    :title="pendingShelfDialog?.title || t('书库管理')"
+    :title="pendingShelfDialog?.title || t('合集管理')"
     :icon="shelfSystemIcon"
     :shape="shelfSystemShape"
     :tone="pendingShelfDialog?.kind === 'confirm' && pendingShelfDialog?.intent === 'delete' ? 'danger' : 'default'"
@@ -1196,17 +1196,17 @@ function backToImportMenu() {
 async function createCollection() {
   const parentId = activeCollection.value?.id;
   const title = await askShelfDialog({
-    kind: 'name', title: t('新建书库'),
+    kind: 'name', title: t('新建合集'),
     returnToImportMenu: true,
-    initialName: availableCollectionName(t('新建书库'), shelf.collections, parentId),
+    initialName: availableCollectionName(t('新建合集'), shelf.collections, parentId),
     validate: name => collectionNameError(name, shelf.collections, null, parentId)
   });
   if (title === null) return;
   try {
     await shelf.createCollection(title, parentId);
-    toast.success(t('已创建书库'));
+    toast.success(t('已创建合集'));
   } catch (err) {
-    toast.error(err?.message || t('新建书库失败，请重试'));
+    toast.error(err?.message || t('新建合集失败，请重试'));
     console.warn('[HOMURA] 新建书库失败', err);
   }
 }
@@ -1217,16 +1217,16 @@ async function renameActiveCollection() {
   const title = await askShelfDialog({
     kind: 'name',
     intent: 'rename',
-    title: t('重命名书库'),
+    title: t('重命名合集'),
     initialName: item.title,
     validate: name => collectionNameError(name, shelf.collections, item.id, item.parentId)
   });
   if (title === null) return;
   try {
     await shelf.renameCollection(item.id, title);
-    toast.success(t('已重命名书库'));
+    toast.success(t('已重命名合集'));
   } catch (err) {
-    toast.error(err?.message || t('重命名书库失败，请重试'), { id: 'collection-rename-error' });
+    toast.error(err?.message || t('重命名合集失败，请重试'), { id: 'collection-rename-error' });
     console.warn('[HOMURA] 重命名书库失败', err);
   }
 }

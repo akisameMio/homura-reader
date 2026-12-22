@@ -26,7 +26,7 @@ test('恢复时兼容旧 name 字段，缺失名称才回退为未命名书库',
     { id: 'a', name: '旧书库', bookIds: [] },
     { id: 'b', bookIds: [] }
   ], []);
-  assert.deepEqual(restored.map(item => item.title), ['旧书库', '未命名书库']);
+  assert.deepEqual(restored.map(item => item.title), ['旧书库', '未命名合集']);
 });
 
 test('直接归属按完整目录路径分组，保留同名子目录', () => {

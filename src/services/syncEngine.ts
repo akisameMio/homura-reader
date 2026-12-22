@@ -88,7 +88,7 @@ function project(snapshot: SyncLocalSnapshot): Baseline {
   const baseline = emptyBaseline();
   const memberships = new Map<string, string>();
   for (const item of snapshot.collections) {
-    baseline.collections[item.id] = { title: item.title || item.name || '未命名书库', createdAt: item.createdAt || 0 };
+    baseline.collections[item.id] = { title: item.title || item.name || '未命名合集', createdAt: item.createdAt || 0 };
     for (const id of item.bookIds) if (!memberships.has(id)) memberships.set(id, item.id);
   }
   const progress = new Map(snapshot.progress.map(item => [String(item.id), item]));

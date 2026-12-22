@@ -231,9 +231,9 @@ export function useImporter() {
     }
     if (plan.bookCount < 2 || !offerCollection || targetId) return importIntoCurrent();
     const create = await askShelfDialog({
-      kind: 'folder', title: t('为导入内容创建书库？'),
+      kind: 'folder', title: t('为导入内容创建合集？'),
       bookCount: plan.bookCount,
-      message: t('检测到 {0} 本作品。可以{1}，也可以直接导入。', { 0: plan.bookCount, 1: t('将这批作品放进一个新书库') })
+      message: t('检测到 {0} 本作品。可以{1}，也可以直接导入。', { 0: plan.bookCount, 1: t('将这批作品放进一个新合集') })
     });
     if (create === null) return [];
     if (!create) return importIntoCurrent();
@@ -244,7 +244,7 @@ export function useImporter() {
       const message = group.path ? t('目录：{0} · {1} 本作品', { 0: group.path, 1: group.bookCount }) : t('{0} 本作品', { 0: group.bookCount });
       const title = await askShelfDialog({
         kind: 'name',
-        title: t('创建导入书库'),
+        title: t('创建导入合集'),
         message,
         initialName: availableCollectionName(group.title, reserved),
         validate: (name: string) => collectionNameError(name, reserved)
@@ -257,7 +257,7 @@ export function useImporter() {
     for (const group of groups) {
       const ids = await importFiles(group.files, {
         targetId: '',
-        targetLabel: t('新建书库「{0}」', { 0: group.title })
+        targetLabel: t('新建合集「{0}」', { 0: group.title })
       });
       if (!ids.length) continue;
       savedIds.push(...ids);

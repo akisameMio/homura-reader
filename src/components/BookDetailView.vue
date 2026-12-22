@@ -113,11 +113,11 @@
                       class="book-detail-tonal-btn"
                       type="button"
                       :disabled="busy"
-                      :title="t('移动到书库')"
+                      :title="t('移动到合集')"
                       @click="moveBook"
                     >
                       <MdIcon name="folder_open" :size="18" />
-                      <span>{{ t('移动到书库') }}</span>
+                      <span>{{ t('移动到合集') }}</span>
                     </button>
 
                     <div ref="moreMenuWrapEl" class="book-detail-more-wrap">
@@ -381,7 +381,7 @@
               aria-labelledby="book-siblings-title"
             >
               <div class="book-detail-section-head">
-                <h2 id="book-siblings-title">{{ currentCollection.title || t('同书库分卷') }}</h2>
+                <h2 id="book-siblings-title">{{ currentCollection.title || t('同合集分卷') }}</h2>
                 <span class="book-detail-count-pill">{{ t('{0} 本', { 0: siblingBooks.length }) }}</span>
               </div>
 
@@ -485,39 +485,29 @@
     @opened="focusEditTitle"
   >
     <form class="book-detail-edit-form" @submit.prevent="saveBookInfo">
-      <div class="md-mobile-sheet-card is-padded">
-        <div class="md-mobile-sheet-field-head">
-          <label for="mobile-book-detail-edit-title" class="md-mobile-sheet-field-label">{{ t('书名') }}</label>
-          <span class="md-mobile-sheet-field-count md-mobile-sheet-hint">{{ editTitle.length }} / 200</span>
-        </div>
-        <input
-          id="mobile-book-detail-edit-title"
-          ref="editTitleEl"
-          v-model="editTitle"
-          class="md-mobile-sheet-field"
-          type="text"
-          maxlength="200"
-          autocomplete="off"
-          :placeholder="t('输入书名')"
-          :disabled="busy"
-        />
-      </div>
-      <div class="md-mobile-sheet-card is-padded">
-        <div class="md-mobile-sheet-field-head">
-          <label for="mobile-book-detail-edit-author" class="md-mobile-sheet-field-label">{{ t('作者') }}</label>
-          <span class="md-mobile-sheet-field-count md-mobile-sheet-hint">{{ editAuthor.length }} / 120</span>
-        </div>
-        <input
-          id="mobile-book-detail-edit-author"
-          v-model="editAuthor"
-          class="md-mobile-sheet-field"
-          type="text"
-          maxlength="120"
-          autocomplete="off"
-          :placeholder="t('输入作者（可选）')"
-          :disabled="busy"
-        />
-      </div>
+      <MdTextField
+        id="mobile-book-detail-edit-title"
+        ref="editTitleEl"
+        v-model="editTitle"
+        :label="t('书名')"
+        type="text"
+        maxlength="200"
+        show-count
+        autocomplete="off"
+        :placeholder="t('输入书名')"
+        :disabled="busy"
+      />
+      <MdTextField
+        id="mobile-book-detail-edit-author"
+        v-model="editAuthor"
+        :label="t('作者')"
+        type="text"
+        maxlength="120"
+        show-count
+        autocomplete="off"
+        :placeholder="t('输入作者（可选）')"
+        :disabled="busy"
+      />
       <button type="submit" hidden tabindex="-1" aria-hidden="true"></button>
     </form>
     <template #footer>
@@ -543,40 +533,29 @@
     @primary="saveBookInfo"
   >
     <form class="book-detail-edit-form" @submit.prevent="saveBookInfo">
-      <div class="md-mobile-sheet-card is-padded">
-        <div class="md-mobile-sheet-field-head">
-          <label for="book-detail-edit-title" class="md-mobile-sheet-field-label">{{ t('书名') }}</label>
-          <span class="md-mobile-sheet-field-count md-mobile-sheet-hint">{{ editTitle.length }} / 200</span>
-        </div>
-        <input
-          id="book-detail-edit-title"
-          ref="editTitleEl"
-          v-model="editTitle"
-          class="md-mobile-sheet-field"
-          type="text"
-          maxlength="200"
-          autofocus
-          autocomplete="off"
-          :placeholder="t('输入书名')"
-          :disabled="busy"
-        />
-      </div>
-      <div class="md-mobile-sheet-card is-padded">
-        <div class="md-mobile-sheet-field-head">
-          <label for="book-detail-edit-author" class="md-mobile-sheet-field-label">{{ t('作者') }}</label>
-          <span class="md-mobile-sheet-field-count md-mobile-sheet-hint">{{ editAuthor.length }} / 120</span>
-        </div>
-        <input
-          id="book-detail-edit-author"
-          v-model="editAuthor"
-          class="md-mobile-sheet-field"
-          type="text"
-          maxlength="120"
-          autocomplete="off"
-          :placeholder="t('输入作者（可选）')"
-          :disabled="busy"
-        />
-      </div>
+      <MdTextField
+        id="book-detail-edit-title"
+        ref="editTitleEl"
+        v-model="editTitle"
+        :label="t('书名')"
+        type="text"
+        maxlength="200"
+        show-count
+        autocomplete="off"
+        :placeholder="t('输入书名')"
+        :disabled="busy"
+      />
+      <MdTextField
+        id="book-detail-edit-author"
+        v-model="editAuthor"
+        :label="t('作者')"
+        type="text"
+        maxlength="120"
+        show-count
+        autocomplete="off"
+        :placeholder="t('输入作者（可选）')"
+        :disabled="busy"
+      />
       <button type="submit" hidden tabindex="-1" aria-hidden="true"></button>
     </form>
   </SystemDialog>
@@ -706,6 +685,7 @@ import {
 } from '../services/tocTree.ts';
 import M3Shape from './M3Shape.vue';
 import MdIcon from './MdIcon.vue';
+import MdTextField from './MdTextField.vue';
 import DesktopScrollbar from './DesktopScrollbar.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import SystemDialog from './SystemDialog.vue';
@@ -1058,7 +1038,7 @@ const heroCoverEl = shallowRef<HTMLElement | null>(null);
 const moreMenuWrapEl = shallowRef<HTMLElement | null>(null);
 const moreBtnEl = shallowRef<HTMLButtonElement | null>(null);
 const coverInput = shallowRef<HTMLInputElement | null>(null);
-const editTitleEl = shallowRef<HTMLInputElement | null>(null);
+const editTitleEl = shallowRef<InstanceType<typeof MdTextField> | null>(null);
 
 const readerOverlay = ref(false);
 const readerOverlayLeaving = ref(false);
@@ -1463,8 +1443,8 @@ function focusEditTitle() {
 
 function startEditInfo() {
   if (!book.value || busy.value) return;
-  editTitle.value = book.value.title ?? '';
-  editAuthor.value = book.value.author ?? '';
+  editTitle.value = (book.value.title ?? '').trim();
+  editAuthor.value = (book.value.author ?? '').replace(/[\r\n]+/g, ' ').trim();
   editingInfo.value = true;
   if (!isCompact.value) focusEditTitle();
 }
@@ -1498,7 +1478,7 @@ function moveBook() {
         const count = (shelf.branchBooks.get(collection.id) ?? []).length;
         return {
           value: collection.id,
-          title: collection.title || t('未命名书库'),
+          title: collection.title || t('未命名合集'),
           subtitle: parentPath || undefined,
           collectionId: collection.id,
           bookCount: count,
@@ -1509,14 +1489,14 @@ function moveBook() {
       options.unshift({
         value: '',
         title: t('书架首页'),
-        subtitle: t('移出当前书库'),
+        subtitle: t('移出当前合集'),
         icon: 'local_library',
         kind: 'home'
       });
     }
     const destination = await askShelfDialog({
       kind: 'move',
-      title: t('移动到书库'),
+      title: t('移动到合集'),
       message: item.title,
       moveBookIds: [item.id],
       currentCollectionTitle: current?.title || undefined,
@@ -1525,8 +1505,8 @@ function moveBook() {
     });
     if (typeof destination === 'string') {
       await shelf.moveBooks([item.id], destination || null);
-      const targetTitle = destination ? (shelf.collectionsById.get(destination)?.title || t('未命名书库')) : '';
-      toast.success(destination ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出书库'));
+      const targetTitle = destination ? (shelf.collectionsById.get(destination)?.title || t('未命名合集')) : '';
+      toast.success(destination ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出合集'));
     }
   });
 }
@@ -1991,7 +1971,7 @@ defineExpose({
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 14px;
 }
 
 .book-detail-edit-input {
@@ -2174,35 +2154,36 @@ defineExpose({
 
 .book-detail-menu {
   position: absolute;
-  top: calc(100% + 10px);
+  top: calc(100% + 8px);
   right: 0;
   z-index: 20;
-  min-width: 216px;
-  padding: 6px;
-  border-radius: 20px;
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 156px;
+  padding: 5px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
   background: var(--md-surface);
-  box-shadow:
-    0 4px 12px -4px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent),
-    0 14px 32px -10px color-mix(in oklab, var(--md-shadow-color-soft) 28%, transparent);
+  box-shadow: 0 4px 16px -4px color-mix(in oklab, var(--md-shadow-color-soft) 12%, transparent);
 }
 
 .book-detail-menu-divider {
   height: 1px;
-  margin: 5px 10px;
+  margin: 2px 8px;
   background: color-mix(in oklab, var(--md-outline-variant) 45%, transparent);
 }
 
 .book-detail-menu-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  min-height: 40px;
-  padding: 8px 12px;
-  border-radius: 13px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 12px;
   color: var(--md-on-surface);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 520;
   text-align: start;
   white-space: nowrap;
@@ -2217,6 +2198,7 @@ defineExpose({
 }
 
 .book-detail-menu-hint {
+  margin-inline-start: 12px;
   font-size: 12px;
   color: var(--md-on-surface-variant);
 }

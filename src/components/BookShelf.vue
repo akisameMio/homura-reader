@@ -19,7 +19,7 @@
       :includes-collections="!!selectedCollectionIds.length"
       :all-selected="allSelected"
       :select-all-disabled="!canSelect || busy"
-      :move-label="currentCollection ? t('移出书库') : t('移入书库')"
+      :move-label="currentCollection ? t('移出合集') : t('移入合集')"
       :move-disabled="!selectedIds.length || (!currentCollection && !!selectedCollectionIds.length) || busy"
       :delete-label="favoritesOnly ? t('取消收藏') : t('删除')"
       :delete-disabled="(!selectedIds.length && !selectedCollectionIds.length) || busy"
@@ -30,7 +30,7 @@
       @cancel="closeSelection"
     />
   </Teleport>
-  <section ref="gridRef" class="md-shelf-grid relative" :aria-label="favoritesOnly ? t('收藏内容') : currentCollection ? t('书库：{0}', { 0: currentCollection.title }) : t('书架内容')" @contextmenu="onShelfContextMenu" @keydown="onShelfKeydown" @pointerdown="onSwipePointerDown" @touchstart.passive="onBookTouchStart">
+  <section ref="gridRef" class="md-shelf-grid relative" :aria-label="favoritesOnly ? t('收藏内容') : currentCollection ? t('合集：{0}', { 0: currentCollection.title }) : t('书架内容')" @contextmenu="onShelfContextMenu" @keydown="onShelfKeydown" @pointerdown="onSwipePointerDown" @touchstart.passive="onBookTouchStart">
     <CollectionCard v-for="collection in displayCollections" :key="collection.id" :collection="collection" :books="booksForCollection(collection)" :sort-key="sortKey" :touch-over="touchDrag.overId === collection.id" :selecting="selecting" :selected="selectedCollectionIds.includes(collection.id)" @open="openCollection" @toggle="toggleCollection" @move="moveDropped" />
     <BookCard v-for="book in renderedBooks" :key="book.id" :book="book" :progress="shelf.progressInfoFor(book.id) ?? undefined" :selecting="selecting" :selected="selectedIds.includes(book.id)" :dragging="touchDrag.active && touchDrag.ids.includes(book.id)" @open="openBook" @drag="onBookDrag" />
     <template v-if="!selecting">
@@ -115,8 +115,8 @@ const selectionCount = computed(() => selectedIds.value.length + selectedCollect
 const emptyShelfHint = computed(() => {
   if (props.hasFilter) return t('没有符合条件的作品，换个关键词或筛选试试');
   if (props.favoritesOnly) return t('还没有收藏的书，在阅读器中点亮星星即可收藏');
-  if (currentCollection.value) return isTouch.value ? t('书库还是空的，可长按主页封面后移入书库') : t('书库还是空的，可从主页拖入书本，或多选后移入书库');
-  return t('书库还是空的，可从主页拖入书本，或多选后移入书库');
+  if (currentCollection.value) return isTouch.value ? t('合集还是空的，可长按主页封面后移入合集') : t('合集还是空的，可从主页拖入书本，或多选后移入合集');
+  return t('合集还是空的，可从主页拖入书本，或多选后移入合集');
 });
 
 const TOUCH_DRAG_DELAY = 420;
@@ -254,7 +254,7 @@ async function perform(action: () => unknown) {
     await action();
   } catch (err) {
     console.warn('[HOMURA] 书库操作失败', err);
-    toast.error((err as Error)?.message || t('书库操作失败，请重试'), { id: 'shelf-action-error' });
+    toast.error((err as Error)?.message || t('合集操作失败，请重试'), { id: 'shelf-action-error' });
   } finally {
     busy.value = false;
   }
@@ -270,7 +270,7 @@ async function chooseDestination() {
       const count = (shelf.branchBooks.get(item.id) ?? []).length;
       return {
         value: item.id,
-        title: item.title || t('未命名书库'),
+        title: item.title || t('未命名合集'),
         subtitle: parentPath || undefined,
         collectionId: item.id,
         bookCount: count,
@@ -279,7 +279,7 @@ async function chooseDestination() {
     });
   const target = await askShelfDialog({
     kind: 'move',
-    title: t('移入书库'),
+    title: t('移入合集'),
     message: t('将选中的 {0} 本书移动到：', { 0: selectedIds.value.length }),
     moveBookIds: [...selectedIds.value],
     allowCreateCollection: true,
@@ -303,7 +303,7 @@ async function deleteSelected() {
   if (bookCount) changes.push(t('删除选中的 {0} 本作品、应用内存档与阅读记录', { 0: bookCount }));
   if (collectionCount) {
     const hasChildren = shelf.collections.some(item => item.parentId && selectedCollectionIds.value.includes(item.parentId));
-    changes.push(t(hasChildren ? '删除选中的 {0} 个书库（直接收录的作品移回主页，子书库提升一级）' : '删除选中的 {0} 个书库（书库内作品会移回主页）', { 0: collectionCount }));
+    changes.push(t(hasChildren ? '删除选中的 {0} 个合集（直接收录的作品移回主页，子合集提升一级）' : '删除选中的 {0} 个合集（合集内作品会移回主页）', { 0: collectionCount }));
   }
   const confirmed = await askShelfDialog({
     kind: 'confirm',
@@ -312,7 +312,7 @@ async function deleteSelected() {
     title: removingFavorites
       ? t('取消收藏')
       : collectionCount && !bookCount
-        ? t('删除书库')
+        ? t('删除合集')
         : bookCount && !collectionCount
           ? t('删除书本')
           : t('删除所选内容'),
@@ -358,7 +358,7 @@ async function deleteSelected() {
     } else if (bookIds.length && collectionIds.length) {
       toast.success(t('已删除所选内容'));
     } else if (collectionIds.length) {
-      toast.success(t('已删除 {0} 个书库', { 0: collectionIds.length }));
+      toast.success(t('已删除 {0} 个合集', { 0: collectionIds.length }));
     } else if (bookIds.length) {
       toast.success(t('已删除 {0} 本作品', { 0: bookIds.length }));
     }
@@ -368,9 +368,9 @@ async function deleteSelected() {
 async function moveSelected(target: string | null) {
   await perform(async () => {
     await shelf.moveBooks(selectedIds.value, target);
-    const targetTitle = target ? (shelf.collectionsById.get(target)?.title || t('未命名书库')) : '';
+    const targetTitle = target ? (shelf.collectionsById.get(target)?.title || t('未命名合集')) : '';
     closeSelection();
-    toast.success(target ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出书库'));
+    toast.success(target ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出合集'));
   });
 }
 
@@ -383,9 +383,9 @@ function onBookDrag(event: DragEvent, id: string) {
 async function moveDropped(ids: string[], target: string | null) {
   await perform(async () => {
     await shelf.moveBooks(ids, target);
-    const targetTitle = target ? (shelf.collectionsById.get(target)?.title || t('未命名书库')) : '';
+    const targetTitle = target ? (shelf.collectionsById.get(target)?.title || t('未命名合集')) : '';
     closeSelection();
-    toast.success(target ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出书库'));
+    toast.success(target ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出合集'));
   });
 }
 

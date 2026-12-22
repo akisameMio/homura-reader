@@ -1,15 +1,18 @@
 <template>
   <form v-if="request" ref="formRef" class="shelf-dialog-content" @submit.prevent="onFormSubmit">
     <template v-if="request.kind === 'name'">
-      <div class="md-mobile-sheet-card is-padded">
-        <div class="md-mobile-sheet-field-head">
-          <label for="mobile-collection-name" class="md-mobile-sheet-field-label">{{ t('书库名称') }}</label>
-          <span class="md-mobile-sheet-field-count md-mobile-sheet-hint">{{ name.length }} / 80</span>
-        </div>
-        <input id="mobile-collection-name" ref="nameInput" v-model="name" class="md-mobile-sheet-field"
-          maxlength="80" autocomplete="off" :placeholder="t('请输入书库名称')"
-          :aria-invalid="!!displayError" :aria-describedby="displayError ? 'mobile-collection-name-error' : undefined" />
-        <p v-if="displayError" id="mobile-collection-name-error" role="alert" class="md-mobile-sheet-field-error">{{ t(displayError) }}</p>
+      <div class="shelf-dialog-name-field">
+        <MdTextField
+          id="mobile-collection-name"
+          ref="nameInput"
+          v-model="name"
+          :label="t('合集名称')"
+          maxlength="80"
+          show-count
+          autocomplete="off"
+          :placeholder="t('请输入合集名称')"
+          :error="displayError ? t(displayError) : undefined"
+        />
       </div>
       <div v-if="request.message" class="md-mobile-sheet-card md-mobile-sheet-notice">
         <MdIcon name="folder" /><span class="md-mobile-sheet-copy"><small>{{ request.message }}</small></span>
@@ -59,7 +62,7 @@
           <small class="move-context-sub">{{ moveContextSubtitle }}</small>
         </div>
       </div>
-      <p v-else class="md-mobile-sheet-label shelf-dialog-move-label" :title="request.message || undefined">{{ request.message || t('选择目标书库') }}</p>
+      <p v-else class="md-mobile-sheet-label shelf-dialog-move-label" :title="request.message || undefined">{{ request.message || t('选择目标合集') }}</p>
 
       <!-- 目标书库富信息列表 -->
       <div v-if="request.options?.length" class="md-mobile-sheet-card move-target-list">
@@ -95,9 +98,9 @@
         </button>
       </div>
       <div v-else-if="!request.allowCreateCollection" class="md-mobile-sheet-card">
-        <p class="md-mobile-sheet-notice md-mobile-sheet-hint">{{ t('暂无其他书库，请先新建书库。') }}</p>
+        <p class="md-mobile-sheet-notice md-mobile-sheet-hint">{{ t('暂无其他合集，请先新建合集。') }}</p>
       </div>
-      <p v-else-if="!creatingCollection" class="move-empty-hint">{{ t('暂无其他书库，可直接新建一个并移入。') }}</p>
+      <p v-else-if="!creatingCollection" class="move-empty-hint">{{ t('暂无其他合集，可直接新建一个并移入。') }}</p>
 
       <!-- 原地新建书库并移入 -->
       <div v-if="request.allowCreateCollection" class="md-mobile-sheet-card move-create-card">
@@ -111,34 +114,27 @@
             <MdIcon name="create_new_folder" :size="20" />
           </span>
           <span class="md-mobile-sheet-copy">
-            <b>{{ t('新建书库并移入') }}</b>
-            <small>{{ t('创建新书库并立即放入所选作品') }}</small>
+            <b>{{ t('新建合集并移入') }}</b>
+            <small>{{ t('创建新合集并立即放入所选作品') }}</small>
           </span>
           <MdIcon name="add" :size="20" class="move-create-plus" />
         </button>
 
         <div v-else class="move-create-panel">
-          <div class="md-mobile-sheet-field-head">
-            <label for="move-inline-collection-name" class="md-mobile-sheet-field-label">{{ t('新建书库并移入') }}</label>
-            <span class="md-mobile-sheet-field-count md-mobile-sheet-hint">{{ inlineName.length }} / 80</span>
-          </div>
-          <input
+          <MdTextField
             id="move-inline-collection-name"
             ref="inlineNameInput"
             v-model="inlineName"
-            class="md-mobile-sheet-field"
+            :label="t('新建合集并移入')"
             maxlength="80"
+            show-count
             autocomplete="off"
             :disabled="creatingBusy"
-            :placeholder="t('请输入书库名称')"
-            :aria-invalid="!!inlineDisplayError"
-            :aria-describedby="inlineDisplayError ? 'move-inline-collection-error' : undefined"
+            :placeholder="t('请输入合集名称')"
+            :error="inlineDisplayError ? t(inlineDisplayError) : undefined"
             @keydown.enter.prevent="submitInlineCreate"
             @keydown.esc.stop.prevent="cancelInlineCreate"
           />
-          <p v-if="inlineDisplayError" id="move-inline-collection-error" role="alert" class="md-mobile-sheet-field-error">
-            {{ t(inlineDisplayError) }}
-          </p>
           <div class="move-create-actions">
             <button type="button" class="md-surface-text-button move-create-cancel" :disabled="creatingBusy" @click="cancelInlineCreate">
               {{ t('取消') }}
@@ -184,6 +180,7 @@
 import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import type { PropType } from 'vue';
 import MdIcon from './MdIcon.vue';
+import MdTextField from './MdTextField.vue';
 import { useShelfStore } from '../stores/shelf.ts';
 import { hasStoredBookCover, requestBookCover } from '../services/bookCover.ts';
 import { availableCollectionName, collectionNameError } from '../services/collections.ts';
@@ -202,8 +199,8 @@ const props = defineProps({
 const emit = defineEmits(['resolve']);
 
 const formRef = shallowRef<HTMLElement | null>(null);
-const nameInput = shallowRef<HTMLInputElement | null>(null);
-const inlineNameInput = shallowRef<HTMLInputElement | null>(null);
+const nameInput = shallowRef<InstanceType<typeof MdTextField> | null>(null);
+const inlineNameInput = shallowRef<InstanceType<typeof MdTextField> | null>(null);
 const name = ref('');
 const error = ref('');
 const creatingCollection = ref(false);
@@ -225,11 +222,11 @@ const previewLimit = ref(100);
 const previewFolders = computed(() => props.request?.folders?.slice(0, previewLimit.value) ?? []);
 const folderScanHint = computed(() => {
   const { folders } = props.request ?? {};
-  if (!folders) return t('可整理为一个书库');
-  return folders.length ? t('预计 {0} 个书库', { 0: folders.length }) : '';
+  if (!folders) return t('可整理为一个合集');
+  return folders.length ? t('预计 {0} 个合集', { 0: folders.length }) : '';
 });
 const nameActionLabel = computed(() => (
-  props.request?.intent === 'rename' ? t('保存名称') : t('创建书库')
+  props.request?.intent === 'rename' ? t('保存名称') : t('创建合集')
 ));
 const liveNameError = computed(() => {
   const request = props.request;
@@ -259,10 +256,10 @@ const moveContextSubtitle = computed(() => {
   if (moveBooks.value.length === 1) {
     return props.request?.currentCollectionTitle
       ? t('当前位于：{0}', { 0: props.request.currentCollectionTitle })
-      : t('选择目标书库');
+      : t('选择目标合集');
   }
   const first = moveBooks.value[0]?.title;
-  return first ? `${first}…` : t('选择目标书库');
+  return first ? `${first}…` : t('选择目标合集');
 });
 
 function leadBookForCollection(collectionId?: string) {
@@ -283,7 +280,7 @@ function isRichMoveOption(option: ShelfMoveOption) {
 
 function moveOptionMeta(option: ShelfMoveOption) {
   if (option.kind === 'collection' || option.collectionId) {
-    const countLabel = option.bookCount ? t('{0} 册', { 0: option.bookCount }) : t('空书库');
+    const countLabel = option.bookCount ? t('{0} 册', { 0: option.bookCount }) : t('空合集');
     return option.subtitle ? `${option.subtitle} · ${countLabel}` : countLabel;
   }
   return option.subtitle || '';
@@ -295,7 +292,7 @@ const primaryAction = computed(() => {
   if (request.kind === 'folder') {
     const shelfOnly = request.folders?.length === 0;
     return {
-      label: shelfOnly ? t('导入到书架') : request.folders ? t('保留层级导入') : t('创建书库'),
+      label: shelfOnly ? t('导入到书架') : request.folders ? t('保留层级导入') : t('创建合集'),
       icon: shelfOnly ? 'upload_file' : 'create_new_folder',
       variant: 'primary',
       disabled: false
@@ -355,7 +352,7 @@ watch(inlineName, () => {
 function startInlineCreate() {
   creatingCollection.value = true;
   inlineError.value = '';
-  inlineName.value = availableCollectionName(t('新建书库'), shelf.collections, props.request?.createParentId);
+  inlineName.value = availableCollectionName(t('新建合集'), shelf.collections, props.request?.createParentId);
   void nextTick(() => {
     inlineNameInput.value?.focus({ preventScroll: true });
     inlineNameInput.value?.select();
@@ -375,7 +372,7 @@ async function submitInlineCreate() {
   const trimmed = inlineName.value.trim();
   const validation = collectionNameError(trimmed, shelf.collections, null, request.createParentId);
   if (!trimmed) {
-    inlineError.value = t('请输入书库名称');
+    inlineError.value = t('请输入合集名称');
     return;
   }
   if (validation) {
@@ -390,7 +387,7 @@ async function submitInlineCreate() {
   } catch (err) {
     console.warn('[HOMURA] 原地新建书库失败', err);
     if (pendingShelfDialog.value === request) {
-      inlineError.value = (err as Error)?.message || t('新建书库失败，请重试');
+      inlineError.value = (err as Error)?.message || t('新建合集失败，请重试');
     }
   } finally {
     if (props.request === request) creatingBusy.value = false;
@@ -418,7 +415,7 @@ function submitName() {
   const request = props.request;
   if (!request || request.kind !== 'name') return;
   error.value = request.validate?.(name.value) || '';
-  if (!name.value.trim()) error.value = t('请输入书库名称');
+  if (!name.value.trim()) error.value = t('请输入合集名称');
   if (!error.value) emit('resolve', name.value.trim());
 }
 
@@ -449,6 +446,8 @@ defineExpose({ focusInitial, primaryAction, runPrimaryAction });
 
 <style scoped>
 .shelf-dialog-content { font-variant-numeric: tabular-nums; }
+.shelf-dialog-name-field { margin-bottom: 14px; }
+.shelf-dialog-name-field:last-child { margin-bottom: 0; }
 .shelf-dialog-content .md-mobile-sheet-field-meta { justify-content: flex-end; }
 .shelf-dialog-content .md-mobile-sheet-notice p { margin: 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .shelf-dialog-secondary-card { margin-top: 10px; }

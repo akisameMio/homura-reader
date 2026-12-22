@@ -13,7 +13,7 @@
     <div class="md-mobile-sheet-card">
       <button type="button" class="md-mobile-sheet-row" :class="{ 'island-menu-item': desktop }" @click="$emit('create-collection')">
         <span class="md-mobile-sheet-icon"><MdIcon name="create_new_folder" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ t('新建书库') }}</b></span>
+        <span class="md-mobile-sheet-copy"><b>{{ t('新建合集') }}</b></span>
         <MdIcon name="chevron_right" :size="desktop ? 20 : 24" />
       </button>
     </div>

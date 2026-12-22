@@ -2,7 +2,7 @@
    HOMURA 书架本地存档
    ----------------------------------------------------------------------------
    IndexedDB 始终保存完整书目、原始文件来源、封面与进度，是数据存在性的最终
-   依据；Tauri 环境额外把书目、书库、封面缩略图与进度镜像到 SQLite。
+   依据；Tauri 环境额外把书目、合集、封面缩略图与进度镜像到 SQLite。
 
    books    : 书架元数据（标题 / 类型 / 页数 / 封面 Blob）
    sources  : 原始文件。桌面端优先存 FileSystemFileHandle（不占浏览器配额）；
@@ -275,7 +275,7 @@ export const HomuraStore = (() => {
   }
 
   function idbSaveCollections(collections: Collection[]) {
-    if (disabled) return Promise.reject(new Error('IndexedDB 不可用，书库无法保存'));
+    if (disabled) return Promise.reject(new Error('IndexedDB 不可用，合集无法保存'));
     return commitMetadata([STORE_BOOKS, STORE_COLLECTIONS], tx => {
       const store = tx.objectStore(STORE_COLLECTIONS);
       const books = tx.objectStore(STORE_BOOKS).getAllKeys();

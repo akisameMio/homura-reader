@@ -22,12 +22,8 @@
             class="collection-detail-header-bar"
             :class="{ 'is-scrolled': headerScrolled }"
           >
-            <header
-              ref="headerToolbarEl"
-              class="collection-detail-header"
-              :class="{ 'is-pill-expanded': pillExpanded }"
-            >
-              <div class="collection-detail-nav" :inert="pillExpanded && isCompact">
+            <header class="collection-detail-header">
+              <div class="collection-detail-nav">
                 <button
                   ref="backEl"
                   class="collection-detail-back"
@@ -44,7 +40,7 @@
                   <span>{{ backLabel }}</span>
                 </button>
 
-                <nav v-if="breadcrumbs.length > 1" class="collection-detail-breadcrumbs" :aria-label="t('书库')">
+                <nav v-if="breadcrumbs.length > 1" class="collection-detail-breadcrumbs" :aria-label="t('合集')">
                   <template v-for="(crumb, index) in breadcrumbs" :key="crumb.id">
                     <MdIcon name="chevron_right" :size="16" class="collection-detail-crumb-sep" />
                     <button
@@ -64,133 +60,6 @@
                 >{{ collection.title }}</span>
               </div>
 
-              <div
-                ref="pillTrackEl"
-                class="collection-detail-pill-track"
-                :class="{ 'is-morphing': pillMorphing }"
-                @pointermove="onToolPointerMove"
-                @pointerleave="hideToolTooltip"
-                @pointerdown="onToolPointerDown"
-              >
-                <div class="collection-detail-pill-surface"></div>
-                <div class="collection-detail-pill-content">
-                  <div class="collection-detail-pill-buttons" :inert="pillExpanded">
-                    <ShelfToolTooltip :label="sortButtonTitle">
-                      <MdIconButton
-                        hover-layer
-                        class="collection-detail-pill-tool"
-                        :class="{ 'is-active': sortKey !== 'title' }"
-                        :aria-label="sortButtonTitle"
-                        @click="cycleSortKey"
-                      >
-                        <MdIcon name="tune" :size="20" />
-                      </MdIconButton>
-                    </ShelfToolTooltip>
-                    <ShelfToolTooltip :label="t('选择')">
-                      <MdIconButton
-                        ref="selectionButtonRef"
-                        hover-layer
-                        class="collection-detail-pill-tool"
-                        :aria-label="t('选择')"
-                        aria-controls="collection-detail-toolbar-selection"
-                        :aria-expanded="selecting"
-                        :disabled="busy || !canSelect"
-                        @click="startSelection"
-                      >
-                        <MdIcon name="check_circle" :size="20" />
-                      </MdIconButton>
-                    </ShelfToolTooltip>
-                    <ShelfToolTooltip :label="t('搜索')" align-end>
-                      <MdIconButton
-                        ref="searchButtonRef"
-                        preserve-user-activation
-                        hover-layer
-                        class="collection-detail-pill-tool"
-                        :class="{ 'is-active': !!query }"
-                        :aria-label="t('搜索')"
-                        aria-controls="collection-detail-toolbar-search"
-                        :aria-expanded="searchOpen"
-                        @click="openSearch"
-                      >
-                        <MdIcon name="search" :size="20" :class="{ 'is-search-morph-hidden': searchMorphActive }" />
-                      </MdIconButton>
-                    </ShelfToolTooltip>
-                  </div>
-
-                  <div
-                    ref="searchFieldEl"
-                    id="collection-detail-toolbar-search"
-                    class="collection-detail-search-field"
-                    role="search"
-                    :class="{ 'is-active-field': expandedField === 'search' }"
-                    :inert="pillMode !== 'search'"
-                    @focusout="onSearchFocusOut"
-                    @keydown="onSearchKeydown"
-                  >
-                    <MdIcon name="search" :size="20" class="collection-detail-search-icon" :class="{ 'is-search-morph-hidden': searchMorphActive }" />
-                    <input
-                      ref="searchInputEl"
-                      :value="draftQuery"
-                      @compositionstart="onSearchCompositionStart"
-                      @compositionend="onSearchCompositionEnd"
-                      @input="onSearchInput"
-                      type="search"
-                      inputmode="search"
-                      enterkeyhint="search"
-                      autocomplete="off"
-                      autocapitalize="off"
-                      spellcheck="false"
-                      :aria-label="t('搜索本书库…')"
-                      :placeholder="t('搜索本书库…')"
-                      class="collection-detail-search-input"
-                    />
-                    <ShelfToolTooltip v-if="draftQuery || query" :label="t('清空搜索')" align-end>
-                      <MdIconButton
-                        preserve-user-activation
-                        hover-layer
-                        class="collection-detail-pill-tool collection-detail-search-end"
-                        :aria-label="t('清空搜索')"
-                        @pointerdown.prevent
-                        @click="clearSearch"
-                      >
-                        <MdIcon name="close" :size="18" />
-                      </MdIconButton>
-                    </ShelfToolTooltip>
-                  </div>
-
-                  <div
-                    id="collection-detail-toolbar-selection"
-                    ref="selectionFieldEl"
-                    class="collection-detail-selection-field"
-                    :class="{ 'is-active-field': expandedField === 'selection' }"
-                    :inert="!selecting"
-                  >
-                    <ShelfBatchBar
-                      :count="selectionCount"
-                      :includes-collections="!!selectedCollectionIds.length"
-                      :all-selected="allSelected"
-                      :select-all-disabled="!canSelect || busy"
-                      :move-label="t('移动到书库')"
-                      :move-disabled="!selectedIds.length || !!selectedCollectionIds.length || busy"
-                      :delete-label="t('删除')"
-                      :delete-disabled="(!selectedIds.length && !selectedCollectionIds.length) || busy"
-                      danger-delete
-                      @select-all="selectAll"
-                      @move="moveSelection"
-                      @delete="deleteSelected"
-                      @cancel="closeSelection"
-                    />
-                  </div>
-
-                  <span
-                    class="collection-detail-search-morph-icon"
-                    :class="{ 'is-active': searchMorphActive }"
-                    aria-hidden="true"
-                  >
-                    <MdIcon name="search" :size="20" />
-                  </span>
-                </div>
-              </div>
             </header>
           </div>
 
@@ -229,7 +98,7 @@
                   <div class="collection-detail-eyebrow">
                     <span class="collection-detail-source-pill">
                       <MdIcon name="collections_bookmark" :size="14" />
-                      <span>{{ t('系列书库') }}</span>
+                      <span>{{ t('系列合集') }}</span>
                     </span>
                     <template v-for="(item, index) in metaItems" :key="index">
                       <span class="collection-detail-dot" aria-hidden="true">·</span>
@@ -260,19 +129,19 @@
                       class="collection-detail-tonal-btn"
                       type="button"
                       :disabled="busy || importing"
-                      :title="t('导入到此书库')"
+                      :title="t('导入到此合集')"
                       @click="importIntoCollection"
                     >
                       <MdIcon name="upload_file" :size="18" />
-                      <span>{{ t('导入到此书库') }}</span>
+                      <span>{{ t('导入到此合集') }}</span>
                     </button>
 
                     <button
                       class="collection-detail-icon-btn"
                       type="button"
                       :disabled="busy"
-                      :aria-label="t('新建子书库')"
-                      :title="t('新建子书库')"
+                      :aria-label="t('新建子合集')"
+                      :title="t('新建子合集')"
                       @click="createSubCollection"
                     >
                       <MdIcon name="create_new_folder" :size="20" />
@@ -304,7 +173,7 @@
                             @click="onMenuImport"
                           >
                             <MdIcon name="upload_file" :size="18" />
-                            <span class="collection-detail-menu-label">{{ t('导入到此书库') }}</span>
+                            <span class="collection-detail-menu-label">{{ t('导入到此合集') }}</span>
                           </button>
                           <button
                             class="collection-detail-menu-item"
@@ -314,7 +183,7 @@
                             @click="onMenuRename"
                           >
                             <MdIcon name="edit" :size="18" />
-                            <span class="collection-detail-menu-label">{{ t('重命名书库') }}</span>
+                            <span class="collection-detail-menu-label">{{ t('重命名合集') }}</span>
                           </button>
                           <button
                             class="collection-detail-menu-item"
@@ -324,7 +193,7 @@
                             @click="onMenuCreateSub"
                           >
                             <MdIcon name="create_new_folder" :size="18" />
-                            <span class="collection-detail-menu-label">{{ t('新建子书库') }}</span>
+                            <span class="collection-detail-menu-label">{{ t('新建子合集') }}</span>
                           </button>
                           <div class="collection-detail-menu-divider" role="separator"></div>
                           <button
@@ -335,7 +204,7 @@
                             @click="onMenuDelete"
                           >
                             <MdIcon name="delete" :size="18" />
-                            <span class="collection-detail-menu-label">{{ t('删除此书库') }}</span>
+                            <span class="collection-detail-menu-label">{{ t('删除此合集') }}</span>
                           </button>
                         </div>
                       </Transition>
@@ -346,7 +215,7 @@
             </div>
           </div>
 
-          <div class="collection-detail-body" @pointerdown="onSwipePointerDown">
+          <div class="collection-detail-body" :class="{ 'is-selecting': selecting }" @pointerdown="onSwipePointerDown">
             <!-- 书库整体阅读进度汇总 -->
             <section v-if="branchBooks.length" class="collection-detail-section" aria-labelledby="collection-progress-title">
               <div class="collection-detail-section-head">
@@ -403,8 +272,8 @@
             <!-- 子书库区 -->
             <section v-if="childCollections.length" class="collection-detail-section" aria-labelledby="collection-sub-title">
               <div class="collection-detail-section-head">
-                <h2 id="collection-sub-title">{{ t('子书库') }}</h2>
-                <span class="collection-detail-count-pill">{{ t('{0} 个子书库', { 0: childCollections.length }) }}</span>
+                <h2 id="collection-sub-title">{{ t('子合集') }}</h2>
+                <span class="collection-detail-count-pill">{{ t('{0} 个子合集', { 0: childCollections.length }) }}</span>
               </div>
 
               <div class="collection-detail-grid md-shelf-grid">
@@ -431,40 +300,191 @@
               @keydown="onGridKeydown"
               @touchstart.passive="onBookTouchStart"
             >
-              <div class="collection-detail-section-head">
-                <div class="collection-detail-section-title-group">
+              <div
+                ref="headerToolbarEl"
+                class="collection-detail-section-head collection-detail-books-head"
+                :class="{ 'is-pill-expanded': pillExpanded }"
+              >
+                <div class="collection-detail-section-title-group" :inert="pillExpanded && isCompact">
                   <h2 id="collection-books-title">{{ t('分卷作品') }}</h2>
                   <span class="collection-detail-count-pill">{{ t('{0} 册', { 0: displayBooks.length }) }}</span>
                 </div>
 
-                <div class="collection-detail-view-switch" role="group" :aria-label="t('切换视图')">
+                <div class="collection-detail-books-controls">
+                  <div class="collection-detail-pill-slot">
+                  <div
+                    ref="pillTrackEl"
+                    class="collection-detail-pill-track"
+                    :class="{ 'is-morphing': pillMorphing }"
+                    @pointermove="onToolPointerMove"
+                    @pointerleave="hideToolTooltip"
+                    @pointerdown="onToolPointerDown"
+                  >
+                    <div class="collection-detail-pill-surface"></div>
+                    <div class="collection-detail-pill-content">
+                      <div class="collection-detail-pill-buttons" :inert="pillExpanded">
+                        <ShelfToolTooltip :label="sortButtonTitle">
+                          <MdIconButton
+                            ref="sortButtonRef"
+                            class="collection-detail-pill-tool"
+                            :class="{ 'is-active': sortMenuOpen }"
+                            :aria-label="sortButtonTitle"
+                            aria-haspopup="menu"
+                            aria-controls="collection-detail-sort-menu"
+                            :aria-expanded="sortMenuOpen"
+                            @click="toggleSortMenu"
+                          >
+                            <MdIcon name="tune" :size="18" />
+                          </MdIconButton>
+                        </ShelfToolTooltip>
+                        <ShelfToolTooltip :label="t('选择')">
+                          <MdIconButton
+                            ref="selectionButtonRef"
+                            class="collection-detail-pill-tool"
+                            :class="{ 'is-active': selecting }"
+                            :aria-label="t('选择')"
+                            aria-controls="collection-detail-batch-dock"
+                            :aria-expanded="selecting"
+                            :disabled="busy || !canSelect"
+                            @click="toggleSelection"
+                          >
+                            <MdIcon name="check_circle" :size="18" />
+                          </MdIconButton>
+                        </ShelfToolTooltip>
+                        <ShelfToolTooltip :label="t('搜索')" align-end>
+                          <MdIconButton
+                            ref="searchButtonRef"
+                            preserve-user-activation
+                            class="collection-detail-pill-tool"
+                            :class="{ 'is-active': !!query }"
+                            :aria-label="t('搜索')"
+                            aria-controls="collection-detail-toolbar-search"
+                            :aria-expanded="searchOpen"
+                            @click="openSearch"
+                          >
+                            <MdIcon name="search" :size="18" :class="{ 'is-search-morph-hidden': searchMorphActive }" />
+                          </MdIconButton>
+                        </ShelfToolTooltip>
+                      </div>
+
+                      <div
+                        ref="searchFieldEl"
+                        id="collection-detail-toolbar-search"
+                        class="collection-detail-search-field"
+                        role="search"
+                        :class="{ 'is-active-field': expandedField === 'search' }"
+                        :inert="pillMode !== 'search'"
+                        @focusout="onSearchFocusOut"
+                        @keydown="onSearchKeydown"
+                      >
+                        <MdIcon name="search" :size="18" class="collection-detail-search-icon" :class="{ 'is-search-morph-hidden': searchMorphActive }" />
+                        <input
+                          ref="searchInputEl"
+                          :value="draftQuery"
+                          @compositionstart="onSearchCompositionStart"
+                          @compositionend="onSearchCompositionEnd"
+                          @input="onSearchInput"
+                          type="search"
+                          inputmode="search"
+                          enterkeyhint="search"
+                          autocomplete="off"
+                          autocapitalize="off"
+                          spellcheck="false"
+                          :aria-label="t('搜索本合集…')"
+                          :placeholder="t('搜索本合集…')"
+                          class="collection-detail-search-input"
+                        />
+                        <ShelfToolTooltip v-if="draftQuery || query" :label="t('清空搜索')" align-end>
+                          <MdIconButton
+                            preserve-user-activation
+                            hover-layer
+                            class="collection-detail-pill-tool collection-detail-search-end"
+                            :aria-label="t('清空搜索')"
+                            @pointerdown.prevent
+                            @click="clearSearch"
+                          >
+                            <MdIcon name="close" :size="18" />
+                          </MdIconButton>
+                        </ShelfToolTooltip>
+                      </div>
+
+                      <span
+                        class="collection-detail-search-morph-icon"
+                        :class="{ 'is-active': searchMorphActive }"
+                        aria-hidden="true"
+                      >
+                        <MdIcon name="search" :size="18" />
+                      </span>
+                    </div>
+
+                    <Transition name="collection-detail-menu">
+                      <div
+                        v-if="sortMenuOpen && !isCompact"
+                        ref="sortMenuEl"
+                        id="collection-detail-sort-menu"
+                        class="collection-detail-menu collection-detail-sort-menu"
+                        role="menu"
+                        :aria-label="t('排序方式')"
+                        @pointerdown.stop
+                      >
+                        <button
+                          v-for="option in sortOptions"
+                          :key="option.value"
+                          class="collection-detail-menu-item"
+                          :class="{ 'is-selected': sortKey === option.value }"
+                          type="button"
+                          role="menuitemradio"
+                          :aria-checked="sortKey === option.value"
+                          @click.stop="selectSortKey(option.value)"
+                        >
+                          <MdIcon :name="option.icon" :size="18" />
+                          <span class="collection-detail-menu-label">{{ option.label }}</span>
+                          <MdIcon v-if="sortKey === option.value" name="check" :size="18" class="collection-detail-menu-check" />
+                        </button>
+                      </div>
+                    </Transition>
+                  </div>
+                  </div>
+
+                  <div
+                    class="collection-detail-view-switch"
+                    :inert="pillExpanded && isCompact"
+                    role="group"
+                    :aria-label="t('切换视图')"
+                    @pointermove="onToolPointerMove"
+                    @pointerleave="hideToolTooltip"
+                    @pointerdown="onToolPointerDown"
+                  >
                   <span
                     class="collection-detail-view-thumb"
                     :class="{ 'is-list': viewMode === 'list' }"
                     aria-hidden="true"
                   ></span>
-                  <button
-                    type="button"
-                    class="collection-detail-view-btn"
-                    :class="{ 'is-active': viewMode === 'grid' }"
-                    :aria-pressed="viewMode === 'grid'"
-                    :aria-label="t('网格视图')"
-                    :title="t('网格视图')"
-                    @click="setViewMode('grid')"
-                  >
-                    <MdIcon name="grid_view" :size="17" />
-                  </button>
-                  <button
-                    type="button"
-                    class="collection-detail-view-btn"
-                    :class="{ 'is-active': viewMode === 'list' }"
-                    :aria-pressed="viewMode === 'list'"
-                    :aria-label="t('清单视图')"
-                    :title="t('清单视图')"
-                    @click="setViewMode('list')"
-                  >
-                    <MdIcon name="view_list" :size="17" />
-                  </button>
+                  <ShelfToolTooltip :label="t('网格视图')">
+                    <button
+                      type="button"
+                      class="collection-detail-view-btn"
+                      :class="{ 'is-active': viewMode === 'grid' }"
+                      :aria-pressed="viewMode === 'grid'"
+                      :aria-label="t('网格视图')"
+                      @click="setViewMode('grid')"
+                    >
+                      <MdIcon name="grid_view" :size="18" />
+                    </button>
+                  </ShelfToolTooltip>
+                  <ShelfToolTooltip :label="t('清单视图')" align-end>
+                    <button
+                      type="button"
+                      class="collection-detail-view-btn"
+                      :class="{ 'is-active': viewMode === 'list' }"
+                      :aria-pressed="viewMode === 'list'"
+                      :aria-label="t('清单视图')"
+                      @click="setViewMode('list')"
+                    >
+                      <MdIcon name="view_list" :size="18" />
+                    </button>
+                  </ShelfToolTooltip>
+                  </div>
                 </div>
               </div>
 
@@ -556,12 +576,92 @@
               </template>
 
               <p v-else class="collection-detail-empty">
-                {{ query.trim() ? t('没有符合条件的作品，换个关键词或筛选试试') : t('书库还是空的，可从主页拖入书本，或多选后移入书库') }}
+                {{ query.trim() ? t('没有符合条件的作品，换个关键词或筛选试试') : t('合集还是空的，可从主页拖入书本，或多选后移入合集') }}
               </p>
             </section>
           </div>
         </div>
         <DesktopScrollbar :target="pageEl" :disabled="!settled || returning" />
+        <Transition name="collection-batch-dock">
+          <div
+            v-if="selecting && !returning"
+            ref="selectionDockEl"
+            id="collection-detail-batch-dock"
+            class="collection-detail-batch-dock"
+            role="toolbar"
+            :aria-label="t('书本批量操作')"
+          >
+            <button
+              class="collection-detail-batch-status"
+              type="button"
+              :aria-label="t('取消多选')"
+              @click="closeSelection"
+            >
+              <MdIcon name="close" :size="18" />
+              <span class="sr-only" role="status">{{ t(selectionCountMessage, { 0: selectionCount }) }}</span>
+              <span class="collection-detail-batch-count" aria-hidden="true">{{ t(selectionCountMessage, { 0: selectionCount }) }}</span>
+            </button>
+
+            <div
+              class="collection-detail-batch-actions"
+              role="group"
+              :aria-label="t('书本批量操作')"
+              @pointermove="onToolPointerMove"
+              @pointerleave="hideToolTooltip"
+              @pointerdown="onToolPointerDown"
+            >
+              <ShelfToolTooltip :label="t(allSelected ? '取消全选' : '全选')">
+                <MdIconButton
+                  hover-layer
+                  class="collection-detail-batch-btn"
+                  :class="{ 'is-active': allSelected }"
+                  :aria-label="t(allSelected ? '取消全选' : '全选')"
+                  :aria-pressed="allSelected"
+                  :disabled="!canSelect || busy"
+                  @click="selectAll"
+                >
+                  <MdIcon :name="allSelected ? 'check_circle' : 'radio_button_unchecked'" :filled="allSelected" :size="20" />
+                </MdIconButton>
+              </ShelfToolTooltip>
+
+              <ShelfToolTooltip :label="t('移动到合集')">
+                <MdIconButton
+                  hover-layer
+                  class="collection-detail-batch-btn"
+                  :aria-label="t('移动到合集')"
+                  :disabled="!selectedIds.length || !!selectedCollectionIds.length || busy"
+                  @click="moveSelection"
+                >
+                  <MdIcon name="folder_open" :size="20" />
+                </MdIconButton>
+              </ShelfToolTooltip>
+
+              <ShelfToolTooltip :label="t('移出合集')">
+                <MdIconButton
+                  hover-layer
+                  class="collection-detail-batch-btn"
+                  :aria-label="t('移出合集')"
+                  :disabled="!selectedIds.length || !!selectedCollectionIds.length || busy"
+                  @click="removeSelectionFromCollection"
+                >
+                  <MdIcon name="remove" :size="20" />
+                </MdIconButton>
+              </ShelfToolTooltip>
+
+              <ShelfToolTooltip :label="t('删除')" align-end>
+                <MdIconButton
+                  hover-layer
+                  class="collection-detail-batch-btn is-danger"
+                  :aria-label="t('删除')"
+                  :disabled="(!selectedIds.length && !selectedCollectionIds.length) || busy"
+                  @click="deleteSelected"
+                >
+                  <MdIcon name="delete" :size="20" />
+                </MdIconButton>
+              </ShelfToolTooltip>
+            </div>
+          </div>
+        </Transition>
         </div>
       </div>
     </section>
@@ -580,29 +680,58 @@
     <div class="md-mobile-sheet-card">
       <button class="md-mobile-sheet-row" type="button" :disabled="busy || importing" @click="onMenuImport">
         <span class="md-mobile-sheet-icon"><MdIcon name="upload_file" :size="22" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ t('导入到此书库') }}</b></span>
+        <span class="md-mobile-sheet-copy"><b>{{ t('导入到此合集') }}</b></span>
         <MdIcon name="chevron_right" :size="20" />
       </button>
       <button class="md-mobile-sheet-row" type="button" :disabled="busy" @click="onMenuRename">
         <span class="md-mobile-sheet-icon"><MdIcon name="edit" :size="22" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ t('重命名书库') }}</b></span>
+        <span class="md-mobile-sheet-copy"><b>{{ t('重命名合集') }}</b></span>
         <MdIcon name="chevron_right" :size="20" />
       </button>
       <button class="md-mobile-sheet-row" type="button" :disabled="busy" @click="onMenuCreateSub">
         <span class="md-mobile-sheet-icon"><MdIcon name="create_new_folder" :size="22" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ t('新建子书库') }}</b></span>
+        <span class="md-mobile-sheet-copy"><b>{{ t('新建子合集') }}</b></span>
         <MdIcon name="chevron_right" :size="20" />
       </button>
     </div>
     <div class="md-mobile-sheet-card">
       <button class="md-mobile-sheet-row is-danger" type="button" :disabled="busy" @click="onMenuDelete">
         <span class="md-mobile-sheet-icon is-danger"><MdIcon name="delete" :size="22" /></span>
-        <span class="md-mobile-sheet-copy"><b>{{ t('删除此书库') }}</b></span>
+        <span class="md-mobile-sheet-copy"><b>{{ t('删除此合集') }}</b></span>
         <MdIcon name="chevron_right" :size="20" />
       </button>
     </div>
     <template #footer>
       <button type="button" class="md-text-button" @click="moreMenuOpen = false">{{ t('取消') }}</button>
+    </template>
+  </MobileBottomSheet>
+
+  <!-- 移动端/安卓：排序方式走底部抽屉 -->
+  <MobileBottomSheet
+    v-if="isCompact"
+    :open="sortMenuOpen && !!collection"
+    panel-id="mobile-collection-detail-sort"
+    :title="t('排序方式')"
+    title-id="mobile-collection-detail-sort-title"
+    @close="sortMenuOpen = false"
+    @cancel="sortMenuOpen = false"
+  >
+    <div class="md-mobile-sheet-card">
+      <button
+        v-for="option in sortOptions"
+        :key="option.value"
+        class="md-mobile-sheet-row"
+        :class="{ 'is-active': sortKey === option.value }"
+        type="button"
+        @click="selectSortKey(option.value)"
+      >
+        <span class="md-mobile-sheet-icon"><MdIcon :name="option.icon" :size="22" /></span>
+        <span class="md-mobile-sheet-copy"><b>{{ option.label }}</b></span>
+        <MdIcon v-if="sortKey === option.value" name="check" :size="20" class="collection-detail-menu-check" />
+      </button>
+    </div>
+    <template #footer>
+      <button type="button" class="md-text-button" @click="sortMenuOpen = false">{{ t('取消') }}</button>
     </template>
   </MobileBottomSheet>
 </template>
@@ -632,7 +761,6 @@ import M3Shape from './M3Shape.vue';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
-import ShelfBatchBar from './ShelfBatchBar.vue';
 import ShelfToolTooltip from './ShelfToolTooltip.vue';
 
 const props = defineProps({
@@ -741,13 +869,14 @@ const selectedIds = ref<string[]>([]);
 const selectedCollectionIds = ref<string[]>([]);
 const busy = ref(false);
 const moreMenuOpen = ref(false);
+const sortMenuOpen = ref(false);
 const dragOverBack = ref(false);
 const headerScrolled = ref(false);
 const showCompactTitle = ref(false);
 
-const pillMode = computed(() => selecting.value ? 'selection' : searchOpen.value ? 'search' : 'tools');
+const pillMode = computed(() => searchOpen.value ? 'search' : 'tools');
 const pillExpanded = computed(() => pillMode.value !== 'tools');
-const expandedField = ref<'search' | 'selection'>('search');
+const expandedField = ref<'search'>('search');
 const pillMorphing = ref(false);
 const searchMorphActive = computed(() => expandedField.value === 'search' && pillMorphing.value);
 
@@ -765,10 +894,12 @@ const heroCoverEl = shallowRef<HTMLElement | null>(null);
 const heroTitleEl = shallowRef<HTMLElement | null>(null);
 const moreMenuWrapEl = shallowRef<HTMLElement | null>(null);
 const moreBtnEl = shallowRef<HTMLButtonElement | null>(null);
+const sortButtonRef = shallowRef<InstanceType<typeof MdIconButton> | null>(null);
+const sortMenuEl = shallowRef<HTMLElement | null>(null);
 const searchFieldEl = shallowRef<HTMLElement | null>(null);
 const searchInputEl = shallowRef<HTMLInputElement | null>(null);
 const searchButtonRef = shallowRef<InstanceType<typeof MdIconButton> | null>(null);
-const selectionFieldEl = shallowRef<HTMLElement | null>(null);
+const selectionDockEl = shallowRef<HTMLElement | null>(null);
 const selectionButtonRef = shallowRef<InstanceType<typeof MdIconButton> | null>(null);
 const booksStageEl = shallowRef<HTMLElement | null>(null);
 const loadMoreSentinel = shallowRef<HTMLElement | null>(null);
@@ -896,7 +1027,7 @@ const totalSizeLabel = computed(() => {
 const metaItems = computed(() => {
   const items: string[] = [];
   items.push(t('{0} 册', { 0: branchBooks.value.length }));
-  if (childCollections.value.length) items.push(t('{0} 个子书库', { 0: childCollections.value.length }));
+  if (childCollections.value.length) items.push(t('{0} 个子合集', { 0: childCollections.value.length }));
   if (dominantFormat.value) items.push(dominantFormat.value);
   if (totalSizeLabel.value) items.push(totalSizeLabel.value);
   return items;
@@ -990,27 +1121,35 @@ const resumeHint = computed(() => {
   return branchBooks.value.length > 1 ? title : '';
 });
 
-// 排序轮换按钮提示
+// 排序下拉菜单
+const sortOptions = computed(() => [
+  { value: 'title' as const, label: t('书名'), icon: 'text_fields' },
+  { value: 'recent' as const, label: t('最近添加'), icon: 'history' },
+  { value: 'lastRead' as const, label: t('最近阅读'), icon: 'schedule' },
+  { value: 'progress' as const, label: t('阅读进度'), icon: 'auto_stories' },
+  { value: 'duration' as const, label: t('阅读时长'), icon: 'bar_chart' }
+]);
+
 const sortButtonTitle = computed(() => {
-  const map: Record<string, string> = {
-    title: t('书名 · 数字 / 字母 / 拼音'),
-    recent: t('最近添加'),
-    lastRead: t('最近阅读'),
-    progress: t('阅读进度'),
-    duration: t('阅读时长')
-  };
-  return `${t('排序方式')}：${map[sortKey.value] || sortKey.value}`;
+  const current = sortOptions.value.find(option => option.value === sortKey.value);
+  return `${t('排序方式')}：${current?.label || sortKey.value}`;
 });
 
-function cycleSortKey() {
-  const order = ['title', 'recent', 'lastRead', 'progress', 'duration'] as const;
-  const idx = order.indexOf(sortKey.value as typeof order[number]);
-  sortKey.value = order[(idx + 1) % order.length];
+function toggleSortMenu() {
+  hideToolTooltip();
+  moreMenuOpen.value = false;
+  sortMenuOpen.value = !sortMenuOpen.value;
+}
+
+function selectSortKey(value: 'title' | 'recent' | 'lastRead' | 'progress' | 'duration') {
+  sortKey.value = value;
+  sortMenuOpen.value = false;
 }
 
 // 批量选择状态
 const canSelect = computed(() => displayBooks.value.length > 0 || childCollections.value.length > 0);
 const selectionCount = computed(() => selectedIds.value.length + selectedCollectionIds.value.length);
+const selectionCountMessage = computed(() => selectedCollectionIds.value.length ? '已选 {0} 项' : '已选 {0} 本');
 const allSelected = computed(() => {
   const total = displayBooks.value.length + childCollections.value.length;
   return total > 0
@@ -1038,10 +1177,19 @@ function clearSelection() {
   selectedCollectionIds.value = [];
 }
 
+function toggleSelection() {
+  if (selecting.value) {
+    closeSelection();
+    return;
+  }
+  startSelection();
+}
+
 function startSelection() {
   if (!canSelect.value || busy.value) return;
   cancelTouchCandidate();
   moreMenuOpen.value = false;
+  sortMenuOpen.value = false;
   selecting.value = true;
 }
 
@@ -1111,12 +1259,13 @@ const detailSurface = useDetailSurface({
   getGhosts: collectGhostCovers,
   hasParentNavigation: () => !!(collection.value?.parentId && shelf.collectionsById.has(collection.value.parentId)),
   canDismissWhenBackIdle: () => !pendingShelfDialog.value,
-  canStartPredictiveBack: () => !collection.value?.parentId && !selecting.value && !moreMenuOpen.value,
+  canStartPredictiveBack: () => !collection.value?.parentId && !selecting.value && !moreMenuOpen.value && !sortMenuOpen.value,
   onDetailChange: open => emit('detail-change', open),
   onFlightStart: hideCardStack,
   onFlightEnd: restoreHiddenStack,
   onBeforeEnter: id => {
     moreMenuOpen.value = false;
+    sortMenuOpen.value = false;
     cancelTouchCandidate();
     closeSelection();
     resetSearchState();
@@ -1125,6 +1274,10 @@ const detailSurface = useDetailSurface({
   },
   onAfterEnterTick: () => observeLoadMore(),
   onBeforeDismissBack: () => {
+    if (sortMenuOpen.value) {
+      sortMenuOpen.value = false;
+      return true;
+    }
     if (moreMenuOpen.value) {
       moreMenuOpen.value = false;
       return true;
@@ -1137,15 +1290,18 @@ const detailSurface = useDetailSurface({
   },
   onBeforeGestureStart: () => {
     moreMenuOpen.value = false;
+    sortMenuOpen.value = false;
   },
   onBeforeClose: () => {
     moreMenuOpen.value = false;
+    sortMenuOpen.value = false;
     cancelTouchCandidate();
     closeSelection();
   },
   onClosed: () => {
     cancelTouchCandidate();
     moreMenuOpen.value = false;
+    sortMenuOpen.value = false;
     closeSelection();
     resetSearchState();
     resetScrollHeader();
@@ -1194,6 +1350,7 @@ function navigateToCollection(id: string, pushHistory = true) {
   detailSurface.stopCoverFlight();
   cancelTouchCandidate();
   moreMenuOpen.value = false;
+  sortMenuOpen.value = false;
   closeSelection();
   resetSearchState();
   resetScrollHeader();
@@ -1260,6 +1417,8 @@ function onToolPointerMove(event: PointerEvent) {
 function openSearch() {
   const field = searchFieldEl.value;
   if (!field) return;
+  sortMenuOpen.value = false;
+  moreMenuOpen.value = false;
   searchOpen.value = true;
   // 在点击回调内聚焦，保留 iOS 唤起软键盘所需的用户手势。
   field.inert = false;
@@ -1330,10 +1489,13 @@ function onSearchKeydown(event: KeyboardEvent) {
 }
 
 function onPagePointerDown(event: PointerEvent) {
-  if (!moreMenuOpen.value) return;
   const target = event.target;
-  if (target instanceof Node && moreMenuWrapEl.value?.contains(target)) return;
-  moreMenuOpen.value = false;
+  if (moreMenuOpen.value && !(target instanceof Node && moreMenuWrapEl.value?.contains(target))) {
+    moreMenuOpen.value = false;
+  }
+  if (sortMenuOpen.value && !(target instanceof Node && (sortMenuEl.value?.contains(target) || sortButtonRef.value?.button?.contains(target)))) {
+    sortMenuOpen.value = false;
+  }
 }
 
 function isEditableElement(target: EventTarget | null) {
@@ -1359,6 +1521,12 @@ function onKeydown(event: KeyboardEvent) {
     return;
   }
   if (event.key !== 'Escape') return;
+  if (sortMenuOpen.value) {
+    sortMenuOpen.value = false;
+    sortButtonRef.value?.button?.focus({ preventScroll: true });
+    event.preventDefault();
+    return;
+  }
   if (moreMenuOpen.value) {
     moreMenuOpen.value = false;
     moreBtnEl.value?.focus({ preventScroll: true });
@@ -1380,7 +1548,7 @@ async function perform(action: () => Promise<unknown>) {
     await action();
   } catch (error) {
     console.warn('[HOMURA] 书库操作失败', error);
-    toast.error((error as Error)?.message || t('书库操作失败，请重试'), { id: 'collection-detail-error' });
+    toast.error((error as Error)?.message || t('合集操作失败，请重试'), { id: 'collection-detail-error' });
   } finally {
     busy.value = false;
   }
@@ -1489,8 +1657,8 @@ async function importIntoCollection() {
   const choice = await askShelfDialog({
     kind: 'move',
     intent: 'import',
-    title: t('导入到此书库'),
-    message: current.title || t('未命名书库'),
+    title: t('导入到此合集'),
+    message: current.title || t('未命名合集'),
     options
   });
   if (busy.value || props.importing || activeId.value !== current.id) return;
@@ -1638,9 +1806,9 @@ function onBookDrag(event: DragEvent, id: string) {
 function moveDropped(ids: string[], target: string | null) {
   return perform(async () => {
     await shelf.moveBooks(ids, target);
-    const targetTitle = target ? (shelf.collectionsById.get(target)?.title || t('未命名书库')) : '';
+    const targetTitle = target ? (shelf.collectionsById.get(target)?.title || t('未命名合集')) : '';
     closeSelection();
-    toast.success(target ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出书库'));
+    toast.success(target ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出合集'));
   });
 }
 
@@ -1673,7 +1841,7 @@ async function moveSelection() {
     {
       value: '',
       title: t('书架首页'),
-      subtitle: t('移出当前书库'),
+      subtitle: t('移出当前合集'),
       icon: 'local_library',
       kind: 'home'
     }
@@ -1684,7 +1852,7 @@ async function moveSelection() {
     const grandParentPath = grandParent ? collectionPath(grandParent, shelf.collectionsById) : '';
     options.push({
       value: parent.id,
-      title: parent.title || t('未命名书库'),
+      title: parent.title || t('未命名合集'),
       subtitle: grandParentPath ? `${t('上一级')} · ${grandParentPath}` : t('上一级'),
       collectionId: parent.id,
       bookCount: (shelf.branchBooks.get(parent.id) ?? []).length,
@@ -1699,7 +1867,7 @@ async function moveSelection() {
     const parentPath = itemParent ? collectionPath(itemParent, shelf.collectionsById) : '';
     options.push({
       value: item.id,
-      title: item.title || t('未命名书库'),
+      title: item.title || t('未命名合集'),
       subtitle: parentPath || undefined,
       collectionId: item.id,
       bookCount: (shelf.branchBooks.get(item.id) ?? []).length,
@@ -1709,7 +1877,7 @@ async function moveSelection() {
 
   const target = await askShelfDialog({
     kind: 'move',
-    title: t('移动到书库'),
+    title: t('移动到合集'),
     message: t('将选中的 {0} 本书移动到：', { 0: selectedIds.value.length }),
     moveBookIds: [...selectedIds.value],
     currentCollectionTitle: current.title || undefined,
@@ -1721,13 +1889,25 @@ async function moveSelection() {
   if (typeof target === 'string') {
     await perform(async () => {
       await shelf.moveBooks([...selectedIds.value], target || null);
-      const targetTitle = target ? (shelf.collectionsById.get(target)?.title || t('未命名书库')) : '';
+      const targetTitle = target ? (shelf.collectionsById.get(target)?.title || t('未命名合集')) : '';
       closeSelection();
-      toast.success(target ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出书库'));
+      toast.success(target ? t('已移动到「{0}」', { 0: targetTitle }) : t('已移出合集'));
     });
   } else if (target === true) {
     closeSelection();
   }
+}
+
+function removeSelectionFromCollection() {
+  const current = collection.value;
+  if (!current || !selectedIds.value.length || selectedCollectionIds.value.length || busy.value) return;
+  const ids = [...selectedIds.value];
+  const target = current.parentId ?? null;
+  return perform(async () => {
+    await shelf.moveBooks(ids, target);
+    closeSelection();
+    toast.success(t('已移出合集'));
+  });
 }
 
 
@@ -1739,13 +1919,13 @@ async function deleteSelected() {
   if (bookCount) changes.push(t('删除选中的 {0} 本作品、应用内存档与阅读记录', { 0: bookCount }));
   if (collectionCount) {
     const hasChildren = shelf.collections.some(item => item.parentId && selectedCollectionIds.value.includes(item.parentId));
-    changes.push(t(hasChildren ? '删除选中的 {0} 个书库（直接收录的作品移回主页，子书库提升一级）' : '删除选中的 {0} 个书库（书库内作品会移回主页）', { 0: collectionCount }));
+    changes.push(t(hasChildren ? '删除选中的 {0} 个合集（直接收录的作品移回主页，子合集提升一级）' : '删除选中的 {0} 个合集（合集内作品会移回主页）', { 0: collectionCount }));
   }
   const confirmed = await askShelfDialog({
     kind: 'confirm',
     intent: 'delete',
     removesFiles: bookCount > 0,
-    title: collectionCount && !bookCount ? t('删除书库') : bookCount && !collectionCount ? t('删除书本') : t('删除所选内容'),
+    title: collectionCount && !bookCount ? t('删除合集') : bookCount && !collectionCount ? t('删除书本') : t('删除所选内容'),
     message: t('将{0}。此操作无法撤销。', { 0: changes.join('；') }),
     confirmLabel: t('确认删除')
   });
@@ -1759,7 +1939,7 @@ async function deleteSelected() {
     if (bookIds.length && collectionIds.length) {
       toast.success(t('已删除所选内容'));
     } else if (collectionIds.length) {
-      toast.success(t('已删除 {0} 个书库', { 0: collectionIds.length }));
+      toast.success(t('已删除 {0} 个合集', { 0: collectionIds.length }));
     } else if (bookIds.length) {
       toast.success(t('已删除 {0} 本作品', { 0: bookIds.length }));
     }
@@ -1773,13 +1953,13 @@ function renameCurrentCollection() {
     const title = await askShelfDialog({
       kind: 'name',
       intent: 'rename',
-      title: t('重命名书库'),
+      title: t('重命名合集'),
       initialName: item.title,
       validate: name => collectionNameError(name, shelf.collections, item.id, item.parentId)
     });
     if (typeof title === 'string') {
       await shelf.renameCollection(item.id, title);
-      toast.success(t('已重命名书库'));
+      toast.success(t('已重命名合集'));
     }
   });
 }
@@ -1790,13 +1970,13 @@ function createSubCollection() {
   return perform(async () => {
     const title = await askShelfDialog({
       kind: 'name',
-      title: t('新建子书库'),
-      initialName: availableCollectionName(t('新建书库'), shelf.collections, parentId),
+      title: t('新建子合集'),
+      initialName: availableCollectionName(t('新建合集'), shelf.collections, parentId),
       validate: name => collectionNameError(name, shelf.collections, null, parentId)
     });
     if (typeof title === 'string') {
       await shelf.createCollection(title, parentId);
-      toast.success(t('已创建子书库'));
+      toast.success(t('已创建子合集'));
     }
   });
 }
@@ -1810,9 +1990,9 @@ async function deleteCurrentCollection() {
     const confirmed = await askShelfDialog({
       kind: 'confirm',
       intent: 'delete',
-      title: t('删除书库'),
+      title: t('删除合集'),
       message: t('将{0}。此操作无法撤销。', {
-        0: t(hasChildren ? '删除选中的 {0} 个书库（直接收录的作品移回主页，子书库提升一级）' : '删除选中的 {0} 个书库（书库内作品会移回主页）', { 0: 1 })
+        0: t(hasChildren ? '删除选中的 {0} 个合集（直接收录的作品移回主页，子合集提升一级）' : '删除选中的 {0} 个合集（合集内作品会移回主页）', { 0: 1 })
       }),
       confirmLabel: t('确认删除')
     });
@@ -1821,7 +2001,7 @@ async function deleteCurrentCollection() {
     deleted = true;
   });
   if (deleted) {
-    toast.success(t('已删除书库'));
+    toast.success(t('已删除合集'));
     const parentId = item.parentId;
     if (detailSurface.readHistoryId() === item.id) dismissBack();
     else if (parentId && shelf.collectionsById.has(parentId)) navigateToCollection(parentId, false);
@@ -1908,12 +2088,15 @@ watch(searchOpen, (open, _, onCleanup) => {
 });
 
 watch(selecting, async nextSelecting => {
-  const restoreFocus = selectionFieldEl.value?.contains(document.activeElement);
-  if (nextSelecting) searchOpen.value = false;
+  const restoreFocus = selectionDockEl.value?.contains(document.activeElement);
+  if (nextSelecting) {
+    searchOpen.value = false;
+    sortMenuOpen.value = false;
+  }
   await nextTick();
   if (selecting.value !== nextSelecting) return;
   if (nextSelecting) {
-    selectionFieldEl.value?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    selectionDockEl.value?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
   } else if (restoreFocus) {
     selectionButtonRef.value?.button?.focus({ preventScroll: true });
   }
@@ -2130,14 +2313,6 @@ html[data-android-webview] .collection-detail-header-bar::before {
 }
 
 .collection-detail-header {
-  --collection-action-size: 44px;
-  --collection-pill-rest: calc(var(--collection-action-size) * 3 + 8px);
-  --collection-pill-expanded-width: 340px;
-  --collection-pill-width: calc(var(--collection-pill-rest) + (var(--collection-pill-expanded-width) - var(--collection-pill-rest)) * var(--collection-pill-progress));
-  --collection-pill-target: 0;
-  --collection-pill-progress: var(--collection-pill-target);
-  --collection-tools-opacity: clamp(0, (0.43 - var(--collection-pill-progress)) / 0.43, 1);
-  --collection-field-opacity: clamp(0, (var(--collection-pill-progress) - 0.57) / 0.43, 1);
   position: relative;
   display: flex;
   align-items: center;
@@ -2145,18 +2320,7 @@ html[data-android-webview] .collection-detail-header-bar::before {
   min-height: var(--collection-header-height);
   padding-top: var(--collection-header-top);
   padding-bottom: var(--collection-header-bottom);
-  padding-inline-end: calc(var(--collection-inset-end) + var(--collection-pill-width) + 8px);
   box-sizing: border-box;
-}
-
-.collection-detail-header.is-pill-expanded {
-  --collection-pill-target: 1;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .collection-detail-header {
-    --collection-pill-progress: var(--collection-pill-spring-progress, var(--collection-pill-target));
-  }
 }
 
 .collection-detail-nav {
@@ -2269,13 +2433,56 @@ html[data-android-webview] .collection-detail-header-bar::before {
   color: var(--md-on-surface);
 }
 
+.collection-detail-books-head {
+  --collection-pill-height: 36px;
+  --collection-pill-pad: 3px;
+  --collection-pill-btn-w: 34px;
+  --collection-pill-btn-h: 30px;
+  --collection-tool-size: 36px;
+  --collection-tool-gap: 2px;
+  --collection-pill-rest: calc(var(--collection-tool-size) * 3 + var(--collection-tool-gap) * 2);
+  --collection-pill-expanded-width: 300px;
+  --collection-pill-width: calc(var(--collection-pill-rest) + (var(--collection-pill-expanded-width) - var(--collection-pill-rest)) * var(--collection-pill-progress));
+  --collection-pill-target: 0;
+  --collection-pill-progress: var(--collection-pill-target);
+  --collection-tools-opacity: clamp(0, (0.43 - var(--collection-pill-progress)) / 0.43, 1);
+  --collection-field-opacity: clamp(0, (var(--collection-pill-progress) - 0.57) / 0.43, 1);
+  position: relative;
+  z-index: 11;
+}
+
+.collection-detail-books-head.is-pill-expanded {
+  --collection-pill-target: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .collection-detail-books-head {
+    --collection-pill-progress: var(--collection-pill-spring-progress, var(--collection-pill-target));
+  }
+}
+
+.collection-detail-books-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.collection-detail-pill-slot {
+  position: relative;
+  width: var(--collection-pill-rest);
+  height: var(--collection-pill-height);
+  flex: none;
+}
+
 .collection-detail-pill-track {
   position: absolute;
-  z-index: 1;
-  top: var(--collection-header-top);
-  inset-inline-end: var(--collection-inset-end);
+  z-index: 2;
+  top: 0;
+  right: 0;
   width: var(--collection-pill-expanded-width);
-  height: var(--collection-action-size);
+  height: var(--collection-pill-height);
   pointer-events: none;
 }
 
@@ -2285,15 +2492,16 @@ html[data-android-webview] .collection-detail-header-bar::before {
   right: 0;
   width: calc(var(--collection-pill-rest) + (100% - var(--collection-pill-rest)) * var(--collection-pill-progress));
   border-radius: 9999px;
-  background: var(--md-surface);
-  transition: box-shadow var(--md-duration-short) var(--md-ease-emphasized);
+  background: var(--md-surface-container);
+  opacity: var(--collection-pill-progress);
+  transition: box-shadow var(--md-duration-short) var(--md-ease-emphasized), background-color var(--md-duration-short) var(--md-ease-emphasized);
 }
 
-:global(html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])) .collection-detail-pill-surface {
+html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"]) .collection-detail-books-head.is-pill-expanded .collection-detail-pill-surface {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
 }
 
-:global(html:not([data-surface-material="frosted"])) .collection-detail-header.is-pill-expanded .collection-detail-pill-surface {
+html:not([data-surface-material="frosted"]) .collection-detail-books-head.is-pill-expanded .collection-detail-pill-surface {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-primary) 26%, var(--md-outline-variant));
 }
 
@@ -2302,7 +2510,12 @@ html[data-android-webview] .collection-detail-header-bar::before {
   --collection-pill-clip-start: calc((100% - var(--collection-pill-rest)) * (1 - var(--collection-pill-progress)));
   position: absolute;
   inset: 0;
-  clip-path: inset(0 0 -40px var(--collection-pill-clip-start) round 22px 22px 0 0);
+  clip-path: none;
+}
+
+.collection-detail-books-head.is-pill-expanded .collection-detail-pill-content,
+.collection-detail-pill-track.is-morphing .collection-detail-pill-content {
+  clip-path: inset(0 0 -40px var(--collection-pill-clip-start) round 18px 18px 0 0);
 }
 
 .collection-detail-pill-buttons,
@@ -2317,7 +2530,9 @@ html[data-android-webview] .collection-detail-header-bar::before {
 .collection-detail-pill-buttons {
   right: 0;
   width: var(--collection-pill-rest);
-  padding-inline: 4px;
+  gap: var(--collection-tool-gap);
+  padding: 0;
+  box-sizing: border-box;
   opacity: var(--collection-tools-opacity);
 }
 
@@ -2362,28 +2577,37 @@ html[data-macos-webkit] .collection-detail-pill-track.is-morphing .collection-de
 
 .collection-detail-pill-tool {
   display: grid;
-  width: var(--collection-action-size);
-  height: var(--collection-action-size);
+  width: var(--collection-tool-size);
+  height: var(--collection-tool-size);
   flex: none;
   place-items: center;
   box-sizing: border-box;
-  padding: 4px;
+  padding: 0;
   border-radius: 999px;
+  background: transparent;
   color: var(--md-on-surface-variant);
-  transition: color var(--md-duration-short) var(--md-ease-emphasized);
-}
-
-.collection-detail-pill-tool::before {
-  border-radius: 999px;
+  transition:
+    transform 200ms var(--md-ease-expressive),
+    background-color 180ms var(--md-ease-decelerate),
+    color 180ms var(--md-ease-decelerate);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .collection-detail-pill-tool:not(:disabled, .is-active):hover {
+    background: var(--md-surface-container);
     color: var(--md-on-surface);
+  }
+  .collection-detail-pill-tool.is-active:not(:disabled):hover {
+    background: color-mix(in oklab, var(--md-primary-container) 92%, transparent);
   }
 }
 
+.collection-detail-pill-tool:not(:disabled):active {
+  transform: scale(0.94);
+}
+
 .collection-detail-pill-tool.is-active {
+  background: color-mix(in oklab, var(--md-primary-container) 78%, transparent);
   color: var(--md-primary);
 }
 
@@ -2392,8 +2616,8 @@ html[data-macos-webkit] .collection-detail-pill-track.is-morphing .collection-de
 }
 
 .collection-detail-search-field {
-  gap: 8px;
-  padding-inline-start: 16px;
+  gap: 6px;
+  padding-inline: 12px 3px;
 }
 
 .is-search-morph-hidden {
@@ -2403,11 +2627,11 @@ html[data-macos-webkit] .collection-detail-pill-track.is-morphing .collection-de
 .collection-detail-search-morph-icon {
   position: absolute;
   top: 50%;
-  left: 16px;
+  left: 12px;
   z-index: 2;
   display: grid;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   place-items: center;
   color: var(--md-on-surface-variant);
   opacity: 0;
@@ -2416,7 +2640,7 @@ html[data-macos-webkit] .collection-detail-pill-track.is-morphing .collection-de
 
 .collection-detail-search-morph-icon.is-active {
   opacity: 1;
-  transform: translate3d(calc((100cqi - 52px) * (1 - var(--collection-pill-progress))), -50%, 0);
+  transform: translate3d(calc((100cqi - 39px) * (1 - var(--collection-pill-progress))), -50%, 0);
   will-change: transform;
 }
 
@@ -2454,6 +2678,11 @@ html[data-macos-webkit] .collection-detail-pill-track.is-morphing .collection-de
 .collection-detail-search-input:focus,
 .collection-detail-search-input:focus-visible {
   outline: none;
+}
+
+.collection-detail-search-end {
+  width: var(--collection-pill-btn-h);
+  height: var(--collection-pill-btn-h);
 }
 
 .collection-detail-pill-buttons .collection-detail-pill-tool:focus-visible,
@@ -2754,35 +2983,36 @@ html[data-platform="android"] .collection-detail-cover {
 
 .collection-detail-menu {
   position: absolute;
-  top: calc(100% + 10px);
+  top: calc(100% + 8px);
   right: 0;
   z-index: 20;
-  min-width: 204px;
-  padding: 6px;
-  border-radius: 20px;
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 156px;
+  padding: 5px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
   background: var(--md-surface);
-  box-shadow:
-    0 4px 12px -4px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent),
-    0 14px 32px -10px color-mix(in oklab, var(--md-shadow-color-soft) 28%, transparent);
+  box-shadow: 0 4px 16px -4px color-mix(in oklab, var(--md-shadow-color-soft) 12%, transparent);
 }
 
 .collection-detail-menu-divider {
   height: 1px;
-  margin: 5px 10px;
+  margin: 2px 8px;
   background: color-mix(in oklab, var(--md-outline-variant) 45%, transparent);
 }
 
 .collection-detail-menu-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  min-height: 40px;
-  padding: 8px 12px;
-  border-radius: 13px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 12px;
   color: var(--md-on-surface);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 520;
   text-align: start;
   white-space: nowrap;
@@ -2794,11 +3024,33 @@ html[data-platform="android"] .collection-detail-cover {
 .collection-detail-menu-label {
   flex: 1;
 }
+.collection-detail-sort-menu {
+  pointer-events: auto;
+  left: calc(100% - var(--collection-pill-rest));
+  right: auto;
+  transform-origin: top left;
+}
+.collection-detail-sort-menu.collection-detail-menu-enter-active,
+.collection-detail-sort-menu.collection-detail-menu-leave-active {
+  transform-origin: top left;
+}
+.collection-detail-menu-item.is-selected {
+  background: color-mix(in oklab, var(--md-primary-container) 78%, transparent);
+  color: var(--md-on-primary-container);
+}
+.collection-detail-menu-check {
+  flex: none;
+  color: var(--md-primary);
+}
+.md-mobile-sheet-row.is-active {
+  background: color-mix(in oklab, var(--md-primary-container) 56%, transparent);
+  color: var(--md-on-primary-container);
+}
 .collection-detail-menu-item.is-danger {
   color: var(--md-error);
 }
 @media (hover: hover) and (pointer: fine) {
-  .collection-detail-menu-item:not(:disabled):hover {
+  .collection-detail-menu-item:not(:disabled, .is-selected):hover {
     background: var(--md-surface-container);
   }
   .collection-detail-menu-item.is-danger:not(:disabled):hover {
@@ -2811,6 +3063,7 @@ html[data-platform="android"] .collection-detail-cover {
   transform-origin: top right;
 }
 .collection-detail-menu-leave-active {
+  pointer-events: none;
   transition: opacity 130ms var(--md-ease-accelerate), transform 140ms var(--md-ease-accelerate);
   transform-origin: top right;
 }
@@ -2825,6 +3078,124 @@ html[data-platform="android"] .collection-detail-cover {
   flex-direction: column;
   gap: 32px;
   padding-bottom: 56px;
+}
+
+.collection-detail-body.is-selecting {
+  padding-bottom: calc(116px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+/* 底部悬浮双胶囊批量操作栏 */
+.collection-detail-batch-dock {
+  position: absolute;
+  left: 50%;
+  bottom: calc(20px + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 28px);
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+
+.collection-detail-batch-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 14px 0 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+  font-size: 13.5px;
+  font-weight: 560;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 10px -2px color-mix(in oklab, var(--md-shadow-color-soft) 10%, transparent);
+  transition:
+    background-color 160ms var(--md-ease-decelerate),
+    transform 200ms var(--md-ease-expressive);
+}
+@media (hover: hover) and (pointer: fine) {
+  .collection-detail-batch-status:hover {
+    background: var(--md-surface-container);
+  }
+}
+.collection-detail-batch-status:active {
+  transform: scale(0.96);
+}
+.collection-detail-batch-status:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+
+.collection-detail-batch-count {
+  display: inline-block;
+  min-width: 5em;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.collection-detail-batch-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 44px;
+  padding-inline: 4px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--md-primary) 14%, transparent);
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  box-shadow: 0 2px 10px -2px color-mix(in oklab, var(--md-shadow-color-soft) 10%, transparent);
+}
+
+.collection-detail-batch-actions :deep(.shelf-tool-tooltip-label) {
+  top: auto;
+  bottom: calc(100% + 10px);
+}
+
+.collection-detail-batch-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  color: var(--md-on-primary-container);
+  transition: color 160ms var(--md-ease-decelerate), transform 180ms var(--md-ease-expressive);
+}
+.collection-detail-batch-btn::before {
+  border-radius: 999px;
+}
+.collection-detail-batch-btn.is-active {
+  color: var(--md-primary);
+}
+.collection-detail-batch-btn.is-danger {
+  color: var(--md-error);
+}
+.collection-detail-batch-btn:disabled {
+  opacity: 0.38;
+}
+.collection-detail-batch-btn:not(:disabled):active {
+  transform: scale(0.92);
+}
+
+.collection-batch-dock-enter-active {
+  transition:
+    opacity 200ms var(--md-ease-decelerate),
+    transform 300ms var(--md-ease-expressive);
+}
+.collection-batch-dock-leave-active {
+  transition:
+    opacity 150ms var(--md-ease-accelerate),
+    transform 170ms var(--md-ease-accelerate);
+}
+.collection-batch-dock-enter-from,
+.collection-batch-dock-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 18px) scale(0.96);
 }
 
 .collection-detail-section {
@@ -3012,17 +3383,23 @@ html[data-platform="android"] .collection-detail-cover {
   position: relative;
   display: inline-flex;
   align-items: center;
-  padding: 3px;
+  height: var(--collection-pill-height, 36px);
+  padding: var(--collection-pill-pad, 3px);
+  box-sizing: border-box;
   border-radius: 999px;
   background: var(--md-surface-container);
 }
 
+.collection-detail-view-switch :deep(.shelf-tool-tooltip) {
+  z-index: 1;
+}
+
 .collection-detail-view-thumb {
   position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 34px;
-  height: 28px;
+  top: var(--collection-pill-pad, 3px);
+  left: var(--collection-pill-pad, 3px);
+  width: var(--collection-pill-btn-w, 34px);
+  height: var(--collection-pill-btn-h, 30px);
   border-radius: 999px;
   background: var(--md-surface);
   box-shadow: 0 1px 4px -1px color-mix(in oklab, var(--md-shadow-color-soft) 24%, transparent);
@@ -3030,7 +3407,7 @@ html[data-platform="android"] .collection-detail-cover {
   transition: transform 280ms var(--md-ease-expressive);
 }
 .collection-detail-view-thumb.is-list {
-  transform: translateX(34px);
+  transform: translateX(var(--collection-pill-btn-w, 34px));
 }
 
 .collection-detail-view-btn {
@@ -3038,8 +3415,8 @@ html[data-platform="android"] .collection-detail-cover {
   z-index: 1;
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 28px;
+  width: var(--collection-pill-btn-w, 34px);
+  height: var(--collection-pill-btn-h, 30px);
   border-radius: 999px;
   color: var(--md-on-surface-variant);
   transition:
@@ -3055,6 +3432,8 @@ html[data-platform="android"] .collection-detail-cover {
 
 .collection-detail-books-stage {
   position: relative;
+  z-index: 0;
+  isolation: isolate;
   min-width: 0;
 }
 
@@ -3342,6 +3721,30 @@ html[data-platform="android"] .collection-detail-cover {
     display: none;
   }
 
+  .collection-detail-books-head .collection-detail-section-title-group,
+  .collection-detail-books-head .collection-detail-view-switch {
+    transition: opacity 160ms var(--md-ease-decelerate);
+  }
+
+  .collection-detail-books-head.is-pill-expanded .collection-detail-section-title-group,
+  .collection-detail-books-head.is-pill-expanded .collection-detail-view-switch {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .collection-detail-books-head .collection-detail-books-controls {
+    position: static;
+  }
+
+  .collection-detail-books-head .collection-detail-pill-slot {
+    position: static;
+  }
+
+  .collection-detail-books-head .collection-detail-pill-track {
+    right: calc(var(--collection-pill-progress) * 0px + (1 - var(--collection-pill-progress)) * 82px);
+    width: calc(var(--collection-pill-rest) + (100% - var(--collection-pill-rest)) * var(--collection-pill-progress));
+  }
+
   .collection-detail-hero {
     grid-template-columns: clamp(108px, 31cqi, 136px) minmax(0, 1fr);
     align-items: center;
@@ -3559,12 +3962,8 @@ html[data-platform="android"] .collection-detail-cover {
     --collection-header-bottom: 12px;
   }
 
-  .collection-detail-header {
-    --collection-pill-expanded-width: calc(100% - var(--collection-inset-start) - var(--collection-inset-end));
-  }
-
-  .collection-detail-nav {
-    opacity: calc(1 - var(--collection-pill-progress));
+  .collection-detail-books-head {
+    --collection-pill-height: 36px;
   }
 
   .collection-detail-search-input {
@@ -3595,7 +3994,12 @@ html[data-platform="android"] .collection-detail-cover {
   .collection-axis-backward-enter-active,
   .collection-axis-backward-leave-active,
   .collection-detail-menu-enter-active,
-  .collection-detail-menu-leave-active {
+  .collection-detail-menu-leave-active,
+  .collection-batch-dock-enter-active,
+  .collection-batch-dock-leave-active,
+  .collection-detail-batch-status,
+  .collection-detail-batch-btn,
+  .collection-detail-pill-tool {
     transition: none;
   }
 

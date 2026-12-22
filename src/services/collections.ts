@@ -1,5 +1,5 @@
 /* ============================================================================
-   HOMURA · 书库与目录导入规划
+   HOMURA · 合集与目录导入规划
    ========================================================================== */
 
 import { normalizeBookTitle } from './bookTitles.ts';
@@ -23,16 +23,16 @@ interface ImportFileLike {
 
 export function collectionNameError(title: unknown, collections: CollectionLike[], exceptId: string | null = null, parentId?: string) {
   const name = String(title || '').trim();
-  if (!name) return '请输入书库名称';
-  if (name.length > 80) return '书库名称最多 80 个字符';
+  if (!name) return '请输入合集名称';
+  if (name.length > 80) return '合集名称最多 80 个字符';
   if (collections.some(item => item.id !== exceptId && item.parentId === parentId && normalizeBookTitle(item.title ?? item.name) === normalizeBookTitle(name))) {
-    return '已有同名书库，请换一个名称';
+    return '已有同名合集，请换一个名称';
   }
   return '';
 }
 
 export function moveCollectionBooks<T extends CollectionLike & { bookIds: string[] }>(collections: T[], bookIds: string[], targetId: string | null): T[] {
-  if (targetId && !collections.some(item => item.id === targetId)) throw new Error('目标书库不存在');
+  if (targetId && !collections.some(item => item.id === targetId)) throw new Error('目标合集不存在');
   const ids = new Set(bookIds);
   return collections.map(item => ({
     ...item,
@@ -56,7 +56,7 @@ export function restoreCollections(records: unknown[], books: Book[]) {
       bookIds.push(id);
     }
     restored.push({
-      id: item.id, title: String(item.title || item.name || '未命名书库'), createdAt: Number(item.createdAt) || 0, bookIds,
+      id: item.id, title: String(item.title || item.name || '未命名合集'), createdAt: Number(item.createdAt) || 0, bookIds,
       ...(typeof item.parentId === 'string' && item.parentId ? { parentId: item.parentId } : {}),
       ...(typeof item.importFolderKey === 'string' && item.importFolderKey ? { importFolderKey: item.importFolderKey } : {})
     });
@@ -97,7 +97,7 @@ export function collectionPath(item: Collection, byId: ReadonlyMap<string, Colle
 }
 
 export function availableCollectionName(title: unknown, collections: CollectionLike[], parentId?: string) {
-  const base = String(title || '新建书库').trim().slice(0, 70) || '新建书库';
+  const base = String(title || '新建合集').trim().slice(0, 70) || '新建合集';
   let name = base;
   let suffix = 2;
   while (collectionNameError(name, collections, null, parentId)) name = `${base} (${suffix++})`;
@@ -127,7 +127,7 @@ export function planFolderCollections<T extends ImportFileLike>(files: T[]) {
     const directory = parts.slice(0, -1);
     // 按直接所在目录统计作品；同目录散装图片合为一本漫画。
     const path = directory.join('/');
-    if (!groups.has(path)) groups.set(path, { path, title: path.split('/').pop() || '导入书库', files: [], bookCount: 0 });
+    if (!groups.has(path)) groups.set(path, { path, title: path.split('/').pop() || '导入合集', files: [], bookCount: 0 });
     const group = groups.get(path)!;
     group.files.push(file);
     const imagePath = directory.join('/');

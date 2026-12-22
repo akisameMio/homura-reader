@@ -21,6 +21,7 @@ const { descriptor } = parse(source);
 let compiled = compileScript(descriptor, { id: 'shelf-dialog-i18n', inlineTemplate: true }).content;
 compiled = compiled.replace(/from ["']vue["']/g, `from '${pathToFileURL(require.resolve('vue')).href}'`);
 compiled = compiled.replace("import MdIcon from './MdIcon.vue';", 'const MdIcon = { render: () => null };');
+compiled = compiled.replace("import MdTextField from './MdTextField.vue';", `const MdTextField = { props: ['modelValue', 'id', 'label', 'placeholder', 'error', 'disabled', 'maxlength', 'showCount'], emits: ['update:modelValue', 'keydown'], methods: { focus() {}, select() {}, blur() {} }, render() { return null; } };`);
 compiled = compiled.replace("import { useShelfStore } from '../stores/shelf.ts';", `
   export const testShelf = { library: [], collections: [], branchBooks: new Map() };
   const useShelfStore = () => testShelf;

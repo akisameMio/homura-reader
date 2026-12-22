@@ -7,7 +7,14 @@ import postcss from 'postcss';
 test('组件的主题和平台样式不会直接应用到祖先元素', () => {
   const componentsDir = new URL('../src/components/', import.meta.url);
   const components = readdirSync(componentsDir, { recursive: true }).filter(name => name.endsWith('.vue'));
-  const ancestorSelectors = ['html[data-platform=android]', 'html[data-macos-webkit]', '[data-mode=dark]', '.has-contained-settings-scroll'];
+  const ancestorSelectors = [
+    'html[data-platform=android]',
+    'html[data-macos-webkit]',
+    'html:not([data-surface-material=frosted])',
+    'html[data-mode=dark][data-black=pure]:not([data-surface-material=frosted])',
+    '[data-mode=dark]',
+    '.has-contained-settings-scroll'
+  ];
 
   for (const component of components) {
     const filename = new URL(component, componentsDir);

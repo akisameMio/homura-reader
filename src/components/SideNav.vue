@@ -729,7 +729,7 @@ onBeforeUnmount(() => {
     transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  :global(html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])) .sidenav {
+  html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"]) .sidenav {
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
   }
 

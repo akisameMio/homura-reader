@@ -259,11 +259,11 @@
           <div class="settings-tile-foot">
             <MdSwitch
               :model-value="settings.importCollectionPrompt"
-              :title="t('导入多本作品时询问是否创建书库')"
+              :title="t('导入多本作品时询问是否创建合集')"
               @update:model-value="settings.setImportCollectionPrompt"
             >
               <span class="settings-value-copy">
-                <b>{{ t('导入时询问创建书库') }}</b>
+                <b>{{ t('导入时询问创建合集') }}</b>
               </span>
             </MdSwitch>
           </div>
@@ -911,7 +911,7 @@
                 <p class="settings-note">
                   {{ t('漫画、轻小说与图集都在设备内解析。') }}
                   <br />
-                  {{ t('原始文件不会上传，进度、收藏与书库可选同步。') }}
+                  {{ t('原始文件不会上传，进度、收藏与合集可选同步。') }}
                 </p>
               </div>
               <section class="settings-detail-group" aria-labelledby="settings-update-heading">
@@ -1007,14 +1007,14 @@
                   </div>
                 </div>
                 <h2>{{ t('让作品，井井有条') }}</h2>
-                <p>{{ t('从文件夹到书库，保留你熟悉的整理方式。') }}</p>
+                <p>{{ t('从文件夹到合集，保留你熟悉的整理方式。') }}</p>
               </div>
               <section class="settings-detail-group" aria-labelledby="settings-import-behavior-heading">
                 <h2 id="settings-import-behavior-heading">
                   <MdIcon name="upload_file" :size="16" class="settings-group-icon" />
                   {{ t('导入行为') }}
                   <MdInfoHint :label="t('导入行为')">
-                    <p>{{ t('关闭后直接导入作品；开启后，目录导入会先询问是否按目录创建一级书库。') }}</p>
+                    <p>{{ t('关闭后直接导入作品；开启后，目录导入会先询问是否按目录创建一级合集。') }}</p>
                     <p>{{ t('偏好会自动保存，仅影响之后的导入。') }}</p>
                   </MdInfoHint>
                 </h2>
@@ -1022,11 +1022,11 @@
                   <MdSwitch
                     class="settings-list-row"
                     :model-value="settings.importCollectionPrompt"
-                    :title="t('导入多本作品时询问是否创建书库')"
+                    :title="t('导入多本作品时询问是否创建合集')"
                     @update:model-value="settings.setImportCollectionPrompt"
                   >
                     <span class="settings-value-copy">
-                      <b>{{ t('导入时询问创建书库') }}</b>
+                      <b>{{ t('导入时询问创建合集') }}</b>
                     </span>
                   </MdSwitch>
                   <MdSwitch
@@ -1549,7 +1549,7 @@ const syncStatusBadge = computed(() => {
 const hasSyncPending = computed(() => Boolean(sync.config.url && sync.pendingCount > 0));
 const syncCardNote = computed(() => {
   if (hasSyncPending.value) return t('待同步 {0} 项', { 0: sync.pendingCount });
-  return t('同步阅读进度、收藏与书库，原始文件不会上传。');
+  return t('同步阅读进度、收藏与合集，原始文件不会上传。');
 });
 const storageNativeText = computed(() =>
   diskStats.value ? formatBytes(diskStats.value.appBytes) : '0 B'
@@ -2318,7 +2318,7 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
   background: var(--md-surface);
 }
 
-:global(html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])) .settings-card {
+html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"]) .settings-card {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
 }
 
@@ -3220,7 +3220,7 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
     padding-block: 6px;
   }
 
-  :global(html:not([data-surface-material="frosted"])) .settings-card:has(.settings-card-open):hover {
+  html:not([data-surface-material="frosted"]) .settings-card:has(.settings-card-open):hover {
     background: color-mix(in oklab, var(--md-surface) 96%, var(--md-primary));
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-primary) 20%, var(--md-outline-variant));
   }

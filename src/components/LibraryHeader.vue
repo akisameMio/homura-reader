@@ -13,8 +13,8 @@
             :key="title"
             type="button"
             class="md-topbar-title library-title-text group flex items-center gap-1.5 text-left"
-            :title="t('重命名书库')"
-            :aria-label="t('重命名书库：{0}', { 0: title })"
+            :title="t('重命名合集')"
+            :aria-label="t('重命名合集：{0}', { 0: title })"
             @click="$emit('rename')"
           >
             <span class="min-w-0 truncate">{{ title }}</span>
@@ -557,10 +557,10 @@ button.library-title-text {
   background: var(--md-surface);
   transition: box-shadow var(--md-duration-short) var(--md-ease-emphasized);
 }
-:global(html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])) .library-pill-surface {
+html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"]) .library-pill-surface {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
 }
-:global(html:not([data-surface-material="frosted"])) .library-toolbar.is-pill-expanded .library-pill-surface {
+html:not([data-surface-material="frosted"]) .library-toolbar.is-pill-expanded .library-pill-surface {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-primary) 26%, var(--md-outline-variant));
 }
 .library-tool {

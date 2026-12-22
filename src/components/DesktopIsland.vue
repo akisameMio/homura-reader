@@ -360,7 +360,7 @@ const surfaceWidth = computed(() => (
 ));
 const surfaceTitle = computed(() => {
   if (surface.value === 'menu') return t('添加内容');
-  if (surface.value === 'shelf') return shelfDialogDisplay.value?.title || t('书库管理');
+  if (surface.value === 'shelf') return shelfDialogDisplay.value?.title || t('合集管理');
   if (surface.value === 'duplicate') return t('发现同名书本');
   if (surface.value === 'import') {
     if (importStatus.value === 'running') return t('正在导入');

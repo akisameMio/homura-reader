@@ -211,7 +211,7 @@
       role="tabpanel"
       aria-labelledby="reader-toc-tab-collection"
     >
-      <nav class="reader-toc-card reader-toc-list" :aria-label="t('本书库书本顺序')">
+      <nav class="reader-toc-card reader-toc-list" :aria-label="t('本合集书本顺序')">
         <div class="reader-toc-summary is-collection-root is-list-header">
           <M3Shape
             class="reader-toc-summary-badge"
@@ -223,7 +223,7 @@
           />
           <div class="reader-toc-summary-copy">
             <h3 :title="reader.currentCollection.title">{{ reader.currentCollection.title }}</h3>
-            <p>{{ t('{0} 本 · 按书库顺序阅读', { 0: reader.collectionBooks.length }) }}</p>
+            <p>{{ t('{0} 本 · 按合集顺序阅读', { 0: reader.collectionBooks.length }) }}</p>
           </div>
         </div>
         <ol>
@@ -233,7 +233,7 @@
               class="md-drawer-list-item"
               :class="{ 'is-active': book.id === reader.currentBook?.id }"
               :aria-current="book.id === reader.currentBook?.id ? 'true' : undefined"
-              :aria-label="t('打开书库书本：{0}{1}', { 0: book.title, 1: book.id === reader.currentBook?.id ? t('，正在阅读') : '' })"
+              :aria-label="t('打开合集书本：{0}{1}', { 0: book.title, 1: book.id === reader.currentBook?.id ? t('，正在阅读') : '' })"
               :disabled="reader.openingBook"
               :title="book.title"
               @click="openBook(book.id)"
@@ -311,7 +311,7 @@ let initializedTreeKey = '';
 const tabs = computed(() => [
   { value: 'book', label: '目录' },
   { value: 'bookmarks', label: '书签' },
-  ...(reader.currentCollection ? [{ value: 'collection', label: '书库' }] : [])
+  ...(reader.currentCollection ? [{ value: 'collection', label: '合集' }] : [])
 ]);
 
 const bookmarks = computed<BookBookmark[]>(() => (

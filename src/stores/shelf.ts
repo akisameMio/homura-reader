@@ -142,7 +142,7 @@ export const useShelfStore = defineStore('shelf', () => {
       collections.value = await bookRepository.saveCollections(next);
       error.value = '';
     }).catch(err => {
-      error.value = err.message || t('书库保存失败，请重试');
+      error.value = err.message || t('合集保存失败，请重试');
       console.warn('[HOMURA] 书库保存失败', err);
       throw err;
     });
@@ -153,7 +153,7 @@ export const useShelfStore = defineStore('shelf', () => {
     await updateCollections((current: Collection[]) => {
       const message = collectionNameError(title, current, null, parentId);
       if (message) throw new Error(message);
-      if (parentId && !current.some(parent => parent.id === parentId)) throw new Error(t('目标书库不存在'));
+      if (parentId && !current.some(parent => parent.id === parentId)) throw new Error(t('目标合集不存在'));
       const next = [...current, item];
       if (!bookIds.length) return next;
       const existing = new Set(library.value.map(book => book.id));

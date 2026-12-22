@@ -512,7 +512,7 @@
                 <span class="md-filter-chip-check" aria-hidden="true">
                   <MdIcon name="check" :size="18" />
                 </span>
-                <span>{{ t('书库') }}</span>
+                <span>{{ t('合集') }}</span>
               </button>
             </div>
           </div>
@@ -600,7 +600,7 @@
                       </span>
                     </button>
                   </div>
-                  <p v-else class="stats-rank-empty">{{ t('创建书库后可查看各书库进度。') }}</p>
+                  <p v-else class="stats-rank-empty">{{ t('创建合集后可查看各合集进度。') }}</p>
                 </template>
               </div>
             </Transition>
@@ -709,26 +709,20 @@
           </button>
         </div>
 
-        <div class="md-mobile-sheet-card is-padded">
-          <div class="md-mobile-sheet-field-head">
-            <label for="mobile-stats-goal-input" class="md-mobile-sheet-field-label">{{ t('自定义时长') }}</label>
-            <span class="md-mobile-sheet-hint tabular-nums">1–480 {{ t('分钟') }}</span>
-          </div>
-          <div class="stats-goal-input-row">
-            <input
-              id="mobile-stats-goal-input"
-              v-model="goalInputText"
-              class="md-mobile-sheet-field stats-goal-input tabular-nums"
-              type="number"
-              min="1"
-              max="480"
-              step="1"
-              inputmode="numeric"
-              :disabled="savingGoal"
-            />
-            <span class="stats-goal-unit">{{ t('分钟') }}</span>
-          </div>
-        </div>
+        <MdTextField
+          id="mobile-stats-goal-input"
+          v-model="goalInputText"
+          :label="t('自定义时长')"
+          :supporting-text="`1–480 ${t('分钟')}`"
+          :suffix="t('分钟')"
+          type="number"
+          min="1"
+          max="480"
+          step="1"
+          inputmode="numeric"
+          tabular-nums
+          :disabled="savingGoal"
+        />
         <button type="submit" hidden tabindex="-1" aria-hidden="true"></button>
       </form>
       <template #footer>
@@ -792,26 +786,20 @@
           </button>
         </div>
 
-        <div class="md-mobile-sheet-card is-padded">
-          <div class="md-mobile-sheet-field-head">
-            <label for="stats-goal-input" class="md-mobile-sheet-field-label">{{ t('自定义时长') }}</label>
-            <span class="md-mobile-sheet-hint tabular-nums">1–480 {{ t('分钟') }}</span>
-          </div>
-          <div class="stats-goal-input-row">
-            <input
-              id="stats-goal-input"
-              v-model="goalInputText"
-              class="md-mobile-sheet-field stats-goal-input tabular-nums"
-              type="number"
-              min="1"
-              max="480"
-              step="1"
-              inputmode="numeric"
-              :disabled="savingGoal"
-            />
-            <span class="stats-goal-unit">{{ t('分钟') }}</span>
-          </div>
-        </div>
+        <MdTextField
+          id="stats-goal-input"
+          v-model="goalInputText"
+          :label="t('自定义时长')"
+          :supporting-text="`1–480 ${t('分钟')}`"
+          :suffix="t('分钟')"
+          type="number"
+          min="1"
+          max="480"
+          step="1"
+          inputmode="numeric"
+          tabular-nums
+          :disabled="savingGoal"
+        />
         <button type="submit" hidden tabindex="-1" aria-hidden="true"></button>
       </form>
     </SystemDialog>
@@ -839,6 +827,7 @@ import {
 import ContinueReading from './ContinueReading.vue';
 import M3Shape from './M3Shape.vue';
 import MdIcon from './MdIcon.vue';
+import MdTextField from './MdTextField.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import SystemDialog from './SystemDialog.vue';
 

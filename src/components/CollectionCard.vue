@@ -1,6 +1,6 @@
 <template>
   <article class="md-shelf-card md-collection-card relative min-w-0 self-start" :class="{ 'is-drop-target': highlighted, 'is-selecting': selecting }" :data-collection-id="collection.id" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
-    <button ref="openBtnEl" type="button" class="md-shelf-open absolute inset-0 z-10" :aria-label="selecting ? t('选择书库：{0}', { 0: collection.title }) : t('打开书库：{0}，{1} 本', { 0: collection.title, 1: books.length })" :aria-pressed="selecting ? selected : undefined" @click="onCardClick"></button>
+    <button ref="openBtnEl" type="button" class="md-shelf-open absolute inset-0 z-10" :aria-label="selecting ? t('选择合集：{0}', { 0: collection.title }) : t('打开合集：{0}，{1} 本', { 0: collection.title, 1: books.length })" :aria-pressed="selecting ? selected : undefined" @click="onCardClick"></button>
     <div class="md-collection-stack">
       <div ref="coverEl" class="md-shelf-cover" :class="{ 'is-selected': selected }">
         <img v-if="coverUrl" :src="coverUrl" class="md-shelf-cover-image" alt="" loading="lazy" decoding="async" draggable="false" />
@@ -20,7 +20,7 @@
             <MdIcon v-if="selected" name="check" />
           </span>
         </Transition>
-        <span v-if="highlighted" class="md-collection-drop">{{ t('松开移入书库') }}</span>
+        <span v-if="highlighted" class="md-collection-drop">{{ t('松开移入合集') }}</span>
       </div>
     </div>
     <h4 class="md-shelf-caption line-clamp-2">{{ collection.title }}</h4>

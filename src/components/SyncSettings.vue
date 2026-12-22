@@ -25,60 +25,51 @@
       <form id="webdav-connection-form" class="sync-form" @submit.prevent="save">
         <section class="sync-group" aria-labelledby="sync-connection-title">
           <h2 id="sync-connection-title">{{ t('WebDAV 连接') }}</h2>
-          <div class="sync-card sync-fields">
-            <div class="sync-field">
-              <label for="sync-url">{{ t('地址') }}</label>
-              <div class="sync-input-wrap">
-                <input
-                  id="sync-url"
-                  v-model="draft.url"
-                  class="is-url"
-                  type="url"
-                  inputmode="url"
-                  autocomplete="url"
-                  autocapitalize="off"
-                  spellcheck="false"
-                  placeholder="https://example.com/dav/"
-                  maxlength="2048"
-                  required
-                  :disabled="editorBusy"
-                  @input="edit"
-                  @focus="revealField"
-                />
-              </div>
-            </div>
-            <div class="sync-field">
-              <label for="sync-username">{{ t('账号') }}</label>
-              <div class="sync-input-wrap">
-                <input
-                  id="sync-username"
-                  v-model="draft.username"
-                  type="text"
-                  autocomplete="username"
-                  autocapitalize="off"
-                  spellcheck="false"
-                  :placeholder="t('可选')"
-                  maxlength="512"
-                  :disabled="editorBusy"
-                  @input="edit"
-                  @focus="revealField"
-                />
-              </div>
-            </div>
-            <div class="sync-field">
-              <label for="sync-password">{{ t('密码') }}</label>
-              <div class="sync-input-wrap has-trailing">
-                <input
-                  id="sync-password"
-                  v-model="draft.password"
-                  :type="passwordVisible ? 'text' : 'password'"
-                  autocomplete="current-password"
-                  :placeholder="t('可选')"
-                  maxlength="4096"
-                  :disabled="editorBusy"
-                  @input="edit"
-                  @focus="revealField"
-                />
+          <div class="sync-fields">
+            <MdTextField
+              id="sync-url"
+              v-model="draft.url"
+              :label="t('地址')"
+              type="url"
+              inputmode="url"
+              autocomplete="url"
+              autocapitalize="off"
+              :spellcheck="false"
+              :placeholder="URL_PLACEHOLDER"
+              maxlength="2048"
+              required
+              monospace
+              :disabled="editorBusy"
+              @input="edit"
+              @focus="revealField"
+            />
+            <MdTextField
+              id="sync-username"
+              v-model="draft.username"
+              :label="t('账号')"
+              type="text"
+              autocomplete="username"
+              autocapitalize="off"
+              :spellcheck="false"
+              :placeholder="t('可选')"
+              maxlength="512"
+              :disabled="editorBusy"
+              @input="edit"
+              @focus="revealField"
+            />
+            <MdTextField
+              id="sync-password"
+              v-model="draft.password"
+              :label="t('密码')"
+              :type="passwordVisible ? 'text' : 'password'"
+              autocomplete="current-password"
+              :placeholder="t('可选')"
+              maxlength="4096"
+              :disabled="editorBusy"
+              @input="edit"
+              @focus="revealField"
+            >
+              <template #trailing>
                 <MdIconButton
                   type="button"
                   class="sync-password-toggle"
@@ -86,9 +77,9 @@
                   :aria-pressed="passwordVisible"
                   :disabled="editorBusy"
                   @click="passwordVisible = !passwordVisible"
-                ><MdIcon :name="passwordVisible ? 'visibility_off' : 'visibility'" /></MdIconButton>
-              </div>
-            </div>
+                ><MdIcon :name="passwordVisible ? 'visibility_off' : 'visibility'"/></MdIconButton>
+              </template>
+            </MdTextField>
           </div>
           <div v-if="showHttpApproval" class="sync-card sync-trust">
             <MdSwitch v-model="allowHttp" :disabled="editorBusy" aria-describedby="webdav-http-summary" @update:model-value="edit">
@@ -126,7 +117,7 @@
       </template>
     </MobileBottomSheet>
     <section class="sync-group" aria-labelledby="sync-options-title">
-      <h2 id="sync-options-title"><MdIcon name="tune" :size="16" class="sync-group-icon" />{{ t('同步偏好') }}<MdInfoHint :label="t('同步偏好')"><p>{{ t('开启后，允许向此服务器发送进度、收藏与书库信息。') }}</p><p>{{ t('应用运行且网络可用时，自动同步已保存的更改。') }}</p><p>{{ t('开启远程书籍同步后，WebDAV 目录中的书籍会自动显示在书架上，按需加载封面与正文。') }}</p></MdInfoHint></h2>
+      <h2 id="sync-options-title"><MdIcon name="tune" :size="16" class="sync-group-icon" />{{ t('同步偏好') }}<MdInfoHint :label="t('同步偏好')"><p>{{ t('开启后，允许向此服务器发送进度、收藏与合集信息。') }}</p><p>{{ t('应用运行且网络可用时，自动同步已保存的更改。') }}</p><p>{{ t('开启远程书籍同步后，WebDAV 目录中的书籍会自动显示在书架上，按需加载封面与正文。') }}</p></MdInfoHint></h2>
       <div class="sync-card sync-options">
         <MdSwitch v-model="draft.syncRemoteBooks" :disabled="preferencesBusy || !sync.config.url" @update:model-value="savePreferences">
           <span class="sync-switch-copy">
@@ -135,7 +126,7 @@
         </MdSwitch>
         <MdSwitch v-model="draft.enabled" :disabled="preferencesBusy || !sync.config.url" @update:model-value="savePreferences">
           <span class="sync-switch-copy">
-            <b>{{ t('同步阅读进度与书库') }}</b>
+            <b>{{ t('同步阅读进度与合集') }}</b>
           </span>
         </MdSwitch>
         <MdSwitch v-if="draft.enabled" v-model="draft.autoSync" :disabled="preferencesBusy" @update:model-value="savePreferences">
@@ -231,6 +222,7 @@ import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
 import MdSwitch from './MdSwitch.vue';
+import MdTextField from './MdTextField.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import SettingsSliderCard from './SettingsSliderCard.vue';
 import WebDavBrowser from './WebDavBrowser.vue';
@@ -239,6 +231,7 @@ import { WebDavBooksClient } from '../services/webdavBooks.ts';
 import { bytesToBase64, canUseNativeBridge } from '../services/nativeRuntime.ts';
 
 const REMOTE_CACHE_STOPS = [64, 128, 256, 512, 1024, 2048, 4096] as const;
+const URL_PLACEHOLDER = 'https://example.com/dav/';
 
 const sync = useSyncStore();
 const shelf = useShelfStore();
@@ -497,7 +490,7 @@ function revealField(event: FocusEvent) {
   if (!input || !window.matchMedia('(max-width: 899px)').matches) return;
   const body = input.closest<HTMLElement>('.md-mobile-sheet-body');
   if (!body || body.scrollHeight <= body.clientHeight) return;
-  const field = input.closest<HTMLElement>('.sync-field') || input;
+  const field = input.closest<HTMLElement>('.md-tf') || input;
   const bodyRect = body.getBoundingClientRect();
   const fieldRect = field.getBoundingClientRect();
   const topInset = parseFloat(getComputedStyle(body).paddingTop) || 0;
@@ -621,8 +614,8 @@ async function disconnect() {
 .sync-group > h2 { display: flex; align-items: center; gap: 3px; margin: 0 16px 10px; color: var(--md-on-surface-variant); font-size: var(--settings-detail-section-title-size, 13.5px); font-weight: 600; }
 .sync-group-icon { margin-inline-end: 3px; color: var(--md-on-surface-variant); }
 .sync-card { min-width: 0; border-radius: var(--settings-detail-card-radius, 20px); background: var(--md-surface); color: var(--md-on-surface); }
-.sync-fields { overflow: hidden; padding: 0; border-radius: 20px; }
-.sync-trust { margin-top: 14px; border-radius: 20px; }
+.sync-fields { display: flex; flex-direction: column; gap: 14px; }
+.sync-trust { margin-top: 16px; border-radius: 20px; }
 .sync-trust-warning { margin: 0; padding: 0 16px 12px; color: var(--md-on-surface-variant); font-size: 12px; }
 .sync-trust > :deep(.md-switch-row) { min-height: 48px; padding: 4px 16px; font-size: 13px; font-weight: 500; }
 .sync-trust > :deep(.md-switch-row .md-switch-track) { width: 44px; height: 26px; }
@@ -637,77 +630,7 @@ async function disconnect() {
 .sync-certificate-copy b { font-weight: 500; }
 .sync-certificate-copy span { overflow-wrap: anywhere; color: var(--md-on-surface-variant); font-size: 12px; }
 .sync-certificate .md-tonal-button { min-height: 36px; padding: 0 14px; font-size: 12px; }
-.sync-field {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(48px, 21%) minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  min-height: 48px;
-  padding: 2px 16px;
-  transition: background-color var(--md-duration-short) var(--md-ease-emphasized);
-}
-.sync-field + .sync-field::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  right: 16px;
-  left: 16px;
-  height: 1px;
-  background: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
-}
-.sync-field:focus-within {
-  background: color-mix(in oklab, var(--md-primary) 7%, var(--md-surface));
-}
-html[data-surface-material="frosted"] .sync-field:focus-within {
-  background: color-mix(in oklab, var(--md-primary) 9%, transparent);
-}
-.sync-field > label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--md-on-surface-variant);
-  overflow-wrap: anywhere;
-  transition: color var(--md-duration-short) var(--md-ease-emphasized);
-}
-.sync-field:focus-within > label { color: var(--md-primary); }
-.sync-input-wrap {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-.sync-input-wrap.has-trailing { gap: 4px; }
-.sync-input-wrap input {
-  box-sizing: border-box;
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  padding: 8px 0;
-  border: 0;
-  background: transparent;
-  color: var(--md-on-surface);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 450;
-  text-align: left;
-  caret-color: var(--md-primary);
-}
-.sync-input-wrap input.is-url {
-  font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
-}
-.sync-input-wrap input:focus,
-.sync-input-wrap input:focus-visible {
-  outline: none;
-}
-.sync-input-wrap input::placeholder { color: color-mix(in oklab, var(--md-on-surface-variant) 55%, transparent); opacity: 1; }
-.sync-input-wrap input:disabled { opacity: 0.38; }
-.sync-password-toggle { display: grid; place-items: center; flex: none; width: 38px; height: 38px; margin-right: -8px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--md-on-surface-variant); cursor: pointer; }
+.sync-password-toggle { display: grid; place-items: center; flex: none; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--md-on-surface-variant); cursor: pointer; }
 .sync-password-toggle:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 1px; }
 .sync-password-toggle:disabled { opacity: .38; cursor: default; }
 .sync-password-toggle :deep(.md3-icon) { width: 19px; height: 19px; font-size: 19px; }
@@ -742,22 +665,15 @@ html[data-surface-material="frosted"] .sync-sheet-feedback.is-error {
   transition: opacity 160ms ease;
 }
 @media (max-width: 899px) {
-  .sync-fields,
   .sync-trust,
   .sync-sheet-feedback { border-radius: 18px; }
   .sync-trust { margin-top: 12px; }
-  .sync-field { grid-template-columns: minmax(48px, 18%) minmax(0, 1fr); gap: 8px; min-height: 48px; padding: 2px 14px; }
-  .sync-field + .sync-field::before { right: 14px; left: 14px; }
-  .sync-input-wrap,
-  .sync-input-wrap input { min-height: 44px; }
-  .sync-input-wrap input { font-size: 16px; scroll-margin-block: 16px; }
-  .sync-input-wrap input.is-url { font-size: 16px; }
 }
 @container settings (max-width: 599px) {
   .sync-stats { gap: 12px; }
   .sync-actions > button { flex: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .sync-field, .sync-field > label, .sync-settings button.is-loading-action { transition: none; }
+  .sync-settings button.is-loading-action { transition: none; }
 }
 </style>

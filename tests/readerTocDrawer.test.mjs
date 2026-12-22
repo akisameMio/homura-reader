@@ -143,7 +143,7 @@ test('章节与书库共用同一个抽屉，键盘切换更新面板并聚焦�
     assert.equal(document.activeElement, tab('collection'));
     assert.equal(tab('collection').getAttribute('aria-selected'), 'true');
     assert.equal(document.querySelector('#reader-toc-panel-book').style.display, 'none');
-    document.querySelector('[aria-label="打开书库书本：下一本书"]').click();
+    document.querySelector('[aria-label="打开合集书本：下一本书"]').click();
     await nextTick();
     assert.deepEqual(context.calls, [['open', 'b']]);
     assert.equal(context.ui.tocOpen, false);
@@ -167,12 +167,12 @@ test('切书失败保留本目录和当前书；重复点当前书只关闭抽�
   try {
     tab('collection').click();
     await nextTick();
-    document.querySelector('[aria-label="打开书库书本：下一本书"]').click();
+    document.querySelector('[aria-label="打开合集书本：下一本书"]').click();
     await nextTick();
     assert.equal(context.ui.tocOpen, true);
     assert.equal(tab('collection').getAttribute('aria-selected'), 'true');
     assert.equal(context.reader.currentBook.id, 'a');
-    document.querySelector('[aria-label="打开书库书本：当前书本，正在阅读"]').click();
+    document.querySelector('[aria-label="打开合集书本：当前书本，正在阅读"]').click();
     assert.deepEqual(context.calls, [['open', 'b']]);
     assert.equal(context.ui.tocOpen, false);
   } finally { context.cleanup(); }
