@@ -22,6 +22,8 @@ mod storage_stats;
 mod sync_webdav;
 mod system_fonts;
 mod text_decoder;
+mod tts_http;
+mod tts_native;
 mod update_downloader;
 mod webdav_books;
 #[cfg(desktop)]
@@ -117,6 +119,7 @@ pub fn run() {
         .manage(native_reference::NativeReferenceState::default())
         .manage(metadata_store::MetadataState::default())
         .manage(dev_storybook::StorybookDevState::default())
+        .manage(tts_native::TtsNativeState::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -126,6 +129,7 @@ pub fn run() {
         .plugin(tauri_plugin_android_archive::init())
         .plugin(tauri_plugin_android_system_bars::init())
         .plugin(tauri_plugin_android_volume_keys::init())
+        .plugin(tauri_plugin_android_tts::init())
         .invoke_handler(tauri::generate_handler![
             window_titlebar_inset,
             system_fonts::list_system_fonts,
@@ -185,6 +189,13 @@ pub fn run() {
             backgrounds::delete_background,
             page_snapshot::capture_page_snapshot,
             dev_storybook::open_storybook_window,
+            tts_native::tts_native_capabilities,
+            tts_native::tts_native_list_voices,
+            tts_native::tts_native_speak,
+            tts_native::tts_native_pause,
+            tts_native::tts_native_resume,
+            tts_native::tts_native_stop,
+            tts_http::tts_http_synthesize,
         ])
         .setup(|app| {
             #[cfg(desktop)]
@@ -232,10 +243,12 @@ pub fn run() {
                     window_state::save_current(&window);
                 }
                 app.state::<dev_storybook::StorybookDevState>().cleanup();
+                app.state::<tts_native::TtsNativeState>().stop_all();
             }
             #[cfg(desktop)]
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<dev_storybook::StorybookDevState>().cleanup();
+                app.state::<tts_native::TtsNativeState>().stop_all();
             }
             #[cfg(not(desktop))]
             let _ = (app, event);
