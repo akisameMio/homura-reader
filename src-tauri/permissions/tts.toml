@@ -1,0 +1,13 @@
+# 定义 TTS 听书功能的命令权限，供主窗口 capability 引用。
+[[permission]]
+identifier = "allow-tts-commands"
+description = "允许本地主窗口调用 HOMURA TTS 听书功能"
+commands.allow = [
+  "tts_native_capabilities",
+  "tts_native_list_voices",
+  "tts_native_speak",
+  "tts_native_pause",
+  "tts_native_resume",
+  "tts_native_stop",
+  "tts_http_synthesize",
+]
