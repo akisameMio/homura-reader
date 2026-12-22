@@ -12,7 +12,7 @@
     @pointercancel="onPointerCancel"
     @lostpointercapture="onPointerCancel"
     @dragstart.prevent
-    @contextmenu.prevent
+    @contextmenu.prevent="onContextMenu"
   ></div>
 
   <!-- Hardware-Accelerated Double-Buffer Stage -->
@@ -50,12 +50,14 @@
       <template v-else>
         <div class="reader-spread" :class="{ 'is-single': slotVMs[slot] && slotVMs[slot].mode === 'single' }">
           <template v-if="slotVMs[slot] && slotVMs[slot].mode === 'double'">
-            <NovelCard :page="slotVMs[slot].left!" />
-            <NovelCard :page="slotVMs[slot].right!" />
+            <NovelCard :page="slotVMs[slot].left!" :active-slot="slot === reader.activeBufferSlot" @tts-highlight="onTtsHighlight" />
+            <NovelCard :page="slotVMs[slot].right!" :active-slot="slot === reader.activeBufferSlot" @tts-highlight="onTtsHighlight" />
           </template>
           <NovelCard
             v-else-if="slotVMs[slot] && slotVMs[slot].single"
             :page="slotVMs[slot].single!"
+            :active-slot="slot === reader.activeBufferSlot"
+            @tts-highlight="onTtsHighlight"
           />
         </div>
       </template>
@@ -71,6 +73,13 @@
     </header>
 
     <ReaderFooter />
+    <TtsContextMenu
+      :open="ttsMenu.open"
+      :x="ttsMenu.x"
+      :y="ttsMenu.y"
+      @start="startTtsFromContextMenu"
+      @close="closeTtsContextMenu"
+    />
   </div>
 </template>
 
@@ -88,7 +97,10 @@ import { shallowRef, computed, onMounted, onBeforeUnmount, nextTick, watch } fro
 import { useReaderStore } from '../stores/reader.ts';
 import type { DecodedBackground } from '../composables/useBackground.ts';
 import { useThemeStore } from '../stores/theme.ts';
+import { useTtsStore } from '../stores/tts.ts';
 import { useUiStore } from '../stores/ui.ts';
+import { resolveSegmentTextFromNode } from '../services/ttsHighlight.ts';
+import { normalizeReadableText } from '../services/ttsText.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import { isAndroid } from '../services/platform.ts';
 import { createPriorityQueue, type TaskPriority } from '../services/priorityQueue.ts';
@@ -107,6 +119,7 @@ import { decodeVisibleReaderImages, standaloneCover } from '../services/readerTr
 import { clearOriginalImageSource, enhanceImageElement, getOriginalImageSource, IMAGE_ENHANCE_ENABLED, restoreOriginalImageElement } from '../services/imageUpscaler.ts';
 import NovelCard from './NovelCard.vue';
 import ReaderFooter from './ReaderFooter.vue';
+import TtsContextMenu from './TtsContextMenu.vue';
 import type { Book, ReaderPage } from '../types.ts';
 
 interface SlotVM {
@@ -128,7 +141,146 @@ const emit = defineEmits<{
 }>();
 const reader = useReaderStore();
 const theme = useThemeStore();
+const tts = useTtsStore();
 const ui = useUiStore();
+
+const ttsMenu = shallowRef<{ open: boolean; x: number; y: number; chapterIndex: number; textPrefix: string }>({
+  open: false,
+  x: 0,
+  y: 0,
+  chapterIndex: 0,
+  textPrefix: ''
+});
+
+function closeTtsContextMenu() {
+  if (!ttsMenu.value.open) return;
+  ttsMenu.value = { ...ttsMenu.value, open: false };
+}
+
+function startTtsFromContextMenu() {
+  const { chapterIndex, textPrefix } = ttsMenu.value;
+  closeTtsContextMenu();
+  void tts.startFromTextPrefix(chapterIndex, textPrefix);
+}
+
+function probeReadingNodeAtPoint(x: number, y: number): { node: Node; root: Element | ShadowRoot; chapterIndex: number } | null {
+  const gesture = gestureEl.value;
+  if (!gesture) return null;
+  const prevPointer = gesture.style.pointerEvents;
+  gesture.style.pointerEvents = 'none';
+  try {
+    const doc = document as Document & {
+      caretPositionFromPoint?: (px: number, py: number) => { offsetNode: Node } | null;
+      caretRangeFromPoint?: (px: number, py: number) => Range | null;
+    };
+    const topEl = document.elementFromPoint(x, y);
+    if (!topEl) return null;
+
+    // 优先穿透 Shadow DOM（EPUB 多栏卡片）
+    const shadow = (topEl as HTMLElement).shadowRoot;
+    if (shadow) {
+      const shadowExt = shadow as ShadowRoot & {
+        caretPositionFromPoint?: (px: number, py: number) => { offsetNode: Node } | null;
+        elementFromPoint?: (px: number, py: number) => Element | null;
+      };
+      const innerEl = shadowExt.elementFromPoint?.(x, y) ?? null;
+      const caretNode = shadowExt.caretPositionFromPoint?.(x, y)?.offsetNode
+        ?? doc.caretRangeFromPoint?.(x, y)?.startContainer
+        ?? innerEl;
+      const docEl = shadow.querySelector<HTMLElement>('.epub-doc[data-chapter-index]');
+      const chapterIndex = Number(docEl?.getAttribute('data-chapter-index') ?? topEl.getAttribute('data-chapter-index'));
+      if (caretNode && Number.isInteger(chapterIndex) && chapterIndex >= 0) {
+        return { node: caretNode, root: shadow, chapterIndex };
+      }
+    }
+
+    const flow = topEl.closest<HTMLElement>('.reader-page-flow[data-chapter-index]');
+    if (!flow) return null;
+    const chapterIndex = Number(flow.getAttribute('data-chapter-index'));
+    if (!Number.isInteger(chapterIndex) || chapterIndex < 0) return null;
+    const caretNode = doc.caretPositionFromPoint?.(x, y)?.offsetNode
+      ?? doc.caretRangeFromPoint?.(x, y)?.startContainer
+      ?? topEl;
+    return { node: caretNode, root: flow, chapterIndex };
+  } finally {
+    gesture.style.pointerEvents = prevPointer;
+  }
+}
+
+function onContextMenu(event: MouseEvent) {
+  if (isManga.value || !reader.currentBook || reader.openingBook || ui.readerDrawerOpen) return;
+  const hit = probeReadingNodeAtPoint(event.clientX, event.clientY);
+  if (!hit) {
+    closeTtsContextMenu();
+    return;
+  }
+  const textPrefix = resolveSegmentTextFromNode(hit.node, hit.root, {
+    preferRubyText: tts.settings.preferRubyText
+  });
+  if (!textPrefix) {
+    closeTtsContextMenu();
+    return;
+  }
+  ttsMenu.value = {
+    open: true,
+    x: event.clientX,
+    y: event.clientY,
+    chapterIndex: hit.chapterIndex,
+    textPrefix
+  };
+}
+
+function findChunkedNovelPageForText(chapterIndex: number, targetText: string): number {
+  const needle = normalizeReadableText(targetText).replace(/ /g, '');
+  if (!needle) return -1;
+  const pages = reader.activePages;
+  for (let i = 0; i < pages.length; i++) {
+    const p = pages[i];
+    if (p.chapterIndex !== chapterIndex || p.type === 'epub-column' || !p.html) continue;
+    const plain = normalizeReadableText(String(p.html).replace(/<[^>]+>/g, ' ')).replace(/ /g, '');
+    if (plain.includes(needle)) return i;
+  }
+  return -1;
+}
+
+function onTtsHighlight(payload: { chapterIndex: number; columnIndex?: number; found: boolean }) {
+  invalidateSnapshots();
+  if (isManga.value || !tts.isActive || tts.bookId !== reader.currentBook?.id || tts.followPaused) return;
+  if (!payload.found || payload.chapterIndex !== tts.chapterIndex) return;
+  if (typeof payload.columnIndex !== 'number') return;
+
+  const spread = reader.getSpreadPair(reader.currentIndex);
+  if (spread.some(p => p.chapterIndex === payload.chapterIndex && (p.columnIndex ?? 0) === payload.columnIndex)) {
+    return;
+  }
+  const pages = reader.activePages;
+  let targetIdx = pages.findIndex(p => p.chapterIndex === payload.chapterIndex && (p.columnIndex ?? 0) === payload.columnIndex);
+  if (targetIdx < 0) {
+    targetIdx = pages.findIndex(p => p.chapterIndex === payload.chapterIndex && (p.columnIndex ?? 0) >= payload.columnIndex!);
+  }
+  if (targetIdx >= 0 && targetIdx !== reader.currentIndex) {
+    reader.jumpToPage(targetIdx);
+  }
+}
+
+function followTtsInPaginatedView() {
+  if (isManga.value || !tts.isActive || tts.bookId !== reader.currentBook?.id || tts.followPaused) return;
+  if (props.opening || !reader.activePages.length) return;
+  const targetChapter = tts.chapterIndex;
+  const spread = reader.getSpreadPair(reader.currentIndex);
+  const onTargetChapter = spread.some(p => p.chapterIndex === targetChapter);
+  if (!onTargetChapter) {
+    void reader.jumpToOutlineEntry(targetChapter);
+    return;
+  }
+  const isEpubCol = spread.some(p => p.type === 'epub-column');
+  if (!isEpubCol && tts.currentText) {
+    const targetPage = findChunkedNovelPageForText(targetChapter, tts.currentText);
+    if (targetPage >= 0 && !spread.some(p => reader.activePages[targetPage] === p)) {
+      reader.jumpToPage(targetPage);
+    }
+  }
+}
 const { isCompact } = useViewport();
 const gestureEl = shallowRef<HTMLElement | null>(null);
 const pageStage = shallowRef<HTMLElement | null>(null);
@@ -1263,6 +1415,7 @@ function isBoundaryDrag() {
 }
 
 function turnFromCanvas(zone: 'left' | 'right', originY: number) {
+  closeTtsContextMenu();
   const index = reader.currentIndex;
   turnOriginY = originY;
   if (zone === 'left') reader.onLeftButtonClick();
@@ -1270,6 +1423,8 @@ function turnFromCanvas(zone: 'left' | 'right', originY: number) {
   if (reader.currentIndex === index) {
     turnOriginY = null;
     if (gesturePreview) cancelGestureTurn();
+  } else if (tts.isActive && tts.bookId === reader.currentBook?.id && !tts.followPaused) {
+    tts.setFollowPaused(true);
   }
 }
 
@@ -1647,6 +1802,13 @@ onMounted(() => {
     if (!IMAGE_ENHANCE_ENABLED) return;
     syncSlotEnhancement(reader.activeBufferSlot, 'high');
   });
+  watch(
+    () => [tts.isActive, tts.bookId, tts.chapterIndex, tts.currentText, tts.followPaused],
+    () => {
+      invalidateSnapshots();
+      void nextTick(followTtsInPaginatedView);
+    }
+  );
   applyReaderGeometry();
   // store 动作可能在组件挂载前就已完成分页，这里自检后直接首渲染
   if (reader.activePages.length > 0) {

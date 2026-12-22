@@ -27,9 +27,11 @@ compiled = compiled.replace(/from ["']vue["']/g, `from '${pathToFileURL(require.
 for (const [name, store] of [['Reader', 'reader'], ['Theme', 'theme'], ['Ui', 'ui']]) {
   compiled = compiled.replace(new RegExp(`import \\{ use${name}Store \\} from [^;]+;`), `const use${name}Store = () => globalThis.__fadeTest.${store};`);
 }
+compiled = compiled.replace(/import \{ useTtsStore \} from [^;]+;/, "const useTtsStore = () => ({ isActive: false, bookId: '', chapterIndex: -1, currentText: '', followPaused: false, settings: { preferRubyText: false }, setFollowPaused() {}, startFromTextPrefix() {} });");
 compiled = compiled.replace(/import \{ useViewport \} from [^;]+;/, 'const useViewport = () => ({ isCompact: computed(() => true) });');
 compiled = compiled.replace("import NovelCard from './NovelCard.vue';", "const NovelCard = { props: ['page'], template: '<article>{{ page.html }}</article>' };");
 compiled = compiled.replace("import ReaderFooter from './ReaderFooter.vue';", 'const ReaderFooter = { render: () => null };');
+compiled = compiled.replace("import TtsContextMenu from './TtsContextMenu.vue';", 'const TtsContextMenu = { render: () => null };');
 compiled = compiled.replace(/from '(\.\.\/[^']+\.ts)'/g, (_, path) => `from '${new URL('../src/components/' + path, import.meta.url).href}'`);
 const { code } = await transform(compiled, { loader: 'ts', format: 'esm', target: 'esnext' });
 const { default: PaginatedView } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);

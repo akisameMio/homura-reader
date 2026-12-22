@@ -115,6 +115,8 @@
 
       <ReaderTocDrawer />
       <ReaderSettingsDrawer />
+      <ReaderTtsBar />
+      <ReaderTtsDrawer />
       <ReaderFontDrawer />
       <ReaderFootnotePopover />
       <ReaderImagePreview />
@@ -153,6 +155,8 @@ import ReaderTocDrawer from './ReaderTocDrawer.vue';
 import { isAndroid } from '../services/platform.ts';
 import { readerImageAtPoint, shouldOpenPreviewOnTap } from '../services/readerImagePreview.ts';
 import ReaderSettingsDrawer from './ReaderSettingsDrawer.vue';
+import ReaderTtsBar from './ReaderTtsBar.vue';
+import ReaderTtsDrawer from './ReaderTtsDrawer.vue';
 import ReaderFontDrawer from './ReaderFontDrawer.vue';
 import ReaderFootnotePopover from './ReaderFootnotePopover.vue';
 import ReaderImagePreview from './ReaderImagePreview.vue';

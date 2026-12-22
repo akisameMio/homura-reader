@@ -1,5 +1,20 @@
 <template>
+  <svg
+    v-if="svgPaths"
+    class="md3-icon md3-icon-svg"
+    :style="iconStyle"
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    aria-hidden="true"
+  >
+    <path
+      v-for="(d, idx) in svgPaths"
+      :key="idx"
+      :d="d"
+    />
+  </svg>
   <span
+    v-else
     class="md3-icon"
     :style="iconStyle"
     aria-hidden="true"
@@ -85,10 +100,82 @@ const ICON_CODEPOINTS: Record<string, number> = {
   warning: 0xf083
 };
 
+// 新增听书/音频图标采用 Material Symbols Rounded 风格内联 SVG，避免重建 woff2 子集。
+const SVG_ICONS: Readonly<Record<string, { outline: string[]; filled?: string[] }>> = {
+  headphones: {
+    outline: [
+      'M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2H5v-1a7 7 0 0 1 14 0v1h-2a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9zm-7 12h2v4H5v-4zm12 0h2v4h-2v-4z'
+    ],
+    filled: [
+      'M12 3a9 9 0 0 0-9 9v6.5A2.5 2.5 0 0 0 5.5 21H7a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2H5v-1a7 7 0 0 1 14 0v1h-2a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1.5a2.5 2.5 0 0 0 2.5-2.5V12a9 9 0 0 0-9-9z'
+    ]
+  },
+  pause: {
+    outline: [
+      'M8 5a2 2 0 0 1 2 2v10a2 2 0 1 1-4 0V7a2 2 0 0 1 2-2zm8 0a2 2 0 0 1 2 2v10a2 2 0 1 1-4 0V7a2 2 0 0 1 2-2z'
+    ]
+  },
+  skip_previous: {
+    outline: [
+      'M7 6a1 1 0 0 1 1 1v10a1 1 0 1 1-2 0V7a1 1 0 0 1 1-1zm10.4.2-7.1 5.05a.92.92 0 0 0 0 1.5l7.1 5.05A1 1 0 0 0 19 17V7a1 1 0 0 0-1.6-.8z'
+    ]
+  },
+  skip_next: {
+    outline: [
+      'M17 6a1 1 0 0 1 1 1v10a1 1 0 1 1-2 0V7a1 1 0 0 1 1-1zM6.6 6.2A1 1 0 0 0 5 7v10a1 1 0 0 0 1.6.8l7.1-5.05a.92.92 0 0 0 0-1.5L6.6 6.2z'
+    ]
+  },
+  speed: {
+    outline: [
+      'M20.38 8.57l-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44zm-9.79 6.84a2 2 0 0 0 2.83 0l5.66-8.49-8.49 5.66a2 2 0 0 0 0 2.83z'
+    ]
+  },
+  bedtime: {
+    outline: [
+      'M11.65 3.1a1 1 0 0 1 .93 1.38 7 7 0 0 0 6.94 9.5 1 1 0 0 1 .97 1.43A9.5 9.5 0 1 1 11.65 3.1zm-.85 2.45a7.5 7.5 0 1 0 7.13 10.29A9 9 0 0 1 10.8 5.55z'
+    ],
+    filled: [
+      'M12.1 2.5a1 1 0 0 1 .84 1.5A7.5 7.5 0 0 0 19.6 15a1 1 0 0 1 .86 1.48A9.5 9.5 0 1 1 12.1 2.5z'
+    ]
+  },
+  my_location: {
+    outline: [
+      'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm8.94 3A8.994 8.994 0 0 0 13 3.06V2a1 1 0 1 0-2 0v1.06A8.994 8.994 0 0 0 3.06 11H2a1 1 0 1 0 0 2h1.06A8.994 8.994 0 0 0 11 20.94V22a1 1 0 1 0 2 0v-1.06A8.994 8.994 0 0 0 20.94 13H22a1 1 0 1 0 0-2h-1.06zM12 19a7 7 0 1 1 0-14 7 7 0 0 1 0 14z'
+    ],
+    filled: [
+      'M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.94 2.5A8.994 8.994 0 0 0 13 3.06V2a1 1 0 1 0-2 0v1.06A8.994 8.994 0 0 0 3.06 11H2a1 1 0 1 0 0 2h1.06A8.994 8.994 0 0 0 11 20.94V22a1 1 0 1 0 2 0v-1.06A8.994 8.994 0 0 0 20.94 13H22a1 1 0 1 0 0-2h-1.06zM12 19a7 7 0 1 1 0-14 7 7 0 0 1 0 14z'
+    ]
+  },
+  graphic_eq: {
+    outline: [
+      'M4 10a1 1 0 0 1 1 1v2a1 1 0 1 1-2 0v-2a1 1 0 0 1 1-1zm4-4a1 1 0 0 1 1 1v10a1 1 0 1 1-2 0V7a1 1 0 0 1 1-1zm4-4a1 1 0 0 1 1 1v18a1 1 0 1 1-2 0V3a1 1 0 0 1 1-1zm4 4a1 1 0 0 1 1 1v10a1 1 0 1 1-2 0V7a1 1 0 0 1 1-1zm4 4a1 1 0 0 1 1 1v2a1 1 0 1 1-2 0v-2a1 1 0 0 1 1-1z'
+    ]
+  },
+  volume_up: {
+    outline: [
+      'M3 9.5A1.5 1.5 0 0 1 4.5 8H7l4.29-3.6A1 1 0 0 1 13 5.17v13.66a1 1 0 0 1-1.71.77L7 16H4.5A1.5 1.5 0 0 1 3 14.5v-5zm13.1-.7a1 1 0 0 1 1.4.2 5 5 0 0 1 0 6 1 1 0 1 1-1.6-1.2 3 3 0 0 0 0-3.6 1 1 0 0 1 .2-1.4zm2.6-2.9a1 1 0 0 1 1.41.15 9 9 0 0 1 0 11.9 1 1 0 1 1-1.56-1.25 7 7 0 0 0 0-9.4 1 1 0 0 1 .15-1.4z'
+    ]
+  },
+  record_voice_over: {
+    outline: [
+      'M9 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 8c3.33 0 8 1.67 8 5v1a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1v-1c0-3.33 4.67-5 8-5zm0 2c-2.69 0-5.77 1.28-6 3h12c-.22-1.72-3.31-3-6-3zm6.76-10.76a1 1 0 0 1 1.41 0 5.5 5.5 0 0 1 0 7.78 1 1 0 1 1-1.41-1.41 3.5 3.5 0 0 0 0-4.95 1 1 0 0 1 0-1.42zm2.83-2.83a1 1 0 0 1 1.41 0 9.5 9.5 0 0 1 0 13.44 1 1 0 1 1-1.41-1.42 7.5 7.5 0 0 0 0-10.6 1 1 0 0 1 0-1.42z'
+    ],
+    filled: [
+      'M9 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c3.33 0 8 1.67 8 5v1a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1v-1c0-3.33 4.67-5 8-5zm6.76-8.76a1 1 0 0 1 1.41 0 5.5 5.5 0 0 1 0 7.78 1 1 0 1 1-1.41-1.41 3.5 3.5 0 0 0 0-4.95 1 1 0 0 1 0-1.42zm2.83-2.83a1 1 0 0 1 1.41 0 9.5 9.5 0 0 1 0 13.44 1 1 0 1 1-1.41-1.42 7.5 7.5 0 0 0 0-10.6 1 1 0 0 1 0-1.42z'
+    ]
+  }
+};
+
 const props = defineProps({
   name: { type: String, required: true },
   filled: { type: Boolean, default: false },
   size: { type: [Number, String], default: 24 }
+});
+
+const svgPaths = computed(() => {
+  const entry = SVG_ICONS[props.name];
+  if (!entry) return null;
+  return props.filled && entry.filled ? entry.filled : entry.outline;
 });
 
 const glyph = computed(() => {
@@ -155,5 +242,11 @@ const iconStyle = computed(() => ({
     'GRAD' 0,
     'opsz' var(--md3-icon-opsz, 24);
   backface-visibility: hidden;
+}
+
+:where(.md3-icon-svg) {
+  display: inline-block;
+  font-family: inherit;
+  overflow: visible;
 }
 </style>

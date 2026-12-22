@@ -90,6 +90,11 @@
             @cancel-download="updates.cancelCurrentDownload"
             @install="updates.installDownloadedUpdate"
           />
+
+          <TtsIslandPanel
+            v-else-if="surface === 'tts'"
+            ref="ttsPanelRef"
+          />
         </div>
 
         <footer class="island-footer">
@@ -125,11 +130,35 @@
               {{ t('稍后安装') }}
             </button>
           </template>
+          <template v-else-if="surface === 'tts'">
+            <button type="button" class="md-surface-text-button" @click="stopTtsFromIsland">
+              {{ t('停止') }}
+            </button>
+            <button type="button" class="md-surface-text-button" @click="openTtsBookFromIsland">
+              {{ t('打开阅读') }}
+            </button>
+          </template>
         </footer>
       </div>
     </Transition>
 
     <div class="island-trigger-row">
+      <Transition name="island-orb">
+        <MdIconButton
+          v-if="showTtsOrb"
+          ref="ttsButtonRef"
+          type="button"
+          class="island-update-orb island-tts-orb"
+          :class="{ 'is-playing': tts.isPlaying, 'is-error': tts.status === 'error' }"
+          :title="ttsOrbTitle"
+          :aria-label="ttsOrbTitle"
+          aria-haspopup="dialog"
+          @click="openTtsSurface"
+        >
+          <MdIcon :name="tts.isPlaying ? 'graphic_eq' : 'headphones'" />
+        </MdIconButton>
+      </Transition>
+
       <Transition name="island-orb">
         <MdIconButton
           v-if="showUpdateOrb"
@@ -245,6 +274,7 @@ import {
   watch
 } from 'vue';
 import { useImportProgressStore } from '../stores/importProgress.ts';
+import { useTtsStore } from '../stores/tts.ts';
 import { useUpdateStore } from '../stores/updates.ts';
 import { releaseUnusedImportReferences } from '../services/bookRepository.ts';
 import { useShelfDialogs } from '../composables/useShelfDialogs.ts';
@@ -254,6 +284,7 @@ import DuplicateImportContent from './DuplicateImportContent.vue';
 import ShelfDialogContent from './ShelfDialogContent.vue';
 import ImportProgressPanel from './ImportProgressPanel.vue';
 import ImportMenuContent from './ImportMenuContent.vue';
+import TtsIslandPanel from './TtsIslandPanel.vue';
 import UpdateIslandPanel from './UpdateIslandPanel.vue';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
@@ -270,6 +301,7 @@ const props = defineProps({
 const emit = defineEmits(['create-collection', 'pick-files', 'pick-folder', 'retry-failed', 'back-to-import-menu']);
 
 const importProgress = useImportProgressStore();
+const tts = useTtsStore();
 const updates = useUpdateStore();
 const { pendingShelfDialog, resolveShelfDialog } = useShelfDialogs();
 const { pendingDuplicate, resolveImport } = useDuplicateImport();
@@ -280,9 +312,12 @@ const menuContentRef = shallowRef<InstanceType<typeof ImportMenuContent> | null>
 const importPanelRef = shallowRef<InstanceType<typeof ImportProgressPanel> | null>(null);
 const duplicateContentRef = shallowRef<InstanceType<typeof DuplicateImportContent> | null>(null);
 const shelfContentRef = shallowRef<InstanceType<typeof ShelfDialogContent> | null>(null);
+const ttsPanelRef = shallowRef<InstanceType<typeof TtsIslandPanel> | null>(null);
 const updatePanelRef = shallowRef<InstanceType<typeof UpdateIslandPanel> | null>(null);
 const importButtonRef = shallowRef<HTMLButtonElement | null>(null);
+const ttsButtonRef = shallowRef<InstanceType<typeof MdIconButton> | null>(null);
 const updateButtonRef = shallowRef<InstanceType<typeof MdIconButton> | null>(null);
+const ttsOpen = ref(false);
 const skipButtonRef = shallowRef<HTMLButtonElement | null>(null);
 const cancelButtonRef = shallowRef<HTMLButtonElement | null>(null);
 
@@ -331,6 +366,7 @@ const activeSurface = computed(() => {
   if (menuOpen.value && importProgress.status === 'idle') return 'menu';
   if (importSurfaceOpen.value) return 'import';
   if (updates.updateDialogOpen && props.activeNav !== 'settings' && props.activeNav !== 'stats') return 'update';
+  if (ttsOpen.value && tts.isActive) return 'tts';
   return null;
 });
 const surface = shallowRef(activeSurface.value);
@@ -362,6 +398,7 @@ const surfaceTitle = computed(() => {
   if (surface.value === 'menu') return t('添加内容');
   if (surface.value === 'shelf') return shelfDialogDisplay.value?.title || t('合集管理');
   if (surface.value === 'duplicate') return t('发现同名书本');
+  if (surface.value === 'tts') return t('正在听书');
   if (surface.value === 'import') {
     if (importStatus.value === 'running') return t('正在导入');
     if (importStatus.value === 'cancelled') return t('导入已停止');
@@ -373,6 +410,16 @@ const showProgressRing = computed(() => (
   importProgress.status === 'running' || importProgress.status === 'cancelled'
 ));
 const triggerWidth = computed(() => (showProgressRing.value ? 56 : 104));
+const showTtsOrb = computed(() => (
+  tts.isActive
+  && !surface.value
+  && !importSurfaceOpen.value
+));
+const ttsOrbTitle = computed(() => (
+  tts.bookTitle
+    ? (tts.isPlaying ? t('正在听书：{0}', { 0: tts.bookTitle }) : t('已暂停听书：{0}', { 0: tts.bookTitle }))
+    : t('正在听书')
+));
 const showUpdateOrb = computed(() => (
   props.activeNav !== 'settings'
   && props.activeNav !== 'stats'
@@ -406,6 +453,7 @@ const activeContent = computed(() => {
   if (surface.value === 'import') return importPanelRef.value;
   if (surface.value === 'duplicate') return duplicateContentRef.value;
   if (surface.value === 'shelf') return shelfContentRef.value;
+  if (surface.value === 'tts') return ttsPanelRef.value;
   if (surface.value === 'update') return updatePanelRef.value;
   return null;
 });
@@ -443,6 +491,21 @@ const buttonDisabled = computed(() => (
   && (!!activeAction.value?.disabled || (surface.value === 'update' && closingUpdate.value))
 ));
 
+function openTtsSurface() {
+  if (activeSurface.value || surfaceLeaving.value || !tts.isActive) return;
+  ttsOpen.value = true;
+}
+
+function stopTtsFromIsland() {
+  ttsOpen.value = false;
+  void tts.stop();
+}
+
+function openTtsBookFromIsland() {
+  ttsOpen.value = false;
+  void tts.openListeningBookInReader();
+}
+
 function openUpdate() {
   if (activeSurface.value || surfaceLeaving.value) return;
   updates.openUpdateDialog();
@@ -473,6 +536,7 @@ function closeSurface() {
     if (pendingShelfDialog.value?.returnToImportMenu) emit('back-to-import-menu');
     else resolveShelfDialog();
   } else if (activeSurface.value === 'import') importProgress.toggleExpanded(false);
+  else if (activeSurface.value === 'tts') ttsOpen.value = false;
   else if (activeSurface.value === 'update') void closeUpdate();
 }
 
@@ -586,8 +650,14 @@ async function restoreSurfaceFocus() {
   restoreFocusTarget.value = null;
   if (externalFocus() || updates.changelogOpen) return;
   const updateButton = updateButtonRef.value?.button;
+  const ttsButton = ttsButtonRef.value?.button;
   const target = opener?.isConnected && !opener.closest(':disabled, [inert]')
-    ? opener : lastSurface === 'update' ? updateButton : null;
+    ? opener
+    : lastSurface === 'update'
+      ? updateButton
+      : lastSurface === 'tts'
+        ? ttsButton
+        : null;
   if (target?.isConnected) target.focus({ preventScroll: true });
   else focusImportWhenReady();
 }
@@ -615,6 +685,8 @@ async function focusSurface(key: string) {
   }
   if (surface.value === 'import') {
     importPanelRef.value?.focusInitial(importButtonRef.value);
+  } else if (surface.value === 'tts') {
+    ttsPanelRef.value?.focusInitial(importButtonRef.value);
   } else if (surface.value === 'menu') {
     menuContentRef.value?.focusInitial();
   }
@@ -708,6 +780,18 @@ watch([cardPage, confirmation], ([page], [previous]) => {
   if (page) void focusSurface(page);
 }, { immediate: true });
 
+watch(
+  () => importProgress.status,
+  () => {
+    if (importProgress.status !== 'idle') ttsOpen.value = false;
+  }
+);
+watch(
+  () => tts.isActive,
+  active => {
+    if (!active) ttsOpen.value = false;
+  }
+);
 watch(
   () => props.activeNav,
   () => {
@@ -824,6 +908,20 @@ onBeforeUnmount(() => {
 .island-update-orb.is-ready {
   --icon-button-background: var(--md-primary-container);
   color: var(--md-on-primary-container);
+}
+
+.island-tts-orb.is-playing {
+  --icon-button-background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.island-tts-orb.is-error {
+  --icon-button-background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+
+.island-tts-orb.is-playing :deep(.md3-icon) {
+  animation: island-tts-pulse 1.6s ease-in-out infinite;
 }
 
 .island-update-orb.is-checking :deep(.md3-icon) {
@@ -1277,6 +1375,11 @@ onBeforeUnmount(() => {
   to { transform: rotate(360deg); }
 }
 
+@keyframes island-tts-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.08); opacity: 0.78; }
+}
+
 @keyframes island-content-in {
   from {
     opacity: 0;
@@ -1331,7 +1434,8 @@ html[data-macos-webkit] .island-surface-enter-active > :not(.md-drawer-tab-panel
     animation: none;
   }
 
-  .island-update-orb.is-checking :deep(.md3-icon) {
+  .island-update-orb.is-checking :deep(.md3-icon),
+  .island-tts-orb.is-playing :deep(.md3-icon) {
     animation: none;
   }
 }

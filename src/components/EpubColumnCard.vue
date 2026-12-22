@@ -18,6 +18,7 @@
 import { onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from 'vue';
 import { useReaderStore } from '../stores/reader.ts';
 import { useThemeStore } from '../stores/theme.ts';
+import { useTtsStore } from '../stores/tts.ts';
 import {
   applyEpubShadowStyles,
   epubColumnTransform,
@@ -26,14 +27,24 @@ import {
   resolveEpubUserOptions,
   type EpubColumnGeometry
 } from '../services/epubColumns.ts';
+import {
+  applyTtsHighlight,
+  clearTtsHighlights,
+  resolveEpubColumnIndexForElement
+} from '../services/ttsHighlight.ts';
 import type { ReaderPage } from '../types.ts';
 
 const props = defineProps({
-  page: { type: Object as PropType<ReaderPage>, required: true }
+  page: { type: Object as PropType<ReaderPage>, required: true },
+  activeSlot: { type: Boolean, default: true }
 });
+const emit = defineEmits<{
+  'tts-highlight': [payload: { chapterIndex: number; columnIndex?: number; found: boolean }];
+}>();
 
 const reader = useReaderStore();
 const theme = useThemeStore();
+const tts = useTtsStore();
 const hostRef = shallowRef<HTMLElement | null>(null);
 
 let shadowRoot: ShadowRoot | null = null;
@@ -43,6 +54,50 @@ let mountedChapterIndex = -1;
 let mountedShadowHtml = '';
 let resizeObserver: ResizeObserver | null = null;
 let cachedGeometry: EpubColumnGeometry | null = null;
+let lastAppliedHighlightKey = '';
+
+function syncTtsHighlight(force = false) {
+  if (!shadowRoot) return;
+  const bookId = reader.currentBook?.id || '';
+  const chapterIndex = Number(props.page.chapterIndex);
+  const activeForChapter = tts.isActive
+    && tts.bookId === bookId
+    && chapterIndex === tts.chapterIndex
+    && Boolean(tts.currentText);
+
+  if (!activeForChapter) {
+    if (lastAppliedHighlightKey) {
+      clearTtsHighlights(shadowRoot);
+      lastAppliedHighlightKey = '';
+      if (props.activeSlot) emit('tts-highlight', { chapterIndex, found: false });
+    }
+    return;
+  }
+
+  const key = `${bookId}|${chapterIndex}|${tts.currentText}|${tts.settings.preferRubyText ? 1 : 0}`;
+  if (!force && key === lastAppliedHighlightKey) return;
+
+  const hit = applyTtsHighlight(shadowRoot, tts.currentText, {
+    preferRubyText: tts.settings.preferRubyText
+  });
+  lastAppliedHighlightKey = key;
+
+  let columnIndex: number | undefined;
+  if (hit && columnsEl && cachedGeometry) {
+    const hitEl = hit instanceof Element ? hit : hit.startContainer.parentElement;
+    if (hitEl) {
+      columnIndex = resolveEpubColumnIndexForElement(
+        hitEl,
+        columnsEl,
+        cachedGeometry.stride,
+        cachedGeometry.vertical
+      );
+    }
+  }
+  if (props.activeSlot) {
+    emit('tts-highlight', { chapterIndex, columnIndex, found: Boolean(hit) });
+  }
+}
 
 function readCurrentGeometry(host: HTMLElement): EpubColumnGeometry {
   const stage = host.closest<HTMLElement>('[data-reader-stage]');
@@ -88,6 +143,7 @@ function syncView(forceStyleUpdate = false) {
     mountedBookId = book.id;
     mountedChapterIndex = chapterIndex;
     mountedShadowHtml = shadowHtml;
+    lastAppliedHighlightKey = '';
   }
 
   if (chapterChanged || forceStyleUpdate) {
@@ -103,6 +159,7 @@ function syncView(forceStyleUpdate = false) {
   if (columnsEl) {
     columnsEl.style.transform = epubColumnTransform(Number(props.page.columnIndex) || 0, geometry);
   }
+  syncTtsHighlight(chapterChanged || forceStyleUpdate);
 }
 
 onMounted(() => {
@@ -141,5 +198,10 @@ watch(
     theme.themeColor
   ],
   () => syncView(true)
+);
+
+watch(
+  () => [tts.isActive, tts.bookId, tts.chapterIndex, tts.currentText, tts.settings.preferRubyText, props.activeSlot],
+  () => syncTtsHighlight(false)
 );
 </script>

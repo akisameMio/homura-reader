@@ -15,11 +15,13 @@
    ========================================================================== */
 
 import { onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from 'vue';
+import { useTtsStore } from '../stores/tts.ts';
 import {
   applyEpubScrollShadowStyles,
   mountEpubScrollChapterDom
 } from '../services/epubColumns.ts';
 import type { EpubUserOverrideOptions } from '../services/epubCss.ts';
+import { applyTtsHighlight, clearTtsHighlights } from '../services/ttsHighlight.ts';
 import type { Book } from '../types.ts';
 
 const props = defineProps({
@@ -28,16 +30,49 @@ const props = defineProps({
   userOptions: { type: Object as PropType<EpubUserOverrideOptions>, required: true }
 });
 
-const emit = defineEmits<{ 'content-load': [] }>();
+const emit = defineEmits<{
+  'content-load': [];
+  'tts-highlight': [payload: { chapterIndex: number; element: Element | null }];
+}>();
 
+const tts = useTtsStore();
 const hostRef = shallowRef<HTMLElement | null>(null);
 let shadowRoot: ShadowRoot | null = null;
 let mountedBookId = '';
 let mountedChapterIndex = -1;
 let mountedShadowHtml = '';
+let lastAppliedHighlightKey = '';
 
 function onShadowLoad() {
   emit('content-load');
+}
+
+function syncTtsHighlight(force = false) {
+  if (!shadowRoot) return;
+  const bookId = props.book.id || '';
+  const activeForChapter = tts.isActive
+    && tts.bookId === bookId
+    && props.chapterIndex === tts.chapterIndex
+    && Boolean(tts.currentText);
+
+  if (!activeForChapter) {
+    if (lastAppliedHighlightKey) {
+      clearTtsHighlights(shadowRoot);
+      lastAppliedHighlightKey = '';
+      emit('tts-highlight', { chapterIndex: props.chapterIndex, element: null });
+    }
+    return;
+  }
+
+  const key = `${bookId}|${props.chapterIndex}|${tts.currentText}|${tts.settings.preferRubyText ? 1 : 0}`;
+  if (!force && key === lastAppliedHighlightKey) return;
+
+  const hit = applyTtsHighlight(shadowRoot, tts.currentText, {
+    preferRubyText: tts.settings.preferRubyText
+  });
+  lastAppliedHighlightKey = key;
+  const element = hit ? (hit instanceof Element ? hit : hit.startContainer.parentElement) : null;
+  emit('tts-highlight', { chapterIndex: props.chapterIndex, element });
 }
 
 function syncView(forceStyleUpdate = false) {
@@ -59,11 +94,13 @@ function syncView(forceStyleUpdate = false) {
     mountedBookId = book.id;
     mountedChapterIndex = chapterIndex;
     mountedShadowHtml = shadowHtml;
+    lastAppliedHighlightKey = '';
   }
 
   if (chapterChanged || forceStyleUpdate) {
     applyEpubScrollShadowStyles(shadowRoot, book, chapter, props.userOptions);
   }
+  syncTtsHighlight(chapterChanged);
 }
 
 onMounted(() => {
@@ -81,4 +118,8 @@ onBeforeUnmount(() => {
 
 watch([() => props.book, () => props.chapterIndex], () => syncView(false));
 watch(() => props.userOptions, () => syncView(true));
+watch(
+  () => [tts.isActive, tts.bookId, tts.chapterIndex, tts.currentText, tts.settings.preferRubyText],
+  () => syncTtsHighlight(false)
+);
 </script>

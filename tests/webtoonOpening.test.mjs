@@ -99,6 +99,7 @@ async function loadEpubScrollChapter() {
   let compiled = compileScript(descriptor, { id: 'epub-scroll-chapter-test', inlineTemplate: true }).content;
   compiled = compiled.replace(IMPORT_FROM_RE, (line, specifier) => {
     if (specifier === 'vue') return line.replace(specifier, vueUrl);
+    if (specifier.endsWith('/tts.ts')) return "const useTtsStore = () => ({ isActive: false, bookId: '', chapterIndex: -1, currentText: '', followPaused: false, settings: { preferRubyText: false }, setFollowPaused() {}, startFromTextPrefix() {} });";
     if (specifier.startsWith('../')) return line.replace(specifier, new URL('../src/components/' + specifier, import.meta.url).href);
     return line;
   });
@@ -118,6 +119,9 @@ async function loadWebtoonView() {
     if (specifier.endsWith('/theme.ts')) {
       return 'const useThemeStore = () => ({ readerSurfaceMode: "light", surfaceMode: "light", effectiveSurfaceMode: "light", themeColor: "orchid" });';
     }
+    if (specifier.endsWith('/tts.ts')) {
+      return "const useTtsStore = () => ({ isActive: false, bookId: '', chapterIndex: -1, currentText: '', followPaused: false, settings: { preferRubyText: false }, setFollowPaused() {}, startFromTextPrefix() {} });";
+    }
     if (specifier.endsWith('/pagination.ts')) {
       return 'const decodePageImage = (...args) => globalThis.webtoonOpeningTestDecode(...args); const releaseDistantPageUrls = () => {};';
     }
@@ -127,6 +131,7 @@ async function loadWebtoonView() {
     if (specifier.endsWith('/useI18n.ts')) return 'const useI18n = () => ({ t: value => value });';
     if (specifier.endsWith('/EpubScrollChapter.vue')) return 'const EpubScrollChapter = globalThis.__testEpubScrollChapter;';
     if (specifier.endsWith('/ReaderFooter.vue')) return 'const ReaderFooter = { render: () => null };';
+    if (specifier.endsWith('/TtsContextMenu.vue')) return 'const TtsContextMenu = { render: () => null };';
     if (specifier.startsWith('../')) return line.replace(specifier, new URL('../src/components/' + specifier, import.meta.url).href);
     return line;
   });

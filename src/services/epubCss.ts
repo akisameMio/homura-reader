@@ -364,6 +364,10 @@ export function buildEpubUserOverrideCss(options: EpubUserOverrideOptions = {}):
     }
     rules.push('.epub-doc a, .epub-doc a * { color: var(--reader-link-color, var(--md-primary, currentColor)) !important; }');
   }
+  // 放在暗色透明覆盖之后，保证听书高亮在浅色/暗色/纯黑模式下均清晰可读且零重排
+  rules.push(
+    `.epub-doc [data-homura-tts-active] { background-color: color-mix(in oklab, var(--md-primary-container) ${options.darkSurface ? '78%' : '72%'}, transparent) !important; border-radius: 3px; }`
+  );
   if (options.forceFontFamily && options.fontFamily) {
     rules.push(`.epub-doc, .epub-doc p, .epub-doc div, .epub-doc span, .epub-doc li { font-family: ${options.fontFamily} !important; }`);
   }

@@ -170,6 +170,7 @@
 
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useReaderStore } from '../stores/reader.ts';
+import { useTtsStore } from '../stores/tts.ts';
 import { useUiStore } from '../stores/ui.ts';
 import { isAndroid } from '../services/platform.ts';
 import { findChapterTickAtX, resolveReaderFolios, resolveTouchChapterSnap, type ReaderChapterTick } from '../services/readerLayout.ts';
@@ -180,6 +181,7 @@ import { useI18n } from '../composables/useI18n.ts';
 const { t } = useI18n();
 
 const reader = useReaderStore();
+const tts = useTtsStore();
 const ui = useUiStore();
 const rangeEl = shallowRef<HTMLInputElement | null>(null);
 const scrubbing = ref(false);
@@ -570,7 +572,12 @@ function onRangeTouchStart(event: TouchEvent) {
 // 松手 / 键盘 change 只提交一次；重复调用时 currentIndex 已相等，直接跳过。
 function commit() {
   const target = previewIndex.value;
-  if (target !== reader.currentIndex) reader.jumpToPage(target);
+  if (target !== reader.currentIndex) {
+    if (tts.isActive && tts.bookId === reader.currentBook?.id && !tts.followPaused) {
+      tts.setFollowPaused(true);
+    }
+    reader.jumpToPage(target);
+  }
   sliderValue.value = reader.currentIndex;
 }
 

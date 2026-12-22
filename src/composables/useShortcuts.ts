@@ -6,6 +6,7 @@
    ========================================================================== */
 
 import { onMounted, onBeforeUnmount, watch, type Ref } from 'vue';
+import { useTtsStore } from '../stores/tts.ts';
 import { useUiStore } from '../stores/ui.ts';
 import type { useReaderStore } from '../stores/reader.ts';
 
@@ -17,6 +18,13 @@ export function useShortcuts(
   opening: () => boolean, cancelOpening: () => void, coverSlide: () => boolean
 ) {
   const ui = useUiStore();
+  const tts = useTtsStore();
+
+  function pauseTtsFollowIfActive() {
+    if (tts.isActive && tts.bookId === reader.currentBook?.id && !tts.followPaused) {
+      tts.setFollowPaused(true);
+    }
+  }
 
   function onKeydown(e: KeyboardEvent) {
     if (e.defaultPrevented) return;
@@ -40,21 +48,47 @@ export function useShortcuts(
       return;
     }
     if (ui.readerDrawerOpen && e.key !== 'Escape') return;
+    const isSelect = Boolean(target && target.tagName === 'SELECT');
+    const noMod = !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (!isSelect && noMod && reader.currentBook.type !== 'manga') {
+      const isShiftSpace = e.shiftKey && (e.key === ' ' || e.code === 'Space');
+      const isR = !e.shiftKey && (e.key === 'r' || e.key === 'R');
+      if (isShiftSpace || isR) {
+        e.preventDefault();
+        if (!tts.isActive || tts.bookId !== reader.currentBook.id) void tts.startFromReader();
+        else void tts.togglePlayPause();
+        return;
+      }
+      if (!e.shiftKey && e.key === '[' && tts.isActive) {
+        e.preventDefault();
+        void tts.prevSentence();
+        return;
+      }
+      if (!e.shiftKey && e.key === ']' && tts.isActive) {
+        e.preventDefault();
+        void tts.nextSentence();
+        return;
+      }
+    }
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
       if (ui.footnotePreview) ui.closeFootnotePreview();
+      pauseTtsFollowIfActive();
       reader.onLeftButtonClick();
     } else if (e.key === 'ArrowRight') {
       e.preventDefault();
       if (ui.footnotePreview) ui.closeFootnotePreview();
+      pauseTtsFollowIfActive();
       reader.onRightButtonClick();
     } else if (e.key === 'ArrowDown' || e.key === ' ') {
       e.preventDefault();
       if (ui.footnotePreview) ui.closeFootnotePreview();
+      pauseTtsFollowIfActive();
       reader.goNextPage();
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       if (ui.footnotePreview) ui.closeFootnotePreview();
+      pauseTtsFollowIfActive();
       reader.goPrevPage();
     } else if (e.key === 'Escape') {
       // 逐层退出：先关脚注卡与抽屉，再唤出工具栏，最后关闭阅读器
@@ -67,6 +101,8 @@ export function useShortcuts(
         ui.closeSettings();
       } else if (ui.tocOpen) {
         ui.closeToc();
+      } else if (ui.ttsOpen) {
+        ui.closeTts();
       } else if (!ui.readerChromeVisible) {
         ui.showChrome();
       } else {
@@ -108,10 +144,16 @@ export function useShortcuts(
     }
 
     if (axis === 'x') {
+      pauseTtsFollowIfActive();
       if (delta > 0) reader.onRightButtonClick();
       else reader.onLeftButtonClick();
-    } else if (delta > 0) reader.goNextPage();
-    else reader.goPrevPage();
+    } else if (delta > 0) {
+      pauseTtsFollowIfActive();
+      reader.goNextPage();
+    } else {
+      pauseTtsFollowIfActive();
+      reader.goPrevPage();
+    }
   }
 
   watch(() => [reader.currentBook?.id, opening(), ui.readerDrawerOpen, coverSlide()], () => {
@@ -132,6 +174,7 @@ export function useShortcuts(
 
     if (Math.abs(e.deltaY) > 10) {
       reader.lastWheelTurnTime = now;
+      pauseTtsFollowIfActive();
       if (e.deltaY > 0) {
         reader.goNextPage();
       } else {
@@ -139,6 +182,7 @@ export function useShortcuts(
       }
     } else if (Math.abs(e.deltaX) > 15) {
       reader.lastWheelTurnTime = now;
+      pauseTtsFollowIfActive();
       if (e.deltaX > 0) {
         reader.onRightButtonClick();
       } else {

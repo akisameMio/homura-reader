@@ -9,6 +9,7 @@
 import { onBeforeUnmount, watch } from 'vue';
 import { isAndroid } from '../services/platform.ts';
 import { useSettingsStore } from '../stores/settings.ts';
+import { useTtsStore } from '../stores/tts.ts';
 import { useUiStore } from '../stores/ui.ts';
 import type { useReaderStore } from '../stores/reader.ts';
 
@@ -34,6 +35,7 @@ function getTauriCore() {
 
 export function useVolumeKeys(reader: ReaderStore, ui: UiStore, opening: () => boolean) {
   const settings = useSettingsStore();
+  const tts = useTtsStore();
   let channel: unknown = null;
   let enableToken = 0;
   // enable / disable 都是异步 IPC；快速开关抽屉时若并发下发，原生端可能以
@@ -48,13 +50,13 @@ export function useVolumeKeys(reader: ReaderStore, ui: UiStore, opening: () => b
 
   function onVolumeKey(event: VolumeKeyEvent) {
     if (!reader.currentBook || reader.openingBook || opening()) return;
-    if (ui.readerDrawerOpen) return;
+    if (ui.readerDrawerOpen || tts.isPlaying) return;
     if (event && event.direction === 'prev') reader.goPrevPage();
     else reader.goNextPage();
   }
 
   function shouldListen() {
-    return isAndroid && settings.volumeKeysTurnPage && !!reader.currentBook && !ui.readerDrawerOpen && !opening();
+    return isAndroid && settings.volumeKeysTurnPage && !!reader.currentBook && !ui.readerDrawerOpen && !opening() && !tts.isPlaying;
   }
 
   async function enable() {

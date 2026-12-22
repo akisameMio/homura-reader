@@ -51,6 +51,21 @@
         >
           <MdIcon :name="ui.fullscreen ? 'fullscreen_exit' : 'fullscreen'" />
         </MdIconButton>
+        <!-- 听书：仅流式书籍（小说 / EPUB / TXT / CHM）显示 -->
+        <MdIconButton
+          v-if="isReflowable"
+          type="button"
+          class="md-icon-button"
+          :class="{ 'is-active': ui.ttsOpen || isTtsCurrentBook }"
+          :title="t('听书 (R)')"
+          :aria-label="t('听书')"
+          aria-haspopup="dialog"
+          aria-controls="reader-tts-drawer"
+          :aria-expanded="ui.ttsOpen"
+          @click="ui.toggleTts()"
+        >
+          <MdIcon name="headphones" :filled="isTtsCurrentBook" />
+        </MdIconButton>
         <!-- 打开当前书本详情页，所有格式通用 -->
         <MdIconButton
           type="button"
@@ -97,6 +112,7 @@
 import { computed, watch } from 'vue';
 import { useReaderStore } from '../stores/reader.ts';
 import { useSettingsStore } from '../stores/settings.ts';
+import { useTtsStore } from '../stores/tts.ts';
 import { useUiStore } from '../stores/ui.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
@@ -106,6 +122,7 @@ const { t } = useI18n();
 
 const reader = useReaderStore();
 const settings = useSettingsStore();
+const tts = useTtsStore();
 const ui = useUiStore();
 const emit = defineEmits<{
   back: [];
@@ -114,6 +131,9 @@ const emit = defineEmits<{
 
 // 漫画与 PDF 的页面是位图，没有字体 / 行距可调
 const isReflowable = computed(() => reader.currentBook?.type !== 'manga');
+const isTtsCurrentBook = computed(() => (
+  tts.isActive && Boolean(reader.currentBook?.id) && tts.bookId === reader.currentBook?.id
+));
 const bookTitle = computed(() => reader.currentBook?.title || '');
 const currentChapterTitle = computed(() => {
   if (reader.currentBook?.type === 'manga') return '';

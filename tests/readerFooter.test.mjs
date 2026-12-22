@@ -34,6 +34,7 @@ async function compileFooter() {
   compiled = compiled.replace(/from ["']vue["']/g, `from '${pathToFileURL(require.resolve('vue')).href}'`);
   compiled = compiled.replace("import MdIcon from './MdIcon.vue';", 'const MdIcon = { render: () => null };');
   compiled = compiled.replace("import { useReaderStore } from '../stores/reader.ts';", 'const useReaderStore = () => globalThis.footerTestReader;');
+  compiled = compiled.replace("import { useTtsStore } from '../stores/tts.ts';", 'const useTtsStore = () => ({ isActive: false, bookId: "", followPaused: false, setFollowPaused: () => {} });');
   compiled = compiled.replace(
     "import { isAndroid } from '../services/platform.ts';",
     'let isAndroid = false; globalThis.setFooterTestAndroid = v => { isAndroid = Boolean(v); };'

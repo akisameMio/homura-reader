@@ -5,6 +5,7 @@
   <!-- 手机底栏挂在阅读器预见式返回的 transform 容器外，避免长书架把 fixed 底栏带出视口 -->
   <div id="homura-mobile-nav-root"
     :inert="readerOpening || !!reader.currentBook || settingsDetailOpen || bookDetailOpen || collectionDetailOpen"></div>
+  <TtsMiniPlayer v-if="isCompact" :visible="mobileMiniPlayerVisible" />
 
   <div
     class="library-back-layer flex min-h-0"
@@ -299,6 +300,7 @@ import { useBackground } from './composables/useBackground.ts';
 import { useShelfStore } from './stores/shelf.ts';
 import { useReaderStore } from './stores/reader.ts';
 import { useSettingsStore } from './stores/settings.ts';
+import { useTtsStore } from './stores/tts.ts';
 import { useUiStore } from './stores/ui.ts';
 import { useUpdateStore } from './stores/updates.ts';
 import { useStatsStore } from './stores/stats.ts';
@@ -350,6 +352,7 @@ import ShelfDialogSheet from './components/ShelfDialogSheet.vue';
 import ShelfDialogContent from './components/ShelfDialogContent.vue';
 import SystemDialog from './components/SystemDialog.vue';
 import ToastViewport from './components/ToastViewport.vue';
+import TtsMiniPlayer from './components/TtsMiniPlayer.vue';
 import { toast } from './services/toast.ts';
 import { useI18n } from './composables/useI18n.ts';
 import { keepSmartArchive, relinkBookSource } from './services/bookRepository.ts';
@@ -369,6 +372,7 @@ watch(() => Boolean(homeBackground.value), active => {
 const shelf = useShelfStore();
 const reader = useReaderStore();
 const settings = useSettingsStore();
+const tts = useTtsStore();
 const ui = useUiStore();
 const updates = useUpdateStore();
 const statsStore = useStatsStore();
@@ -1088,10 +1092,23 @@ async function closeSettingsUpdate() {
 const desktopIslandVisible = computed(() => (
   (!isStandalonePage.value && !bookDetailOpen.value && !collectionDetailOpen.value)
   || importProgress.status !== 'idle'
+  || tts.isActive
   || (!isStandalonePage.value && (updates.updateDialogOpen || updates.hasNewRelease || updates.hasPendingInstall))
   || !!pendingDuplicate.value
   || (!bookDetailOpen.value && !collectionDetailOpen.value && !!pendingShelfDialog.value)
 ));
+const mobileMiniPlayerVisible = computed(() => (
+  isCompact.value
+  && tts.isActive
+  && !reader.currentBook
+  && !readerOpening.value
+  && !settingsDetailOpen.value
+  && !bookDetailOpen.value
+  && !collectionDetailOpen.value
+));
+watch(mobileMiniPlayerVisible, visible => {
+  document.documentElement.style.setProperty('--homura-mini-player-space', visible ? '72px' : '0px');
+}, { immediate: true, flush: 'sync' });
 const bookDetailBlocked = computed(() => readerOpening.value || !!reader.currentBook
   || !!pendingDuplicate.value || updates.changelogOpen || updates.updateDialogOpen);
 const bookDetailLayerBlocked = computed(() => readerOpening.value
@@ -1583,6 +1600,7 @@ onBeforeUnmount(() => {
   clearLoadingGuard();
   ui.setCloseReaderBookDetailHandler(null);
   document.documentElement.removeAttribute('data-home-background');
+  document.documentElement.style.removeProperty('--homura-mini-player-space');
   window.removeEventListener('keydown', onFullscreenKeydown);
   window.removeEventListener('popstate', restoreSettingsFromHistory);
 });

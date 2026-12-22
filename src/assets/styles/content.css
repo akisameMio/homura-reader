@@ -279,6 +279,12 @@
       color: var(--md-primary);
     }
 
+    /* TTS 朗读当前句高亮：仅改底色与圆角，避免引起分页或滚动重排 */
+    [data-homura-tts-active] {
+      background-color: color-mix(in oklab, var(--md-primary-container) 72%, transparent);
+      border-radius: 3px;
+    }
+
     /* 章首页：标题、发丝线、章序号作为一整块参与分页测量 */
     .md-reader-prose .reader-chapter {
       margin: 0;
