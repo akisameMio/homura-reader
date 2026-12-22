@@ -1,0 +1,13 @@
+[default]
+description = "Allows HOMURA to use Android native TTS and background playback controls."
+permissions = [
+  "allow-setEventChannel",
+  "allow-init",
+  "allow-listVoices",
+  "allow-speak",
+  "allow-pause",
+  "allow-resume",
+  "allow-stop",
+  "allow-updateMetadata",
+  "allow-setPlaybackState",
+]

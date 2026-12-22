@@ -1,0 +1,13 @@
+[package]
+name = "tauri-plugin-android-tts"
+version = "0.1.0"
+description = "Android native TTS and background playback service plugin for HOMURA"
+authors = ["HOMURA"]
+edition = "2021"
+links = "tauri-plugin-android-tts"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
