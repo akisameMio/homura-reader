@@ -92,6 +92,7 @@ export const useTtsStore = defineStore('tts', () => {
   const voices = shallowRef<TtsVoiceInfo[]>([]);
   const voicesLoading = ref(false);
 
+  const chaptersCount = ref(0);
   // 重对象与高频缓存：绝不放入深度响应式
   const androidMediaBridge = createAndroidMediaBridge();
   let engine: TtsEngineAdapter | null = null;
@@ -101,7 +102,7 @@ export const useTtsStore = defineStore('tts', () => {
   let cachedFormat = '';
   let currentSegments: TtsSegment[] = [];
   let chmLoadPromise: Promise<void> | null = null;
-  let previewEngine: TtsEngineAdapter | null = null;
+  let previewUtteranceId = '';
 
   let progressTicker: ReturnType<typeof setInterval> | null = null;
   let sleepTimerInterval: ReturnType<typeof setInterval> | null = null;
@@ -126,10 +127,10 @@ export const useTtsStore = defineStore('tts', () => {
   const hasPrevSentence = computed(() => segmentIndex.value > 0 || chapterIndex.value > 0);
   const hasNextSentence = computed(() => (
     segmentIndex.value + 1 < segmentsCount.value
-    || chapterIndex.value + 1 < cachedChapters.length
+    || chapterIndex.value + 1 < chaptersCount.value
   ));
   const hasPrevChapter = computed(() => chapterIndex.value > 0);
-  const hasNextChapter = computed(() => chapterIndex.value + 1 < cachedChapters.length);
+  const hasNextChapter = computed(() => chapterIndex.value + 1 < chaptersCount.value);
   const chapterProgressRatio = computed(() => {
     if (segmentsCount.value <= 0) return 0;
     return Math.min(1, Math.max(0, segmentIndex.value / Math.max(1, segmentsCount.value - 1)));
@@ -416,6 +417,14 @@ export const useTtsStore = defineStore('tts', () => {
       return;
     }
 
+    // 试听事件复用主引擎与共享原生通道，避免覆盖 Android 全局 EventChannel
+    if (event.utteranceId && previewUtteranceId && event.utteranceId === previewUtteranceId) {
+      if (event.type === 'done' || event.type === 'error' || event.type === 'cancel') {
+        previewUtteranceId = '';
+      }
+      return;
+    }
+
     // 过滤非当前 utterance 的迟到事件
     if (event.utteranceId && activeUtteranceId && event.utteranceId !== activeUtteranceId) {
       return;
@@ -485,6 +494,7 @@ export const useTtsStore = defineStore('tts', () => {
       const reader = useReaderStore();
       if (reader.currentBook?.id === id && typeof reader.ensureChmChapterReady === 'function') {
         await reader.ensureChmChapterReady(idx, { render: false });
+        if (bookId.value !== id || disposed) return;
         const freshChapters = reader.currentBook?.chapters || [];
         freshChapters.forEach((chap, cIdx) => {
           if (cachedChapters[cIdx] && !chap?.chmLazy) {
@@ -505,6 +515,7 @@ export const useTtsStore = defineStore('tts', () => {
         tempBook = await readStoredBook(cachedBookMeta);
         if (!tempBook) return;
         await hydrateChmChapterWindow(tempBook, idx, 0, 3);
+        if (bookId.value !== id || disposed) return;
         const freshChapters = tempBook.chapters || [];
         freshChapters.forEach((chap, cIdx) => {
           if (cachedChapters[cIdx] && !chap?.chmLazy) {
@@ -578,6 +589,7 @@ export const useTtsStore = defineStore('tts', () => {
 
     const uttId = `utt_${++utteranceSeq}`;
     activeUtteranceId = uttId;
+    previewUtteranceId = '';
 
     try {
       const activeEngine = await ensureEngine();
@@ -705,6 +717,7 @@ export const useTtsStore = defineStore('tts', () => {
     };
     cachedFormat = String(book.format || '').toLowerCase();
     cachedChapters = snapshotChapterEntries(book.chapters);
+    chaptersCount.value = cachedChapters.length;
 
     bookId.value = book.id;
     bookTitle.value = String(book.title || '');
@@ -807,6 +820,7 @@ export const useTtsStore = defineStore('tts', () => {
   async function stop(options: { saveBreakpoint?: boolean } = {}) {
     playbackToken++;
     activeUtteranceId = '';
+    previewUtteranceId = '';
     pausedByTransientFocus = false;
     ducked = false;
     clearSleepTimer();
@@ -835,6 +849,7 @@ export const useTtsStore = defineStore('tts', () => {
     status.value = 'idle';
     cachedBookMeta = null;
     cachedChapters = [];
+    chaptersCount.value = 0;
     cachedFormat = '';
     currentSegments = [];
   }
@@ -965,29 +980,21 @@ export const useTtsStore = defineStore('tts', () => {
     if (status.value === 'playing' || status.value === 'loading') {
       await pause();
     }
-    if (previewEngine) {
-      await previewEngine.dispose().catch(() => {});
-      previewEngine = null;
+    const activeEngine = await ensureEngine();
+    const uttId = `preview_${Date.now()}_${++utteranceSeq}`;
+    previewUtteranceId = uttId;
+    try {
+      await activeEngine.speak({
+        utteranceId: uttId,
+        text: sampleText,
+        settings: settings.value,
+        preset: activePreset.value,
+        effectiveVolume: settings.value.volume
+      });
+    } catch (err) {
+      if (previewUtteranceId === uttId) previewUtteranceId = '';
+      throw err;
     }
-    const temp = createTtsEngine(settings.value.engine, {
-      onEvent: event => {
-        if (event.type === 'done' || event.type === 'error' || event.type === 'cancel') {
-          if (previewEngine === temp) {
-            void temp.dispose().catch(() => {});
-            previewEngine = null;
-          }
-        }
-      }
-    });
-    previewEngine = temp;
-    await temp.init();
-    await temp.speak({
-      utteranceId: `preview_${Date.now()}`,
-      text: sampleText,
-      settings: settings.value,
-      preset: activePreset.value,
-      effectiveVolume: settings.value.volume
-    });
   }
 
   function getBookBreakpoint(targetBookId: string): TtsBreakpoint | null {
@@ -1019,11 +1026,7 @@ export const useTtsStore = defineStore('tts', () => {
       engine = null;
       void target.dispose().catch(() => {});
     }
-    if (previewEngine) {
-      const target = previewEngine;
-      previewEngine = null;
-      void target.dispose().catch(() => {});
-    }
+    previewUtteranceId = '';
     androidMediaBridge.clearChannel();
   });
 

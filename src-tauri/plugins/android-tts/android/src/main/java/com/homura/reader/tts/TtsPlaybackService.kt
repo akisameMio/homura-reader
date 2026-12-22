@@ -55,7 +55,7 @@ class TtsPlaybackService : Service() {
   private var mediaSession: MediaSession? = null
   private var wakeLock: PowerManager.WakeLock? = null
   private var noisyRegistered: Boolean = false
-  private var isForeground: Boolean = false
+  @Volatile private var isForeground: Boolean = false
 
   private val noisyReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {

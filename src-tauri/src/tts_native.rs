@@ -838,6 +838,7 @@ Add-Type -AssemblyName System.Speech
 $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
 $synth.SetOutputToDefaultAudioDevice()
 $currentId = ''
+$currentPrompt = $null
 
 function Emit-Event([string]$ev, [string]$id, [string]$msg) {
   $obj = @{ event = $ev; utteranceId = $id }
@@ -856,17 +857,22 @@ while ($running) {
   foreach ($ev in (Get-Event)) {
     try {
       if ($ev.SourceIdentifier -eq 'HomuraStart') {
-        if ($currentId -ne '') { Emit-Event 'start' $currentId '' }
+        if ($null -ne $currentPrompt -and [object]::ReferenceEquals($ev.SourceEventArgs.Prompt, $currentPrompt) -and $currentId -ne '') {
+          Emit-Event 'start' $currentId ''
+        }
       } elseif ($ev.SourceIdentifier -eq 'HomuraDone') {
         $eventArgs = $ev.SourceEventArgs
-        if ($eventArgs.Cancelled) {
-          if ($currentId -ne '') { Emit-Event 'cancel' $currentId '' }
-        } elseif ($null -ne $eventArgs.Error) {
-          if ($currentId -ne '') { Emit-Event 'error' $currentId $eventArgs.Error.Message }
-        } else {
-          if ($currentId -ne '') { Emit-Event 'end' $currentId '' }
+        if ($null -ne $currentPrompt -and [object]::ReferenceEquals($eventArgs.Prompt, $currentPrompt)) {
+          if ($eventArgs.Cancelled) {
+            if ($currentId -ne '') { Emit-Event 'cancel' $currentId '' }
+          } elseif ($null -ne $eventArgs.Error) {
+            if ($currentId -ne '') { Emit-Event 'error' $currentId $eventArgs.Error.Message }
+          } else {
+            if ($currentId -ne '') { Emit-Event 'end' $currentId '' }
+          }
+          $currentId = ''
+          $currentPrompt = $null
         }
-        $currentId = ''
       }
     } finally {
       Remove-Event -EventIdentifier $ev.EventIdentifier -ErrorAction SilentlyContinue
@@ -882,20 +888,23 @@ while ($running) {
       $cmd = $line | ConvertFrom-Json
       switch ($cmd.cmd) {
         'speak' {
+          $currentId = ''
+          $currentPrompt = $null
           $synth.SpeakAsyncCancelAll()
-          $currentId = [string]$cmd.utteranceId
           if ($null -ne $cmd.voiceId -and [string]$cmd.voiceId -ne '') {
             try { $synth.SelectVoice([string]$cmd.voiceId) } catch {}
           }
           $synth.Rate = [int]$cmd.rate
           $synth.Volume = [int]$cmd.volume
-          $null = $synth.SpeakAsync([string]$cmd.text)
+          $currentId = [string]$cmd.utteranceId
+          $currentPrompt = $synth.SpeakAsync([string]$cmd.text)
         }
         'pause' { $synth.Pause() }
         'resume' { $synth.Resume() }
         'stop' {
           $synth.SpeakAsyncCancelAll()
           $currentId = ''
+          $currentPrompt = $null
         }
         'quit' {
           $synth.SpeakAsyncCancelAll()
@@ -1496,7 +1505,6 @@ mod platform {
                         let _ = ssip_send_line(reader.get_mut(), "CANCEL self");
                         let _ = drain_response(&mut reader, &tracker, &mut active_token);
 
-                        active_token = Some(token);
                         let _ = ssip_send_line(
                             reader.get_mut(),
                             &format!("SET SELF RATE {}", ssip_proto::map_rate(args.rate)),
@@ -1523,6 +1531,8 @@ mod platform {
                             }
                         }
 
+                        // 在旧句取消与参数设置完成后再绑定新 token，防止迟到的 703 误杀新句
+                        active_token = Some(token);
                         if ssip_send_line(reader.get_mut(), "SPEAK").is_err() {
                             tracker.emit_terminal(
                                 token,

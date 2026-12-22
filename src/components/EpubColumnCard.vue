@@ -204,4 +204,14 @@ watch(
   () => [tts.isActive, tts.bookId, tts.chapterIndex, tts.currentText, tts.settings.preferRubyText, props.activeSlot],
   () => syncTtsHighlight(false)
 );
+
+watch(
+  () => tts.followPaused,
+  (paused, prevPaused) => {
+    // 同章内点击「回到朗读位置」时强制重发 columnIndex，防止停在第 0 栏
+    if (prevPaused && !paused && props.activeSlot) {
+      syncTtsHighlight(true);
+    }
+  }
+);
 </script>

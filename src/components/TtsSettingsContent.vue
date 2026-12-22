@@ -332,7 +332,7 @@
               <MdIcon name="volume_up" :size="16" />
               <span>{{ t('试听') }}</span>
             </button>
-            <button type="button" class="md-filled-button tts-footer-btn" @click="saveCurrentPreset">
+            <button type="button" class="md-tonal-button tts-footer-btn" @click="saveCurrentPreset">
               <MdIcon name="check" :size="16" />
               <span>{{ t('保存预设') }}</span>
             </button>
@@ -352,7 +352,7 @@
    primaryAction / runPrimaryAction / focusInitial 以符合双端浮层约定。
    ========================================================================== */
 
-import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { useReaderStore } from '../stores/reader.ts';
 import { useTtsStore } from '../stores/tts.ts';
 import { useI18n } from '../composables/useI18n.ts';
@@ -575,6 +575,13 @@ async function saveAndPreview() {
 onMounted(() => {
   if (!tts.voices.length) {
     void loadVoices();
+  }
+});
+
+onBeforeUnmount(() => {
+  if (savedNoticeTimer) {
+    clearTimeout(savedNoticeTimer);
+    savedNoticeTimer = null;
   }
 });
 
