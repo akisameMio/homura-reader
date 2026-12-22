@@ -1,0 +1,1078 @@
+/* ============================================================================
+   HOMURA · 全局听书（TTS）Store
+   ----------------------------------------------------------------------------
+   管理独立于阅读器 currentBook 的跨页/后台听书会话、章节纯文本缓存、预缓冲
+   调度、本地句级断点、定时关闭、音频焦点/拔耳机保护，以及与阅读统计的
+   防双倍计时联动。所有引擎实例、音频元素、章节 HTML 与定时器均保存为普通
+   变量，绝不放入深度响应式状态。
+   ========================================================================== */
+
+import { defineStore } from 'pinia';
+import { computed, onScopeDispose, ref, shallowRef } from 'vue';
+import { onBookLifecycle } from '../services/bookRepository.ts';
+import { readStoredBook } from '../services/bookSourceOpen.ts';
+import { hydrateChmChapterWindow } from '../services/chmParser.ts';
+import { recordReadingDelta } from '../services/readingStats.ts';
+import { releaseReadingResources } from '../services/readingSession.ts';
+import { HomuraStore } from '../services/storage.ts';
+import {
+  createAndroidMediaBridge,
+  createTtsEngine,
+  formatTtsError
+} from '../services/ttsEngines.ts';
+import {
+  clearTtsBreakpoints,
+  deleteTtsBreakpoint,
+  getTtsBreakpoint,
+  readTtsHttpPresets,
+  readTtsSettings,
+  removePresetFromList,
+  saveTtsBreakpoint,
+  upsertPresetInList,
+  writeTtsHttpPresets,
+  writeTtsSettings
+} from '../services/ttsSettings.ts';
+import {
+  extractChapterSegments,
+  findSegmentByTextPrefix
+} from '../services/ttsText.ts';
+import type {
+  TtsBreakpoint,
+  TtsEngineAdapter,
+  TtsEngineEvent,
+  TtsHttpPreset,
+  TtsSegment,
+  TtsSettings,
+  TtsSleepTimerMode,
+  TtsStatus,
+  TtsVoiceInfo
+} from '../services/ttsTypes.ts';
+import type { Book, BookMetadata, ChapterItem, ReadingProgress } from '../types.ts';
+import { useReaderStore } from './reader.ts';
+import { useShelfStore } from './shelf.ts';
+
+const BACKGROUND_FLUSH_INTERVAL_MS = 15_000;
+const BREAKPOINT_SAVE_DEBOUNCE_MS = 800;
+const SLEEP_DURATIONS_MS: Readonly<Record<Exclude<TtsSleepTimerMode, 'off' | 'chapter'>, number>> = {
+  '15m': 15 * 60 * 1000,
+  '30m': 30 * 60 * 1000,
+  '60m': 60 * 60 * 1000
+};
+
+interface CachedChapterEntry {
+  title: string;
+  html: string;
+  chmLazy: boolean;
+  sourceChapterIndex?: number;
+}
+
+export interface StartFromReaderOptions {
+  textPrefix?: string;
+  chapterIndex?: number;
+  forceStartHere?: boolean;
+}
+
+export const useTtsStore = defineStore('tts', () => {
+  const bookId = ref('');
+  const bookTitle = ref('');
+  const bookCover = ref<string | null>(null);
+  const chapterIndex = ref(0);
+  const chapterTitle = ref('');
+  const segmentIndex = ref(0);
+  const segmentsCount = ref(0);
+  const currentText = ref('');
+  const status = ref<TtsStatus>('idle');
+  const errorMessage = ref('');
+  const followPaused = ref(false);
+  const sleepTimerMode = ref<TtsSleepTimerMode>('off');
+  const sleepTimerRemainingMs = ref(0);
+
+  const settings = ref<TtsSettings>(readTtsSettings());
+  const presets = shallowRef<TtsHttpPreset[]>(readTtsHttpPresets());
+  const voices = shallowRef<TtsVoiceInfo[]>([]);
+  const voicesLoading = ref(false);
+
+  // 重对象与高频缓存：绝不放入深度响应式
+  const androidMediaBridge = createAndroidMediaBridge();
+  let engine: TtsEngineAdapter | null = null;
+  let engineKind: TtsSettings['engine'] | null = null;
+  let cachedBookMeta: BookMetadata | null = null;
+  let cachedChapters: CachedChapterEntry[] = [];
+  let cachedFormat = '';
+  let currentSegments: TtsSegment[] = [];
+  let chmLoadPromise: Promise<void> | null = null;
+  let previewEngine: TtsEngineAdapter | null = null;
+
+  let progressTicker: ReturnType<typeof setInterval> | null = null;
+  let sleepTimerInterval: ReturnType<typeof setInterval> | null = null;
+  let breakpointTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastTickAt = 0;
+  let backgroundDeltaMs = 0;
+  let sleepDeadlineAt = 0;
+  let playbackToken = 0;
+  let utteranceSeq = 0;
+  let activeUtteranceId = '';
+  let pausedByTransientFocus = false;
+  let ducked = false;
+  let disposed = false;
+
+  const isActive = computed(() => Boolean(bookId.value) && status.value !== 'idle');
+  const isPlaying = computed(() => status.value === 'playing' || status.value === 'loading');
+  const activePreset = computed<TtsHttpPreset | null>(() => {
+    const targetId = settings.value.activePresetId;
+    if (!targetId) return presets.value[0] ?? null;
+    return presets.value.find(item => item.id === targetId) ?? presets.value[0] ?? null;
+  });
+  const hasPrevSentence = computed(() => segmentIndex.value > 0 || chapterIndex.value > 0);
+  const hasNextSentence = computed(() => (
+    segmentIndex.value + 1 < segmentsCount.value
+    || chapterIndex.value + 1 < cachedChapters.length
+  ));
+  const hasPrevChapter = computed(() => chapterIndex.value > 0);
+  const hasNextChapter = computed(() => chapterIndex.value + 1 < cachedChapters.length);
+  const chapterProgressRatio = computed(() => {
+    if (segmentsCount.value <= 0) return 0;
+    return Math.min(1, Math.max(0, segmentIndex.value / Math.max(1, segmentsCount.value - 1)));
+  });
+
+  function currentEffectiveVolume(): number {
+    const base = settings.value.volume;
+    return ducked ? Math.max(0, base * 0.25) : base;
+  }
+
+  function snapshotChapterEntries(chapters: ChapterItem[] | null | undefined): CachedChapterEntry[] {
+    if (!Array.isArray(chapters)) return [];
+    return chapters.map((chap, idx) => ({
+      title: String(chap?.title || `第 ${idx + 1} 章`),
+      html: String(chap?.shadowHtml ?? chap?.htmlContent ?? chap?.html ?? ''),
+      chmLazy: chap?.chmLazy === true,
+      ...(typeof chap?.sourceChapterIndex === 'number' ? { sourceChapterIndex: chap.sourceChapterIndex } : {})
+    }));
+  }
+
+  function extractSegmentsForChapter(idx: number): TtsSegment[] {
+    const entry = cachedChapters[idx];
+    if (!entry) return [];
+    return extractChapterSegments(entry.html, idx, {
+      preferRubyText: settings.value.preferRubyText
+    });
+  }
+
+  function clearBreakpointTimer() {
+    if (breakpointTimer !== null) {
+      clearTimeout(breakpointTimer);
+      breakpointTimer = null;
+    }
+  }
+
+  function persistBreakpointNow() {
+    clearBreakpointTimer();
+    const id = bookId.value;
+    if (!id) return;
+    const prefix = currentText.value.slice(0, 48);
+    saveTtsBreakpoint({
+      bookId: id,
+      chapterIndex: chapterIndex.value,
+      segmentIndex: segmentIndex.value,
+      textPrefix: prefix,
+      updatedAt: Date.now()
+    });
+  }
+
+  function scheduleBreakpointSave() {
+    clearBreakpointTimer();
+    if (!bookId.value) return;
+    breakpointTimer = setTimeout(() => {
+      breakpointTimer = null;
+      persistBreakpointNow();
+    }, BREAKPOINT_SAVE_DEBOUNCE_MS);
+  }
+
+  function computeLogicalChapterPosition(idx: number, segIdx: number, segTotal: number) {
+    const entry = cachedChapters[idx];
+    const localRatio = segTotal > 1 ? Math.min(1, Math.max(0, segIdx / (segTotal - 1))) : 0;
+    const sourceIndex = entry?.sourceChapterIndex;
+    if (sourceIndex === undefined) {
+      return { chapterIndex: idx, chapterRatio: localRatio };
+    }
+    let start = idx;
+    let end = idx + 1;
+    while (cachedChapters[start - 1]?.sourceChapterIndex === sourceIndex) start--;
+    while (cachedChapters[end]?.sourceChapterIndex === sourceIndex) end++;
+    return {
+      chapterIndex: sourceIndex,
+      chapterRatio: (idx - start + localRatio) / Math.max(1, end - start)
+    };
+  }
+
+  function computeOverallBookRatio(idx: number, segIdx: number, segTotal: number): number {
+    const totalChapters = cachedChapters.length;
+    if (totalChapters <= 0) return 0;
+    const localRatio = segTotal > 1 ? Math.min(1, Math.max(0, segIdx / (segTotal - 1))) : 0;
+    return Math.min(1, Math.max(0, (idx + localRatio) / totalChapters));
+  }
+
+  function isReaderOnListeningBookForeground(): boolean {
+    if (!bookId.value) return false;
+    if (typeof document !== 'undefined' && document.hidden) return false;
+    const reader = useReaderStore();
+    return reader.currentBook?.id === bookId.value;
+  }
+
+  async function flushBackgroundProgress(options: { includePosition?: boolean } = {}) {
+    const id = bookId.value;
+    if (!id) {
+      backgroundDeltaMs = 0;
+      return;
+    }
+    const deltaMs = Math.max(0, Math.round(backgroundDeltaMs));
+    backgroundDeltaMs = 0;
+    const shouldWritePosition = options.includePosition !== false && !followPaused.value;
+    if (deltaMs <= 0 && !shouldWritePosition) return;
+
+    const shelf = useShelfStore();
+    const existing = (shelf.progressMap[id] ?? await HomuraStore.getProgress(id).catch(() => null)) as
+      (ReadingProgress & { id?: string; layout?: Record<string, unknown>; chapterIndex?: number; chapterRatio?: number; total?: number; ratio?: number; type?: string }) | null;
+    const now = Date.now();
+    const logical = computeLogicalChapterPosition(chapterIndex.value, segmentIndex.value, segmentsCount.value);
+    const overallRatio = computeOverallBookRatio(chapterIndex.value, segmentIndex.value, segmentsCount.value);
+
+    const nextRecord = {
+      ...(existing ?? {}),
+      id,
+      type: existing?.type || 'novel',
+      ...(shouldWritePosition
+        ? {
+            chapterIndex: logical.chapterIndex,
+            chapterRatio: logical.chapterRatio,
+            ratio: overallRatio
+          }
+        : {}),
+      // 保留现有排版记录（direction/fontSize/fontFamily 等），绝不覆盖
+      ...(existing?.layout ? { layout: { ...existing.layout } } : {}),
+      readingDurationMs: Math.max(0, (existing?.readingDurationMs ?? 0) + deltaMs),
+      updatedAt: now
+    };
+
+    shelf.setProgressRecord(nextRecord);
+    if (deltaMs > 0) {
+      void recordReadingDelta({
+        bookId: id,
+        bookType: 'novel',
+        durationMs: deltaMs,
+        pages: 0,
+        timestampMs: now
+      }).catch(() => {});
+    }
+    try {
+      const saved = await HomuraStore.saveProgress(nextRecord, deltaMs);
+      if (shelf.progressMap[id] === nextRecord && saved.readingDurationMs !== nextRecord.readingDurationMs) {
+        shelf.setProgressRecord({ ...nextRecord, readingDurationMs: saved.readingDurationMs });
+      }
+    } catch {
+      // 忽略单次写盘失败，下次 tick / 暂停会继续提交
+    }
+  }
+
+  function stopProgressTicker(flush = true) {
+    if (progressTicker !== null) {
+      clearInterval(progressTicker);
+      progressTicker = null;
+    }
+    if (lastTickAt > 0 && !isReaderOnListeningBookForeground()) {
+      const elapsed = Math.max(0, Date.now() - lastTickAt);
+      if (elapsed > 0 && elapsed < 10_000) backgroundDeltaMs += elapsed;
+    }
+    lastTickAt = 0;
+    if (flush) {
+      void flushBackgroundProgress({ includePosition: true });
+    }
+  }
+
+  function startProgressTicker() {
+    if (progressTicker !== null) return;
+    lastTickAt = Date.now();
+    progressTicker = setInterval(() => {
+      const now = Date.now();
+      const elapsed = Math.max(0, Math.min(10_000, now - lastTickAt));
+      lastTickAt = now;
+      if (status.value !== 'playing' || !bookId.value) return;
+
+      if (isReaderOnListeningBookForeground()) {
+        // 前台阅读页正在看同一本书时，只保活阅读器时钟，防止与 reader 双倍计时
+        const reader = useReaderStore();
+        reader.noteReadingActivity?.();
+        return;
+      }
+
+      backgroundDeltaMs += elapsed;
+      if (backgroundDeltaMs >= BACKGROUND_FLUSH_INTERVAL_MS) {
+        void flushBackgroundProgress({ includePosition: true });
+      }
+    }, 1_000);
+  }
+
+  function clearSleepTimer() {
+    if (sleepTimerInterval !== null) {
+      clearInterval(sleepTimerInterval);
+      sleepTimerInterval = null;
+    }
+    sleepDeadlineAt = 0;
+    sleepTimerRemainingMs.value = 0;
+  }
+
+  function setSleepTimer(mode: TtsSleepTimerMode) {
+    clearSleepTimer();
+    sleepTimerMode.value = mode;
+    if (mode === 'off' || mode === 'chapter') return;
+    const duration = SLEEP_DURATIONS_MS[mode];
+    sleepDeadlineAt = Date.now() + duration;
+    sleepTimerRemainingMs.value = duration;
+    sleepTimerInterval = setInterval(() => {
+      const remain = Math.max(0, sleepDeadlineAt - Date.now());
+      sleepTimerRemainingMs.value = remain;
+      if (remain <= 0) {
+        clearSleepTimer();
+        sleepTimerMode.value = 'off';
+        void pause();
+      }
+    }, 1_000);
+  }
+
+  function syncAndroidPlaybackState(state: 'playing' | 'paused' | 'stopped') {
+    const payload = {
+      state,
+      canPrev: hasPrevSentence.value,
+      canNext: hasNextSentence.value
+    };
+    void (engine?.setPlaybackState?.(payload) ?? androidMediaBridge.setPlaybackState(payload));
+  }
+
+  function syncMetadata() {
+    const payload = {
+      title: bookTitle.value || 'HOMURA',
+      subtitle: chapterTitle.value || '',
+      bookId: bookId.value || ''
+    };
+    void (engine?.updateMetadata?.(payload) ?? androidMediaBridge.updateMetadata(payload));
+  }
+
+  function handleEngineEvent(event: TtsEngineEvent) {
+    if (disposed) return;
+
+    if (event.type === 'audio-noisy') {
+      if (status.value === 'playing' || status.value === 'loading') {
+        void pause();
+      }
+      return;
+    }
+
+    if (event.type === 'audio-focus') {
+      if (event.focus === 'loss') {
+        pausedByTransientFocus = false;
+        ducked = false;
+        engine?.setVolume?.(currentEffectiveVolume());
+        if (status.value === 'playing' || status.value === 'loading') void pause();
+      } else if (event.focus === 'loss-transient') {
+        if (status.value === 'playing' || status.value === 'loading') {
+          pausedByTransientFocus = true;
+          void pause();
+        }
+      } else if (event.focus === 'loss-duck') {
+        ducked = true;
+        engine?.setVolume?.(currentEffectiveVolume());
+      } else if (event.focus === 'gain') {
+        ducked = false;
+        engine?.setVolume?.(currentEffectiveVolume());
+        if (pausedByTransientFocus && status.value === 'paused') {
+          pausedByTransientFocus = false;
+          void resume();
+        }
+      }
+      return;
+    }
+
+    if (event.type === 'media-action') {
+      switch (event.action) {
+        case 'play':
+          void resume();
+          break;
+        case 'pause':
+          void pause();
+          break;
+        case 'toggle':
+          void togglePlayPause();
+          break;
+        case 'next':
+          void nextSentence();
+          break;
+        case 'prev':
+          void prevSentence();
+          break;
+        case 'stop':
+          void stop();
+          break;
+      }
+      return;
+    }
+
+    // 过滤非当前 utterance 的迟到事件
+    if (event.utteranceId && activeUtteranceId && event.utteranceId !== activeUtteranceId) {
+      return;
+    }
+
+    if (event.type === 'start') {
+      if (status.value === 'loading') {
+        status.value = 'playing';
+        startProgressTicker();
+        syncAndroidPlaybackState('playing');
+      }
+      return;
+    }
+
+    if (event.type === 'cancel') {
+      return;
+    }
+
+    if (event.type === 'error') {
+      stopProgressTicker(true);
+      status.value = 'error';
+      errorMessage.value = event.message || '朗读出错';
+      syncAndroidPlaybackState('paused');
+      return;
+    }
+
+    if (event.type === 'done') {
+      if (status.value !== 'playing' && status.value !== 'loading') return;
+      void advanceAfterSentenceDone();
+    }
+  }
+
+  async function ensureEngine(): Promise<TtsEngineAdapter> {
+    const desired = settings.value.engine;
+    if (engine && engineKind === desired) return engine;
+    if (engine) {
+      const old = engine;
+      engine = null;
+      engineKind = null;
+      await old.dispose().catch(() => {});
+    }
+    const created = createTtsEngine(desired, {
+      onEvent: handleEngineEvent,
+      androidMediaBridge
+    });
+    engine = created;
+    engineKind = desired;
+    await created.init();
+    return created;
+  }
+
+  async function ensureChapterLoaded(idx: number): Promise<boolean> {
+    const entry = cachedChapters[idx];
+    if (!entry) return false;
+    if (!entry.chmLazy && entry.html) return true;
+    if (!entry.chmLazy) return true;
+
+    const id = bookId.value;
+    if (!id || cachedFormat !== 'chm') return false;
+
+    if (chmLoadPromise) {
+      await chmLoadPromise;
+      if (!cachedChapters[idx]?.chmLazy) return true;
+    }
+
+    const loadTask = (async () => {
+      const reader = useReaderStore();
+      if (reader.currentBook?.id === id && typeof reader.ensureChmChapterReady === 'function') {
+        await reader.ensureChmChapterReady(idx, { render: false });
+        const freshChapters = reader.currentBook?.chapters || [];
+        freshChapters.forEach((chap, cIdx) => {
+          if (cachedChapters[cIdx] && !chap?.chmLazy) {
+            cachedChapters[cIdx] = {
+              ...cachedChapters[cIdx],
+              title: String(chap.title || cachedChapters[cIdx].title),
+              html: String(chap.shadowHtml ?? chap.htmlContent ?? chap.html ?? ''),
+              chmLazy: false
+            };
+          }
+        });
+        return;
+      }
+
+      if (!cachedBookMeta) return;
+      let tempBook: Book | null = null;
+      try {
+        tempBook = await readStoredBook(cachedBookMeta);
+        if (!tempBook) return;
+        await hydrateChmChapterWindow(tempBook, idx, 0, 3);
+        const freshChapters = tempBook.chapters || [];
+        freshChapters.forEach((chap, cIdx) => {
+          if (cachedChapters[cIdx] && !chap?.chmLazy) {
+            cachedChapters[cIdx] = {
+              ...cachedChapters[cIdx],
+              title: String(chap.title || cachedChapters[cIdx].title),
+              html: String(chap.shadowHtml ?? chap.htmlContent ?? chap.html ?? ''),
+              chmLazy: false
+            };
+          }
+        });
+      } finally {
+        if (tempBook) {
+          await releaseReadingResources(tempBook).catch(() => {});
+        }
+      }
+    })();
+
+    chmLoadPromise = loadTask.finally(() => {
+      if (chmLoadPromise === loadTask) chmLoadPromise = null;
+    });
+    await chmLoadPromise;
+    return !cachedChapters[idx]?.chmLazy;
+  }
+
+  function makePrefetchCacheKey(cIdx: number, sIdx: number): string {
+    const presetKey = settings.value.engine === 'http' ? (activePreset.value?.id || 'none') : settings.value.voiceId;
+    return `${bookId.value}|${cIdx}|${sIdx}|${presetKey}|${settings.value.rate}|${settings.value.preferRubyText ? 1 : 0}`;
+  }
+
+  function schedulePrefetchNext(cIdx: number, sIdx: number) {
+    if (settings.value.engine !== 'http' || !engine?.prefetch) return;
+    const preset = activePreset.value;
+    if (!preset) return;
+    let nextText = '';
+    let nextKey = '';
+    if (sIdx + 1 < currentSegments.length) {
+      nextText = currentSegments[sIdx + 1].text;
+      nextKey = makePrefetchCacheKey(cIdx, sIdx + 1);
+    } else if (sleepTimerMode.value !== 'chapter' && cIdx + 1 < cachedChapters.length && !cachedChapters[cIdx + 1].chmLazy) {
+      const nextSegs = extractSegmentsForChapter(cIdx + 1);
+      if (nextSegs.length > 0) {
+        nextText = nextSegs[0].text;
+        nextKey = makePrefetchCacheKey(cIdx + 1, 0);
+      }
+    }
+    if (nextText && nextKey) {
+      void engine.prefetch(nextKey, nextText, settings.value, preset);
+    }
+  }
+
+  async function findPlayableChapter(startIdx: number, direction: 1 | -1 = 1): Promise<{ chapterIdx: number; segments: TtsSegment[] } | null> {
+    let idx = startIdx;
+    while (idx >= 0 && idx < cachedChapters.length) {
+      await ensureChapterLoaded(idx);
+      const segs = extractSegmentsForChapter(idx);
+      if (segs.length > 0) return { chapterIdx: idx, segments: segs };
+      idx += direction;
+    }
+    return null;
+  }
+
+  async function speakCurrentSegment(token: number) {
+    const seg = currentSegments[segmentIndex.value];
+    if (!seg || token !== playbackToken || disposed) return;
+
+    currentText.value = seg.text;
+    errorMessage.value = '';
+    status.value = 'loading';
+    scheduleBreakpointSave();
+
+    const uttId = `utt_${++utteranceSeq}`;
+    activeUtteranceId = uttId;
+
+    try {
+      const activeEngine = await ensureEngine();
+      if (token !== playbackToken || disposed) return;
+      syncMetadata();
+      const cacheKey = makePrefetchCacheKey(chapterIndex.value, segmentIndex.value);
+      schedulePrefetchNext(chapterIndex.value, segmentIndex.value);
+      await activeEngine.speak({
+        utteranceId: uttId,
+        text: seg.text,
+        settings: settings.value,
+        preset: activePreset.value,
+        cacheKey,
+        metadata: {
+          title: bookTitle.value || 'HOMURA',
+          subtitle: chapterTitle.value || '',
+          bookId: bookId.value
+        },
+        canPrev: hasPrevSentence.value,
+        canNext: hasNextSentence.value,
+        effectiveVolume: currentEffectiveVolume()
+      });
+      if (token !== playbackToken || disposed) return;
+      if (status.value === 'loading') {
+        status.value = 'playing';
+        startProgressTicker();
+        syncAndroidPlaybackState('playing');
+      }
+    } catch (err) {
+      if (token !== playbackToken || disposed) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      stopProgressTicker(true);
+      status.value = 'error';
+      errorMessage.value = formatTtsError(err);
+      syncAndroidPlaybackState('paused');
+    }
+  }
+
+  async function loadAndSpeak(targetChapter: number, targetSegment: number, direction: 1 | -1 = 1) {
+    const token = ++playbackToken;
+    const prevChapter = chapterIndex.value;
+    const found = await findPlayableChapter(targetChapter, direction);
+    if (token !== playbackToken || disposed) return;
+    if (!found) {
+      stopProgressTicker(true);
+      status.value = 'paused';
+      syncAndroidPlaybackState('paused');
+      return;
+    }
+
+    if (found.chapterIdx !== prevChapter) {
+      void flushBackgroundProgress({ includePosition: true });
+    }
+    currentSegments = found.segments;
+    chapterIndex.value = found.chapterIdx;
+    chapterTitle.value = cachedChapters[found.chapterIdx]?.title || '';
+    segmentsCount.value = found.segments.length;
+    const clampedSeg = found.chapterIdx === targetChapter
+      ? Math.max(0, Math.min(found.segments.length - 1, targetSegment))
+      : (direction === 1 ? 0 : found.segments.length - 1);
+    segmentIndex.value = clampedSeg;
+    await speakCurrentSegment(token);
+  }
+
+  async function advanceAfterSentenceDone() {
+    if (segmentIndex.value + 1 < currentSegments.length) {
+      segmentIndex.value += 1;
+      const token = ++playbackToken;
+      await speakCurrentSegment(token);
+      return;
+    }
+
+    if (sleepTimerMode.value === 'chapter') {
+      sleepTimerMode.value = 'off';
+      await pause();
+      return;
+    }
+
+    if (chapterIndex.value + 1 < cachedChapters.length) {
+      await loadAndSpeak(chapterIndex.value + 1, 0, 1);
+      return;
+    }
+
+    // 整本书朗读完毕
+    stopProgressTicker(true);
+    persistBreakpointNow();
+    status.value = 'paused';
+    syncAndroidPlaybackState('paused');
+  }
+
+  function resolveReaderStartChapter(): number {
+    const reader = useReaderStore();
+    const pages = reader.activePages;
+    const page = pages[reader.currentIndex];
+    if (page && typeof page.chapterIndex === 'number' && page.chapterIndex >= 0) {
+      return page.chapterIndex;
+    }
+    return 0;
+  }
+
+  async function startFromReader(opts: StartFromReaderOptions = {}) {
+    const reader = useReaderStore();
+    const book = reader.currentBook;
+    if (!book || book.type === 'manga' || !Array.isArray(book.chapters) || book.chapters.length === 0) {
+      errorMessage.value = '当前书籍不支持听书';
+      return;
+    }
+
+    const switchingBook = book.id !== bookId.value;
+    if (switchingBook && bookId.value) {
+      playbackToken++;
+      stopProgressTicker(true);
+      persistBreakpointNow();
+      await engine?.stop().catch(() => {});
+    }
+
+    const shelf = useShelfStore();
+    const shelfBook = shelf.library.find(item => item.id === book.id);
+    cachedBookMeta = shelfBook ?? {
+      id: book.id,
+      title: book.title,
+      type: book.type,
+      format: book.format,
+      author: book.author
+    };
+    cachedFormat = String(book.format || '').toLowerCase();
+    cachedChapters = snapshotChapterEntries(book.chapters);
+
+    bookId.value = book.id;
+    bookTitle.value = String(book.title || '');
+    bookCover.value = shelf.coverFor(cachedBookMeta) || book.cover || null;
+    followPaused.value = false;
+    pausedByTransientFocus = false;
+    errorMessage.value = '';
+
+    const readerChapter = Number.isInteger(opts.chapterIndex) && Number(opts.chapterIndex) >= 0
+      ? Math.min(cachedChapters.length - 1, Number(opts.chapterIndex))
+      : resolveReaderStartChapter();
+
+    let targetChapter = readerChapter;
+    let targetSegment = 0;
+
+    if (!opts.forceStartHere && !opts.textPrefix) {
+      const bp = getTtsBreakpoint(book.id);
+      if (bp && bp.chapterIndex >= 0 && bp.chapterIndex < cachedChapters.length) {
+        targetChapter = bp.chapterIndex;
+        await ensureChapterLoaded(targetChapter);
+        const segs = extractSegmentsForChapter(targetChapter);
+        if (segs.length > 0) {
+          const matched = bp.textPrefix ? findSegmentByTextPrefix(segs, bp.textPrefix) : -1;
+          targetSegment = matched >= 0 ? matched : Math.min(segs.length - 1, bp.segmentIndex);
+        }
+      }
+    } else if (opts.textPrefix) {
+      await ensureChapterLoaded(targetChapter);
+      const segs = extractSegmentsForChapter(targetChapter);
+      const matched = findSegmentByTextPrefix(segs, opts.textPrefix);
+      targetSegment = matched >= 0 ? matched : 0;
+    }
+
+    await loadAndSpeak(targetChapter, targetSegment, 1);
+  }
+
+  async function startFromSegment(targetChapter: number, targetSegment: number) {
+    if (!cachedChapters.length || !bookId.value) return;
+    followPaused.value = false;
+    pausedByTransientFocus = false;
+    const clampedChapter = Math.max(0, Math.min(cachedChapters.length - 1, targetChapter));
+    await loadAndSpeak(clampedChapter, Math.max(0, targetSegment), 1);
+  }
+
+  async function startFromTextPrefix(targetChapter: number, textPrefix: string) {
+    if (!cachedChapters.length || !bookId.value) {
+      await startFromReader({ chapterIndex: targetChapter, textPrefix, forceStartHere: true });
+      return;
+    }
+    const clampedChapter = Math.max(0, Math.min(cachedChapters.length - 1, targetChapter));
+    await ensureChapterLoaded(clampedChapter);
+    const segs = extractSegmentsForChapter(clampedChapter);
+    const matched = findSegmentByTextPrefix(segs, textPrefix);
+    await startFromSegment(clampedChapter, matched >= 0 ? matched : 0);
+  }
+
+  async function pause() {
+    playbackToken++;
+    stopProgressTicker(true);
+    persistBreakpointNow();
+    if (status.value === 'idle') return;
+    status.value = 'paused';
+    await engine?.pause().catch(() => {});
+    syncAndroidPlaybackState('paused');
+  }
+
+  async function resume() {
+    if (!bookId.value || !cachedChapters.length) return;
+    pausedByTransientFocus = false;
+    errorMessage.value = '';
+    if (engine && status.value === 'paused' && settings.value.engine === 'http') {
+      try {
+        status.value = 'playing';
+        startProgressTicker();
+        syncAndroidPlaybackState('playing');
+        await engine.resume();
+        return;
+      } catch {
+        // 无缓存音频时重播当前句
+      }
+    }
+    const token = ++playbackToken;
+    if (!currentSegments.length) {
+      await loadAndSpeak(chapterIndex.value, segmentIndex.value, 1);
+      return;
+    }
+    await speakCurrentSegment(token);
+  }
+
+  async function togglePlayPause() {
+    if (status.value === 'playing' || status.value === 'loading') {
+      await pause();
+    } else if (bookId.value) {
+      await resume();
+    } else {
+      await startFromReader();
+    }
+  }
+
+  async function stop(options: { saveBreakpoint?: boolean } = {}) {
+    playbackToken++;
+    activeUtteranceId = '';
+    pausedByTransientFocus = false;
+    ducked = false;
+    clearSleepTimer();
+    sleepTimerMode.value = 'off';
+    const shouldSaveBreakpoint = options.saveBreakpoint !== false;
+    stopProgressTicker(shouldSaveBreakpoint);
+    if (shouldSaveBreakpoint) {
+      persistBreakpointNow();
+    } else {
+      clearBreakpointTimer();
+    }
+    if (engine) {
+      await engine.stop().catch(() => {});
+    }
+    androidMediaBridge.setPlaybackState({ state: 'stopped', canPrev: false, canNext: false }).catch(() => {});
+    bookId.value = '';
+    bookTitle.value = '';
+    bookCover.value = null;
+    chapterIndex.value = 0;
+    chapterTitle.value = '';
+    segmentIndex.value = 0;
+    segmentsCount.value = 0;
+    currentText.value = '';
+    errorMessage.value = '';
+    followPaused.value = false;
+    status.value = 'idle';
+    cachedBookMeta = null;
+    cachedChapters = [];
+    cachedFormat = '';
+    currentSegments = [];
+  }
+
+  async function nextSentence() {
+    if (!bookId.value || !cachedChapters.length) return;
+    if (segmentIndex.value + 1 < currentSegments.length) {
+      segmentIndex.value += 1;
+      const token = ++playbackToken;
+      await speakCurrentSegment(token);
+    } else if (chapterIndex.value + 1 < cachedChapters.length) {
+      await loadAndSpeak(chapterIndex.value + 1, 0, 1);
+    }
+  }
+
+  async function prevSentence() {
+    if (!bookId.value || !cachedChapters.length) return;
+    if (segmentIndex.value > 0) {
+      segmentIndex.value -= 1;
+      const token = ++playbackToken;
+      await speakCurrentSegment(token);
+    } else if (chapterIndex.value > 0) {
+      await loadAndSpeak(chapterIndex.value - 1, Number.MAX_SAFE_INTEGER, -1);
+    }
+  }
+
+  async function nextChapter() {
+    if (!bookId.value || chapterIndex.value + 1 >= cachedChapters.length) return;
+    await loadAndSpeak(chapterIndex.value + 1, 0, 1);
+  }
+
+  async function prevChapter() {
+    if (!bookId.value || chapterIndex.value <= 0) return;
+    await loadAndSpeak(chapterIndex.value - 1, 0, 1);
+  }
+
+  function setFollowPaused(value: boolean) {
+    followPaused.value = Boolean(value);
+  }
+
+  async function openListeningBookInReader() {
+    if (!bookId.value) return;
+    const reader = useReaderStore();
+    if (reader.currentBook?.id !== bookId.value) {
+      await reader.openBook(bookId.value);
+    }
+    if (reader.currentBook?.id === bookId.value) {
+      followPaused.value = false;
+      await reader.jumpToOutlineEntry(chapterIndex.value);
+    }
+  }
+
+  async function returnToSpeakingPosition() {
+    followPaused.value = false;
+    await openListeningBookInReader();
+  }
+
+  async function refreshVoices() {
+    voicesLoading.value = true;
+    try {
+      const targetEngine = await ensureEngine();
+      voices.value = await targetEngine.listVoices(settings.value, activePreset.value);
+    } catch {
+      voices.value = [];
+    } finally {
+      voicesLoading.value = false;
+    }
+  }
+
+  async function updateSettings(patch: Partial<TtsSettings>) {
+    const prevEngine = settings.value.engine;
+    const prevRuby = settings.value.preferRubyText;
+    const prevRate = settings.value.rate;
+    const prevPitch = settings.value.pitch;
+    const prevVoice = settings.value.voiceId;
+    const prevPreset = settings.value.activePresetId;
+    const prevVolume = settings.value.volume;
+
+    settings.value = writeTtsSettings({ ...settings.value, ...patch });
+
+    if (prevVolume !== settings.value.volume) {
+      engine?.setVolume?.(currentEffectiveVolume());
+    }
+
+    if (prevEngine !== settings.value.engine) {
+      await refreshVoices();
+    }
+
+    if (prevRuby !== settings.value.preferRubyText && bookId.value && cachedChapters.length) {
+      const prevText = currentText.value;
+      currentSegments = extractSegmentsForChapter(chapterIndex.value);
+      segmentsCount.value = currentSegments.length;
+      const matched = prevText ? findSegmentByTextPrefix(currentSegments, prevText) : -1;
+      segmentIndex.value = matched >= 0 ? matched : Math.min(segmentIndex.value, Math.max(0, currentSegments.length - 1));
+      currentText.value = currentSegments[segmentIndex.value]?.text || '';
+    }
+
+    const needRespeak = (status.value === 'playing' || status.value === 'loading') && (
+      prevEngine !== settings.value.engine
+      || prevRuby !== settings.value.preferRubyText
+      || prevRate !== settings.value.rate
+      || prevPitch !== settings.value.pitch
+      || prevVoice !== settings.value.voiceId
+      || prevPreset !== settings.value.activePresetId
+    );
+    if (needRespeak && bookId.value) {
+      const token = ++playbackToken;
+      await speakCurrentSegment(token);
+    }
+  }
+
+  function savePreset(preset: TtsHttpPreset) {
+    presets.value = writeTtsHttpPresets(upsertPresetInList(presets.value, preset));
+    if (!settings.value.activePresetId) {
+      settings.value = writeTtsSettings({ ...settings.value, activePresetId: preset.id });
+    }
+  }
+
+  function deletePreset(id: string) {
+    const next = removePresetFromList(presets.value, id);
+    presets.value = writeTtsHttpPresets(next);
+    if (settings.value.activePresetId === id) {
+      settings.value = writeTtsSettings({ ...settings.value, activePresetId: next[0]?.id ?? null });
+    }
+  }
+
+  async function previewVoice(sampleText = '这是一段听书语音试听。') {
+    if (status.value === 'playing' || status.value === 'loading') {
+      await pause();
+    }
+    if (previewEngine) {
+      await previewEngine.dispose().catch(() => {});
+      previewEngine = null;
+    }
+    const temp = createTtsEngine(settings.value.engine, {
+      onEvent: event => {
+        if (event.type === 'done' || event.type === 'error' || event.type === 'cancel') {
+          if (previewEngine === temp) {
+            void temp.dispose().catch(() => {});
+            previewEngine = null;
+          }
+        }
+      }
+    });
+    previewEngine = temp;
+    await temp.init();
+    await temp.speak({
+      utteranceId: `preview_${Date.now()}`,
+      text: sampleText,
+      settings: settings.value,
+      preset: activePreset.value,
+      effectiveVolume: settings.value.volume
+    });
+  }
+
+  function getBookBreakpoint(targetBookId: string): TtsBreakpoint | null {
+    return getTtsBreakpoint(targetBookId);
+  }
+
+  const stopLifecycleListener = onBookLifecycle(event => {
+    if (event.type === 'shelf-cleared') {
+      clearTtsBreakpoints();
+      void stop({ saveBreakpoint: false });
+      return;
+    }
+    if ((event.type === 'book-deleted' || event.type === 'source-changed') && event.bookId) {
+      if (event.type === 'book-deleted') deleteTtsBreakpoint(event.bookId);
+      if (event.bookId === bookId.value) {
+        void stop({ saveBreakpoint: event.type !== 'book-deleted' });
+      }
+    }
+  });
+
+  onScopeDispose(() => {
+    disposed = true;
+    stopLifecycleListener();
+    clearSleepTimer();
+    clearBreakpointTimer();
+    stopProgressTicker(false);
+    if (engine) {
+      const target = engine;
+      engine = null;
+      void target.dispose().catch(() => {});
+    }
+    if (previewEngine) {
+      const target = previewEngine;
+      previewEngine = null;
+      void target.dispose().catch(() => {});
+    }
+    androidMediaBridge.clearChannel();
+  });
+
+  return {
+    bookId,
+    bookTitle,
+    bookCover,
+    chapterIndex,
+    chapterTitle,
+    segmentIndex,
+    segmentsCount,
+    currentText,
+    status,
+    errorMessage,
+    followPaused,
+    sleepTimerMode,
+    sleepTimerRemainingMs,
+    settings,
+    presets,
+    voices,
+    voicesLoading,
+    isActive,
+    isPlaying,
+    activePreset,
+    hasPrevSentence,
+    hasNextSentence,
+    hasPrevChapter,
+    hasNextChapter,
+    chapterProgressRatio,
+    startFromReader,
+    startFromSegment,
+    startFromTextPrefix,
+    togglePlayPause,
+    pause,
+    resume,
+    stop,
+    nextSentence,
+    prevSentence,
+    nextChapter,
+    prevChapter,
+    setFollowPaused,
+    returnToSpeakingPosition,
+    setSleepTimer,
+    updateSettings,
+    savePreset,
+    deletePreset,
+    refreshVoices,
+    previewVoice,
+    openListeningBookInReader,
+    getBookBreakpoint
+  };
+});
