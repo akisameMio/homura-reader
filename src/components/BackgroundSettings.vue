@@ -109,8 +109,9 @@
     </template>
 
     <template v-else>
-      <div class="bg-header">
+      <div v-if="!lockedTarget || hasImage" class="bg-header" :class="{ 'is-locked': !!lockedTarget }">
         <MdSegmentedControl
+          v-if="!lockedTarget"
           v-model="target"
           class="bg-target-tabs"
           :options="targets"
@@ -269,10 +270,16 @@ import MdSwitch from './MdSwitch.vue';
 import MdRange from './MdRange.vue';
 import MdIcon from './MdIcon.vue';
 
-const props = defineProps({ quick: Boolean });
+const props = defineProps<{
+  quick?: boolean;
+  lockedTarget?: BackgroundTarget;
+}>();
 const { t } = useI18n();
 const theme = useThemeStore();
-const target = ref<BackgroundTarget>(props.quick ? 'reader' : 'home');
+const target = ref<BackgroundTarget>(props.lockedTarget ?? (props.quick ? 'reader' : 'home'));
+watch(() => props.lockedTarget, next => {
+  if (next) target.value = next;
+});
 const targets = [
   { value: 'home', label: '主页' },
   { value: 'reader', label: '阅读页' }
@@ -340,6 +347,10 @@ async function replace(file: File | null) {
   justify-content: space-between;
   gap: 10px 16px;
   padding: var(--settings-detail-card-padding-y, 16px) var(--settings-detail-card-padding-x, 18px) 0;
+}
+
+.bg-header.is-locked {
+  justify-content: flex-end;
 }
 
 .bg-target-tabs.md-segmented {

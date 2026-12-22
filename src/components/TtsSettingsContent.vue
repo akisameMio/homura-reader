@@ -1,6 +1,6 @@
 <template>
-  <div class="tts-content">
-    <section class="tts-card tts-status-card" :aria-label="t('当前朗读')">
+  <div class="tts-content" :class="{ 'is-settings-only': settingsOnly }">
+    <section v-if="!settingsOnly" class="tts-card tts-status-card" :aria-label="t('当前朗读')">
       <div class="tts-status-head">
         <span class="tts-status-icon" :class="{ 'is-playing': tts.isPlaying }">
           <MdIcon :name="tts.isPlaying ? 'graphic_eq' : 'headphones'" :size="20" />
@@ -77,129 +77,212 @@
       </div>
     </section>
 
-    <h3 class="tts-group-label">{{ t('朗读引擎') }}</h3>
-    <section class="tts-card tts-card-pad">
-      <MdSegmentedControl
-        class="tts-segment"
-        :model-value="tts.settings.engine"
-        :options="engineOptions"
-        :aria-label="t('朗读引擎')"
-        @update:model-value="onEngineChange"
-      />
-    </section>
-
-    <h3 class="tts-group-label">{{ t('音色与语音参数') }}</h3>
-    <section class="tts-card">
-      <div class="tts-row tts-voice-row">
-        <SettingsSelectRow
-          v-if="voiceOptions.length"
-          :label="t('音色')"
-          :model-value="selectedVoiceId"
-          :options="voiceOptions"
-          :disabled="tts.voicesLoading"
-          @update:model-value="onVoiceChange"
+    <template v-if="settingsOnly">
+      <h3 class="tts-group-label">{{ t('朗读引擎') }}</h3>
+      <section class="tts-card tts-card-pad">
+        <MdSegmentedControl
+          class="tts-segment"
+          :model-value="tts.settings.engine"
+          :options="engineOptions"
+          :aria-label="t('朗读引擎')"
+          @update:model-value="onEngineChange"
         />
-        <div v-else class="tts-voice-empty">
-          <span>{{ tts.voicesLoading ? t('正在加载音色…') : (voiceError || t('未检测到可用音色')) }}</span>
-        </div>
-        <div class="tts-voice-actions">
-          <MdIconButton
-            class="tts-mini-icon-btn"
+      </section>
+
+      <h3 class="tts-group-label">{{ t('音色与语音参数') }}</h3>
+      <section class="tts-card">
+        <div v-if="tts.settings.engine === 'system'" class="tts-row tts-voice-row">
+          <SettingsSelectRow
+            v-if="voiceOptions.length"
+            :label="t('音色')"
+            :model-value="selectedVoiceId"
+            :options="voiceOptions"
             :disabled="tts.voicesLoading"
-            :title="t('刷新音色')"
-            :aria-label="t('刷新音色')"
-            @click="loadVoices"
-          >
-            <MdIcon name="sync" :size="18" />
-          </MdIconButton>
-          <button
-            type="button"
-            class="md-tonal-button tts-preview-btn"
-            :disabled="previewBusy"
-            @click="runPreview"
-          >
-            <MdIcon name="volume_up" :size="16" />
-            <span>{{ t('试听') }}</span>
-          </button>
+            @update:model-value="onVoiceChange"
+          />
+          <div v-else class="tts-voice-empty">
+            <span>{{ tts.voicesLoading ? t('正在加载音色…') : (voiceError || t('未检测到可用音色')) }}</span>
+          </div>
+          <div class="tts-voice-actions">
+            <MdIconButton
+              class="tts-mini-icon-btn"
+              :disabled="tts.voicesLoading"
+              :title="t('刷新音色')"
+              :aria-label="t('刷新音色')"
+              @click="loadVoices"
+            >
+              <MdIcon name="sync" :size="18" />
+            </MdIconButton>
+            <button
+              type="button"
+              class="md-tonal-button tts-preview-btn"
+              :disabled="previewBusy"
+              @click="runPreview"
+            >
+              <MdIcon name="volume_up" :size="16" />
+              <span>{{ t('试听') }}</span>
+            </button>
+          </div>
         </div>
-      </div>
 
-      <div v-if="previewError" class="tts-row tts-inline-error" role="alert">{{ previewError }}</div>
+        <div v-if="tts.settings.engine === 'system' && previewError" class="tts-row tts-inline-error" role="alert">{{ previewError }}</div>
 
-      <div class="tts-row tts-slider-row">
-        <div class="tts-slider-head">
-          <span>{{ t('语速') }}</span>
-          <span class="tts-tabular">{{ formatFactor(tts.settings.rate) }}×</span>
+        <div class="tts-row tts-slider-row">
+          <div class="tts-slider-head">
+            <span>{{ t('语速') }}</span>
+            <span class="tts-tabular">{{ formatFactor(tts.settings.rate) }}×</span>
+          </div>
+          <MdRange
+            class="tts-range"
+            :model-value="tts.settings.rate"
+            :min="TTS_RATE_MIN"
+            :max="TTS_RATE_MAX"
+            :step="0.1"
+            :value-label="`${formatFactor(tts.settings.rate)}×`"
+            :aria-label="t('语速')"
+            @update:model-value="val => void tts.updateSettings({ rate: Number(val) })"
+          />
         </div>
-        <MdRange
-          class="tts-range"
-          :model-value="tts.settings.rate"
-          :min="TTS_RATE_MIN"
-          :max="TTS_RATE_MAX"
-          :step="0.1"
-          :value-label="`${formatFactor(tts.settings.rate)}×`"
-          :aria-label="t('语速')"
-          @update:model-value="val => void tts.updateSettings({ rate: Number(val) })"
+
+        <div class="tts-row tts-slider-row">
+          <div class="tts-slider-head">
+            <span>{{ t('音调') }}</span>
+            <span class="tts-tabular">{{ formatFactor(tts.settings.pitch) }}×</span>
+          </div>
+          <MdRange
+            class="tts-range"
+            :model-value="tts.settings.pitch"
+            :min="TTS_PITCH_MIN"
+            :max="TTS_PITCH_MAX"
+            :step="0.1"
+            :value-label="`${formatFactor(tts.settings.pitch)}×`"
+            :aria-label="t('音调')"
+            @update:model-value="val => void tts.updateSettings({ pitch: Number(val) })"
+          />
+        </div>
+
+        <div class="tts-row tts-slider-row">
+          <div class="tts-slider-head">
+            <span>{{ t('音量') }}</span>
+            <span class="tts-tabular">{{ Math.round(tts.settings.volume * 100) }}%</span>
+          </div>
+          <MdRange
+            class="tts-range"
+            :model-value="tts.settings.volume"
+            :min="TTS_VOLUME_MIN"
+            :max="TTS_VOLUME_MAX"
+            :step="0.05"
+            :value-label="`${Math.round(tts.settings.volume * 100)}%`"
+            :aria-label="t('音量')"
+            @update:model-value="val => void tts.updateSettings({ volume: Number(val) })"
+          />
+        </div>
+
+        <div class="tts-row tts-switch-row">
+          <MdSwitch
+            :model-value="tts.settings.preferRubyText"
+            @update:model-value="val => void tts.updateSettings({ preferRubyText: Boolean(val) })"
+          >{{ t('优先朗读注音文本') }}</MdSwitch>
+        </div>
+      </section>
+    </template>
+
+    <template v-else>
+      <h3 class="tts-group-label">{{ t('语音') }}</h3>
+      <section class="tts-card">
+        <div class="tts-row tts-engine-row">
+          <MdSegmentedControl
+            class="tts-segment"
+            :model-value="tts.settings.engine"
+            :options="engineOptions"
+            :aria-label="t('朗读引擎')"
+            @update:model-value="onEngineChange"
+          />
+        </div>
+
+        <div v-if="tts.settings.engine === 'system'" class="tts-row tts-drawer-select-row">
+          <SettingsSelectRow
+            v-if="voiceOptions.length"
+            :label="t('音色')"
+            :model-value="selectedVoiceId"
+            :options="voiceOptions"
+            :disabled="tts.voicesLoading"
+            @update:model-value="onVoiceChange"
+          />
+          <div v-else class="tts-voice-empty">
+            <span>{{ tts.voicesLoading ? t('正在加载音色…') : (voiceError || t('未检测到可用音色')) }}</span>
+          </div>
+        </div>
+
+        <div v-else class="tts-row tts-drawer-select-row">
+          <SettingsSelectRow
+            v-if="presetSelectOptions.length"
+            :label="t('HTTP 预设')"
+            :model-value="selectedPresetId"
+            :options="presetSelectOptions"
+            @update:model-value="onSelectPreset"
+          />
+          <div v-else class="tts-http-empty">
+            <span>{{ t('尚未配置 HTTP TTS 预设') }}</span>
+            <button type="button" class="md-tonal-button tts-http-empty-btn" @click="openMoreSettings">
+              {{ t('前往配置 HTTP 预设') }}
+            </button>
+          </div>
+        </div>
+
+        <div class="tts-row tts-slider-row">
+          <div class="tts-slider-head">
+            <span>{{ t('语速') }}</span>
+            <span class="tts-tabular">{{ formatFactor(tts.settings.rate) }}×</span>
+          </div>
+          <MdRange
+            class="tts-range"
+            :model-value="tts.settings.rate"
+            :min="TTS_RATE_MIN"
+            :max="TTS_RATE_MAX"
+            :step="0.1"
+            :value-label="`${formatFactor(tts.settings.rate)}×`"
+            :aria-label="t('语速')"
+            @update:model-value="val => void tts.updateSettings({ rate: Number(val) })"
+          />
+        </div>
+
+        <div class="tts-row tts-slider-row">
+          <div class="tts-slider-head">
+            <span>{{ t('音量') }}</span>
+            <span class="tts-tabular">{{ Math.round(tts.settings.volume * 100) }}%</span>
+          </div>
+          <MdRange
+            class="tts-range"
+            :model-value="tts.settings.volume"
+            :min="TTS_VOLUME_MIN"
+            :max="TTS_VOLUME_MAX"
+            :step="0.05"
+            :value-label="`${Math.round(tts.settings.volume * 100)}%`"
+            :aria-label="t('音量')"
+            @update:model-value="val => void tts.updateSettings({ volume: Number(val) })"
+          />
+        </div>
+      </section>
+    </template>
+
+    <template v-if="!settingsOnly">
+      <h3 class="tts-group-label">
+        <span>{{ t('定时关闭') }}</span>
+        <span v-if="sleepCountdownText" class="tts-group-meta tts-tabular">{{ sleepCountdownText }}</span>
+      </h3>
+      <section class="tts-card tts-card-pad">
+        <MdSegmentedControl
+          class="tts-segment tts-sleep-segment"
+          :model-value="tts.sleepTimerMode"
+          :options="sleepOptions"
+          :aria-label="t('定时关闭')"
+          @update:model-value="val => tts.setSleepTimer(val as TtsSleepTimerMode)"
         />
-      </div>
+      </section>
+    </template>
 
-      <div class="tts-row tts-slider-row">
-        <div class="tts-slider-head">
-          <span>{{ t('音调') }}</span>
-          <span class="tts-tabular">{{ formatFactor(tts.settings.pitch) }}×</span>
-        </div>
-        <MdRange
-          class="tts-range"
-          :model-value="tts.settings.pitch"
-          :min="TTS_PITCH_MIN"
-          :max="TTS_PITCH_MAX"
-          :step="0.1"
-          :value-label="`${formatFactor(tts.settings.pitch)}×`"
-          :aria-label="t('音调')"
-          @update:model-value="val => void tts.updateSettings({ pitch: Number(val) })"
-        />
-      </div>
-
-      <div class="tts-row tts-slider-row">
-        <div class="tts-slider-head">
-          <span>{{ t('音量') }}</span>
-          <span class="tts-tabular">{{ Math.round(tts.settings.volume * 100) }}%</span>
-        </div>
-        <MdRange
-          class="tts-range"
-          :model-value="tts.settings.volume"
-          :min="TTS_VOLUME_MIN"
-          :max="TTS_VOLUME_MAX"
-          :step="0.05"
-          :value-label="`${Math.round(tts.settings.volume * 100)}%`"
-          :aria-label="t('音量')"
-          @update:model-value="val => void tts.updateSettings({ volume: Number(val) })"
-        />
-      </div>
-
-      <div class="tts-row tts-switch-row">
-        <MdSwitch
-          :model-value="tts.settings.preferRubyText"
-          @update:model-value="val => void tts.updateSettings({ preferRubyText: Boolean(val) })"
-        >{{ t('优先朗读注音文本') }}</MdSwitch>
-      </div>
-    </section>
-
-    <h3 class="tts-group-label">
-      <span>{{ t('定时关闭') }}</span>
-      <span v-if="sleepCountdownText" class="tts-group-meta tts-tabular">{{ sleepCountdownText }}</span>
-    </h3>
-    <section class="tts-card tts-card-pad">
-      <MdSegmentedControl
-        class="tts-segment tts-sleep-segment"
-        :model-value="tts.sleepTimerMode"
-        :options="sleepOptions"
-        :aria-label="t('定时关闭')"
-        @update:model-value="val => tts.setSleepTimer(val as TtsSleepTimerMode)"
-      />
-    </section>
-
-    <template v-if="tts.settings.engine === 'http'">
+    <template v-if="settingsOnly && tts.settings.engine === 'http'">
       <h3 class="tts-group-label">{{ t('HTTP TTS 预设') }}</h3>
       <section class="tts-card tts-http-card">
         <div class="tts-http-head">
@@ -341,6 +424,15 @@
         </div>
       </section>
     </template>
+
+    <button
+      v-if="!settingsOnly"
+      type="button"
+      class="md-text-button tts-more-settings-btn"
+      @click="openMoreSettings"
+    >
+      {{ t('更多听书设置') }}
+    </button>
   </div>
 </template>
 
@@ -355,6 +447,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { useReaderStore } from '../stores/reader.ts';
 import { useTtsStore } from '../stores/tts.ts';
+import { useUiStore } from '../stores/ui.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import {
   TTS_PITCH_MAX,
@@ -379,8 +472,15 @@ import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdSwitch from './MdSwitch.vue';
 import SettingsSelectRow from './SettingsSelectRow.vue';
 
+const props = withDefaults(defineProps<{
+  settingsOnly?: boolean;
+}>(), {
+  settingsOnly: false
+});
+
 const reader = useReaderStore();
 const tts = useTtsStore();
+const ui = useUiStore();
 const { t } = useI18n();
 
 const primaryBtnRef = shallowRef<HTMLButtonElement | null>(null);
@@ -476,6 +576,10 @@ const presetSelectOptions = computed(() => (
   tts.presets.map(p => ({ value: p.id, label: p.name || 'HTTP TTS' }))
 ));
 
+const selectedPresetId = computed(() => (
+  tts.activePreset?.id || tts.presets[0]?.id || ''
+));
+
 const primaryAction = computed(() => {
   if (isCurrentBookActive.value) {
     return tts.isPlaying
@@ -513,10 +617,14 @@ async function loadVoices() {
 async function onEngineChange(val: string | number) {
   previewError.value = '';
   await tts.updateSettings({ engine: (val === 'http' ? 'http' : 'system') as TtsEngineKind });
-  if (val === 'http' && tts.presets.length === 0) {
+  if (props.settingsOnly && val === 'http' && tts.presets.length === 0) {
     const preset = createDefaultHttpPreset();
     syncDraftFromPreset(preset);
   }
+}
+
+function openMoreSettings() {
+  ui.requestReadingDefaults('tts');
 }
 
 function onVoiceChange(val: string | number) {
@@ -573,7 +681,13 @@ async function saveAndPreview() {
 }
 
 onMounted(() => {
-  if (!tts.voices.length) {
+  if (tts.settings.engine === 'system' && !tts.voices.length) {
+    void loadVoices();
+  }
+});
+
+watch(() => tts.settings.engine, engine => {
+  if (engine === 'system' && !tts.voices.length) {
     void loadVoices();
   }
 });
@@ -597,6 +711,24 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.tts-content.is-settings-only {
+  gap: 0;
+}
+
+.tts-content.is-settings-only .tts-group-label {
+  margin: 0 16px 10px;
+  font-size: var(--settings-detail-section-title-size, 12px);
+}
+
+.tts-content.is-settings-only .tts-card {
+  margin-bottom: var(--settings-detail-group-gap, 22px);
+  border-radius: var(--settings-detail-card-radius, 20px);
+}
+
+.tts-content.is-settings-only .tts-card:last-child {
+  margin-bottom: 0;
 }
 
 .tts-card {
@@ -993,6 +1125,50 @@ defineExpose({
 .tts-tabular {
   font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
+}
+
+.tts-engine-row {
+  padding: 12px 14px;
+}
+
+.tts-drawer-select-row {
+  padding: 6px 14px;
+}
+
+.tts-drawer-select-row :deep(.settings-select-row) {
+  min-height: 40px;
+  padding: 4px 0;
+}
+
+.tts-drawer-select-row :deep(.settings-select-label) {
+  font-size: 13px;
+}
+
+.tts-http-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 4px 0;
+  color: var(--md-on-surface-variant);
+  font-size: 12px;
+}
+
+.tts-http-empty-btn {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tts-more-settings-btn {
+  width: 100%;
+  min-height: 40px;
+  border-radius: 16px;
+  color: var(--md-on-surface-variant);
+  font-size: 13px;
 }
 
 @media (max-width: 899px) {

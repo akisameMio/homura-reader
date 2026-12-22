@@ -261,6 +261,41 @@ export const useSettingsStore = defineStore('settings', () => {
     persistReaderDefaults();
   }
 
+  function resetTypographyDefaults() {
+    Object.assign(readerDefaults, {
+      directionByBook: DEFAULT_READER_SETTINGS.directionByBook,
+      pagedDirection: DEFAULT_READER_SETTINGS.pagedDirection,
+      direction: readerDefaults.direction === 'vertical'
+        ? 'vertical'
+        : DEFAULT_READER_SETTINGS.direction,
+      verticalText: DEFAULT_READER_SETTINGS.verticalText,
+      verticalAutoRtl: DEFAULT_READER_SETTINGS.verticalAutoRtl,
+      followBookLayout: DEFAULT_READER_SETTINGS.followBookLayout,
+      spread: DEFAULT_READER_SETTINGS.spread,
+      coverOffset: DEFAULT_READER_SETTINGS.coverOffset,
+      fontSize: DEFAULT_READER_SETTINGS.fontSize,
+      webtoonFit: DEFAULT_READER_SETTINGS.webtoonFit,
+      fontFamily: DEFAULT_READER_SETTINGS.fontFamily,
+      latinFontFamily: DEFAULT_READER_SETTINGS.latinFontFamily,
+      lineHeight: DEFAULT_READER_SETTINGS.lineHeight,
+      pageMargin: DEFAULT_READER_SETTINGS.pageMargin
+    });
+    setVolumeKeysTurnPage(false);
+    persistReaderDefaults();
+  }
+
+  function resetReadingAppearanceDefaults() {
+    theme.setReaderSurfaceMode('parchment');
+    theme.setTransitionStyle('slide');
+    Object.assign(readerDefaults, {
+      direction: readerDefaults.direction === 'vertical'
+        ? readerDefaults.pagedDirection
+        : readerDefaults.direction,
+      imageEnhance: DEFAULT_READER_SETTINGS.imageEnhance
+    });
+    persistReaderDefaults();
+  }
+
   function setTransitionStyle(style: string) {
     if (!TRANSITION_OPTIONS.some(option => option.value === style)) return;
     if (style === 'scroll') {
@@ -389,6 +424,8 @@ export const useSettingsStore = defineStore('settings', () => {
     setDefaultReadingDirection,
     setTransitionStyle,
     resetReaderDefaults,
+    resetTypographyDefaults,
+    resetReadingAppearanceDefaults,
     isPinnedFont,
     togglePinnedFont,
     setShowFullscreenButton,

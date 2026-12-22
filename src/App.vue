@@ -957,6 +957,34 @@ async function loadReaderBook(coverSource, { replaceCurrent = false } = {}) {
   }
 }
 
+async function openReadingDefaultsFromReader(tab) {
+  if (bookDetailRef.value?.leaveDetail(() => void openReadingDefaultsFromReader(tab))) return;
+  if (collectionDetailRef.value?.leaveDetail(() => void openReadingDefaultsFromReader(tab))) return;
+  activeNav.value = 'settings';
+  await nextTick();
+  settingsViewRef.value?.openReadingDefaults?.(tab);
+}
+
+watch(() => ui.pendingReadingDefaultsTab, async pending => {
+  if (!pending) return;
+  const tab = ui.consumeReadingDefaultsTab();
+  if (!tab) return;
+  readerOpenController?.abort();
+  clearLoadingGuard();
+  if (ui.readerBookDetailOpen) bookDetailRef.value?.closeFromReader(true);
+  readerSuspended.value = false;
+  readerPhase.value = 'shelf';
+  readerRevealExpanding.value = false;
+  readerOpeningFrame.value = null;
+  readerLoadingBook.value = null;
+  readerLoadingError.value = '';
+  readerErrorRevealed.value = false;
+  if (reader.currentBook || reader.openingBook) reader.closeReader();
+  else reader.clearOpenError();
+  await nextTick();
+  await openReadingDefaultsFromReader(tab);
+});
+
 function retryReaderOpen() {
   if (readerLoadingError.value && !readerErrorDismissing.value) return loadReaderBook();
 }

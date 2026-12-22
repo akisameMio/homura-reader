@@ -23,6 +23,7 @@ export const useUiStore = defineStore('ui', () => {
   const fontMenuFromSettings = ref(false);
   const fontMenuTab = ref<'cjk' | 'latin'>('cjk');
   const readerBookDetailOpen = ref(false);
+  const pendingReadingDefaultsTab = ref<'typography' | 'appearance' | 'tts' | null>(null);
   const imagePreview = shallowRef<ReaderImagePreviewTarget | null>(null);
   const imagePreviewClosing = ref(false);
   const imagePreviewChromeMorph = ref<'idle' | 'opening' | 'closing'>('idle');
@@ -241,6 +242,23 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   // 打开/关闭书籍时复位，避免抽屉状态残留到下一本
+  function requestReadingDefaults(tab: 'typography' | 'appearance' | 'tts') {
+    footnotePreview.value = null;
+    fontMenuOpen.value = false;
+    fontMenuFromSettings.value = false;
+    settingsOpen.value = false;
+    tocOpen.value = false;
+    ttsOpen.value = false;
+    clearHideTimer();
+    pendingReadingDefaultsTab.value = tab;
+  }
+
+  function consumeReadingDefaultsTab() {
+    const tab = pendingReadingDefaultsTab.value;
+    pendingReadingDefaultsTab.value = null;
+    return tab;
+  }
+
   function resetReaderUi() {
     clearImagePreview();
     footnotePreview.value = null;
@@ -304,6 +322,9 @@ export const useUiStore = defineStore('ui', () => {
     closeFontMenu,
     toggleFontMenu,
     readerBookDetailOpen,
+    pendingReadingDefaultsTab,
+    requestReadingDefaults,
+    consumeReadingDefaultsTab,
     openReaderBookDetail,
     closeReaderBookDetail,
     markReaderBookDetailClosed,

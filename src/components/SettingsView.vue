@@ -404,7 +404,7 @@
         </div>
         <div ref="detailRef" class="settings-page has-detail" :inert="returningDetail">
           <header class="settings-topbar md-topbar-fade">
-            <div class="settings-topbar-inner">
+            <div class="settings-topbar-inner" :class="{ 'has-reading-tabs': activeSection === 'reading' }">
               <MdIconButton
                 ref="backButtonRef"
                 type="button"
@@ -417,12 +417,24 @@
               <div class="settings-topbar-title">
                 <h1 class="md-topbar-title">{{ t(sectionTitles[activeSection]) }}</h1>
               </div>
+              <MdSegmentedControl
+                v-if="activeSection === 'reading'"
+                class="settings-reading-tabs"
+                :model-value="readingTab"
+                :options="readingTabOptions"
+                tab-id-prefix="settings-reading"
+                :aria-label="t('阅读默认值分类')"
+                @update:model-value="selectReadingTab"
+              />
             </div>
           </header>
           <div
             ref="detailScrollRef"
             class="settings-detail-scroll"
-            :class="{ 'is-fixed-viewport': activeSection === 'logs' }"
+            :class="{
+              'is-fixed-viewport': activeSection === 'logs',
+              'has-reading-tabs': activeSection === 'reading'
+            }"
           >
           <div class="settings-detail">
             <template v-if="activeSection === 'appearance'">
@@ -554,167 +566,11 @@
                 <BackgroundSettings />
               </section>
             </template>
-            <template v-else-if="activeSection === 'reading'">
-              <div class="settings-detail-hero settings-reading-hero">
-                <div
-                  class="reading-preview-frame"
-                  :class="[
-                    isScrollDefault ? 'is-scroll' : (readerDefaults.spread === 2 ? 'is-spread' : 'is-single'),
-                    { 'is-rtl': !isScrollDefault && readerDefaults.pagedDirection === 'rtl', 'is-vertical': !isScrollDefault && readerDefaults.verticalText }
-                  ]"
-                  :style="{ '--reading-preview-size': `${(7 + (readerDefaults.fontSize - 14) * 0.2).toFixed(1)}px` }"
-                  aria-hidden="true"
-                >
-                  <div v-if="isScrollDefault" class="reading-preview-scroll">
-                    <div class="reading-preview-block">
-                      <b>{{ t('夏日的序章') }}</b>
-                      <p>{{ t('风穿过敞开的窗，') }}{{ t('书页轻轻翻动。') }}</p>
-                      <i class="is-short"></i>
-                    </div>
-                    <div class="reading-preview-block">
-                      <i></i>
-                      <i class="is-medium"></i>
-                      <i class="is-short"></i>
-                    </div>
-                    <span class="reading-preview-vrail"><i></i></span>
-                  </div>
-                  <div v-else class="reading-preview-sheet">
-                    <div class="reading-preview-page is-lead">
-                      <b>{{ t('夏日的序章') }}</b>
-                      <p>
-                        {{ t('风穿过敞开的窗，') }}
-                        <br />
-                        {{ t('书页轻轻翻动。') }}
-                      </p>
-                      <span class="reading-preview-lines">
-                        <i class="is-indent"></i>
-                        <i></i>
-                        <i class="is-short"></i>
-                      </span>
-                    </div>
-                    <div v-if="readerDefaults.spread === 2" class="reading-preview-page">
-                      <span class="reading-preview-lines">
-                        <i class="is-indent"></i>
-                        <i></i>
-                        <i class="is-medium"></i>
-                        <i></i>
-                        <i class="is-short"></i>
-                      </span>
-                    </div>
-                  </div>
-                  <div class="reading-preview-bar"><i></i></div>
-                </div>
-                <div class="settings-hero-copy">
-                  <span class="settings-badge">{{ t('阅读示意') }}</span>
-                  <h2>{{ t('找到舒服的阅读节奏') }}</h2>
-                  <p>{{ t('首次打开作品时，从这里开始。') }}</p>
-                </div>
-              </div>
-              <section class="settings-detail-group" aria-labelledby="settings-layout-heading">
-                <h2 id="settings-layout-heading">
-                  <MdIcon name="auto_stories" :size="16" class="settings-group-icon" />
-                  {{ t('翻页与布局') }}
-                  <MdInfoHint v-if="isScrollDefault" :label="t('翻页与布局')">{{ t('条漫模式沿用上次的分页方向与跨页布局，切回分页后生效。') }}</MdInfoHint>
-                </h2>
-                <div class="settings-list">
-                  <SettingsSelectRow
-                    :label="t('翻页方式')"
-                    :model-value="settings.transitionStyle"
-                    :options="transitionOptions"
-                    @update:model-value="settings.setTransitionStyle"
-                  />
-                  <SettingsSelectRow
-                    :label="t('阅读方向')"
-                    :model-value="defaultReadingDirection"
-                    :options="directionOptions"
-                    :disabled="isScrollDefault"
-                    @update:model-value="settings.setDefaultReadingDirection"
-                  />
-                  <SettingsSelectRow
-                    :label="t('跨页布局')"
-                    :model-value="readerDefaults.spread"
-                    :options="spreadOptions"
-                    :disabled="isScrollDefault"
-                    @update:model-value="setSpread"
-                  />
-                  <MdSwitch
-                    v-if="readerDefaults.spread === 2 && !isScrollDefault"
-                    class="settings-list-row"
-                    :model-value="readerDefaults.coverOffset"
-                    :title="t('让后续跨页大图保持对齐')"
-                    @update:model-value="value => settings.setReaderDefault('coverOffset', value)"
-                  >
-                    <span class="settings-value-copy">
-                      <b>{{ t('首页单排') }}</b>
-                    </span>
-                  </MdSwitch>
-                  <MdSwitch
-                    class="settings-list-row"
-                    :model-value="readerDefaults.verticalText"
-                    :title="t('文字从上往下，各列从右往左排列，仅作用于小说分页阅读')"
-                    @update:model-value="value => settings.setReaderDefault('verticalText', value)"
-                  >
-                    <span class="settings-value-copy">
-                      <b>{{ t('竖排文字') }}</b>
-                    </span>
-                  </MdSwitch>
-                  <MdSwitch
-                    class="settings-list-row"
-                    :model-value="readerDefaults.verticalAutoRtl"
-                    :title="t('切换为竖排时自动设为从右到左，切回横排时还原为从左到右')"
-                    @update:model-value="value => settings.setReaderDefault('verticalAutoRtl', value)"
-                  >
-                    <span class="settings-value-copy">
-                      <b>{{ t('竖排联动从右到左翻页') }}</b>
-                    </span>
-                  </MdSwitch>
-                  <MdSwitch
-                    class="settings-list-row"
-                    :model-value="readerDefaults.followBookLayout"
-                    @update:model-value="value => settings.setReaderDefault('followBookLayout', value)"
-                  >
-                    <span class="settings-value-copy">
-                      <b>{{ t('跟随原书排版') }}</b>
-                    </span>
-                  </MdSwitch>
-                </div>
-              </section>
-              <section class="settings-detail-group" aria-labelledby="settings-text-heading">
-                <h2 id="settings-text-heading">
-                  <MdIcon name="text_fields" :size="16" class="settings-group-icon" />
-                  {{ t('文字与滚动') }}
-                  <MdInfoHint :label="t('文字与滚动')">{{ t('每本书已有的阅读位置与排版记忆会继续保留。') }}</MdInfoHint>
-                </h2>
-                <SettingsSliderCard
-                  glyph="Aa"
-                  :title="t('默认字号')"
-                  :value-text="`${readerDefaults.fontSize} px`"
-                  :model-value="readerDefaults.fontSize"
-                  :min="14"
-                  :max="28"
-                  :step="2"
-                  :decrease-label="t('减小字号')"
-                  :increase-label="t('增大字号')"
-                  :decrease-disabled="readerDefaults.fontSize <= 14"
-                  :increase-disabled="readerDefaults.fontSize >= 28"
-                  @update:model-value="setFontSize"
-                  @step="delta => changeDefaultFont(delta * 2)"
-                />
-                <div v-if="isAndroid" class="settings-list">
-                  <MdSwitch
-                    class="settings-list-row"
-                    :model-value="settings.volumeKeysTurnPage"
-                    :title="t('音量加键上一页、音量减键下一页')"
-                    @update:model-value="settings.setVolumeKeysTurnPage"
-                  >
-                    <span class="settings-value-copy">
-                      <b>{{ t('用音量键翻页') }}</b>
-                    </span>
-                  </MdSwitch>
-                </div>
-              </section>
-              <button type="button" class="settings-text-button" @click="settings.resetReaderDefaults">{{ t('恢复阅读默认值') }}</button>
-            </template>
+            <SettingsReadingDetail
+              v-else-if="activeSection === 'reading'"
+              :active-tab="readingTab"
+              @open-font-picker="openFontPicker"
+            />
             <template v-else-if="activeSection === 'storage'">
               <div class="settings-detail-hero settings-storage-hero">
                 <div class="settings-storage-hero-head">
@@ -1247,6 +1103,14 @@
       </button>
     </div>
   </MobileBottomSheet>
+  <SettingsFontPickerSheet
+    :open="fontPickerOpen"
+    :font-family="readerDefaults.fontFamily"
+    :latin-font-family="readerDefaults.latinFontFamily"
+    @close="closeFontPicker"
+    @update:font-family="val => settings.setReaderDefault('fontFamily', val)"
+    @update:latin-font-family="val => settings.setReaderDefault('latinFontFamily', val)"
+  />
 </template>
 
 <script setup lang="ts">
@@ -1259,7 +1123,7 @@ import { canUseNativeImport } from '../services/nativeImport.ts';
 import { canUseNativeStorage } from '../services/nativeStorage.ts';
 import { buildStorageSegments, readDiskStorageStats } from '../services/storageStats.ts';
 import type { DiskStorageStats } from '../services/storageStats.ts';
-import { formatBytes, isAndroid } from '../services/platform.ts';
+import { formatBytes } from '../services/platform.ts';
 import { openGitHubUrl } from '../services/external.ts';
 import { toast } from '../services/toast.ts';
 import { LICENSE_PAGE_URL, REPOSITORY_URL } from '../services/updates.ts';
@@ -1298,6 +1162,8 @@ import ThemeSwatchGrid from './ThemeSwatchGrid.vue';
 import { useBackground } from '../composables/useBackground.ts';
 import BackgroundSettings from './BackgroundSettings.vue';
 import SettingsInterfacePreview from './SettingsInterfacePreview.vue';
+import SettingsReadingDetail, { type ReadingDefaultsTab } from './SettingsReadingDetail.vue';
+import SettingsFontPickerSheet from './SettingsFontPickerSheet.vue';
 import SettingsSelectRow from './SettingsSelectRow.vue';
 import SettingsSliderCard from './SettingsSliderCard.vue';
 import SyncSettings from './SyncSettings.vue';
@@ -1342,6 +1208,24 @@ const spreadOptions = [
 ];
 const emit = defineEmits(['detail-change']);
 const activeSection = ref<SettingsSection | null>(null);
+const readingTab = ref<ReadingDefaultsTab>('typography');
+const readingTabOptions: { value: ReadingDefaultsTab; label: string }[] = [
+  { value: 'typography', label: '排版' },
+  { value: 'appearance', label: '外观' },
+  { value: 'tts', label: '听书' }
+];
+const fontPickerOpen = ref(false);
+function selectReadingTab(tab: ReadingDefaultsTab) {
+  if (tab === readingTab.value) return;
+  readingTab.value = tab;
+  if (detailScrollRef.value) detailScrollRef.value.scrollTop = 0;
+}
+function openFontPicker() {
+  fontPickerOpen.value = true;
+}
+function closeFontPicker() {
+  fontPickerOpen.value = false;
+}
 const openingAnchor = shallowRef<ReturnType<typeof measureSettingsTransition>['anchor']>(null);
 const detailSettled = ref(false);
 const returningDetail = ref(false);
@@ -1572,10 +1456,6 @@ function setSpread(value: number | string) {
   settings.setReaderDefault('spread', Number(value));
 }
 
-function setFontSize(value: number | string) {
-  settings.setReaderDefault('fontSize', Number(value));
-}
-
 
 const SMART_STORAGE_BUDGET_STOPS = [64, 128, 256, 512, 1024, 1536, 2048, 3072, 4096] as const;
 
@@ -1619,10 +1499,6 @@ function stepSmartStorageBudget(delta: number) {
   }
   const lower = SMART_STORAGE_BUDGET_STOPS.findIndex(stop => stop >= current) - 1;
   if (lower >= 0) setSmartStorageBudgetIndex(lower);
-}
-
-function changeDefaultFont(delta: number) {
-  settings.setReaderDefault('fontSize', readerDefaults.fontSize + delta);
 }
 
 async function refreshStorage() {
@@ -1694,6 +1570,7 @@ function finishSectionMotion() {
     return;
   }
   if (!previous) return;
+  fontPickerOpen.value = false;
   activeSection.value = null;
   emit('detail-change', false);
   const navigate = afterReturn;
@@ -1718,8 +1595,12 @@ watch(activeSection, (_next, prev) => {
   if (prev) saveDetailScroll(prev);
 }, { flush: 'pre' });
 
-function enterSection(section: SettingsSection, animate: boolean) {
+function enterSection(section: SettingsSection, animate: boolean, initialReadingTab?: ReadingDefaultsTab) {
   if (!animate) measureSection(section);
+  if (section === 'reading') {
+    readingTab.value = initialReadingTab ?? 'typography';
+    fontPickerOpen.value = false;
+  }
   openingAnchor.value = animate ? anchor : null;
   detailSettled.value = !openingAnchor.value;
   activeSection.value = section;
@@ -1756,7 +1637,7 @@ function clearBackRequest() {
 }
 
 function showPreviousSection() {
-  if (dataAction.value || glassDialogOpen.value || openingAnchor.value || returningDetail.value || !readSettingsSection(window.history.state) || backRequestTimer !== undefined) return;
+  if (dataAction.value || glassDialogOpen.value || fontPickerOpen.value || openingAnchor.value || returningDetail.value || !readSettingsSection(window.history.state) || backRequestTimer !== undefined) return;
   selectBack.value?.();
   try {
     window.history.back();
@@ -1797,6 +1678,7 @@ function onSectionPopState(event: PopStateEvent) {
   if (!previous) return;
   selectBack.value?.();
   closeGlassDialog();
+  closeFontPicker();
   closeDataAction();
   if (motion) {
     detailSettled.value = false;
@@ -1822,7 +1704,7 @@ function onSectionPopState(event: PopStateEvent) {
 
 function leaveDetail(navigate: () => void) {
   if (!activeSection.value) return false;
-  if (dataAction.value || glassDialogOpen.value || openingAnchor.value || returningDetail.value) return true;
+  if (dataAction.value || glassDialogOpen.value || fontPickerOpen.value || openingAnchor.value || returningDetail.value) return true;
   afterReturn = navigate;
   showPreviousSection();
   return true;
@@ -1837,6 +1719,10 @@ function dismissBack() {
     closeGlassDialog();
     return true;
   }
+  if (fontPickerOpen.value) {
+    closeFontPicker();
+    return true;
+  }
   if (selectBack.value) {
     selectBack.value();
     return true;
@@ -1848,7 +1734,7 @@ function dismissBack() {
 }
 
 function canUsePredictiveBack() {
-  return !!activeSection.value && !openingAnchor.value && !returningDetail.value && !dataAction.value && !glassDialogOpen.value && !selectBack.value;
+  return !!activeSection.value && !openingAnchor.value && !returningDetail.value && !dataAction.value && !glassDialogOpen.value && !fontPickerOpen.value && !selectBack.value;
 }
 
 function onPredictiveBack(event: NativeBackEvent) {
@@ -1880,7 +1766,31 @@ function onSettingsResize() {
   if (activeSection.value) measureSection(activeSection.value);
 }
 
-defineExpose({ dismissBack, canUsePredictiveBack, onPredictiveBack, leaveDetail });
+function openReadingDefaults(tab: ReadingDefaultsTab = 'typography') {
+  closeGlassDialog();
+  closeFontPicker();
+  closeDataAction();
+  if (activeSection.value === 'reading') {
+    selectReadingTab(tab);
+    return;
+  }
+  const currentSubPage = readSettingsSection(window.history.state);
+  try {
+    const nextState = { ...window.history.state, homuraSettings: true, subPage: 'reading' };
+    if (currentSubPage) window.history.replaceState(nextState, '');
+    else window.history.pushState(nextState, '');
+  } catch (error) {
+    console.warn('[HOMURA] 写入设置详情历史失败', error);
+    return;
+  }
+  selectBack.value?.();
+  motion?.destroy();
+  motion = null;
+  returningDetail.value = false;
+  enterSection('reading', false, tab);
+}
+
+defineExpose({ dismissBack, canUsePredictiveBack, onPredictiveBack, leaveDetail, openReadingDefaults });
 
 function selectSurfaceMode(value: string, event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -2034,7 +1944,7 @@ async function confirmDataAction() {
 
 function onSettingsKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && !event.defaultPrevented && activeSection.value && !reader.currentBook
-    && !dataAction.value && !glassDialogOpen.value && !updates.changelogOpen && !updates.updateDialogOpen) {
+    && !dataAction.value && !glassDialogOpen.value && !fontPickerOpen.value && !updates.changelogOpen && !updates.updateDialogOpen) {
     event.preventDefault();
     showPreviousSection();
   }
@@ -3272,6 +3182,54 @@ html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])
   gap: 20px;
 }
 
+.settings-reading-tabs {
+  margin-inline-start: auto;
+  flex: none;
+  border-radius: 999px;
+  pointer-events: auto;
+}
+
+.settings-reading-tabs :deep(.md-segmented-options),
+.settings-reading-tabs :deep(.md-segmented-labels) {
+  grid-template-columns: repeat(var(--md-segment-count), minmax(68px, 1fr));
+}
+
+.settings-reading-tabs :deep(.md-segmented-option) {
+  min-height: 36px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+@media (max-width: 899px) {
+  .has-detail .settings-topbar-inner.has-reading-tabs {
+    flex-wrap: wrap;
+    row-gap: 12px;
+    padding-bottom: 14px;
+  }
+
+  .settings-reading-tabs {
+    flex: 1 0 100%;
+    width: 100%;
+    margin-inline-start: 0;
+  }
+
+  .settings-reading-tabs :deep(.md-segmented-options),
+  .settings-reading-tabs :deep(.md-segmented-labels) {
+    grid-template-columns: repeat(var(--md-segment-count), minmax(0, 1fr));
+  }
+
+  .settings-reading-tabs :deep(.md-segmented-option) {
+    min-height: 34px;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+
+  .settings-detail-scroll.has-reading-tabs {
+    --settings-detail-topbar-height: calc(156px + var(--settings-detail-top-inset, 0px));
+  }
+}
+
 .settings-detail {
   max-width: 1036px;
   margin: auto;
@@ -3560,216 +3518,6 @@ button.settings-list-row {
   font-size: 11px;
 }
 
-.settings-reading-hero {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 44px;
-  min-height: 216px;
-}
-
-.reading-preview-frame {
-  position: relative;
-  display: flex;
-  justify-content: center;
-  align-items: stretch;
-  flex: none;
-  width: 216px;
-  height: 152px;
-  padding: 12px 12px 18px;
-  overflow: hidden;
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
-  border-radius: 16px;
-  background: var(--md-surface-low);
-}
-
-.reading-preview-sheet {
-  display: flex;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 58%, transparent);
-  border-radius: 9px;
-  background: var(--md-surface);
-  transition: width var(--md-duration-medium) var(--md-ease-emphasized);
-}
-
-.reading-preview-frame.is-single .reading-preview-sheet {
-  width: 64%;
-}
-
-.reading-preview-frame.is-rtl .reading-preview-sheet {
-  flex-direction: row-reverse;
-}
-
-.reading-preview-page {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  flex-direction: column;
-  gap: 6px;
-  padding: 11px 10px;
-  font-family: 'Songti SC', 'STSong', serif;
-  overflow: hidden;
-}
-
-.reading-preview-page + .reading-preview-page {
-  border-inline-start: 1px solid color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
-}
-
-.reading-preview-frame.is-rtl .reading-preview-page + .reading-preview-page {
-  border-inline-start: 0;
-  border-inline-end: 1px solid color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
-}
-
-.reading-preview-page b,
-.reading-preview-block b {
-  display: block;
-  color: var(--md-on-surface);
-  font-size: calc(var(--reading-preview-size, 7.6px) + 1.4px);
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.reading-preview-page p,
-.reading-preview-block p {
-  margin: 0;
-  color: var(--md-on-surface-variant);
-  font-size: var(--reading-preview-size, 7.6px);
-  line-height: 1.55;
-}
-
-.reading-preview-lines {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin-top: 2px;
-}
-
-.reading-preview-lines i,
-.reading-preview-block i {
-  display: block;
-  width: 100%;
-  height: 2px;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--md-outline-variant) 88%, transparent);
-}
-
-.reading-preview-lines i.is-indent {
-  width: 84%;
-  margin-inline-start: 16%;
-}
-
-.reading-preview-lines i.is-medium,
-.reading-preview-block i.is-medium {
-  width: 78%;
-}
-
-.reading-preview-lines i.is-short,
-.reading-preview-block i.is-short {
-  width: 56%;
-}
-
-/* 竖排文字模式 */
-.reading-preview-frame.is-vertical .reading-preview-page {
-  writing-mode: vertical-rl;
-  text-orientation: upright;
-}
-
-.reading-preview-frame.is-vertical .reading-preview-lines {
-  flex-direction: row;
-  align-items: stretch;
-  gap: 5px;
-  height: 100%;
-  margin-top: 0;
-}
-
-.reading-preview-frame.is-vertical .reading-preview-lines i {
-  width: 2px;
-  height: 100%;
-  margin-inline-start: 0;
-}
-
-.reading-preview-frame.is-vertical .reading-preview-lines i.is-indent {
-  height: 84%;
-  margin-top: 16%;
-}
-
-.reading-preview-frame.is-vertical .reading-preview-lines i.is-medium {
-  height: 78%;
-}
-
-.reading-preview-frame.is-vertical .reading-preview-lines i.is-short {
-  height: 56%;
-}
-
-/* 条漫 / 纵向连续滚动模式 */
-.reading-preview-scroll {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  width: 74%;
-  height: 100%;
-}
-
-.reading-preview-block {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 9px 10px;
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
-  border-radius: 8px;
-  background: var(--md-surface);
-  font-family: 'Songti SC', 'STSong', serif;
-}
-
-.reading-preview-vrail {
-  position: absolute;
-  top: 14px;
-  right: 7px;
-  bottom: 20px;
-  width: 2.5px;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--md-outline-variant) 50%, transparent);
-}
-
-.reading-preview-vrail i {
-  display: block;
-  width: 100%;
-  height: 30%;
-  border-radius: inherit;
-  background: var(--md-primary);
-}
-
-.reading-preview-bar {
-  position: absolute;
-  right: 16px;
-  bottom: 8px;
-  left: 16px;
-  height: 2.5px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--md-outline-variant) 52%, transparent);
-}
-
-.reading-preview-bar i {
-  display: block;
-  width: 38%;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--md-primary);
-}
-
-.reading-preview-frame.is-rtl .reading-preview-bar i {
-  margin-left: auto;
-}
-
-.settings-reading-hero .settings-hero-copy h2 {
-  font-size: 22px;
-}
-
-
-
 .settings-detail .settings-list-row > .settings-text-button {
   flex: none;
 }
@@ -4023,6 +3771,10 @@ button.settings-list-row {
     --settings-detail-topbar-height: calc(92px + var(--settings-detail-top-inset, 0px));
   }
 
+  .settings-detail-scroll.has-reading-tabs {
+    --settings-detail-topbar-height: calc(148px + var(--settings-detail-top-inset, 0px));
+  }
+
   .has-detail .settings-topbar-inner {
     min-height: 92px;
     padding: 18px 16px;
@@ -4058,24 +3810,6 @@ button.settings-list-row {
   .settings-surface-hero {
     gap: 28px;
     min-height: 268px;
-  }
-
-  .settings-reading-hero {
-    gap: 22px;
-  }
-
-  .reading-preview-frame {
-    width: 168px;
-    height: 128px;
-    padding: 10px 10px 16px;
-  }
-
-  .settings-reading-hero .settings-hero-copy {
-    max-width: 170px;
-  }
-
-  .settings-reading-hero .settings-hero-copy h2 {
-    font-size: 19px;
   }
 
   .settings-row-value {

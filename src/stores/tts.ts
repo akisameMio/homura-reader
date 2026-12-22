@@ -21,6 +21,7 @@ import {
   formatTtsError
 } from '../services/ttsEngines.ts';
 import {
+  DEFAULT_TTS_SETTINGS,
   clearTtsBreakpoints,
   deleteTtsBreakpoint,
   getTtsBreakpoint,
@@ -961,6 +962,18 @@ export const useTtsStore = defineStore('tts', () => {
     }
   }
 
+  function resetSettings() {
+    return updateSettings({
+      engine: DEFAULT_TTS_SETTINGS.engine,
+      voiceId: DEFAULT_TTS_SETTINGS.voiceId,
+      rate: DEFAULT_TTS_SETTINGS.rate,
+      pitch: DEFAULT_TTS_SETTINGS.pitch,
+      volume: DEFAULT_TTS_SETTINGS.volume,
+      preferRubyText: DEFAULT_TTS_SETTINGS.preferRubyText,
+      activePresetId: settings.value.activePresetId
+    });
+  }
+
   function savePreset(preset: TtsHttpPreset) {
     presets.value = writeTtsHttpPresets(upsertPresetInList(presets.value, preset));
     if (!settings.value.activePresetId) {
@@ -1071,6 +1084,7 @@ export const useTtsStore = defineStore('tts', () => {
     returnToSpeakingPosition,
     setSleepTimer,
     updateSettings,
+    resetSettings,
     savePreset,
     deletePreset,
     refreshVoices,
