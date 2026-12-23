@@ -3,7 +3,9 @@
    ----------------------------------------------------------------------------
    负责 homura_tts_settings / homura_tts_http_presets / homura_tts_breakpoints
    的严格归一化、本机 localStorage 持久化（不进入 WebDAV 同步模型）以及 HTTP
-   TTS 请求模板的安全渲染。核心转换函数保持纯函数化以便 Node 单测。
+   TTS 请求模板的安全渲染。HTTP 预设中的 apiKey 绝不以明文落盘到 localStorage：
+   原生端交由私密凭据文件保存，纯 Web 端仅保留在当前会话内存中。核心转换函数
+   保持纯函数化以便 Node 单测。
    ========================================================================== */
 
 import type {
@@ -42,13 +44,50 @@ export const DEFAULT_TTS_SETTINGS: Readonly<TtsSettings> = Object.freeze({
   activePresetId: null
 });
 
+export interface StoredTtsHttpPreset {
+  id: string;
+  name: string;
+  mode: TtsHttpPresetMode;
+  baseUrl: string;
+  model: string;
+  voice: string;
+  responseFormat: string;
+  method: TtsHttpMethod;
+  headersJson: string;
+  bodyTemplate: string;
+  timeoutMs: number;
+}
+
+export interface ReadStoredHttpPresetsResult {
+  presets: TtsHttpPreset[];
+  legacyApiKeys: Record<string, string>;
+}
+
 const HTTP_METHODS: ReadonlySet<string> = new Set(['GET', 'POST', 'PUT']);
 const PRESET_MODES: ReadonlySet<string> = new Set(['openai', 'custom']);
 
+let presetIdSeq = 0;
 let settingsMemory: TtsSettings | null = null;
-let presetsMemory: TtsHttpPreset[] | null = null;
-let providersMemory: TtsProvider[] | null = null;
+let presetsMemory: StoredTtsHttpPreset[] | null = null;
+let providersMemory: StoredTtsProvider[] | null = null;
 let breakpointsMemory: TtsBreakpoint[] | null = null;
+const presetApiKeysMemory = new Map<string, string>();
+const providerApiKeysMemory = new Map<string, string>();
+
+function generatePresetId(): string {
+  if (typeof crypto !== 'undefined') {
+    if (typeof crypto.randomUUID === 'function') {
+      return `preset_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    }
+    if (typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(6);
+      crypto.getRandomValues(bytes);
+      return `preset_${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
+    }
+  }
+  presetIdSeq += 1;
+  return `preset_${Date.now().toString(36)}_${presetIdSeq.toString(36)}`;
+}
 
 export function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   const num = Number(value);
@@ -79,10 +118,54 @@ export function normalizeTtsSettings(value: unknown): TtsSettings {
   };
 }
 
+function normalizeStoredHttpPreset(value: unknown): StoredTtsHttpPreset {
+  const source = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const mode: TtsHttpPresetMode = PRESET_MODES.has(String(source.mode))
+    ? (source.mode as TtsHttpPresetMode)
+    : 'openai';
+  const rawMethod = String(source.method || 'POST').trim().toUpperCase();
+  const method: TtsHttpMethod = HTTP_METHODS.has(rawMethod) ? (rawMethod as TtsHttpMethod) : 'POST';
+  const id = typeof source.id === 'string' && source.id.trim()
+    ? source.id.trim()
+    : generatePresetId();
+
+  return {
+    id,
+    name: typeof source.name === 'string' && source.name.trim() ? source.name.trim() : 'HTTP TTS',
+    mode,
+    baseUrl: typeof source.baseUrl === 'string' ? source.baseUrl.trim() : '',
+    model: typeof source.model === 'string' ? source.model.trim() : 'tts-1',
+    voice: typeof source.voice === 'string' ? source.voice.trim() : 'alloy',
+    responseFormat: typeof source.responseFormat === 'string' && source.responseFormat.trim()
+      ? source.responseFormat.trim().toLowerCase()
+      : 'mp3',
+    method,
+    headersJson: typeof source.headersJson === 'string' ? source.headersJson : '',
+    bodyTemplate: typeof source.bodyTemplate === 'string' ? source.bodyTemplate : '',
+    timeoutMs: Math.round(clampNumber(source.timeoutMs, TTS_TIMEOUT_MIN_MS, TTS_TIMEOUT_MAX_MS, TTS_TIMEOUT_DEFAULT_MS))
+  };
+}
+
+function toStoredHttpPreset(preset: TtsHttpPreset): StoredTtsHttpPreset {
+  return {
+    id: preset.id,
+    name: preset.name,
+    mode: preset.mode,
+    baseUrl: preset.baseUrl,
+    model: preset.model,
+    voice: preset.voice,
+    responseFormat: preset.responseFormat,
+    method: preset.method,
+    headersJson: preset.headersJson,
+    bodyTemplate: preset.bodyTemplate,
+    timeoutMs: preset.timeoutMs
+  };
+}
+
 export function createDefaultHttpPreset(overrides: Partial<TtsHttpPreset> = {}): TtsHttpPreset {
   const id = typeof overrides.id === 'string' && overrides.id.trim()
     ? overrides.id.trim()
-    : `preset_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    : generatePresetId();
   return normalizeHttpPreset({
     id,
     name: 'OpenAI TTS',
@@ -102,30 +185,10 @@ export function createDefaultHttpPreset(overrides: Partial<TtsHttpPreset> = {}):
 
 export function normalizeHttpPreset(value: unknown): TtsHttpPreset {
   const source = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
-  const mode: TtsHttpPresetMode = PRESET_MODES.has(String(source.mode))
-    ? (source.mode as TtsHttpPresetMode)
-    : 'openai';
-  const rawMethod = String(source.method || 'POST').trim().toUpperCase();
-  const method: TtsHttpMethod = HTTP_METHODS.has(rawMethod) ? (rawMethod as TtsHttpMethod) : 'POST';
-  const id = typeof source.id === 'string' && source.id.trim()
-    ? source.id.trim()
-    : `preset_${Math.random().toString(36).slice(2, 9)}`;
-
+  const stored = normalizeStoredHttpPreset(source);
   return {
-    id,
-    name: typeof source.name === 'string' && source.name.trim() ? source.name.trim() : 'HTTP TTS',
-    mode,
-    baseUrl: typeof source.baseUrl === 'string' ? source.baseUrl.trim() : '',
-    apiKey: typeof source.apiKey === 'string' ? source.apiKey.trim() : '',
-    model: typeof source.model === 'string' ? source.model.trim() : 'tts-1',
-    voice: typeof source.voice === 'string' ? source.voice.trim() : 'alloy',
-    responseFormat: typeof source.responseFormat === 'string' && source.responseFormat.trim()
-      ? source.responseFormat.trim().toLowerCase()
-      : 'mp3',
-    method,
-    headersJson: typeof source.headersJson === 'string' ? source.headersJson : '',
-    bodyTemplate: typeof source.bodyTemplate === 'string' ? source.bodyTemplate : '',
-    timeoutMs: Math.round(clampNumber(source.timeoutMs, TTS_TIMEOUT_MIN_MS, TTS_TIMEOUT_MAX_MS, TTS_TIMEOUT_DEFAULT_MS))
+    ...stored,
+    apiKey: typeof source.apiKey === 'string' ? source.apiKey.trim() : ''
   };
 }
 
@@ -154,6 +217,39 @@ export function upsertPresetInList(list: TtsHttpPreset[], preset: TtsHttpPreset)
 
 export function removePresetFromList(list: TtsHttpPreset[], id: string): TtsHttpPreset[] {
   return list.filter(item => item.id !== id);
+}
+
+export function extractPresetApiKeys(list: TtsHttpPreset[]): Record<string, string> {
+  const keys: Record<string, string> = {};
+  for (const item of list) {
+    const id = item.id.trim();
+    const key = item.apiKey.trim();
+    if (id && key) keys[id] = key;
+  }
+  return keys;
+}
+
+export function applyPresetApiKeys(
+  list: TtsHttpPreset[],
+  apiKeys: Record<string, string>
+): TtsHttpPreset[] {
+  const validIds = new Set(list.map(item => item.id));
+  for (const id of Array.from(presetApiKeysMemory.keys())) {
+    if (!validIds.has(id)) presetApiKeysMemory.delete(id);
+  }
+  return list.map(item => {
+    const incoming = Object.prototype.hasOwnProperty.call(apiKeys, item.id)
+      ? String(apiKeys[item.id] ?? '').trim()
+      : item.apiKey.trim();
+    if (incoming) presetApiKeysMemory.set(item.id, incoming);
+    else presetApiKeysMemory.delete(item.id);
+    return { ...item, apiKey: incoming };
+  });
+}
+
+export function clearTtsHttpPresetApiKeysMemory(): void {
+  presetApiKeysMemory.clear();
+  presetsMemory = null;
 }
 
 export function normalizeTtsBreakpoint(value: unknown): TtsBreakpoint | null {
@@ -281,47 +377,30 @@ function isProbablyJsonBody(template: string, headers: Record<string, string>): 
   return trimmed.startsWith('{') || trimmed.startsWith('[');
 }
 
-/** 渲染 HTTP TTS 请求：OpenAI 兼容或自定义模板，正确处理 URL 编码与 JSON 字符串转义。 */
 export function renderHttpTtsRequest(
   preset: TtsHttpPreset,
   text: string,
-  rate = 1.0
+  speed: number
 ): TtsRenderedHttpRequest {
   const normalized = normalizeHttpPreset(preset);
-  const clampedRate = roundTo(clampNumber(rate, TTS_RATE_MIN, TTS_RATE_MAX, 1.0));
-  const tokens: Record<string, string> = {
-    text,
-    voice: normalized.voice,
-    speed: String(clampedRate),
-    rate: String(clampedRate),
-    model: normalized.model,
-    format: normalized.responseFormat,
-    response_format: normalized.responseFormat,
-    apikey: normalized.apiKey,
-    api_key: normalized.apiKey,
-    text_urlencoded: encodeURIComponent(text),
-    voice_urlencoded: encodeURIComponent(normalized.voice)
-  };
-
-  const headers = parseHeadersJson(normalized.headersJson);
-  for (const [key, value] of Object.entries(headers)) {
-    headers[key] = substituteTemplate(value, tokens, 'raw');
-  }
-  if (normalized.apiKey && !hasHeaderCaseInsensitive(headers, 'authorization')) {
-    headers.Authorization = `Bearer ${normalized.apiKey}`;
-  }
+  const clampedSpeed = roundTo(clampNumber(speed, TTS_RATE_MIN, TTS_RATE_MAX, 1.0));
+  const cleanText = String(text ?? '').trim();
+  if (!cleanText) throw new Error('朗读文本为空');
 
   if (normalized.mode === 'openai') {
     const url = validateHttpUrl(resolveOpenAiSpeechUrl(normalized.baseUrl));
-    if (!hasHeaderCaseInsensitive(headers, 'content-type')) {
-      headers['Content-Type'] = 'application/json';
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json'
+    };
+    if (normalized.apiKey) {
+      headers.Authorization = `Bearer ${normalized.apiKey}`;
     }
-    const payload: Record<string, unknown> = {
-      model: normalized.model || 'tts-1',
-      input: text,
+    const payload = {
+      model: normalized.model || 'gpt-4o-mini-tts',
+      input: cleanText,
       voice: normalized.voice || 'alloy',
       response_format: normalized.responseFormat || 'mp3',
-      speed: clampedRate
+      speed: clampedSpeed
     };
     return {
       url,
@@ -333,9 +412,30 @@ export function renderHttpTtsRequest(
     };
   }
 
-  const rawUrl = normalized.baseUrl.trim();
-  const speedInUrl = /\{\{\s*(?:speed|rate)\s*\}\}/i.test(rawUrl);
-  const renderedUrl = validateHttpUrl(substituteTemplate(rawUrl, tokens, 'url'));
+  // 自定义模板模式
+  const tokens: Record<string, string> = {
+    text: cleanText,
+    text_urlencoded: encodeURIComponent(cleanText),
+    voice: normalized.voice,
+    speed: String(clampedSpeed),
+    rate: String(clampedSpeed),
+    model: normalized.model,
+    format: normalized.responseFormat,
+    apikey: normalized.apiKey
+  };
+
+  const rawUrlTemplate = normalized.baseUrl.trim();
+  const speedInUrl = /\{\{\s*(?:speed|rate)\s*\}\}/i.test(rawUrlTemplate);
+  const renderedUrl = validateHttpUrl(substituteTemplate(rawUrlTemplate, tokens, 'url'));
+
+  const parsedHeaders = parseHeadersJson(normalized.headersJson);
+  const headers: Record<string, string> = {};
+  for (const [key, val] of Object.entries(parsedHeaders)) {
+    headers[key] = substituteTemplate(val, tokens, 'raw');
+  }
+  if (normalized.apiKey && !hasHeaderCaseInsensitive(headers, 'authorization') && !/\{\{\s*apikey\s*\}\}/i.test(normalized.headersJson)) {
+    headers.Authorization = `Bearer ${normalized.apiKey}`;
+  }
 
   if (normalized.method === 'GET') {
     return {
@@ -402,54 +502,265 @@ export function writeTtsSettings(value: TtsSettings): TtsSettings {
   return { ...normalized };
 }
 
-export function readTtsHttpPresets(): TtsHttpPreset[] {
-  if (presetsMemory) return presetsMemory.map(item => ({ ...item }));
-  try {
-    if (typeof localStorage === 'undefined') return [];
-    const raw = localStorage.getItem(TTS_PRESETS_STORAGE_KEY);
-    if (!raw) return [];
-    return normalizeHttpPresets(JSON.parse(raw));
-  } catch {
-    return [];
+function hydrateMemoryKeys(storedList: StoredTtsHttpPreset[]): TtsHttpPreset[] {
+  return storedList.map(item => ({
+    ...item,
+    apiKey: presetApiKeysMemory.get(item.id) ?? ''
+  }));
+}
+
+export function readStoredTtsHttpPresets(options: { stripLegacy?: boolean } = {}): ReadStoredHttpPresetsResult {
+  if (presetsMemory) {
+    return { presets: hydrateMemoryKeys(presetsMemory), legacyApiKeys: {} };
   }
+  try {
+    if (typeof localStorage === 'undefined') return { presets: [], legacyApiKeys: {} };
+    const raw = localStorage.getItem(TTS_PRESETS_STORAGE_KEY);
+    if (!raw) return { presets: [], legacyApiKeys: {} };
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return { presets: [], legacyApiKeys: {} };
+
+    const seen = new Set<string>();
+    const storedList: StoredTtsHttpPreset[] = [];
+    const legacyApiKeys: Record<string, string> = {};
+    let hasLegacyKeyField = false;
+
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const stored = normalizeStoredHttpPreset(item);
+      if (seen.has(stored.id)) continue;
+      seen.add(stored.id);
+      storedList.push(stored);
+
+      const record = item as Record<string, unknown>;
+      if (Object.prototype.hasOwnProperty.call(record, 'apiKey')) {
+        hasLegacyKeyField = true;
+        if (typeof record.apiKey === 'string') {
+          const cleanKey = record.apiKey.trim();
+          if (cleanKey) {
+            legacyApiKeys[stored.id] = cleanKey;
+            presetApiKeysMemory.set(stored.id, cleanKey);
+          }
+        }
+      }
+    }
+
+    // 历史版本若在 localStorage 残留明文 apiKey 字段，读取入当前会话内存后立即剥离
+    if (hasLegacyKeyField && options.stripLegacy !== false) {
+      try {
+        localStorage.setItem(TTS_PRESETS_STORAGE_KEY, JSON.stringify(storedList));
+      } catch {
+        // 忽略配额或只读异常
+      }
+    }
+
+    return {
+      presets: hydrateMemoryKeys(storedList),
+      legacyApiKeys
+    };
+  } catch {
+    return { presets: [], legacyApiKeys: {} };
+  }
+}
+
+export function stripStoredTtsHttpPresetSecrets(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const raw = localStorage.getItem(TTS_PRESETS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return;
+    const seen = new Set<string>();
+    const storedList: StoredTtsHttpPreset[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const stored = normalizeStoredHttpPreset(item);
+      if (seen.has(stored.id)) continue;
+      seen.add(stored.id);
+      storedList.push(stored);
+    }
+    localStorage.setItem(TTS_PRESETS_STORAGE_KEY, JSON.stringify(storedList));
+  } catch {
+    // 忽略配额或格式异常
+  }
+}
+
+export function readTtsHttpPresets(): TtsHttpPreset[] {
+  return readStoredTtsHttpPresets({ stripLegacy: true }).presets;
 }
 
 export function writeTtsHttpPresets(list: TtsHttpPreset[]): TtsHttpPreset[] {
   const normalized = normalizeHttpPresets(list);
-  presetsMemory = normalized;
+  const storedList: StoredTtsHttpPreset[] = [];
+  const keepIds = new Set<string>();
+
+  for (const item of normalized) {
+    keepIds.add(item.id);
+    if (item.apiKey) presetApiKeysMemory.set(item.id, item.apiKey);
+    else presetApiKeysMemory.delete(item.id);
+    storedList.push(toStoredHttpPreset(item));
+  }
+  for (const id of Array.from(presetApiKeysMemory.keys())) {
+    if (!keepIds.has(id)) presetApiKeysMemory.delete(id);
+  }
+
+  presetsMemory = storedList;
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(TTS_PRESETS_STORAGE_KEY, JSON.stringify(normalized));
+      localStorage.setItem(TTS_PRESETS_STORAGE_KEY, JSON.stringify(storedList));
       presetsMemory = null;
     }
   } catch {
-    // 忽略配额异常
+    // 忽略配额异常，保留当前会话内存态
   }
   return normalized.map(item => ({ ...item }));
 }
 
-export function readRawTtsProviders(): unknown[] | null {
-  if (providersMemory) return providersMemory.map(item => ({ ...item }));
+export type StoredTtsProvider = Omit<TtsProvider, 'apiKey'>;
+
+export interface ReadStoredTtsProvidersResult {
+  providers: unknown[] | null;
+  legacyApiKeys: Record<string, string>;
+}
+
+function toStoredTtsProvider(provider: TtsProvider): StoredTtsProvider {
+  const { apiKey: _apiKey, ...rest } = provider;
+  return rest;
+}
+
+function hydrateProviderKeys(storedList: StoredTtsProvider[]): unknown[] {
+  return storedList.map(item => ({
+    ...item,
+    apiKey: providerApiKeysMemory.get(item.id) ?? ''
+  }));
+}
+
+export function extractProviderApiKeys(list: TtsProvider[]): Record<string, string> {
+  const keys: Record<string, string> = {};
+  for (const item of list) {
+    const id = item.id.trim();
+    const key = item.apiKey.trim();
+    if (id && key) keys[id] = key;
+  }
+  return keys;
+}
+
+export function applyProviderApiKeys(
+  list: TtsProvider[],
+  apiKeys: Record<string, string>
+): TtsProvider[] {
+  const validIds = new Set(list.map(item => item.id));
+  for (const id of Array.from(providerApiKeysMemory.keys())) {
+    if (!validIds.has(id)) providerApiKeysMemory.delete(id);
+  }
+  return list.map(item => {
+    const incoming = Object.prototype.hasOwnProperty.call(apiKeys, item.id)
+      ? String(apiKeys[item.id] ?? '').trim()
+      : item.apiKey.trim();
+    if (incoming) providerApiKeysMemory.set(item.id, incoming);
+    else providerApiKeysMemory.delete(item.id);
+    return { ...item, apiKey: incoming };
+  });
+}
+
+export function clearTtsProviderApiKeysMemory(): void {
+  providerApiKeysMemory.clear();
+  providersMemory = null;
+}
+
+export function readStoredTtsProviders(options: { stripLegacy?: boolean } = {}): ReadStoredTtsProvidersResult {
+  if (providersMemory) {
+    return { providers: hydrateProviderKeys(providersMemory), legacyApiKeys: {} };
+  }
   try {
-    if (typeof localStorage === 'undefined') return null;
+    if (typeof localStorage === 'undefined') return { providers: null, legacyApiKeys: {} };
     const raw = localStorage.getItem(TTS_PROVIDERS_STORAGE_KEY);
-    if (!raw) return null;
+    if (!raw) return { providers: null, legacyApiKeys: {} };
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : null;
+    if (!Array.isArray(parsed)) return { providers: null, legacyApiKeys: {} };
+
+    const storedList: StoredTtsProvider[] = [];
+    const legacyApiKeys: Record<string, string> = {};
+    let hasLegacyKeyField = false;
+
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const record = item as Record<string, unknown>;
+      const id = typeof record.id === 'string' ? record.id.trim() : '';
+      if (!id) continue;
+      const { apiKey, ...rest } = record;
+      if (Object.prototype.hasOwnProperty.call(record, 'apiKey')) {
+        hasLegacyKeyField = true;
+        if (typeof apiKey === 'string') {
+          const cleanKey = apiKey.trim();
+          if (cleanKey) {
+            legacyApiKeys[id] = cleanKey;
+            providerApiKeysMemory.set(id, cleanKey);
+          }
+        }
+      }
+      storedList.push({ ...rest, id } as StoredTtsProvider);
+    }
+
+    // 历史版本若在 localStorage 残留明文 apiKey 字段，读入当前会话内存后立即剥离
+    if (hasLegacyKeyField && options.stripLegacy !== false) {
+      try {
+        localStorage.setItem(TTS_PROVIDERS_STORAGE_KEY, JSON.stringify(storedList));
+      } catch {
+        // 忽略配额或只读异常
+      }
+    }
+
+    return { providers: hydrateProviderKeys(storedList), legacyApiKeys };
   } catch {
-    return null;
+    return { providers: null, legacyApiKeys: {} };
+  }
+}
+
+export function stripStoredTtsProviderSecrets(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const raw = localStorage.getItem(TTS_PROVIDERS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return;
+    const storedList: StoredTtsProvider[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const record = item as Record<string, unknown>;
+      const id = typeof record.id === 'string' ? record.id.trim() : '';
+      if (!id) continue;
+      const { apiKey: _apiKey, ...rest } = record;
+      storedList.push({ ...rest, id } as StoredTtsProvider);
+    }
+    localStorage.setItem(TTS_PROVIDERS_STORAGE_KEY, JSON.stringify(storedList));
+  } catch {
+    // 忽略配额或格式异常
   }
 }
 
 export function writeTtsProviders(list: TtsProvider[]): TtsProvider[] {
-  providersMemory = list.map(item => ({ ...item }));
+  const storedList: StoredTtsProvider[] = [];
+  const keepIds = new Set<string>();
+
+  for (const item of list) {
+    keepIds.add(item.id);
+    if (item.apiKey) providerApiKeysMemory.set(item.id, item.apiKey);
+    else providerApiKeysMemory.delete(item.id);
+    storedList.push(toStoredTtsProvider(item));
+  }
+  for (const id of Array.from(providerApiKeysMemory.keys())) {
+    if (!keepIds.has(id)) providerApiKeysMemory.delete(id);
+  }
+
+  providersMemory = storedList;
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(TTS_PROVIDERS_STORAGE_KEY, JSON.stringify(providersMemory));
+      localStorage.setItem(TTS_PROVIDERS_STORAGE_KEY, JSON.stringify(storedList));
       providersMemory = null;
     }
   } catch {
-    // 忽略配额异常
+    // 忽略配额异常，保留当前会话内存态
   }
   return list.map(item => ({ ...item }));
 }

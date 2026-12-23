@@ -13,8 +13,10 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 #[cfg(target_os = "android")]
 use webpki_root_certs::TLS_SERVER_ROOT_CERTS;
 
@@ -29,6 +31,13 @@ const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_AUDIO_BYTES: usize = 20 * 1024 * 1024;
 const MAX_ERROR_BYTES: usize = 1024;
 const MAX_REDIRECTS: usize = 5;
+const CREDENTIALS_FILE: &str = "homura-tts-credentials.json";
+const CREDENTIALS_TEMP_FILE: &str = ".homura-tts-credentials.json.tmp";
+const MAX_CREDENTIAL_BYTES: usize = 64 * 1024;
+const MAX_CREDENTIAL_ENTRIES: usize = 128;
+const MAX_PRESET_ID_BYTES: usize = 128;
+const MAX_API_KEY_BYTES: usize = 4096;
+static CREDENTIALS_WRITE: Mutex<()> = Mutex::new(());
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -143,7 +152,6 @@ fn is_private_lan_host(url: &Url) -> bool {
 async fn local_permission(app: Option<&AppHandle>, request: bool) -> Result<(), String> {
     #[cfg(target_os = "android")]
     if let Some(app) = app {
-        use tauri::Manager;
         let plugin =
             app.try_state::<tauri_plugin_android_installer::AndroidInstaller<tauri::Wry>>();
         if let Some(plugin) = plugin {
@@ -157,6 +165,19 @@ async fn local_permission(app: Option<&AppHandle>, request: bool) -> Result<(), 
     Ok(())
 }
 
+fn is_allowed_redirect(prev: &Url, next: &Url) -> bool {
+    if !matches!(next.scheme(), "http" | "https") {
+        return false;
+    }
+    if prev.host_str() != next.host_str() {
+        return false;
+    }
+    if prev.scheme() == next.scheme() {
+        return prev.port_or_known_default() == next.port_or_known_default();
+    }
+    prev.scheme() == "http" && next.scheme() == "https"
+}
+
 fn build_client(
     timeout: Duration,
     direct: bool,
@@ -166,7 +187,17 @@ fn build_client(
     let mut builder = Client::builder()
         .connect_timeout(connect_timeout)
         .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= MAX_REDIRECTS {
+                return attempt.error("TTS 重定向次数超过上限");
+            }
+            if let Some(prev) = attempt.previous().first() {
+                if !is_allowed_redirect(prev, attempt.url()) {
+                    return attempt.error("TTS 拒绝跨源或降级重定向以保护接口凭据");
+                }
+            }
+            attempt.follow()
+        }))
         .user_agent(concat!("HOMURA/", env!("CARGO_PKG_VERSION")));
 
     if direct {
@@ -298,6 +329,141 @@ async fn synthesize(
         content_type,
         status,
     })
+}
+
+fn validate_credentials_map(
+    raw: &HashMap<String, String>,
+) -> Result<HashMap<String, String>, String> {
+    if raw.len() > MAX_CREDENTIAL_ENTRIES {
+        return Err("TTS 凭据数量超过上限".into());
+    }
+    let mut clean = HashMap::new();
+    for (raw_id, raw_key) in raw {
+        let id = raw_id.trim();
+        let key = raw_key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        if id.is_empty()
+            || id.len() > MAX_PRESET_ID_BYTES
+            || id.chars().any(|ch| ch.is_control())
+        {
+            return Err("TTS 预设标识无效".into());
+        }
+        if key.len() > MAX_API_KEY_BYTES
+            || key.contains('\r')
+            || key.contains('\n')
+            || key.contains('\0')
+        {
+            return Err("TTS API Key 参数无效或超限".into());
+        }
+        clean.insert(id.to_string(), key.to_string());
+    }
+    Ok(clean)
+}
+
+fn clear_credentials(root: &Path) -> Result<(), String> {
+    for name in [CREDENTIALS_FILE, CREDENTIALS_TEMP_FILE] {
+        let path = root.join(name);
+        if path.exists() {
+            std::fs::remove_file(path).map_err(|_| "清理原生 TTS 凭据失败".to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn write_credentials_atomic(root: &Path, raw: &HashMap<String, String>) -> Result<(), String> {
+    let clean = validate_credentials_map(raw)?;
+    if clean.is_empty() {
+        return clear_credentials(root);
+    }
+    std::fs::create_dir_all(root).map_err(|_| "无法创建应用数据目录".to_string())?;
+    let target = root.join(CREDENTIALS_FILE);
+    let temp = root.join(CREDENTIALS_TEMP_FILE);
+    let payload = serde_json::to_vec(&clean).map_err(|_| "TTS 凭据序列化失败".to_string())?;
+    if payload.len() > MAX_CREDENTIAL_BYTES {
+        return Err("TTS 凭据参数超限".into());
+    }
+    {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts
+            .open(&temp)
+            .map_err(|_| "无法写入原生 TTS 凭据临时文件".to_string())?;
+        std::io::Write::write_all(&mut file, &payload)
+            .map_err(|_| "写入原生 TTS 凭据失败".to_string())?;
+        let _ = file.sync_all();
+    }
+    std::fs::rename(&temp, &target).map_err(|_| {
+        let _ = std::fs::remove_file(&temp);
+        "保存原生 TTS 凭据失败".to_string()
+    })
+}
+
+fn read_credentials(root: &Path) -> Result<HashMap<String, String>, String> {
+    let target = root.join(CREDENTIALS_FILE);
+    if !target.exists() {
+        return Ok(HashMap::new());
+    }
+    let bytes = std::fs::read(&target).map_err(|_| "读取原生 TTS 凭据失败".to_string())?;
+    if bytes.len() > MAX_CREDENTIAL_BYTES {
+        return Err("原生 TTS 凭据文件超出上限".into());
+    }
+    let raw: HashMap<String, String> =
+        serde_json::from_slice(&bytes).map_err(|_| "原生 TTS 凭据格式损坏".to_string())?;
+    validate_credentials_map(&raw)
+}
+
+#[tauri::command]
+pub async fn tts_http_save_credentials(
+    app: AppHandle,
+    api_keys: HashMap<String, String>,
+) -> Result<(), String> {
+    let root = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "NATIVE_UNAVAILABLE: AppData 不可用".to_string())?;
+    let clean = validate_credentials_map(&api_keys)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = CREDENTIALS_WRITE
+            .lock()
+            .map_err(|_| "TTS 凭据写入锁异常".to_string())?;
+        write_credentials_atomic(&root, &clean)
+    })
+    .await
+    .map_err(|_| "NATIVE_COMMAND_FAILED: TTS 凭据保存任务未完成".to_string())?
+}
+
+#[tauri::command]
+pub async fn tts_http_load_credentials(app: AppHandle) -> Result<HashMap<String, String>, String> {
+    let root = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "NATIVE_UNAVAILABLE: AppData 不可用".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || read_credentials(&root))
+        .await
+        .map_err(|_| "NATIVE_COMMAND_FAILED: TTS 凭据读取任务未完成".to_string())?
+}
+
+#[tauri::command]
+pub async fn tts_http_clear_credentials(app: AppHandle) -> Result<(), String> {
+    let root = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "NATIVE_UNAVAILABLE: AppData 不可用".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = CREDENTIALS_WRITE
+            .lock()
+            .map_err(|_| "TTS 凭据写入锁异常".to_string())?;
+        clear_credentials(&root)
+    })
+    .await
+    .map_err(|_| "NATIVE_COMMAND_FAILED: TTS 凭据清理任务未完成".to_string())?
 }
 
 #[tauri::command]
@@ -591,5 +757,51 @@ mod tests {
         let stream_err = stream_err.unwrap_err();
         let _ = worker2.join();
         assert!(stream_err.contains("20 MiB"), "unexpected error: {stream_err}");
+    }
+
+    #[test]
+    fn redirects_and_credentials_enforce_security_boundaries() {
+        assert!(is_allowed_redirect(
+            &Url::parse("https://api.example.com/v1/tts").unwrap(),
+            &Url::parse("https://api.example.com/v2/tts").unwrap()
+        ));
+        assert!(is_allowed_redirect(
+            &Url::parse("http://tts.example.com/v1/tts").unwrap(),
+            &Url::parse("https://tts.example.com/v1/tts").unwrap()
+        ));
+        assert!(!is_allowed_redirect(
+            &Url::parse("https://api.example.com/v1/tts").unwrap(),
+            &Url::parse("http://api.example.com/v1/tts").unwrap()
+        ));
+        assert!(!is_allowed_redirect(
+            &Url::parse("https://api.example.com/v1/tts").unwrap(),
+            &Url::parse("https://evil.example.net/steal").unwrap()
+        ));
+        assert!(!is_allowed_redirect(
+            &Url::parse("https://api.example.com/v1/tts").unwrap(),
+            &Url::parse("http://127.0.0.1:8080/internal").unwrap()
+        ));
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "homura_tts_creds_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        let mut keys = HashMap::new();
+        keys.insert("p1".into(), "sk-secret-1".into());
+        keys.insert("empty".into(), "   ".into());
+        write_credentials_atomic(&temp_dir, &keys).unwrap();
+        let loaded = read_credentials(&temp_dir).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded.get("p1").map(String::as_str), Some("sk-secret-1"));
+
+        let mut bad = HashMap::new();
+        bad.insert("p1".into(), "bad\r\nheader".into());
+        assert!(write_credentials_atomic(&temp_dir, &bad).is_err());
+
+        clear_credentials(&temp_dir).unwrap();
+        assert!(read_credentials(&temp_dir).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

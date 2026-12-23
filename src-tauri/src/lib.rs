@@ -196,6 +196,9 @@ pub fn run() {
             tts_native::tts_native_resume,
             tts_native::tts_native_stop,
             tts_http::tts_http_synthesize,
+            tts_http::tts_http_save_credentials,
+            tts_http::tts_http_load_credentials,
+            tts_http::tts_http_clear_credentials,
         ])
         .setup(|app| {
             #[cfg(desktop)]

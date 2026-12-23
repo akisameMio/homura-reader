@@ -21,9 +21,11 @@ import {
   fetchProviderRemoteVoices,
   formatTtsError
 } from '../services/ttsEngines.ts';
+import { canUseNativeBridge, invokeNativeCommand } from '../services/nativeRuntime.ts';
 import {
   DEFAULT_SYSTEM_PROVIDER_ID,
   createDefaultProvider,
+  generateProviderId,
   getDefaultPreviewText,
   legacyPresetToProvider,
   migrateLegacyToProviders,
@@ -33,15 +35,25 @@ import {
 } from '../services/ttsProviders.ts';
 import {
   DEFAULT_TTS_SETTINGS,
+  TTS_PRESETS_STORAGE_KEY,
+  TTS_PROVIDERS_STORAGE_KEY,
+  applyPresetApiKeys,
+  applyProviderApiKeys,
   clearTtsBreakpoints,
+  clearTtsHttpPresetApiKeysMemory,
+  clearTtsProviderApiKeysMemory,
   deleteTtsBreakpoint,
+  extractPresetApiKeys,
+  extractProviderApiKeys,
   getTtsBreakpoint,
-  readRawTtsProviders,
-  readTtsHttpPresets,
+  readStoredTtsHttpPresets,
+  readStoredTtsProviders,
   readTtsSettings,
   removePresetFromList,
   removeProviderFromList,
   saveTtsBreakpoint,
+  stripStoredTtsHttpPresetSecrets,
+  stripStoredTtsProviderSecrets,
   upsertPresetInList,
   upsertProviderInList,
   writeTtsHttpPresets,
@@ -104,12 +116,13 @@ export const useTtsStore = defineStore('tts', () => {
   const sleepTimerMode = ref<TtsSleepTimerMode>('off');
   const sleepTimerRemainingMs = ref(0);
 
-  const initialSettings = readTtsSettings();
-  const initialLegacyPresets = readTtsHttpPresets();
-  const rawStoredProviders = readRawTtsProviders();
-  const initialProviders = rawStoredProviders
-    ? normalizeProviders(rawStoredProviders)
-    : writeTtsProviders(migrateLegacyToProviders(initialSettings, initialLegacyPresets));
+  const settings = ref<TtsSettings>(readTtsSettings());
+  const initialStoredPresets = readStoredTtsHttpPresets({ stripLegacy: !canUseNativeBridge() });
+  const initialStoredProviders = readStoredTtsProviders({ stripLegacy: !canUseNativeBridge() });
+  const presets = shallowRef<TtsHttpPreset[]>(initialStoredPresets.presets);
+  const initialProviders = initialStoredProviders.providers
+    ? normalizeProviders(initialStoredProviders.providers)
+    : writeTtsProviders(migrateLegacyToProviders(settings.value, initialStoredPresets.presets));
 
   function resolveInitialActiveProviderId(list: TtsProvider[], cur: TtsSettings): string {
     if (cur.activeProviderId && list.some(item => item.id === cur.activeProviderId)) {
@@ -122,14 +135,100 @@ export const useTtsStore = defineStore('tts', () => {
     return firstSystem?.id ?? list[0].id;
   }
 
-  const settings = ref<TtsSettings>(initialSettings);
-  const presets = shallowRef<TtsHttpPreset[]>(initialLegacyPresets);
   const providers = shallowRef<TtsProvider[]>(initialProviders);
-  const activeProviderId = ref<string>(resolveInitialActiveProviderId(initialProviders, initialSettings));
+  const activeProviderId = ref<string>(resolveInitialActiveProviderId(initialProviders, settings.value));
   const voices = shallowRef<TtsVoiceInfo[]>([]);
   const voicesLoading = ref(false);
   const audioCacheBytes = ref(0);
   const audioCacheEntries = ref(0);
+  const dirtyCredentialIds = new Set<string>();
+  let credentialsGeneration = 0;
+
+  async function hydrateNativeCredentials(legacyApiKeys: Record<string, string>) {
+    if (!canUseNativeBridge()) return;
+    const currentGen = ++credentialsGeneration;
+    try {
+      const storedRaw = await invokeNativeCommand(null, 'tts_http_load_credentials') as Record<string, unknown> | null;
+      if (disposed || currentGen !== credentialsGeneration) return;
+      const merged: Record<string, string> = {};
+      if (storedRaw && typeof storedRaw === 'object' && !Array.isArray(storedRaw)) {
+        for (const [id, val] of Object.entries(storedRaw)) {
+          if (typeof val === 'string' && val.trim()) merged[id] = val.trim();
+        }
+      }
+      const hasLegacy = Object.keys(legacyApiKeys).length > 0;
+      for (const [id, val] of Object.entries(legacyApiKeys)) {
+        if (val) merged[id] = val;
+      }
+      // 保留用户在异步恢复完成前于当前会话新修改或清空的凭据
+      for (const item of [...providers.value, ...presets.value]) {
+        if (!dirtyCredentialIds.has(item.id)) continue;
+        if (item.apiKey) merged[item.id] = item.apiKey;
+        else delete merged[item.id];
+      }
+      const validIds = new Set([...providers.value.map(item => item.id), ...presets.value.map(item => item.id)]);
+      for (const id of Object.keys(merged)) {
+        if (!validIds.has(id)) delete merged[id];
+      }
+      providers.value = applyProviderApiKeys(providers.value, merged);
+      presets.value = applyPresetApiKeys(presets.value, merged);
+      if (hasLegacy) {
+        if (Object.keys(merged).length > 0) {
+          await invokeNativeCommand(null, 'tts_http_save_credentials', { apiKeys: merged });
+        } else {
+          await invokeNativeCommand(null, 'tts_http_clear_credentials');
+        }
+        if (disposed || currentGen !== credentialsGeneration) return;
+        stripStoredTtsHttpPresetSecrets();
+        stripStoredTtsProviderSecrets();
+      }
+    } catch {
+      // 原生凭据不可用时保留当前内存状态，并确保不残留明文密钥在本地存储
+      if (Object.keys(legacyApiKeys).length > 0) {
+        stripStoredTtsHttpPresetSecrets();
+        stripStoredTtsProviderSecrets();
+      }
+    }
+  }
+
+  let credentialsReady: Promise<void> = hydrateNativeCredentials({
+    ...initialStoredPresets.legacyApiKeys,
+    ...initialStoredProviders.legacyApiKeys
+  });
+
+  function persistNativeCredentials() {
+    if (!canUseNativeBridge()) return;
+    const apiKeys = {
+      ...extractPresetApiKeys(presets.value),
+      ...extractProviderApiKeys(providers.value)
+    };
+    const task = Object.keys(apiKeys).length > 0
+      ? invokeNativeCommand(null, 'tts_http_save_credentials', { apiKeys })
+      : invokeNativeCommand(null, 'tts_http_clear_credentials');
+    void task.catch(() => {
+      // 原生写盘失败时保留会话内存态，不阻断阅读
+    });
+  }
+
+  const handleStorageChange = (event: StorageEvent) => {
+    if (event.key !== null && event.key !== TTS_PRESETS_STORAGE_KEY && event.key !== TTS_PROVIDERS_STORAGE_KEY) return;
+    clearTtsHttpPresetApiKeysMemory();
+    clearTtsProviderApiKeysMemory();
+    dirtyCredentialIds.clear();
+    const reloadedPresets = readStoredTtsHttpPresets({ stripLegacy: !canUseNativeBridge() });
+    const reloadedProviders = readStoredTtsProviders({ stripLegacy: !canUseNativeBridge() });
+    presets.value = reloadedPresets.presets;
+    providers.value = reloadedProviders.providers
+      ? normalizeProviders(reloadedProviders.providers)
+      : writeTtsProviders(migrateLegacyToProviders(settings.value, reloadedPresets.presets));
+    credentialsReady = hydrateNativeCredentials({
+      ...reloadedPresets.legacyApiKeys,
+      ...reloadedProviders.legacyApiKeys
+    });
+  };
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', handleStorageChange);
+  }
 
   const chaptersCount = ref(0);
   // 重对象与高频缓存：绝不放入深度响应式
@@ -665,6 +764,10 @@ export const useTtsStore = defineStore('tts', () => {
     previewUtteranceId = '';
 
     try {
+      if (settings.value.engine === 'http') {
+        await credentialsReady;
+        if (token !== playbackToken || disposed) return;
+      }
       const activeEngine = await ensureEngine();
       if (token !== playbackToken || disposed) return;
       syncMetadata();
@@ -986,6 +1089,9 @@ export const useTtsStore = defineStore('tts', () => {
   async function refreshVoices() {
     voicesLoading.value = true;
     try {
+      if (settings.value.engine === 'http') {
+        await credentialsReady;
+      }
       const targetEngine = await ensureEngine();
       const prov = activeProvider.value?.type !== 'system' ? activeProvider.value : null;
       voices.value = await targetEngine.listVoices(settings.value, activePreset.value, prov);
@@ -1020,9 +1126,11 @@ export const useTtsStore = defineStore('tts', () => {
 
   async function saveProvider(provider: TtsProvider, options: { activate?: boolean } = {}) {
     const normalized = normalizeProvider(provider);
+    dirtyCredentialIds.add(normalized.id);
     const nextList = writeTtsProviders(upsertProviderInList(providers.value, normalized));
     providers.value = nextList;
     syncPresetsFromProviders(nextList);
+    persistNativeCredentials();
 
     const shouldActivate = options.activate === true || normalized.id === activeProviderId.value;
     if (shouldActivate) {
@@ -1035,12 +1143,14 @@ export const useTtsStore = defineStore('tts', () => {
     if (!source) return null;
     const copy = createDefaultProvider(source.type, {
       ...source,
-      id: `provider_${source.type}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      id: generateProviderId(source.type),
       name: `${source.name} 副本`
     });
+    dirtyCredentialIds.add(copy.id);
     const nextList = writeTtsProviders(upsertProviderInList(providers.value, copy));
     providers.value = nextList;
     syncPresetsFromProviders(nextList);
+    persistNativeCredentials();
     return copy;
   }
 
@@ -1048,10 +1158,12 @@ export const useTtsStore = defineStore('tts', () => {
     if (providers.value.length <= 1) return false;
     const target = providers.value.find(item => item.id === id);
     if (!target) return false;
+    dirtyCredentialIds.add(id);
     const nextList = writeTtsProviders(removeProviderFromList(providers.value, id));
     if (nextList.length === providers.value.length) return false;
     providers.value = nextList;
     syncPresetsFromProviders(nextList);
+    persistNativeCredentials();
 
     if (activeProviderId.value === id) {
       const fallback = nextList.find(item => item.type === 'system') ?? nextList[0];
@@ -1104,6 +1216,7 @@ export const useTtsStore = defineStore('tts', () => {
       });
       const nextList = writeTtsProviders(upsertProviderInList(providers.value, updatedProv));
       providers.value = nextList;
+      persistNativeCredentials();
     }
 
     if (prevVolume !== settings.value.volume) {
@@ -1151,6 +1264,7 @@ export const useTtsStore = defineStore('tts', () => {
     });
     const nextList = writeTtsProviders(upsertProviderInList(providers.value, resetSys));
     providers.value = nextList;
+    persistNativeCredentials();
     activeProviderId.value = resetSys.id;
 
     return updateSettings({
@@ -1166,17 +1280,20 @@ export const useTtsStore = defineStore('tts', () => {
   }
 
   function savePreset(preset: TtsHttpPreset) {
+    dirtyCredentialIds.add(preset.id);
     const nextPresets = writeTtsHttpPresets(upsertPresetInList(presets.value, preset));
     presets.value = nextPresets;
     const existing = providers.value.find(item => item.id === preset.id);
     const synced = legacyPresetToProvider(preset, existing?.rate ?? 1.0);
     providers.value = writeTtsProviders(upsertProviderInList(providers.value, existing ? { ...existing, ...synced, type: existing.type } : synced));
+    persistNativeCredentials();
     if (!settings.value.activePresetId) {
       settings.value = writeTtsSettings({ ...settings.value, activePresetId: preset.id });
     }
   }
 
   function deletePreset(id: string) {
+    dirtyCredentialIds.add(id);
     const next = removePresetFromList(presets.value, id);
     presets.value = writeTtsHttpPresets(next);
     if (providers.value.length > 1) {
@@ -1187,6 +1304,7 @@ export const useTtsStore = defineStore('tts', () => {
         if (fallback) activeProviderId.value = fallback.id;
       }
     }
+    persistNativeCredentials();
     if (settings.value.activePresetId === id) {
       settings.value = writeTtsSettings({ ...settings.value, activePresetId: next[0]?.id ?? null });
     }
@@ -1198,6 +1316,9 @@ export const useTtsStore = defineStore('tts', () => {
     }
     const textToSpeak = (sampleText ?? '').trim() || getDefaultPreviewText(target);
     const desiredKind: TtsSettings['engine'] = target.type === 'system' ? 'system' : 'http';
+    if (desiredKind === 'http') {
+      await credentialsReady;
+    }
     const prevKind = engineKind;
     let targetEngine: TtsEngineAdapter;
     if (engine && prevKind === desiredKind) {
@@ -1268,6 +1389,9 @@ export const useTtsStore = defineStore('tts', () => {
 
   onScopeDispose(() => {
     disposed = true;
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('storage', handleStorageChange);
+    }
     stopLifecycleListener();
     clearSleepTimer();
     clearBreakpointTimer();

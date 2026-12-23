@@ -31,6 +31,22 @@ import type {
 
 export const DEFAULT_SYSTEM_PROVIDER_ID = 'provider_system_default';
 
+/** 提供商 ID 使用 Web Crypto 加密随机源，避免可预测的 Math.random()。 */
+export function generateProviderId(type: TtsProviderType): string {
+  const prefix = type === 'system' ? 'provider_system' : `provider_${type}`;
+  if (typeof crypto !== 'undefined') {
+    if (typeof crypto.randomUUID === 'function') {
+      return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    }
+    if (typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(6);
+      crypto.getRandomValues(bytes);
+      return `${prefix}_${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
+    }
+  }
+  return `${prefix}_${Date.now().toString(36)}`;
+}
+
 export interface TtsVoiceOptionItem {
   value: string;
   label: string;
@@ -625,9 +641,7 @@ export function createDefaultProvider(
   const meta = getProviderCatalogItem(type);
   const id = typeof overrides.id === 'string' && overrides.id.trim()
     ? overrides.id.trim()
-    : (type === 'system' && !overrides.name
-      ? `provider_system_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
-      : `provider_${type}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`);
+    : generateProviderId(type);
 
   return normalizeProvider({
     id,
@@ -665,7 +679,7 @@ export function normalizeProvider(value: unknown): TtsProvider {
   const method: TtsHttpMethod = HTTP_METHODS.has(rawMethod) ? (rawMethod as TtsHttpMethod) : 'POST';
   const id = typeof source.id === 'string' && source.id.trim()
     ? source.id.trim()
-    : `provider_${type}_${Math.random().toString(36).slice(2, 9)}`;
+    : generateProviderId(type);
 
   const str = (key: string, fallback = '') => (typeof source[key] === 'string' ? (source[key] as string).trim() : fallback);
 
