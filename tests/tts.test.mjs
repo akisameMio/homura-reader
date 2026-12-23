@@ -12,11 +12,28 @@ import {
   normalizeHttpPreset,
   normalizeTtsSettings,
   removePresetFromList,
+  removeProviderFromList,
   renderHttpTtsRequest,
   TTS_BREAKPOINT_LIMIT,
   upsertBreakpointInList,
-  upsertPresetInList
+  upsertPresetInList,
+  upsertProviderInList
 } from '../src/services/ttsSettings.ts';
+import {
+  TTS_PROVIDER_CATALOG,
+  createDefaultProvider,
+  decodeProviderAudioResponse,
+  getDefaultPreviewText,
+  getProviderCatalogItem,
+  hexToBytes,
+  isProviderRemoteOnline,
+  migrateLegacyToProviders,
+  parseProviderVoiceListResponse,
+  renderProviderHttpRequest,
+  renderProviderVoiceListRequest,
+  summarizeProvider,
+  wrapPcm16AsWav
+} from '../src/services/ttsProviders.ts';
 import {
   createAudioBlobCache,
   formatTtsError,
@@ -232,4 +249,448 @@ test('ttsEngines: 内存音频缓存 LRU/字节上限回收与播放速率计算
   assert.equal(formatTtsError(new Error('network down')), 'network down');
   assert.equal(formatTtsError('出错了'), '出错了');
   assert.equal(formatTtsError(null), '朗读服务调用失败');
+});
+
+test('ttsProviders: 旧配置迁移、多系统卡片与保底防删空', () => {
+  assert.equal(TTS_PROVIDER_CATALOG.length, 16);
+  const legacySettings = normalizeTtsSettings({
+    engine: 'http',
+    voiceId: 'ja-JP',
+    rate: 1.35,
+    pitch: 1.1,
+    activePresetId: 'p1'
+  });
+  const legacyPresets = [
+    createDefaultHttpPreset({ id: 'p1', name: '旧 OpenAI', apiKey: 'sk-old' }),
+    createDefaultHttpPreset({ id: 'p2', name: '旧自定义', mode: 'custom', baseUrl: 'https://tts.local/say' })
+  ];
+  const migrated = migrateLegacyToProviders(legacySettings, legacyPresets);
+  assert.equal(migrated.length, 3);
+  assert.equal(migrated[0].type, 'system');
+  assert.equal(migrated[0].voiceId, 'ja-JP');
+  assert.equal(migrated[1].id, 'p1');
+  assert.equal(migrated[1].rate, 1.35);
+  assert.equal(migrated[2].type, 'custom');
+
+  // 支持多张系统 TTS 卡片，且禁止删空最后 1 张
+  const sys1 = createDefaultProvider('system', { id: 's1', name: '中文系统', rate: 1.0 });
+  const sys2 = createDefaultProvider('system', { id: 's2', name: '日语慢速', rate: 0.8 });
+  let list = upsertProviderInList([sys1], sys2);
+  assert.equal(list.length, 2);
+  list = removeProviderFromList(list, 's2');
+  assert.equal(list.length, 1);
+  list = removeProviderFromList(list, 's1');
+  assert.equal(list.length, 1);
+});
+
+test('ttsProviders: 10 家真实协议请求构造', () => {
+  assert.throws(() => renderProviderHttpRequest(createDefaultProvider('system'), 'hi'));
+
+  const openaiReq = renderProviderHttpRequest(
+    createDefaultProvider('openai', { apiKey: 'sk-o', voice: 'nova', model: 'gpt-4o-mini-tts' }),
+    '你好',
+    1.2
+  );
+  assert.equal(openaiReq.url, 'https://api.openai.com/v1/audio/speech');
+  assert.equal(openaiReq.headers.Authorization, 'Bearer sk-o');
+  assert.equal(JSON.parse(openaiReq.body).voice, 'nova');
+  assert.equal(openaiReq.responseMode, 'binary');
+
+  const geminiReq = renderProviderHttpRequest(
+    createDefaultProvider('gemini', { apiKey: 'gm-key', voice: 'Kore', model: 'gemini-2.5-flash-preview-tts' }),
+    'Hello'
+  );
+  assert.match(geminiReq.url, /models\/gemini-2\.5-flash-preview-tts:generateContent$/);
+  assert.equal(geminiReq.headers['x-goog-api-key'], 'gm-key');
+  assert.equal(geminiReq.responseMode, 'gemini-json');
+  assert.equal(geminiReq.speedAppliedInRequest, false);
+
+  const minimaxReq = renderProviderHttpRequest(
+    createDefaultProvider('minimax', { apiKey: 'mm-key', groupId: 'g123', voice: 'v-mm' }),
+    '测试',
+    1.1
+  );
+  assert.match(minimaxReq.url, /GroupId=g123/);
+  assert.equal(minimaxReq.responseMode, 'minimax-hex');
+
+  const qwenReq = renderProviderHttpRequest(
+    createDefaultProvider('qwen', { apiKey: 'qw-key', voice: 'Cherry' }),
+    '你好'
+  );
+  assert.equal(qwenReq.headers.Authorization, 'Bearer qw-key');
+  assert.equal(qwenReq.responseMode, 'qwen-json');
+
+  const elevenReq = renderProviderHttpRequest(
+    createDefaultProvider('elevenlabs', { apiKey: 'el-key', voice: 'voice 1', responseFormat: 'mp3_44100_128' }),
+    'Hi',
+    1.1
+  );
+  assert.match(elevenReq.url, /\/text-to-speech\/voice%201\?output_format=mp3_44100_128$/);
+  assert.equal(elevenReq.headers['xi-api-key'], 'el-key');
+
+  const fishReq = renderProviderHttpRequest(
+    createDefaultProvider('fish-audio', { apiKey: 'fa-key', voice: 'ref-9', model: 's1' }),
+    '鱼音',
+    1.3
+  );
+  assert.equal(fishReq.headers.model, 's1');
+  assert.equal(JSON.parse(fishReq.body).reference_id, 'ref-9');
+
+  const volcReq = renderProviderHttpRequest(
+    createDefaultProvider('volcengine', { apiKey: 'vt-key', appId: 'app-1', cluster: 'volcano_tts', voice: 'BV700' }),
+    '火山',
+    1.0
+  );
+  assert.equal(volcReq.headers.Authorization, 'Bearer;vt-key');
+  assert.equal(JSON.parse(volcReq.body).app.appid, 'app-1');
+  assert.equal(volcReq.responseMode, 'volcengine-json');
+
+  const stepReq = renderProviderHttpRequest(
+    createDefaultProvider('step', { apiKey: 'st-key', voice: 'cixingnansheng' }),
+    '阶跃',
+    1.0
+  );
+  assert.equal(stepReq.url, 'https://api.stepfun.com/v1/audio/speech');
+  assert.equal(stepReq.headers.Authorization, 'Bearer st-key');
+
+  const customReq = renderProviderHttpRequest(
+    createDefaultProvider('custom', {
+      baseUrl: 'https://tts.example/api',
+      apiKey: 'ck',
+      voice: 'cv',
+      bodyTemplate: '{"t":"{{text}}","k":"{{apiKey}}","v":"{{voice}}"}'
+    }),
+    'hi "there"'
+  );
+  assert.equal(customReq.responseMode, 'auto');
+  assert.deepEqual(JSON.parse(customReq.body), { t: 'hi "there"', k: 'ck', v: 'cv' });
+});
+
+test('ttsProviders: Gemini PCM→WAV、MiniMax Hex、火山 Base64 与 Qwen 解码', () => {
+  const pcm = new Uint8Array([1, 0, 2, 0, 3, 0, 4, 0]);
+  const wav = wrapPcm16AsWav(pcm, 24000, 1);
+  assert.equal(wav.byteLength, 44 + pcm.byteLength);
+  assert.equal(new TextDecoder().decode(wav.slice(0, 4)), 'RIFF');
+  assert.equal(new TextDecoder().decode(wav.slice(8, 12)), 'WAVE');
+  assert.equal(new DataView(wav.buffer).getUint32(24, true), 24000);
+
+  const geminiJson = new TextEncoder().encode(JSON.stringify({
+    candidates: [{
+      content: {
+        parts: [{
+          inlineData: {
+            mimeType: 'audio/L16;codec=pcm;rate=24000',
+            data: Buffer.from(pcm).toString('base64')
+          }
+        }]
+      }
+    }]
+  }));
+  const geminiDecoded = decodeProviderAudioResponse(geminiJson, 'application/json', 'gemini-json', 'wav');
+  assert.equal('bytes' in geminiDecoded, true);
+  assert.equal(geminiDecoded.contentType, 'audio/wav');
+  assert.equal(geminiDecoded.bytes.byteLength, 44 + pcm.byteLength);
+
+  assert.deepEqual(Array.from(hexToBytes('dead beef')), [0xde, 0xad, 0xbe, 0xef]);
+  const minimaxOk = new TextEncoder().encode(JSON.stringify({
+    base_resp: { status_code: 0, status_msg: 'ok' },
+    data: { audio: '49443303' }
+  }));
+  const minimaxDecoded = decodeProviderAudioResponse(minimaxOk, 'application/json', 'minimax-hex', 'mp3');
+  assert.equal('bytes' in minimaxDecoded, true);
+  assert.deepEqual(Array.from(minimaxDecoded.bytes), [0x49, 0x44, 0x33, 0x03]);
+
+  const minimaxErr = new TextEncoder().encode(JSON.stringify({
+    base_resp: { status_code: 1004, status_msg: 'invalid key' }
+  }));
+  assert.throws(() => decodeProviderAudioResponse(minimaxErr, 'application/json', 'minimax-hex', 'mp3'), /1004/);
+
+  const volcOk = new TextEncoder().encode(JSON.stringify({
+    code: 3000,
+    data: Buffer.from([1, 2, 3]).toString('base64')
+  }));
+  const volcDecoded = decodeProviderAudioResponse(volcOk, 'application/json', 'volcengine-json', 'mp3');
+  assert.equal('bytes' in volcDecoded, true);
+  assert.deepEqual(Array.from(volcDecoded.bytes), [1, 2, 3]);
+
+  const volcErr = new TextEncoder().encode(JSON.stringify({ code: 4001, message: 'bad token' }));
+  assert.throws(() => decodeProviderAudioResponse(volcErr, 'application/json', 'volcengine-json', 'mp3'), /4001/);
+
+  const qwenUrl = new TextEncoder().encode(JSON.stringify({
+    output: { audio: { url: 'https://dashscope.aliyuncs.com/audio/demo.wav' } }
+  }));
+  const qwenUrlDecoded = decodeProviderAudioResponse(qwenUrl, 'application/json', 'qwen-json', 'wav');
+  assert.equal('followUpUrl' in qwenUrlDecoded, true);
+  assert.equal(qwenUrlDecoded.followUpUrl, 'https://dashscope.aliyuncs.com/audio/demo.wav');
+
+  const qwenB64 = new TextEncoder().encode(JSON.stringify({
+    output: { audio: { data: Buffer.from([9, 8, 7]).toString('base64') } }
+  }));
+  const qwenB64Decoded = decodeProviderAudioResponse(qwenB64, 'application/json', 'qwen-json', 'wav');
+  assert.equal('bytes' in qwenB64Decoded, true);
+  assert.deepEqual(Array.from(qwenB64Decoded.bytes), [9, 8, 7]);
+});
+
+test('ttsProviders: 谷歌翻译、Azure、Google Cloud、GPT-SoVITS 协议与音色列表解析', () => {
+  // 谷歌翻译免 Key 公开接口 + 200 字安全截断
+  const gtProv = createDefaultProvider('google-translate', { voice: 'ja' });
+  assert.equal(isProviderRemoteOnline(gtProv), true);
+  assert.equal(getDefaultPreviewText(gtProv), 'こんにちは。これは朗読のテストです。');
+  const gtReq = renderProviderHttpRequest(gtProv, 'あ'.repeat(250));
+  assert.equal(gtReq.method, 'GET');
+  const gtUrl = new URL(gtReq.url);
+  assert.equal(gtUrl.searchParams.get('tl'), 'ja');
+  assert.equal(gtUrl.searchParams.get('q').length, 200);
+  assert.equal(gtReq.speedAppliedInRequest, false);
+
+  // 微软 Azure Speech 官方 REST SSML（XML 转义）+ 音色列表
+  const azProv = createDefaultProvider('azure', { apiKey: 'az-key', region: 'japaneast', voice: 'ja-JP-NanamiNeural' });
+  const azReq = renderProviderHttpRequest(azProv, 'A & B <tag>', 1.25);
+  assert.equal(azReq.url, 'https://japaneast.tts.speech.microsoft.com/cognitiveservices/v1');
+  assert.equal(azReq.headers['Ocp-Apim-Subscription-Key'], 'az-key');
+  assert.match(azReq.body, /xml:lang="ja-JP"/);
+  assert.match(azReq.body, /rate="\+25%"/);
+  assert.match(azReq.body, /A &amp; B &lt;tag&gt;/);
+  const azVoicesReq = renderProviderVoiceListRequest(azProv);
+  assert.equal(azVoicesReq.url, 'https://japaneast.tts.speech.microsoft.com/cognitiveservices/voices/list');
+  const azVoices = parseProviderVoiceListResponse('azure', JSON.stringify([
+    { ShortName: 'ja-JP-NanamiNeural', LocalName: '七海', Locale: 'ja-JP', Gender: 'Female' },
+    { ShortName: 'zh-CN-XiaoxiaoNeural', LocalName: '晓晓', Locale: 'zh-CN', Gender: 'Female' }
+  ]));
+  assert.equal(azVoices.length, 2);
+  assert.equal(azVoices[0].id, 'ja-JP-NanamiNeural');
+
+  // Google Cloud TTS 官方 REST + JSON Base64 解码 + 音色列表
+  const gcProv = createDefaultProvider('google-cloud', { apiKey: 'gc-key', voice: 'ja-JP-Neural2-B', responseFormat: 'MP3' });
+  const gcReq = renderProviderHttpRequest(gcProv, 'テスト', 1.1);
+  assert.equal(gcReq.url, 'https://texttospeech.googleapis.com/v1/text:synthesize');
+  assert.equal(gcReq.headers['X-Goog-Api-Key'], 'gc-key');
+  assert.equal(gcReq.responseMode, 'google-cloud-json');
+  const gcDecoded = decodeProviderAudioResponse(
+    new TextEncoder().encode(JSON.stringify({ audioContent: Buffer.from([4, 5, 6]).toString('base64') })),
+    'application/json',
+    'google-cloud-json',
+    'MP3'
+  );
+  assert.equal('bytes' in gcDecoded, true);
+  assert.deepEqual(Array.from(gcDecoded.bytes), [4, 5, 6]);
+  const gcVoices = parseProviderVoiceListResponse('google-cloud', JSON.stringify({
+    voices: [{ name: 'cmn-CN-Wavenet-A', languageCodes: ['cmn-CN'], ssmlGender: 'FEMALE' }]
+  }));
+  assert.equal(gcVoices[0].lang, 'cmn-CN');
+
+  // GPT-SoVITS 本地自托管（不弹在线隐私横幅）
+  const svProv = createDefaultProvider('gpt-sovits', { refAudioPath: '/tmp/ref.wav', promptText: 'hi', voice: 'ja' });
+  assert.equal(isProviderRemoteOnline(svProv), false);
+  const svReq = renderProviderHttpRequest(svProv, 'こんにちは', 1.0);
+  assert.equal(svReq.url, 'http://127.0.0.1:9880/tts');
+  assert.equal(JSON.parse(svReq.body).ref_audio_path, '/tmp/ref.wav');
+  assert.throws(() => renderProviderHttpRequest(createDefaultProvider('gpt-sovits'), 'hi'));
+});
+
+test('ttsProviders: 小米 MiMo 与 DeepSeek 官方协议请求构造和音频解码', () => {
+  // 小米 MiMo：chat/completions + assistant 正文 + 可选 user 风格提示 + chat-audio-json 解码
+  const mimoProv = createDefaultProvider('mimo', {
+    apiKey: 'mimo-key',
+    voice: '冰糖',
+    stylePrompt: '温柔轻声朗读',
+    responseFormat: 'mp3'
+  });
+  const mimoReq = renderProviderHttpRequest(mimoProv, '你好世界');
+  assert.equal(mimoReq.url, 'https://api.xiaomimimo.com/v1/chat/completions');
+  assert.equal(mimoReq.headers.Authorization, 'Bearer mimo-key');
+  assert.equal(mimoReq.responseMode, 'chat-audio-json');
+  assert.equal(mimoReq.speedAppliedInRequest, false);
+  const mimoBody = JSON.parse(mimoReq.body);
+  assert.equal(mimoBody.model, 'mimo-v2.5-tts');
+  assert.deepEqual(mimoBody.messages, [
+    { role: 'user', content: '温柔轻声朗读' },
+    { role: 'assistant', content: '你好世界' }
+  ]);
+  assert.deepEqual(mimoBody.audio, { format: 'mp3', voice: '冰糖' });
+
+  const mimoMp3 = decodeProviderAudioResponse(
+    new TextEncoder().encode(JSON.stringify({
+      choices: [{ message: { audio: { data: Buffer.from([10, 20, 30]).toString('base64') } } }]
+    })),
+    'application/json',
+    'chat-audio-json',
+    'mp3'
+  );
+  assert.equal('bytes' in mimoMp3, true);
+  assert.equal(mimoMp3.contentType, 'audio/mpeg');
+  assert.deepEqual(Array.from(mimoMp3.bytes), [10, 20, 30]);
+
+  const pcm = new Uint8Array([1, 0, 2, 0]);
+  const mimoPcm = decodeProviderAudioResponse(
+    new TextEncoder().encode(JSON.stringify({
+      choices: [{ message: { audio: { data: Buffer.from(pcm).toString('base64') } } }]
+    })),
+    'application/json',
+    'chat-audio-json',
+    'pcm16'
+  );
+  assert.equal('bytes' in mimoPcm, true);
+  assert.equal(mimoPcm.contentType, 'audio/wav');
+  assert.equal(mimoPcm.bytes.byteLength, 44 + pcm.byteLength);
+
+  // DeepSeek：/v1/tools/tts + voice_id + filter_markdown + binary pcm 自动封装 WAV
+  const dsProv = createDefaultProvider('deepseek', { apiKey: 'ds-key', voice: 'tide', responseFormat: 'wav' });
+  const dsReq = renderProviderHttpRequest(dsProv, '**Hello**');
+  assert.equal(dsReq.url, 'https://api.deepseek.com/v1/tools/tts');
+  assert.equal(dsReq.headers.Authorization, 'Bearer ds-key');
+  assert.equal(dsReq.responseMode, 'binary');
+  assert.equal(dsReq.speedAppliedInRequest, false);
+  assert.deepEqual(JSON.parse(dsReq.body), {
+    text: '**Hello**',
+    voice_id: 'tide',
+    format: 'wav',
+    filter_markdown: true
+  });
+
+  const dsPcmDecoded = decodeProviderAudioResponse(pcm, 'application/octet-stream', 'binary', 'pcm');
+  assert.equal('bytes' in dsPcmDecoded, true);
+  assert.equal(dsPcmDecoded.contentType, 'audio/wav');
+  assert.equal(dsPcmDecoded.bytes.byteLength, 44 + pcm.byteLength);
+});
+
+test('ttsProviders: 官方模型与音色预设目录、readable 摘要及 ElevenLabs 在线音色拉取', () => {
+  const openai = getProviderCatalogItem('openai');
+  assert.equal(openai.suggestedModels?.length, 3);
+  assert.equal(openai.suggestedVoices?.length, 13);
+  assert.ok(openai.suggestedVoices?.some(v => v.value === 'cedar'));
+  assert.ok(openai.suggestedVoices?.some(v => v.value === 'marin'));
+
+  const gemini = getProviderCatalogItem('gemini');
+  assert.equal(gemini.defaultModel, 'gemini-3.8-flash-tts');
+  assert.equal(gemini.suggestedModels?.length, 4);
+  assert.equal(gemini.suggestedVoices?.length, 30);
+
+  const minimax = getProviderCatalogItem('minimax');
+  assert.equal(minimax.defaultModel, 'speech-2.8-hd');
+  assert.equal(minimax.suggestedModels?.length, 6);
+  assert.equal(minimax.suggestedVoices?.length, 15);
+
+  const qwen = getProviderCatalogItem('qwen');
+  assert.equal(qwen.defaultModel, 'qwen3-tts-flash');
+  assert.equal(qwen.suggestedModels?.length, 3);
+  assert.equal(qwen.suggestedVoices?.length, 11);
+
+  const fish = getProviderCatalogItem('fish-audio');
+  assert.equal(fish.defaultModel, 's3-pro');
+  assert.equal(fish.suggestedModels?.length, 5);
+
+  const volc = getProviderCatalogItem('volcengine');
+  assert.equal(volc.suggestedVoices?.length, 16);
+
+  const step = getProviderCatalogItem('step');
+  assert.equal(step.suggestedModels?.length, 5);
+  assert.equal(step.suggestedVoices?.length, 15);
+
+  const mimo = getProviderCatalogItem('mimo');
+  assert.equal(mimo.suggestedModels?.length, 3);
+  assert.equal(mimo.suggestedVoices?.length, 9);
+
+  const deepseek = getProviderCatalogItem('deepseek');
+  assert.equal(deepseek.suggestedVoices?.length, 2);
+
+  const eleven = getProviderCatalogItem('elevenlabs');
+  assert.equal(eleven.supportsRemoteVoiceList, true);
+  assert.equal(eleven.suggestedModels?.length, 4);
+  assert.equal(eleven.suggestedVoices?.length, 7);
+
+  const elProv = createDefaultProvider('elevenlabs', {
+    apiKey: 'el-key',
+    baseUrl: 'https://api.elevenlabs.io/v1/text-to-speech/abc'
+  });
+  const elVoicesReq = renderProviderVoiceListRequest(elProv);
+  assert.equal(elVoicesReq.method, 'GET');
+  assert.equal(elVoicesReq.url, 'https://api.elevenlabs.io/v1/voices');
+  assert.equal(elVoicesReq.headers['xi-api-key'], 'el-key');
+
+  const elVoices = parseProviderVoiceListResponse('elevenlabs', JSON.stringify({
+    voices: [
+      { voice_id: 'v-zh', name: 'Lin', category: 'cloned', labels: { language: 'zh', gender: 'female' } },
+      { voice_id: 'v-en', name: 'Adam', category: 'premade', labels: { language: 'en', gender: 'male' } }
+    ]
+  }));
+  assert.equal(elVoices.length, 2);
+  assert.equal(elVoices[0].id, 'v-en');
+  assert.equal(elVoices[1].name, 'Lin · cloned · female');
+  assert.equal(elVoices[1].lang, 'zh');
+
+  assert.equal(
+    summarizeProvider(createDefaultProvider('azure', { voice: 'zh-CN-XiaoxiaoNeural' })),
+    '微软 Azure · 晓晓（女）'
+  );
+  assert.equal(
+    summarizeProvider(createDefaultProvider('openai', { voice: 'my-custom-voice' })),
+    'OpenAI · my-custom-voice'
+  );
+});
+
+test('ttsProviders: MiMo voicedesign 与 voiceclone 协议校验及摘要', () => {
+  // voicedesign：不得带 audio.voice，且必填音色描述（user 消息）
+  const designProv = createDefaultProvider('mimo', {
+    apiKey: 'mimo-key',
+    model: 'mimo-v2.5-tts-voicedesign',
+    voice: '冰糖',
+    stylePrompt: '清亮微甜的少女声',
+    responseFormat: 'mp3'
+  });
+  const designReq = renderProviderHttpRequest(designProv, '你好世界');
+  const designBody = JSON.parse(designReq.body);
+  assert.equal(designBody.model, 'mimo-v2.5-tts-voicedesign');
+  assert.deepEqual(designBody.audio, { format: 'mp3' });
+  assert.equal('voice' in designBody.audio, false);
+  assert.deepEqual(designBody.messages, [
+    { role: 'user', content: '清亮微甜的少女声' },
+    { role: 'assistant', content: '你好世界' }
+  ]);
+  assert.equal(summarizeProvider(designProv), '小米 MiMo · 捏音色');
+  assert.throws(
+    () => renderProviderHttpRequest(createDefaultProvider('mimo', {
+      apiKey: 'mimo-key',
+      model: 'mimo-v2.5-tts-voicedesign',
+      stylePrompt: '   '
+    }), '你好'),
+    /音色描述/
+  );
+
+  // voiceclone：audio.voice 必须是音频 Base64 Data URI
+  const dataUri = 'data:audio/mpeg;base64,SUQzAw==';
+  const cloneProv = createDefaultProvider('mimo', {
+    apiKey: 'mimo-key',
+    model: 'mimo-v2.5-tts-voiceclone',
+    voice: dataUri,
+    responseFormat: 'wav'
+  });
+  const cloneReq = renderProviderHttpRequest(cloneProv, '克隆测试');
+  const cloneBody = JSON.parse(cloneReq.body);
+  assert.deepEqual(cloneBody.audio, { format: 'wav', voice: dataUri });
+  assert.equal(summarizeProvider(cloneProv), '小米 MiMo · 音色复刻');
+  assert.throws(
+    () => renderProviderHttpRequest(createDefaultProvider('mimo', {
+      apiKey: 'mimo-key',
+      model: 'mimo-v2.5-tts-voiceclone',
+      voice: ''
+    }), '测试'),
+    /参考音频/
+  );
+  assert.throws(
+    () => renderProviderHttpRequest(createDefaultProvider('mimo', {
+      apiKey: 'mimo-key',
+      model: 'mimo-v2.5-tts-voiceclone',
+      voice: '冰糖'
+    }), '测试'),
+    /参考音频/
+  );
+
+  // 标准 mimo-v2.5-tts 若残留 Data URI，应回退默认音色
+  const standardFallbackReq = renderProviderHttpRequest(createDefaultProvider('mimo', {
+    apiKey: 'mimo-key',
+    model: 'mimo-v2.5-tts',
+    voice: dataUri
+  }), '回归标准');
+  assert.equal(JSON.parse(standardFallbackReq.body).audio.voice, 'mimo_default');
 });

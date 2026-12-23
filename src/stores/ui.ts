@@ -9,6 +9,7 @@ import { ref, shallowRef, computed } from 'vue';
 import { isAndroid } from '../services/platform.ts';
 import type { ReaderImagePreviewTarget } from '../services/readerImagePreview.ts';
 import type { ReaderFootnotePreview } from '../services/epubFootnotes.ts';
+import type { SettingsSection } from '../services/settingsSectionHistory.ts';
 
 const AUTO_HIDE_DELAY = 2200;
 
@@ -23,7 +24,8 @@ export const useUiStore = defineStore('ui', () => {
   const fontMenuFromSettings = ref(false);
   const fontMenuTab = ref<'cjk' | 'latin'>('cjk');
   const readerBookDetailOpen = ref(false);
-  const pendingReadingDefaultsTab = ref<'typography' | 'appearance' | 'tts' | null>(null);
+  const pendingReadingDefaultsTab = ref<'typography' | 'appearance' | null>(null);
+  const pendingSettingsSection = ref<SettingsSection | null>(null);
   const imagePreview = shallowRef<ReaderImagePreviewTarget | null>(null);
   const imagePreviewClosing = ref(false);
   const imagePreviewChromeMorph = ref<'idle' | 'opening' | 'closing'>('idle');
@@ -241,8 +243,7 @@ export const useUiStore = defineStore('ui', () => {
     closeReaderBookDetailHandler = handler;
   }
 
-  // 打开/关闭书籍时复位，避免抽屉状态残留到下一本
-  function requestReadingDefaults(tab: 'typography' | 'appearance' | 'tts') {
+  function clearDrawersForSettingsJump() {
     footnotePreview.value = null;
     fontMenuOpen.value = false;
     fontMenuFromSettings.value = false;
@@ -250,6 +251,10 @@ export const useUiStore = defineStore('ui', () => {
     tocOpen.value = false;
     ttsOpen.value = false;
     clearHideTimer();
+  }
+
+  function requestReadingDefaults(tab: 'typography' | 'appearance') {
+    clearDrawersForSettingsJump();
     pendingReadingDefaultsTab.value = tab;
   }
 
@@ -257,6 +262,17 @@ export const useUiStore = defineStore('ui', () => {
     const tab = pendingReadingDefaultsTab.value;
     pendingReadingDefaultsTab.value = null;
     return tab;
+  }
+
+  function requestSettingsSection(section: SettingsSection) {
+    clearDrawersForSettingsJump();
+    pendingSettingsSection.value = section;
+  }
+
+  function consumeSettingsSection() {
+    const section = pendingSettingsSection.value;
+    pendingSettingsSection.value = null;
+    return section;
   }
 
   function resetReaderUi() {
@@ -325,6 +341,9 @@ export const useUiStore = defineStore('ui', () => {
     pendingReadingDefaultsTab,
     requestReadingDefaults,
     consumeReadingDefaultsTab,
+    pendingSettingsSection,
+    requestSettingsSection,
+    consumeSettingsSection,
     openReaderBookDetail,
     closeReaderBookDetail,
     markReaderBookDetailClosed,

@@ -166,7 +166,7 @@
         </button>
       </div>
 
-      <div v-else-if="activeTab === 'appearance'" key="appearance" class="reading-tab-panel" role="tabpanel" aria-labelledby="settings-reading-tab-appearance">
+      <div v-else key="appearance" class="reading-tab-panel" role="tabpanel" aria-labelledby="settings-reading-tab-appearance">
         <section class="settings-detail-group" aria-labelledby="settings-reader-paper-heading">
           <h2 id="settings-reader-paper-heading">
             <MdIcon name="light_mode" :size="16" class="settings-group-icon" />
@@ -229,45 +229,6 @@
           {{ t('恢复外观默认') }}
         </button>
       </div>
-
-      <div v-else key="tts" class="reading-tab-panel" role="tabpanel" aria-labelledby="settings-reading-tab-tts">
-        <div class="settings-detail-hero reading-tts-hero">
-          <div class="reading-tts-hero-main">
-            <span class="reading-tts-hero-icon" aria-hidden="true">
-              <MdIcon name="headphones" :size="22" />
-            </span>
-            <div class="reading-tts-hero-copy">
-              <h2>{{ ttsEngineLabel }}</h2>
-              <p v-if="ttsVoiceSummary">{{ ttsVoiceSummary }}</p>
-              <div class="reading-tts-hero-pills">
-                <span class="reading-tts-pill">{{ formatFactor(tts.settings.rate) }}×</span>
-                <span class="reading-tts-pill">{{ formatFactor(tts.settings.pitch) }}×</span>
-                <span class="reading-tts-pill">{{ Math.round(tts.settings.volume * 100) }}%</span>
-              </div>
-            </div>
-          </div>
-          <div class="reading-tts-hero-actions">
-            <button
-              type="button"
-              class="md-filled-button reading-tts-preview-btn"
-              :disabled="ttsPreviewBusy"
-              @click="runHeroPreview"
-            >
-              <MdIcon name="volume_up" :size="18" />
-              <span>{{ t('试听') }}</span>
-            </button>
-          </div>
-          <p v-if="ttsPreviewError" class="reading-tts-hero-error" role="alert">{{ ttsPreviewError }}</p>
-        </div>
-
-        <div class="reading-tts-body">
-          <TtsSettingsContent settings-only />
-        </div>
-
-        <button type="button" class="settings-text-button reading-tts-reset" @click="tts.resetSettings()">
-          {{ t('恢复听书默认') }}
-        </button>
-      </div>
     </Transition>
   </div>
 </template>
@@ -276,14 +237,13 @@
 /* ============================================================================
    HOMURA · 阅读默认值二级页主体
    ----------------------------------------------------------------------------
-   承载「排版 / 外观 / 听书」三个板块内容，复用 TypographyPreviewCard、
-   SurfaceModePreview、BackgroundSettings、TransitionModePreview 与
-   TtsSettingsContent，保持与阅读器抽屉同源且互不干扰。
+   承载「排版 / 外观」两个板块内容，复用 TypographyPreviewCard、
+   SurfaceModePreview、BackgroundSettings 与 TransitionModePreview，
+   保持与阅读器抽屉同源且互不干扰。
    ========================================================================== */
 
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { useSettingsStore } from '../stores/settings.ts';
-import { useTtsStore } from '../stores/tts.ts';
 import { TRANSITION_OPTIONS } from '../stores/theme.ts';
 import { WEBTOON_FIT_LABELS } from '../stores/reader.ts';
 import { isAndroid } from '../services/platform.ts';
@@ -295,7 +255,6 @@ import {
 } from '../services/readerLayout.ts';
 import type { ImageEnhanceMode } from '../services/anime4kShaders.ts';
 import { IMAGE_ENHANCE_ENABLED, probeImageEnhanceSupport } from '../services/imageUpscaler.ts';
-import { formatTtsError } from '../services/ttsEngines.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import MdIcon from './MdIcon.vue';
 import MdInfoHint from './MdInfoHint.vue';
@@ -307,9 +266,8 @@ import TypographyPreviewCard from './TypographyPreviewCard.vue';
 import SurfaceModePreview from './SurfaceModePreview.vue';
 import BackgroundSettings from './BackgroundSettings.vue';
 import TransitionModePreview from './TransitionModePreview.vue';
-import TtsSettingsContent from './TtsSettingsContent.vue';
 
-export type ReadingDefaultsTab = 'typography' | 'appearance' | 'tts';
+export type ReadingDefaultsTab = 'typography' | 'appearance';
 
 defineProps<{
   activeTab: ReadingDefaultsTab;
@@ -321,7 +279,6 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const settings = useSettingsStore();
-const tts = useTtsStore();
 const readerDefaults = settings.readerDefaults;
 
 const isScrollDefault = computed(() => readerDefaults.direction === 'vertical');
@@ -384,39 +341,6 @@ const selectedImageEnhance = computed(() => {
   if (imageEnhanceOptions.value.some(opt => opt.value === current)) return current;
   return current === 'anime4k' && enhanceSupport.webgl2 ? 'cas' : 'off';
 });
-
-const ttsPreviewBusy = ref(false);
-const ttsPreviewError = ref('');
-
-const ttsEngineLabel = computed(() =>
-  tts.settings.engine === 'http' ? t('自定义 HTTP') : t('系统离线')
-);
-
-const ttsVoiceSummary = computed(() => {
-  if (tts.settings.engine === 'http') {
-    return tts.activePreset?.name || tts.activePreset?.baseUrl || '';
-  }
-  const matched = tts.voices.find(v => v.id === tts.settings.voiceId) ?? tts.voices[0];
-  if (!matched) return '';
-  return matched.lang ? `${matched.name} (${matched.lang})` : matched.name;
-});
-
-function formatFactor(val: number): string {
-  return Number(val || 1).toFixed(1);
-}
-
-async function runHeroPreview() {
-  if (ttsPreviewBusy.value) return;
-  ttsPreviewBusy.value = true;
-  ttsPreviewError.value = '';
-  try {
-    await tts.previewVoice();
-  } catch (err) {
-    ttsPreviewError.value = formatTtsError(err);
-  } finally {
-    ttsPreviewBusy.value = false;
-  }
-}
 </script>
 
 <style scoped>
@@ -568,120 +492,6 @@ button.settings-list-row {
   padding: 14px 16px;
 }
 
-.reading-tts-hero {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px 20px;
-  min-width: 0;
-  padding: var(--settings-detail-hero-padding, 24px);
-  margin-bottom: var(--settings-detail-group-gap, 22px);
-  border-radius: var(--settings-detail-hero-radius, 24px);
-  background: var(--md-surface);
-  color: var(--md-on-surface);
-}
-
-.reading-tts-hero-main {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-width: 0;
-  flex: 1 1 260px;
-}
-
-.reading-tts-hero-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
-}
-
-.reading-tts-hero-copy {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.reading-tts-hero-copy h2 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 650;
-  line-height: 1.25;
-}
-
-.reading-tts-hero-copy p {
-  margin: 0;
-  color: var(--md-on-surface-variant);
-  font-size: 12px;
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.reading-tts-hero-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 2px;
-}
-
-.reading-tts-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: var(--md-surface-low);
-  color: var(--md-on-surface-variant);
-  font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, monospace;
-  font-variant-numeric: tabular-nums;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.reading-tts-hero-actions {
-  flex: none;
-}
-
-.reading-tts-preview-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 40px;
-  padding: 0 18px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.reading-tts-hero-error {
-  flex: 1 0 100%;
-  margin: 0;
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: var(--md-error-container);
-  color: var(--md-on-error-container);
-  font-size: 12px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.reading-tts-body {
-  margin-bottom: var(--settings-detail-group-gap, 22px);
-}
-
-.reading-tts-reset {
-  margin-top: 0;
-}
-
 @media (hover: hover) and (pointer: fine) {
   button.settings-list-row:not([role="switch"]):hover {
     background: color-mix(in oklab, var(--md-primary) 4%, transparent);
@@ -692,20 +502,6 @@ button.settings-list-row {
   .reading-typography-hero :deep(.typography-preview-card) {
     padding: 14px;
     border-radius: 20px;
-  }
-
-  .reading-tts-hero {
-    padding: 18px;
-    border-radius: 20px;
-  }
-
-  .reading-tts-hero-actions {
-    width: 100%;
-  }
-
-  .reading-tts-preview-btn {
-    width: 100%;
-    justify-content: center;
   }
 
   .reading-transition-control {

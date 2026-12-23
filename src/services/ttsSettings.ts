@@ -11,12 +11,14 @@ import type {
   TtsHttpMethod,
   TtsHttpPreset,
   TtsHttpPresetMode,
+  TtsProvider,
   TtsRenderedHttpRequest,
   TtsSettings
 } from './ttsTypes.ts';
 
 export const TTS_SETTINGS_STORAGE_KEY = 'homura_tts_settings';
 export const TTS_PRESETS_STORAGE_KEY = 'homura_tts_http_presets';
+export const TTS_PROVIDERS_STORAGE_KEY = 'homura_tts_providers';
 export const TTS_BREAKPOINTS_STORAGE_KEY = 'homura_tts_breakpoints';
 
 export const TTS_RATE_MIN = 0.5;
@@ -45,6 +47,7 @@ const PRESET_MODES: ReadonlySet<string> = new Set(['openai', 'custom']);
 
 let settingsMemory: TtsSettings | null = null;
 let presetsMemory: TtsHttpPreset[] | null = null;
+let providersMemory: TtsProvider[] | null = null;
 let breakpointsMemory: TtsBreakpoint[] | null = null;
 
 export function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
@@ -69,7 +72,10 @@ export function normalizeTtsSettings(value: unknown): TtsSettings {
     preferRubyText: source.preferRubyText === true,
     activePresetId: typeof source.activePresetId === 'string' && source.activePresetId.trim()
       ? source.activePresetId.trim()
-      : null
+      : null,
+    ...(typeof source.activeProviderId === 'string' && source.activeProviderId.trim()
+      ? { activeProviderId: source.activeProviderId.trim() }
+      : {})
   };
 }
 
@@ -420,6 +426,47 @@ export function writeTtsHttpPresets(list: TtsHttpPreset[]): TtsHttpPreset[] {
     // 忽略配额异常
   }
   return normalized.map(item => ({ ...item }));
+}
+
+export function readRawTtsProviders(): unknown[] | null {
+  if (providersMemory) return providersMemory.map(item => ({ ...item }));
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(TTS_PROVIDERS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeTtsProviders(list: TtsProvider[]): TtsProvider[] {
+  providersMemory = list.map(item => ({ ...item }));
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(TTS_PROVIDERS_STORAGE_KEY, JSON.stringify(providersMemory));
+      providersMemory = null;
+    }
+  } catch {
+    // 忽略配额异常
+  }
+  return list.map(item => ({ ...item }));
+}
+
+export function upsertProviderInList(list: TtsProvider[], provider: TtsProvider): TtsProvider[] {
+  const idx = list.findIndex(item => item.id === provider.id);
+  if (idx < 0) return [...list, { ...provider }];
+  const next = list.slice();
+  next[idx] = { ...provider };
+  return next;
+}
+
+export function removeProviderFromList(list: TtsProvider[], id: string): TtsProvider[] {
+  // 禁止删空最后 1 张提供商卡片
+  if (list.length <= 1) return list.slice();
+  const next = list.filter(item => item.id !== id);
+  return next.length > 0 ? next : list.slice();
 }
 
 export function readTtsBreakpoints(): TtsBreakpoint[] {

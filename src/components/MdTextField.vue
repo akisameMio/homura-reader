@@ -11,6 +11,7 @@
         'is-disabled': disabled,
         'is-monospace': monospace,
         'is-tabular': tabularNums,
+        'is-multiline': multiline,
         'has-trailing': !!$slots.trailing,
         'has-suffix': !!suffix,
         'has-count': showCounter
@@ -27,13 +28,39 @@
           {{ charCount }} / {{ maxlength }}
         </span>
 
+        <textarea
+          v-if="multiline"
+          :id="resolvedId"
+          ref="inputEl"
+          class="md-tf-input md-tf-textarea"
+          :value="modelValue"
+          :name="name"
+          :rows="rows"
+          :placeholder="activePlaceholder"
+          :autocomplete="autocomplete"
+          :autocapitalize="autocapitalize"
+          :spellcheck="spellcheck"
+          :maxlength="maxlength"
+          :required="required"
+          :disabled="disabled"
+          :readonly="readonly"
+          :aria-invalid="hasError ? 'true' : undefined"
+          :aria-describedby="describedById"
+          @input="onInput"
+          @focus="onFocus"
+          @blur="onBlur"
+          @keydown="emit('keydown', $event)"
+        ></textarea>
+
         <input
+          v-else
           :id="resolvedId"
           ref="inputEl"
           class="md-tf-input"
           :value="modelValue"
           :type="type"
           :name="name"
+          :list="list"
           :placeholder="activePlaceholder"
           :autocomplete="autocomplete"
           :autocapitalize="autocapitalize"
@@ -55,7 +82,7 @@
           @keydown="emit('keydown', $event)"
         />
 
-        <span v-if="suffix" class="md-tf-suffix" aria-hidden="true">{{ suffix }}</span>
+        <span v-if="suffix && !multiline" class="md-tf-suffix" aria-hidden="true">{{ suffix }}</span>
       </label>
 
       <div v-if="$slots.trailing" class="md-tf-trailing">
@@ -100,6 +127,9 @@ const props = withDefaults(defineProps<{
   label?: string;
   type?: string;
   name?: string;
+  list?: string;
+  multiline?: boolean;
+  rows?: number;
   placeholder?: string;
   supportingText?: string;
   error?: string;
@@ -122,6 +152,8 @@ const props = withDefaults(defineProps<{
 }>(), {
   variant: 'filled',
   type: 'text',
+  multiline: false,
+  rows: 3,
   showCount: false,
   required: false,
   disabled: false,
@@ -144,10 +176,14 @@ const resolvedId = computed(() => props.id || fallbackId);
 const errorId = computed(() => `${resolvedId.value}-error`);
 const supportId = computed(() => `${resolvedId.value}-support`);
 
-const inputEl = shallowRef<HTMLInputElement | null>(null);
+const inputEl = shallowRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 const focused = ref(false);
 
-const stringValue = computed(() => String(props.modelValue ?? '').replace(/[\r\n]/g, ''));
+const stringValue = computed(() => (
+  props.multiline
+    ? String(props.modelValue ?? '')
+    : String(props.modelValue ?? '').replace(/[\r\n]/g, '')
+));
 const isPopulated = computed(() => stringValue.value.trim().length > 0);
 const isFloated = computed(() => focused.value || isPopulated.value);
 const hasError = computed(() => Boolean(props.error));
@@ -167,7 +203,7 @@ const activePlaceholder = computed(() => {
 });
 
 function onInput(event: Event) {
-  const target = event.target as HTMLInputElement;
+  const target = event.target as HTMLInputElement | HTMLTextAreaElement;
   emit('update:modelValue', target.value);
   emit('input', event);
 }
@@ -391,6 +427,38 @@ defineExpose({ focus, select, blur, el: inputEl });
 
 .md-tf-input:disabled {
   cursor: default;
+}
+
+/* Multiline textarea variant */
+.md-tf.is-multiline .md-tf-box {
+  height: auto;
+  min-height: 92px;
+  align-items: stretch;
+}
+
+.md-tf.is-multiline .md-tf-field {
+  height: auto;
+  align-items: flex-start;
+  padding-top: 26px;
+  padding-bottom: 10px;
+}
+
+.md-tf.is-multiline .md-tf-label {
+  top: 18px;
+  transform: none;
+}
+
+.md-tf.is-multiline.is-floated .md-tf-label {
+  top: 8px;
+}
+
+.md-tf.is-multiline .md-tf-textarea {
+  height: auto;
+  min-height: 54px;
+  align-self: stretch;
+  margin-bottom: 0;
+  line-height: 1.5;
+  resize: vertical;
 }
 
 /* Suffix & Trailing slot */

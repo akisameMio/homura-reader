@@ -215,6 +215,28 @@
         </div>
       </section>
       <div class="settings-row-tiles">
+        <section class="settings-card settings-tile settings-tts" aria-labelledby="settings-tts-title">
+          <div class="settings-tile-top">
+            <span class="settings-tile-icon" aria-hidden="true">
+              <MdIcon name="headphones" :size="18" />
+            </span>
+            <div class="settings-card-head-end">
+              <span class="settings-tile-meta">{{ ttsProviderCountText }}</span>
+              <button
+                type="button"
+                class="settings-card-open"
+                :aria-label="t('打开听书设置')"
+                @click="openSection('tts')"
+              >
+                <MdIcon name="chevron_right" :size="18" />
+              </button>
+            </div>
+          </div>
+          <h2 id="settings-tts-title" class="settings-tile-title">{{ t('听书') }}</h2>
+          <div class="settings-tile-foot">
+            <p class="settings-note settings-tts-summary">{{ ttsCardSummary }}</p>
+          </div>
+        </section>
         <section class="settings-card settings-tile settings-sync" aria-labelledby="settings-sync-title">
           <div class="settings-tile-top">
             <span class="settings-tile-icon" aria-hidden="true">
@@ -571,6 +593,14 @@
               :active-tab="readingTab"
               @open-font-picker="openFontPicker"
             />
+            <template v-else-if="activeSection === 'tts'">
+              <div class="settings-tts-body">
+                <TtsSettingsContent settings-only />
+              </div>
+              <button type="button" class="settings-text-button settings-tts-reset" @click="tts.resetSettings()">
+                {{ t('恢复听书默认') }}
+              </button>
+            </template>
             <template v-else-if="activeSection === 'storage'">
               <div class="settings-detail-hero settings-storage-hero">
                 <div class="settings-storage-hero-head">
@@ -1130,6 +1160,7 @@ import { LICENSE_PAGE_URL, REPOSITORY_URL } from '../services/updates.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useReaderStore } from '../stores/reader.ts';
 import { useSettingsStore } from '../stores/settings.ts';
+import { useTtsStore } from '../stores/tts.ts';
 import { useRuntimeLogStore } from '../stores/runtimeLogs.ts';
 import {
   DEFAULT_GLASS_CONFIG,
@@ -1168,6 +1199,7 @@ import SettingsSelectRow from './SettingsSelectRow.vue';
 import SettingsSliderCard from './SettingsSliderCard.vue';
 import SyncSettings from './SyncSettings.vue';
 import RuntimeLogsSettings from './RuntimeLogsSettings.vue';
+import TtsSettingsContent from './TtsSettingsContent.vue';
 import DesktopScrollbar from './DesktopScrollbar.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
@@ -1176,6 +1208,7 @@ const { t, locale, localeOptions, setLocale } = useI18n();
 const logoUrl = import.meta.env.BASE_URL + 'favicon.png';
 const shelf = useShelfStore();
 const settings = useSettingsStore();
+const tts = useTtsStore();
 const theme = useThemeStore();
 const { background: homeBackground } = useBackground(() => theme.homeBackground, () => theme.effectiveSurfaceMode === 'dark');
 const updates = useUpdateStore();
@@ -1211,8 +1244,7 @@ const activeSection = ref<SettingsSection | null>(null);
 const readingTab = ref<ReadingDefaultsTab>('typography');
 const readingTabOptions: { value: ReadingDefaultsTab; label: string }[] = [
   { value: 'typography', label: '排版' },
-  { value: 'appearance', label: '外观' },
-  { value: 'tts', label: '听书' }
+  { value: 'appearance', label: '外观' }
 ];
 const fontPickerOpen = ref(false);
 function selectReadingTab(tab: ReadingDefaultsTab) {
@@ -1426,6 +1458,12 @@ const storageTotalText = computed(() =>
   diskSegments.value ? formatBytes(diskSegments.value.totalBytes) : ''
 );
 const logTotalText = computed(() => t('{0} 条记录', { 0: runtimeLogs.entries.length }));
+const ttsProviderCountText = computed(() => t('{0} 个提供商', { 0: tts.providers.length }));
+const ttsCardSummary = computed(() => {
+  const providerName = tts.activeProvider?.name || t('系统 TTS');
+  const rate = Number(tts.settings.rate).toFixed(2).replace(/\.?0+$/, '');
+  return `${providerName} · ${rate}×`;
+});
 const syncStatusBadge = computed(() => {
   if (!sync.config.url) return t('暂无信息');
   return sync.enabled ? t('同步已启用') : t('已暂停');
@@ -1790,7 +1828,28 @@ function openReadingDefaults(tab: ReadingDefaultsTab = 'typography') {
   enterSection('reading', false, tab);
 }
 
-defineExpose({ dismissBack, canUsePredictiveBack, onPredictiveBack, leaveDetail, openReadingDefaults });
+function openDirectSection(section: SettingsSection) {
+  closeGlassDialog();
+  closeFontPicker();
+  closeDataAction();
+  if (activeSection.value === section) return;
+  const currentSubPage = readSettingsSection(window.history.state);
+  try {
+    const nextState = { ...window.history.state, homuraSettings: true, subPage: section };
+    if (currentSubPage) window.history.replaceState(nextState, '');
+    else window.history.pushState(nextState, '');
+  } catch (error) {
+    console.warn('[HOMURA] 写入设置详情历史失败', error);
+    return;
+  }
+  selectBack.value?.();
+  motion?.destroy();
+  motion = null;
+  returningDetail.value = false;
+  enterSection(section, false);
+}
+
+defineExpose({ dismissBack, canUsePredictiveBack, onPredictiveBack, leaveDetail, openReadingDefaults, openDirectSection });
 
 function selectSurfaceMode(value: string, event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -2201,7 +2260,7 @@ html[data-android-webview] .settings-transition-clip > .settings-page {
 
 .settings-row-tiles {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   align-items: stretch;
 }
@@ -2976,7 +3035,6 @@ html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .settings-language,
   .settings-about {
     grid-column: 1 / -1;
     min-height: 0;
@@ -3132,7 +3190,6 @@ html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])
 
   html:not([data-surface-material="frosted"]) .settings-card:has(.settings-card-open):hover {
     background: color-mix(in oklab, var(--md-surface) 96%, var(--md-primary));
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-primary) 20%, var(--md-outline-variant));
   }
 
   .settings-card:has(.settings-card-open):hover .settings-card-open .md3-icon {
@@ -3261,6 +3318,18 @@ html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])
 
 .settings-detail-group {
   margin-bottom: var(--settings-detail-group-gap);
+}
+
+.settings-tts-summary {
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-tts-body {
+  margin-bottom: var(--settings-detail-group-gap);
+}
+
+.settings-tts-reset {
+  margin-top: 0;
 }
 
 .settings-detail-group > :is(.settings-list, .settings-slider-card) + :is(.settings-list, .settings-slider-card) {

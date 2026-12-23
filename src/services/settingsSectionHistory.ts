@@ -1,5 +1,5 @@
 export const sectionTitles = {
-  appearance: '外观', reading: '阅读默认值', storage: '存储与数据', sync: 'WebDAV 同步',
+  appearance: '外观', reading: '阅读默认值', tts: '听书', storage: '存储与数据', sync: 'WebDAV 同步',
   about: '关于 HOMURA', import: '导入偏好', debug: '调试', logs: '运行日志'
 };
 

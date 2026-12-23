@@ -624,7 +624,6 @@
     @media (hover: hover) and (pointer: fine) {
       html[data-surface-material="frosted"] .settings-card:has(.settings-card-open):hover {
         background: color-mix(in oklab, var(--md-glass-surface) 92%, var(--md-primary));
-        box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-primary) 24%, var(--md-glass-border));
       }
     }
 
@@ -645,7 +644,9 @@
       .settings-slider-card,
       .background-settings:not(.is-quick),
       .sync-card,
-      .dav-browser
+      .dav-browser,
+      .tts-provider-card:not(.is-selected),
+      .tts-card
     ) {
       background: var(--md-glass-surface);
       -webkit-backdrop-filter: var(--md-glass-blur);

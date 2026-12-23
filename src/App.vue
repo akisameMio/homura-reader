@@ -957,18 +957,7 @@ async function loadReaderBook(coverSource, { replaceCurrent = false } = {}) {
   }
 }
 
-async function openReadingDefaultsFromReader(tab) {
-  if (bookDetailRef.value?.leaveDetail(() => void openReadingDefaultsFromReader(tab))) return;
-  if (collectionDetailRef.value?.leaveDetail(() => void openReadingDefaultsFromReader(tab))) return;
-  activeNav.value = 'settings';
-  await nextTick();
-  settingsViewRef.value?.openReadingDefaults?.(tab);
-}
-
-watch(() => ui.pendingReadingDefaultsTab, async pending => {
-  if (!pending) return;
-  const tab = ui.consumeReadingDefaultsTab();
-  if (!tab) return;
+function resetReaderForSettingsJump() {
   readerOpenController?.abort();
   clearLoadingGuard();
   if (ui.readerBookDetailOpen) bookDetailRef.value?.closeFromReader(true);
@@ -981,8 +970,40 @@ watch(() => ui.pendingReadingDefaultsTab, async pending => {
   readerErrorRevealed.value = false;
   if (reader.currentBook || reader.openingBook) reader.closeReader();
   else reader.clearOpenError();
+}
+
+async function openReadingDefaultsFromReader(tab) {
+  if (bookDetailRef.value?.leaveDetail(() => void openReadingDefaultsFromReader(tab))) return;
+  if (collectionDetailRef.value?.leaveDetail(() => void openReadingDefaultsFromReader(tab))) return;
+  activeNav.value = 'settings';
+  await nextTick();
+  settingsViewRef.value?.openReadingDefaults?.(tab);
+}
+
+async function openSettingsSectionFromReader(section) {
+  if (bookDetailRef.value?.leaveDetail(() => void openSettingsSectionFromReader(section))) return;
+  if (collectionDetailRef.value?.leaveDetail(() => void openSettingsSectionFromReader(section))) return;
+  activeNav.value = 'settings';
+  await nextTick();
+  settingsViewRef.value?.openDirectSection?.(section);
+}
+
+watch(() => ui.pendingReadingDefaultsTab, async pending => {
+  if (!pending) return;
+  const tab = ui.consumeReadingDefaultsTab();
+  if (!tab) return;
+  resetReaderForSettingsJump();
   await nextTick();
   await openReadingDefaultsFromReader(tab);
+});
+
+watch(() => ui.pendingSettingsSection, async pending => {
+  if (!pending) return;
+  const section = ui.consumeSettingsSection();
+  if (!section) return;
+  resetReaderForSettingsJump();
+  await nextTick();
+  await openSettingsSectionFromReader(section);
 });
 
 function retryReaderOpen() {

@@ -516,6 +516,7 @@ html[data-surface-material="frosted"] .md-reader-sheet .reader-drawer-tabs {
   --md-segmented-bg: var(--md-glass-sheet-card);
 }
 html[data-surface-material="frosted"] .md-reader-sheet :is(
+  .md-mobile-sheet-card,
   .reader-settings-card,
   .bg-quick-card,
   .reader-toc-card,
@@ -528,6 +529,7 @@ html[data-surface-material="frosted"] .md-reader-sheet :is(
   --md-range-halo: transparent;
 }
 html[data-surface-material="frosted"] .md-reader-sheet :is(
+  .md-mobile-sheet-card,
   .reader-settings-card,
   .reader-toc-card,
   .reader-font-default,
@@ -555,6 +557,7 @@ html[data-surface-material="frosted"] .md-mobile-sheet .md-filter-chip {
   --md-filter-chip-bg: var(--md-glass-control);
 }
 html[data-surface-material="frosted"] .md-reader-sheet :is(
+  .md-segmented,
   .reader-settings-segment,
   .reader-settings-segment-row
 ) {

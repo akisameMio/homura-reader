@@ -13,6 +13,12 @@
 
 import { base64ToBytes, canUseNativeBridge } from './nativeRuntime.ts';
 import { isAndroid } from './platform.ts';
+import {
+  decodeProviderAudioResponse,
+  parseProviderVoiceListResponse,
+  renderProviderHttpRequest,
+  renderProviderVoiceListRequest
+} from './ttsProviders.ts';
 import { clampNumber, renderHttpTtsRequest, TTS_PITCH_MAX, TTS_PITCH_MIN, TTS_RATE_MAX, TTS_RATE_MIN, TTS_VOLUME_MAX, TTS_VOLUME_MIN } from './ttsSettings.ts';
 import type {
   TtsAndroidMediaBridge,
@@ -24,12 +30,14 @@ import type {
   TtsMediaAction,
   TtsMetadataPayload,
   TtsPlaybackStatePayload,
+  TtsProvider,
+  TtsRenderedHttpRequest,
   TtsSettings,
   TtsSpeakOptions,
   TtsVoiceInfo
 } from './ttsTypes.ts';
 
-export const TTS_AUDIO_CACHE_MAX_ENTRIES = 3;
+export const TTS_AUDIO_CACHE_MAX_ENTRIES = 6;
 export const TTS_AUDIO_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 
 const WEB_SPEECH_VOICES_TIMEOUT_MS = 1_500;
@@ -831,25 +839,22 @@ class HttpTtsEngine implements TtsEngineAdapter {
     };
   }
 
-  async listVoices(_settings?: TtsSettings, preset?: TtsHttpPreset | null): Promise<TtsVoiceInfo[]> {
-    if (!preset?.voice) return [];
+  async listVoices(_settings?: TtsSettings, preset?: TtsHttpPreset | null, provider?: TtsProvider | null): Promise<TtsVoiceInfo[]> {
+    const voice = provider?.voice || preset?.voice || '';
+    if (!voice) return [];
     return [{
-      id: preset.voice,
-      name: preset.voice,
+      id: voice,
+      name: voice,
       lang: '',
       local: false
     }];
   }
 
-  private async synthesizeAudio(
-    text: string,
-    settings: TtsSettings,
-    preset: TtsHttpPreset,
+  private async fetchRawBytes(
+    req: { url: string; method: string; headers: Record<string, string>; body: string | null; timeoutMs: number },
     signal?: AbortSignal
-  ): Promise<{ item: AudioCacheItem; speedAppliedInRequest: boolean }> {
-    const req = renderHttpTtsRequest(preset, text, settings.rate);
+  ): Promise<{ bytes: Uint8Array; contentType: string }> {
     const core = getTauriCore();
-
     if (core && canUseNativeBridge()) {
       const response = await core.invoke('tts_http_synthesize', {
         args: {
@@ -864,13 +869,9 @@ class HttpTtsEngine implements TtsEngineAdapter {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       const b64 = response?.audioBase64 || '';
       if (!b64) throw new Error('HTTP TTS 未返回音频数据');
-      const bytes = base64ToBytes(b64);
-      const mime = response?.contentType || 'audio/mpeg';
-      const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], { type: mime });
-      const url = URL.createObjectURL(blob);
       return {
-        item: { url, size: blob.size, contentType: mime },
-        speedAppliedInRequest: req.speedAppliedInRequest
+        bytes: base64ToBytes(b64),
+        contentType: response?.contentType || 'audio/mpeg'
       };
     }
 
@@ -889,13 +890,12 @@ class HttpTtsEngine implements TtsEngineAdapter {
         const errText = (await res.text().catch(() => '')).slice(0, 240);
         throw new Error(`HTTP TTS 请求失败（${res.status}）${errText ? `：${errText}` : ''}`);
       }
-      const blob = await res.blob();
-      if (blob.size <= 0) throw new Error('HTTP TTS 返回了空音频');
-      if (blob.size > 20 * 1024 * 1024) throw new Error('HTTP TTS 音频超出 20 MiB 限制');
-      const url = URL.createObjectURL(blob);
+      const buffer = await res.arrayBuffer();
+      if (buffer.byteLength <= 0) throw new Error('HTTP TTS 返回了空音频');
+      if (buffer.byteLength > 20 * 1024 * 1024) throw new Error('HTTP TTS 音频超出 20 MiB 限制');
       return {
-        item: { url, size: blob.size, contentType: blob.type || 'audio/mpeg' },
-        speedAppliedInRequest: req.speedAppliedInRequest
+        bytes: new Uint8Array(buffer),
+        contentType: res.headers.get('content-type') || 'audio/mpeg'
       };
     } finally {
       clearTimeout(timeoutTimer);
@@ -903,10 +903,72 @@ class HttpTtsEngine implements TtsEngineAdapter {
     }
   }
 
-  async prefetch(cacheKey: string, text: string, settings: TtsSettings, preset?: TtsHttpPreset | null): Promise<void> {
-    if (!cacheKey || !preset || !text.trim()) return;
+  private renderRequest(
+    text: string,
+    settings: TtsSettings,
+    preset?: TtsHttpPreset | null,
+    provider?: TtsProvider | null
+  ): TtsRenderedHttpRequest {
+    if (provider && provider.type !== 'system') {
+      return renderProviderHttpRequest(provider, text, settings.rate);
+    }
+    if (!preset) {
+      throw new Error('请先在听书设置中配置并选择一个语音提供商');
+    }
+    return renderHttpTtsRequest(preset, text, settings.rate);
+  }
+
+  private async synthesizeAudio(
+    text: string,
+    settings: TtsSettings,
+    preset?: TtsHttpPreset | null,
+    provider?: TtsProvider | null,
+    signal?: AbortSignal
+  ): Promise<{ item: AudioCacheItem; speedAppliedInRequest: boolean }> {
+    const req = this.renderRequest(text, settings, preset, provider);
+    const raw = await this.fetchRawBytes(req, signal);
+    const decoded = decodeProviderAudioResponse(
+      raw.bytes,
+      raw.contentType,
+      req.responseMode ?? 'binary',
+      req.preferredFormat ?? 'mp3'
+    );
+
+    let finalBytes: Uint8Array;
+    let finalMime: string;
+    if ('followUpUrl' in decoded) {
+      const follow = await this.fetchRawBytes(
+        { url: decoded.followUpUrl, method: 'GET', headers: {}, body: null, timeoutMs: req.timeoutMs },
+        signal
+      );
+      finalBytes = follow.bytes;
+      finalMime = follow.contentType || 'audio/wav';
+    } else {
+      finalBytes = decoded.bytes;
+      finalMime = decoded.contentType;
+    }
+
+    if (finalBytes.byteLength <= 0) throw new Error('HTTP TTS 返回了空音频');
+    if (finalBytes.byteLength > 20 * 1024 * 1024) throw new Error('HTTP TTS 音频超出 20 MiB 限制');
+    const arrayBuffer = finalBytes.buffer.slice(finalBytes.byteOffset, finalBytes.byteOffset + finalBytes.byteLength) as ArrayBuffer;
+    const blob = new Blob([arrayBuffer], { type: finalMime });
+    const url = URL.createObjectURL(blob);
+    return {
+      item: { url, size: blob.size, contentType: finalMime },
+      speedAppliedInRequest: req.speedAppliedInRequest
+    };
+  }
+
+  async prefetch(
+    cacheKey: string,
+    text: string,
+    settings: TtsSettings,
+    preset?: TtsHttpPreset | null,
+    provider?: TtsProvider | null
+  ): Promise<void> {
+    if (!cacheKey || (!preset && !provider) || !text.trim()) return;
     if (this.cache.has(cacheKey) || this.inflightPrefetch.has(cacheKey)) return;
-    const task = this.synthesizeAudio(text, settings, preset)
+    const task = this.synthesizeAudio(text, settings, preset, provider)
       .then(({ item }) => {
         this.cache.set(cacheKey, item);
         return item;
@@ -921,8 +983,9 @@ class HttpTtsEngine implements TtsEngineAdapter {
 
   async speak(options: TtsSpeakOptions): Promise<void> {
     const preset = options.preset;
-    if (!preset) {
-      throw new Error('请先在听书设置中配置并选择一个 HTTP TTS 预设');
+    const provider = options.provider;
+    if (!preset && (!provider || provider.type === 'system')) {
+      throw new Error('请先在听书设置中配置并选择一个语音提供商');
     }
     this.bindMediaSession();
     if (isAndroid) {
@@ -950,13 +1013,13 @@ class HttpTtsEngine implements TtsEngineAdapter {
         entry = (await this.inflightPrefetch.get(cacheKey)) ?? undefined;
       }
       if (entry) {
-        const rendered = renderHttpTtsRequest(preset, options.text, options.settings.rate);
+        const rendered = this.renderRequest(options.text, options.settings, preset, provider);
         speedAppliedInRequest = rendered.speedAppliedInRequest;
       }
     }
 
     if (!entry) {
-      const synthesized = await this.synthesizeAudio(options.text, options.settings, preset, controller.signal);
+      const synthesized = await this.synthesizeAudio(options.text, options.settings, preset, provider, controller.signal);
       entry = synthesized.item;
       speedAppliedInRequest = synthesized.speedAppliedInRequest;
       if (cacheKey) this.cache.set(cacheKey, entry);
@@ -1043,10 +1106,65 @@ class HttpTtsEngine implements TtsEngineAdapter {
     if (isAndroid) await this.bridge.setPlaybackState(payload);
   }
 
+  clearCache(): void {
+    this.cache.clear();
+  }
+
+  getCacheStats(): { entries: number; bytes: number } {
+    return {
+      entries: this.cache.size,
+      bytes: this.cache.totalBytes
+    };
+  }
+
   async dispose(): Promise<void> {
     await this.stop();
     this.audio = null;
   }
+}
+
+/** 在线拉取 Azure Speech / Google Cloud / ElevenLabs 官方音色列表（Tauri 走 Rust 代理，Web 走 fetch）。 */
+export async function fetchProviderRemoteVoices(provider: TtsProvider): Promise<TtsVoiceInfo[]> {
+  if (provider.type !== 'azure' && provider.type !== 'google-cloud' && provider.type !== 'elevenlabs') {
+    throw new Error('当前提供商不支持在线拉取音色列表');
+  }
+  const req = renderProviderVoiceListRequest(provider);
+  const core = getTauriCore();
+  let jsonText = '';
+
+  if (core && canUseNativeBridge()) {
+    const response = await core.invoke('tts_http_synthesize', {
+      args: {
+        url: req.url,
+        method: req.method,
+        headers: req.headers,
+        body: req.body,
+        timeoutMs: req.timeoutMs
+      }
+    }) as { audioBase64?: string } | null;
+    const b64 = response?.audioBase64 || '';
+    if (!b64) throw new Error('音色列表返回为空');
+    jsonText = new TextDecoder('utf-8').decode(base64ToBytes(b64));
+  } else {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), req.timeoutMs);
+    try {
+      const res = await fetch(req.url, {
+        method: req.method,
+        headers: req.headers,
+        signal: controller.signal
+      });
+      if (!res.ok) {
+        const errText = (await res.text().catch(() => '')).slice(0, 240);
+        throw new Error(`拉取音色列表失败（${res.status}）${errText ? `：${errText}` : ''}`);
+      }
+      jsonText = await res.text();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return parseProviderVoiceListResponse(provider.type, jsonText);
 }
 
 export function createTtsEngine(kind: TtsEngineKind, options: TtsEngineCreateOptions): TtsEngineAdapter {

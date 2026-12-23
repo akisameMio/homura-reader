@@ -13,6 +13,34 @@ export type TtsSleepTimerMode = 'off' | '15m' | '30m' | '60m' | 'chapter';
 
 export type TtsHttpPresetMode = 'openai' | 'custom';
 
+export type TtsProviderType =
+  | 'system'
+  | 'google-translate'
+  | 'azure'
+  | 'google-cloud'
+  | 'gpt-sovits'
+  | 'openai'
+  | 'gemini'
+  | 'minimax'
+  | 'qwen'
+  | 'elevenlabs'
+  | 'fish-audio'
+  | 'volcengine'
+  | 'step'
+  | 'mimo'
+  | 'deepseek'
+  | 'custom';
+
+export type TtsHttpResponseMode =
+  | 'binary'
+  | 'gemini-json'
+  | 'google-cloud-json'
+  | 'chat-audio-json'
+  | 'minimax-hex'
+  | 'qwen-json'
+  | 'volcengine-json'
+  | 'auto';
+
 export type TtsHttpMethod = 'GET' | 'POST' | 'PUT';
 
 export type TtsMediaAction = 'play' | 'pause' | 'toggle' | 'next' | 'prev' | 'stop';
@@ -43,6 +71,32 @@ export interface TtsHttpPreset {
   timeoutMs: number;
 }
 
+export interface TtsProvider {
+  id: string;
+  type: TtsProviderType;
+  name: string;
+  rate: number;
+  pitch: number;
+  voiceId: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  voice: string;
+  responseFormat: string;
+  groupId: string;
+  appId: string;
+  cluster: string;
+  region: string;
+  refAudioPath: string;
+  promptText: string;
+  promptLang: string;
+  stylePrompt: string;
+  method: TtsHttpMethod;
+  headersJson: string;
+  bodyTemplate: string;
+  timeoutMs: number;
+}
+
 export interface TtsSettings {
   engine: TtsEngineKind;
   voiceId: string;
@@ -51,6 +105,7 @@ export interface TtsSettings {
   volume: number;
   preferRubyText: boolean;
   activePresetId: string | null;
+  activeProviderId?: string | null;
 }
 
 export interface TtsSegment {
@@ -99,6 +154,7 @@ export interface TtsSpeakOptions {
   text: string;
   settings: TtsSettings;
   preset?: TtsHttpPreset | null;
+  provider?: TtsProvider | null;
   cacheKey?: string;
   /** Android / 媒体会话同步的标题元信息（HTTP 引擎与系统引擎共用） */
   metadata?: TtsMetadataPayload;
@@ -116,20 +172,30 @@ export interface TtsRenderedHttpRequest {
   timeoutMs: number;
   /** body 或 url 中是否已显式写入语速参数（决定 HTMLAudioElement 是否只需保留 1.0x） */
   speedAppliedInRequest: boolean;
+  responseMode?: TtsHttpResponseMode;
+  preferredFormat?: string;
 }
 
 export interface TtsEngineAdapter {
   readonly kind: TtsEngineKind;
   init(): Promise<{ ready: boolean; backend?: string; supportsPitch?: boolean; supportsPause?: boolean }>;
-  listVoices(settings?: TtsSettings, preset?: TtsHttpPreset | null): Promise<TtsVoiceInfo[]>;
+  listVoices(settings?: TtsSettings, preset?: TtsHttpPreset | null, provider?: TtsProvider | null): Promise<TtsVoiceInfo[]>;
   speak(options: TtsSpeakOptions): Promise<void>;
   pause(): Promise<void>;
   resume(): Promise<void>;
   stop(): Promise<void>;
-  prefetch?(cacheKey: string, text: string, settings: TtsSettings, preset?: TtsHttpPreset | null): Promise<void>;
+  prefetch?(
+    cacheKey: string,
+    text: string,
+    settings: TtsSettings,
+    preset?: TtsHttpPreset | null,
+    provider?: TtsProvider | null
+  ): Promise<void>;
   setVolume?(volume: number): void;
   updateMetadata?(payload: TtsMetadataPayload): Promise<void>;
   setPlaybackState?(payload: TtsPlaybackStatePayload): Promise<void>;
+  clearCache?(): void;
+  getCacheStats?(): { entries: number; bytes: number };
   dispose(): Promise<void>;
 }
 

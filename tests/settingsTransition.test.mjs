@@ -175,6 +175,7 @@ test('减少动态效果或 WebView 无裁切支持时直接落地', async () =>
 
 test('只从 HOMURA 设置详情历史条目读取已知页面', () => {
   assert.equal(readSettingsSection({ homuraSettings: true, subPage: 'storage' }), 'storage');
+  assert.equal(readSettingsSection({ homuraSettings: true, subPage: 'tts' }), 'tts');
   for (const state of [null, {}, { subPage: 'storage' }, { homuraSettings: true, subPage: 'toString' },
     { homuraSettings: true, subPage: 'unknown' }, { homuraSettings: true, subPage: 1 }]) {
     assert.equal(readSettingsSection(state), null);
