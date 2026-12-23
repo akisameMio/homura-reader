@@ -501,8 +501,11 @@ function syncDraftFromPreset(preset: TtsHttpPreset | null) {
 }
 
 watch(() => tts.activePreset, preset => {
-  if (preset && preset.id !== draft.id) {
+  if (!preset) return;
+  if (preset.id !== draft.id) {
     syncDraftFromPreset(preset);
+  } else if (!draft.apiKey && preset.apiKey) {
+    draft.apiKey = preset.apiKey;
   }
 });
 

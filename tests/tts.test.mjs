@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { JSDOM } from 'jsdom';
+import { createPinia, disposePinia, setActivePinia } from 'pinia';
 import {
   extractChapterSegments,
   findSegmentByTextPrefix,
@@ -7,15 +10,19 @@ import {
   normalizeReadableText
 } from '../src/services/ttsText.ts';
 import {
+  clearTtsHttpPresetApiKeysMemory,
   createDefaultHttpPreset,
   normalizeBreakpoints,
   normalizeHttpPreset,
   normalizeTtsSettings,
+  readTtsHttpPresets,
   removePresetFromList,
   renderHttpTtsRequest,
   TTS_BREAKPOINT_LIMIT,
+  TTS_PRESETS_STORAGE_KEY,
   upsertBreakpointInList,
-  upsertPresetInList
+  upsertPresetInList,
+  writeTtsHttpPresets
 } from '../src/services/ttsSettings.ts';
 import {
   createAudioBlobCache,
@@ -232,4 +239,150 @@ test('ttsEngines: 内存音频缓存 LRU/字节上限回收与播放速率计算
   assert.equal(formatTtsError(new Error('network down')), 'network down');
   assert.equal(formatTtsError('出错了'), '出错了');
   assert.equal(formatTtsError(null), '朗读服务调用失败');
+});
+
+async function withMockBrowserEnv(run) {
+  const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', { url: 'http://localhost/' });
+  const replacements = {
+    window: dom.window,
+    document: dom.window.document,
+    localStorage: dom.window.localStorage,
+    navigator: dom.window.navigator
+  };
+  const previous = new Map(Object.keys(replacements).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  for (const [name, value] of Object.entries(replacements)) {
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+  clearTtsHttpPresetApiKeysMemory();
+  try {
+    await run(dom.window);
+  } finally {
+    clearTtsHttpPresetApiKeysMemory();
+    dom.window.close();
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
+}
+
+test('ttsSettings: 默认预设 ID 使用加密随机源，且写入 localStorage 不落盘明文 apiKey 并剥离历史残留', async () => {
+  const generatedIds = new Set();
+  for (let i = 0; i < 16; i++) {
+    const preset = createDefaultHttpPreset();
+    assert.match(preset.id, /^preset_[a-f0-9]{12}$/);
+    generatedIds.add(preset.id);
+  }
+  assert.equal(generatedIds.size, 16);
+
+  await withMockBrowserEnv(async () => {
+    const saved = writeTtsHttpPresets([
+      createDefaultHttpPreset({
+        id: 'p_web',
+        name: 'OpenAI Web',
+        apiKey: 'sk-session-secret'
+      })
+    ]);
+    assert.equal(saved[0].apiKey, 'sk-session-secret');
+
+    const rawStored = JSON.parse(localStorage.getItem(TTS_PRESETS_STORAGE_KEY));
+    assert.equal(rawStored.length, 1);
+    assert.equal(rawStored[0].apiKey, undefined, 'localStorage 不应存储明文 apiKey');
+    assert.equal(rawStored[0].name, 'OpenAI Web');
+
+    // 同一会话内读回仍保有内存中的 apiKey
+    assert.equal(readTtsHttpPresets()[0].apiKey, 'sk-session-secret');
+
+    // 模拟历史版本残留明文 apiKey：读入会话内存后应立即从 localStorage 剥离
+    clearTtsHttpPresetApiKeysMemory();
+    localStorage.setItem(TTS_PRESETS_STORAGE_KEY, JSON.stringify([{
+      id: 'p_legacy',
+      name: 'Legacy Preset',
+      mode: 'openai',
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: 'sk-legacy-plain'
+    }]));
+    const migrated = readTtsHttpPresets();
+    assert.equal(migrated[0].apiKey, 'sk-legacy-plain');
+    const stripped = JSON.parse(localStorage.getItem(TTS_PRESETS_STORAGE_KEY));
+    assert.equal(stripped[0].apiKey, undefined, '读取历史预设后应立即剥离 localStorage 明文 apiKey');
+  });
+});
+
+test('ttsStore: Tauri 原生环境下将 apiKey 隔离至原生凭据命令并自动迁移剥离历史明文', async () => {
+  const workerHook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier.endsWith('?url')) return { url: 'data:text/javascript,export default "worker.js"', shortCircuit: true };
+      return nextResolve(specifier, context);
+    }
+  });
+  const { useTtsStore } = await import('../src/stores/tts.ts');
+  workerHook.deregister();
+
+  await withMockBrowserEnv(async win => {
+    const calls = [];
+    win.__TAURI__ = {
+      core: {
+        invoke: async (command, args) => {
+          calls.push({ command, args });
+          if (command === 'tts_http_load_credentials') {
+            return { p_native: 'sk-from-native' };
+          }
+          return null;
+        }
+      }
+    };
+    localStorage.setItem(TTS_PRESETS_STORAGE_KEY, JSON.stringify([
+      {
+        id: 'p_native',
+        name: 'Native Preset',
+        mode: 'openai',
+        baseUrl: 'https://api.example.com/v1'
+      },
+      {
+        id: 'p_old',
+        name: 'Old Legacy',
+        mode: 'openai',
+        baseUrl: 'https://old.example.com/v1',
+        apiKey: 'sk-old-plain'
+      }
+    ]));
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    try {
+      const store = useTtsStore();
+      // 等待原生异步迁移完成
+      await new Promise(resolve => setTimeout(resolve, 20));
+      const pNative = store.presets.find(item => item.id === 'p_native');
+      const pOld = store.presets.find(item => item.id === 'p_old');
+      assert.equal(pNative?.apiKey, 'sk-from-native');
+      assert.equal(pOld?.apiKey, 'sk-old-plain');
+      assert.ok(calls.some(call => call.command === 'tts_http_load_credentials'));
+      assert.ok(calls.some(call => (
+        call.command === 'tts_http_save_credentials'
+        && call.args?.apiKeys?.p_native === 'sk-from-native'
+        && call.args?.apiKeys?.p_old === 'sk-old-plain'
+      )));
+      const afterMigrate = JSON.parse(localStorage.getItem(TTS_PRESETS_STORAGE_KEY));
+      assert.equal(afterMigrate.every(item => item.apiKey === undefined), true);
+
+      store.savePreset(createDefaultHttpPreset({ id: 'p_new', name: 'New', apiKey: 'sk-new' }));
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.ok(calls.some(call => (
+        call.command === 'tts_http_save_credentials'
+        && call.args?.apiKeys?.p_new === 'sk-new'
+      )));
+      const afterSave = JSON.parse(localStorage.getItem(TTS_PRESETS_STORAGE_KEY));
+      assert.equal(afterSave.every(item => item.apiKey === undefined), true);
+
+      store.deletePreset('p_native');
+      store.deletePreset('p_old');
+      store.deletePreset('p_new');
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.ok(calls.some(call => call.command === 'tts_http_clear_credentials'));
+    } finally {
+      disposePinia(pinia);
+    }
+  });
 });

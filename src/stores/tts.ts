@@ -20,15 +20,21 @@ import {
   createTtsEngine,
   formatTtsError
 } from '../services/ttsEngines.ts';
+import { canUseNativeBridge, invokeNativeCommand } from '../services/nativeRuntime.ts';
 import {
   DEFAULT_TTS_SETTINGS,
+  TTS_PRESETS_STORAGE_KEY,
+  applyPresetApiKeys,
   clearTtsBreakpoints,
+  clearTtsHttpPresetApiKeysMemory,
   deleteTtsBreakpoint,
+  extractPresetApiKeys,
   getTtsBreakpoint,
-  readTtsHttpPresets,
+  readStoredTtsHttpPresets,
   readTtsSettings,
   removePresetFromList,
   saveTtsBreakpoint,
+  stripStoredTtsHttpPresetSecrets,
   upsertPresetInList,
   writeTtsHttpPresets,
   writeTtsSettings
@@ -89,9 +95,81 @@ export const useTtsStore = defineStore('tts', () => {
   const sleepTimerRemainingMs = ref(0);
 
   const settings = ref<TtsSettings>(readTtsSettings());
-  const presets = shallowRef<TtsHttpPreset[]>(readTtsHttpPresets());
+  const initialStoredPresets = readStoredTtsHttpPresets({ stripLegacy: !canUseNativeBridge() });
+  const presets = shallowRef<TtsHttpPreset[]>(initialStoredPresets.presets);
   const voices = shallowRef<TtsVoiceInfo[]>([]);
   const voicesLoading = ref(false);
+  const dirtyPresetIds = new Set<string>();
+  let credentialsGeneration = 0;
+
+  async function hydrateNativePresetCredentials(legacyApiKeys: Record<string, string>) {
+    if (!canUseNativeBridge()) return;
+    const currentGen = ++credentialsGeneration;
+    try {
+      const storedRaw = await invokeNativeCommand(null, 'tts_http_load_credentials') as Record<string, unknown> | null;
+      if (disposed || currentGen !== credentialsGeneration) return;
+      const merged: Record<string, string> = {};
+      if (storedRaw && typeof storedRaw === 'object' && !Array.isArray(storedRaw)) {
+        for (const [id, val] of Object.entries(storedRaw)) {
+          if (typeof val === 'string' && val.trim()) merged[id] = val.trim();
+        }
+      }
+      const hasLegacy = Object.keys(legacyApiKeys).length > 0;
+      for (const [id, val] of Object.entries(legacyApiKeys)) {
+        if (val) merged[id] = val;
+      }
+      // 保留用户在异步恢复完成前于当前会话新修改或清空的预设凭据
+      for (const item of presets.value) {
+        if (!dirtyPresetIds.has(item.id)) continue;
+        if (item.apiKey) merged[item.id] = item.apiKey;
+        else delete merged[item.id];
+      }
+      const validIds = new Set(presets.value.map(item => item.id));
+      for (const id of Object.keys(merged)) {
+        if (!validIds.has(id)) delete merged[id];
+      }
+      presets.value = applyPresetApiKeys(presets.value, merged);
+      if (hasLegacy) {
+        if (Object.keys(merged).length > 0) {
+          await invokeNativeCommand(null, 'tts_http_save_credentials', { apiKeys: merged });
+        } else {
+          await invokeNativeCommand(null, 'tts_http_clear_credentials');
+        }
+        if (disposed || currentGen !== credentialsGeneration) return;
+        stripStoredTtsHttpPresetSecrets();
+      }
+    } catch {
+      // 原生凭据不可用时保留当前内存状态，并确保不残留明文密钥在 localStorage
+      if (Object.keys(legacyApiKeys).length > 0) {
+        stripStoredTtsHttpPresetSecrets();
+      }
+    }
+  }
+
+  let credentialsReady: Promise<void> = hydrateNativePresetCredentials(initialStoredPresets.legacyApiKeys);
+
+  function persistNativePresetCredentials(list: TtsHttpPreset[]) {
+    if (!canUseNativeBridge()) return;
+    const apiKeys = extractPresetApiKeys(list);
+    const task = Object.keys(apiKeys).length > 0
+      ? invokeNativeCommand(null, 'tts_http_save_credentials', { apiKeys })
+      : invokeNativeCommand(null, 'tts_http_clear_credentials');
+    void task.catch(() => {
+      // 原生写盘失败时保留会话内存态，不阻断阅读
+    });
+  }
+
+  const handleStorageChange = (event: StorageEvent) => {
+    if (event.key !== null && event.key !== TTS_PRESETS_STORAGE_KEY) return;
+    clearTtsHttpPresetApiKeysMemory();
+    dirtyPresetIds.clear();
+    const reloaded = readStoredTtsHttpPresets({ stripLegacy: !canUseNativeBridge() });
+    presets.value = reloaded.presets;
+    credentialsReady = hydrateNativePresetCredentials(reloaded.legacyApiKeys);
+  };
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', handleStorageChange);
+  }
 
   const chaptersCount = ref(0);
   // 重对象与高频缓存：绝不放入深度响应式
@@ -593,6 +671,10 @@ export const useTtsStore = defineStore('tts', () => {
     previewUtteranceId = '';
 
     try {
+      if (settings.value.engine === 'http') {
+        await credentialsReady;
+        if (token !== playbackToken || disposed) return;
+      }
       const activeEngine = await ensureEngine();
       if (token !== playbackToken || disposed) return;
       syncMetadata();
@@ -911,6 +993,9 @@ export const useTtsStore = defineStore('tts', () => {
   async function refreshVoices() {
     voicesLoading.value = true;
     try {
+      if (settings.value.engine === 'http') {
+        await credentialsReady;
+      }
       const targetEngine = await ensureEngine();
       voices.value = await targetEngine.listVoices(settings.value, activePreset.value);
     } catch {
@@ -975,15 +1060,20 @@ export const useTtsStore = defineStore('tts', () => {
   }
 
   function savePreset(preset: TtsHttpPreset) {
-    presets.value = writeTtsHttpPresets(upsertPresetInList(presets.value, preset));
+    dirtyPresetIds.add(preset.id);
+    const next = writeTtsHttpPresets(upsertPresetInList(presets.value, preset));
+    presets.value = next;
+    persistNativePresetCredentials(next);
     if (!settings.value.activePresetId) {
       settings.value = writeTtsSettings({ ...settings.value, activePresetId: preset.id });
     }
   }
 
   function deletePreset(id: string) {
-    const next = removePresetFromList(presets.value, id);
-    presets.value = writeTtsHttpPresets(next);
+    dirtyPresetIds.add(id);
+    const next = writeTtsHttpPresets(removePresetFromList(presets.value, id));
+    presets.value = next;
+    persistNativePresetCredentials(next);
     if (settings.value.activePresetId === id) {
       settings.value = writeTtsSettings({ ...settings.value, activePresetId: next[0]?.id ?? null });
     }
@@ -992,6 +1082,9 @@ export const useTtsStore = defineStore('tts', () => {
   async function previewVoice(sampleText = '这是一段听书语音试听。') {
     if (status.value === 'playing' || status.value === 'loading') {
       await pause();
+    }
+    if (settings.value.engine === 'http') {
+      await credentialsReady;
     }
     const activeEngine = await ensureEngine();
     const uttId = `preview_${Date.now()}_${++utteranceSeq}`;
@@ -1030,6 +1123,9 @@ export const useTtsStore = defineStore('tts', () => {
 
   onScopeDispose(() => {
     disposed = true;
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('storage', handleStorageChange);
+    }
     stopLifecycleListener();
     clearSleepTimer();
     clearBreakpointTimer();
