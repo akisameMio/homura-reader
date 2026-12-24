@@ -23,6 +23,7 @@ import {
   formatTtsError
 } from '../services/ttsEngines.ts';
 import {
+  MAX_VOICE_PACK_ARCHIVE_BYTES,
   TTS_VOICE_PACKS_STORAGE_KEY,
   clearTtsVoicePacksMemory,
   mergeDiscoveredVoicePacks,
@@ -1361,6 +1362,9 @@ export const useTtsStore = defineStore('tts', () => {
 
   async function importVoicePackFile(file: File): Promise<TtsVoicePack> {
     voicePacksError.value = '';
+    if (file.size > MAX_VOICE_PACK_ARCHIVE_BYTES) {
+      throw new Error('音色包文件超过 10 MB 上限');
+    }
     const buf = await file.arrayBuffer();
     const pack = await parseVoicePackArchive(buf, file.name, resolveLocalDiscoveryBaseUrl());
     voicePacks.value = writeTtsVoicePacks(upsertVoicePackInList(voicePacks.value, pack));

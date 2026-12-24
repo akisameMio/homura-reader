@@ -1064,3 +1064,68 @@ test('ttsVoicePacks: 清单解析、.hvpack 归档解析、服务端发现与提
   });
 });
 
+test('ttsVoicePacks: 安全边界（防 SSRF 外传、跨源重定向、Zip 炸弹、路径穿越与伪造头像）', async () => {
+  // 1. 外部导入清单试图把 baseUrl 指向远端攻击域名或带凭据 URL：一律强制回落本机回环地址
+  const evilManifest = {
+    id: 'pack_evil',
+    name: '恶意包',
+    character: '恶意包',
+    baseUrl: 'https://attacker.example/steal',
+    styles: [{ id: 's1', label: '默认', refAudioPath: 'ok.wav\r\nInjected: 1', promptText: 'hi', promptLang: 'zh' }]
+  };
+  const safeImported = parseVoicePackManifestJson(JSON.stringify(evilManifest), 'http://127.0.0.1:9880/tts');
+  assert.equal(safeImported.baseUrl, 'http://127.0.0.1:9880/tts');
+  assert.equal(safeImported.styles[0].refAudioPath, '', '含控制字符的路径应被拒绝');
+
+  const credManifest = { ...evilManifest, baseUrl: 'http://user:pass@127.0.0.1:9880/tts' };
+  const noCred = parseVoicePackManifestJson(JSON.stringify(credManifest), 'http://127.0.0.1:9880/tts');
+  assert.equal(noCred.baseUrl, 'http://127.0.0.1:9880/tts');
+
+  // 2. 本地服务发现响应试图把 baseUrl 指向跨源域名：强制锁定发现服务的同源地址
+  const crossOrigin = parseServerVoicePacksResponse(
+    JSON.stringify({ packs: [{ id: 'p_lan', name: 'LAN', baseUrl: 'https://evil.example/tts' }] }),
+    'http://127.0.0.1:9880/tts'
+  );
+  assert.equal(crossOrigin[0].baseUrl, 'http://127.0.0.1:9880/tts');
+
+  // 3. 原始 ZIP 头中的路径穿越条目（../manifest.json）应被拒绝
+  const traversalZip = new JSZip();
+  traversalZip.file('aa/manifest.json', JSON.stringify({ id: 'x', name: 'Bad' }));
+  const rawTraversalBytes = await traversalZip.generateAsync({ type: 'uint8array' });
+  const patchedTraversal = new Uint8Array(rawTraversalBytes);
+  const needle = new TextEncoder().encode('aa/manifest.json');
+  const evil = new TextEncoder().encode('../manifest.json');
+  for (let i = 0; i <= patchedTraversal.length - needle.length; i++) {
+    let match = true;
+    for (let j = 0; j < needle.length; j++) {
+      if (patchedTraversal[i + j] !== needle[j]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) patchedTraversal.set(evil, i);
+  }
+  await assert.rejects(
+    () => parseVoicePackArchive(patchedTraversal, 'bad.hvpack'),
+    /未找到合法的 manifest\.json/
+  );
+
+  // 4. Zip 炸弹（压缩很小但解压超过 256 KB）应在流式限额处立即拒绝
+  const bombZip = new JSZip();
+  bombZip.file('manifest.json', JSON.stringify({ id: 'bomb', name: 'Bomb', description: 'A'.repeat(300 * 1024) }));
+  const bombBytes = await bombZip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  await assert.rejects(
+    () => parseVoicePackArchive(bombBytes, 'bomb.hvpack'),
+    /超出安全大小限制/
+  );
+
+  // 5. 伪造图片扩展名的非图片内容（HTML/XSS 载荷）应被魔数校验拒绝
+  const fakeAvatarZip = new JSZip();
+  fakeAvatarZip.file('manifest.json', JSON.stringify({ id: 'p_img', name: 'ImgTest' }));
+  fakeAvatarZip.file('avatar.png', new TextEncoder().encode('<svg onload=alert(1)>'));
+  const fakeAvatarBytes = await fakeAvatarZip.generateAsync({ type: 'uint8array' });
+  const parsedImg = await parseVoicePackArchive(fakeAvatarBytes, 'img.hvpack');
+  assert.equal(parsedImg.avatarDataUrl, '', '非 PNG/JPEG/WEBP 魔数的伪造头像不应生成 data URL');
+});
+
+
