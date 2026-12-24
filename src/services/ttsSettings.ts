@@ -14,6 +14,7 @@ import type {
   TtsHttpPreset,
   TtsHttpPresetMode,
   TtsProvider,
+  TtsProviderType,
   TtsRenderedHttpRequest,
   TtsSettings
 } from './ttsTypes.ts';
@@ -229,22 +230,28 @@ export function extractPresetApiKeys(list: TtsHttpPreset[]): Record<string, stri
   return keys;
 }
 
-export function applyPresetApiKeys(
+export function syncPresetSessionApiKeys(
   list: TtsHttpPreset[],
   apiKeys: Record<string, string>
-): TtsHttpPreset[] {
+): void {
   const validIds = new Set(list.map(item => item.id));
   for (const id of Array.from(presetApiKeysMemory.keys())) {
     if (!validIds.has(id)) presetApiKeysMemory.delete(id);
   }
-  return list.map(item => {
+  for (const item of list) {
     const incoming = Object.prototype.hasOwnProperty.call(apiKeys, item.id)
       ? String(apiKeys[item.id] ?? '').trim()
       : item.apiKey.trim();
     if (incoming) presetApiKeysMemory.set(item.id, incoming);
     else presetApiKeysMemory.delete(item.id);
-    return { ...item, apiKey: incoming };
-  });
+  }
+}
+
+export function hydrateTtsPresets(list: TtsHttpPreset[]): TtsHttpPreset[] {
+  return list.map(item => ({
+    ...toStoredHttpPreset(item),
+    apiKey: presetApiKeysMemory.get(item.id) ?? ''
+  }));
 }
 
 export function clearTtsHttpPresetApiKeysMemory(): void {
@@ -502,7 +509,7 @@ export function writeTtsSettings(value: TtsSettings): TtsSettings {
   return { ...normalized };
 }
 
-function hydrateMemoryKeys(storedList: StoredTtsHttpPreset[]): TtsHttpPreset[] {
+function materializeHttpPresets(storedList: StoredTtsHttpPreset[]): TtsHttpPreset[] {
   return storedList.map(item => ({
     ...item,
     apiKey: presetApiKeysMemory.get(item.id) ?? ''
@@ -511,7 +518,7 @@ function hydrateMemoryKeys(storedList: StoredTtsHttpPreset[]): TtsHttpPreset[] {
 
 export function readStoredTtsHttpPresets(options: { stripLegacy?: boolean } = {}): ReadStoredHttpPresetsResult {
   if (presetsMemory) {
-    return { presets: hydrateMemoryKeys(presetsMemory), legacyApiKeys: {} };
+    return { presets: materializeHttpPresets(presetsMemory), legacyApiKeys: {} };
   }
   try {
     if (typeof localStorage === 'undefined') return { presets: [], legacyApiKeys: {} };
@@ -555,7 +562,7 @@ export function readStoredTtsHttpPresets(options: { stripLegacy?: boolean } = {}
     }
 
     return {
-      presets: hydrateMemoryKeys(storedList),
+      presets: materializeHttpPresets(storedList),
       legacyApiKeys
     };
   } catch {
@@ -613,22 +620,86 @@ export function writeTtsHttpPresets(list: TtsHttpPreset[]): TtsHttpPreset[] {
   } catch {
     // 忽略配额异常，保留当前会话内存态
   }
-  return normalized.map(item => ({ ...item }));
+  return normalized.map(item => ({
+    ...toStoredHttpPreset(item),
+    apiKey: item.apiKey
+  }));
 }
 
 export type StoredTtsProvider = Omit<TtsProvider, 'apiKey'>;
+type StoredTtsProviderRecord = Partial<StoredTtsProvider> & { id: string };
 
 export interface ReadStoredTtsProvidersResult {
   providers: unknown[] | null;
   legacyApiKeys: Record<string, string>;
 }
 
+// 显式白名单投影：严禁通过 rest 展开落盘，确保 apiKey 等敏感字段绝不写入 localStorage
 function toStoredTtsProvider(provider: TtsProvider): StoredTtsProvider {
-  const { apiKey: _apiKey, ...rest } = provider;
-  return rest;
+  return {
+    id: provider.id,
+    type: provider.type,
+    name: provider.name,
+    rate: provider.rate,
+    pitch: provider.pitch,
+    voiceId: provider.voiceId,
+    baseUrl: provider.baseUrl,
+    model: provider.model,
+    voice: provider.voice,
+    responseFormat: provider.responseFormat,
+    groupId: provider.groupId,
+    appId: provider.appId,
+    cluster: provider.cluster,
+    region: provider.region,
+    refAudioPath: provider.refAudioPath,
+    promptText: provider.promptText,
+    promptLang: provider.promptLang,
+    stylePrompt: provider.stylePrompt,
+    method: provider.method,
+    headersJson: provider.headersJson,
+    bodyTemplate: provider.bodyTemplate,
+    timeoutMs: provider.timeoutMs
+  };
 }
 
-function hydrateProviderKeys(storedList: StoredTtsProvider[]): unknown[] {
+function pickStoredTtsProviderRecord(
+  record: Record<string, unknown>,
+  id: string
+): StoredTtsProviderRecord {
+  const stored: StoredTtsProviderRecord = { id };
+  if (typeof record.type === 'string') stored.type = record.type as TtsProviderType;
+  if (typeof record.name === 'string') stored.name = record.name;
+  if (record.rate !== undefined) {
+    stored.rate = roundTo(clampNumber(record.rate, TTS_RATE_MIN, TTS_RATE_MAX, 1.0));
+  }
+  if (record.pitch !== undefined) {
+    stored.pitch = roundTo(clampNumber(record.pitch, TTS_PITCH_MIN, TTS_PITCH_MAX, 1.0));
+  }
+  if (typeof record.voiceId === 'string') stored.voiceId = record.voiceId;
+  if (typeof record.baseUrl === 'string') stored.baseUrl = record.baseUrl;
+  if (typeof record.model === 'string') stored.model = record.model;
+  if (typeof record.voice === 'string') stored.voice = record.voice;
+  if (typeof record.responseFormat === 'string') stored.responseFormat = record.responseFormat;
+  if (typeof record.groupId === 'string') stored.groupId = record.groupId;
+  if (typeof record.appId === 'string') stored.appId = record.appId;
+  if (typeof record.cluster === 'string') stored.cluster = record.cluster;
+  if (typeof record.region === 'string') stored.region = record.region;
+  if (typeof record.refAudioPath === 'string') stored.refAudioPath = record.refAudioPath;
+  if (typeof record.promptText === 'string') stored.promptText = record.promptText;
+  if (typeof record.promptLang === 'string') stored.promptLang = record.promptLang;
+  if (typeof record.stylePrompt === 'string') stored.stylePrompt = record.stylePrompt;
+  if (typeof record.method === 'string') stored.method = record.method as TtsHttpMethod;
+  if (typeof record.headersJson === 'string') stored.headersJson = record.headersJson;
+  if (typeof record.bodyTemplate === 'string') stored.bodyTemplate = record.bodyTemplate;
+  if (record.timeoutMs !== undefined) {
+    stored.timeoutMs = Math.round(
+      clampNumber(record.timeoutMs, TTS_TIMEOUT_MIN_MS, TTS_TIMEOUT_MAX_MS, TTS_TIMEOUT_DEFAULT_MS)
+    );
+  }
+  return stored;
+}
+
+function materializeStoredProviders(storedList: StoredTtsProviderRecord[]): unknown[] {
   return storedList.map(item => ({
     ...item,
     apiKey: providerApiKeysMemory.get(item.id) ?? ''
@@ -645,22 +716,28 @@ export function extractProviderApiKeys(list: TtsProvider[]): Record<string, stri
   return keys;
 }
 
-export function applyProviderApiKeys(
+export function syncProviderSessionApiKeys(
   list: TtsProvider[],
   apiKeys: Record<string, string>
-): TtsProvider[] {
+): void {
   const validIds = new Set(list.map(item => item.id));
   for (const id of Array.from(providerApiKeysMemory.keys())) {
     if (!validIds.has(id)) providerApiKeysMemory.delete(id);
   }
-  return list.map(item => {
+  for (const item of list) {
     const incoming = Object.prototype.hasOwnProperty.call(apiKeys, item.id)
       ? String(apiKeys[item.id] ?? '').trim()
       : item.apiKey.trim();
     if (incoming) providerApiKeysMemory.set(item.id, incoming);
     else providerApiKeysMemory.delete(item.id);
-    return { ...item, apiKey: incoming };
-  });
+  }
+}
+
+export function hydrateTtsProviders(list: TtsProvider[]): TtsProvider[] {
+  return list.map(item => ({
+    ...toStoredTtsProvider(item),
+    apiKey: providerApiKeysMemory.get(item.id) ?? ''
+  }));
 }
 
 export function clearTtsProviderApiKeysMemory(): void {
@@ -670,7 +747,7 @@ export function clearTtsProviderApiKeysMemory(): void {
 
 export function readStoredTtsProviders(options: { stripLegacy?: boolean } = {}): ReadStoredTtsProvidersResult {
   if (providersMemory) {
-    return { providers: hydrateProviderKeys(providersMemory), legacyApiKeys: {} };
+    return { providers: materializeStoredProviders(providersMemory), legacyApiKeys: {} };
   }
   try {
     if (typeof localStorage === 'undefined') return { providers: null, legacyApiKeys: {} };
@@ -679,7 +756,8 @@ export function readStoredTtsProviders(options: { stripLegacy?: boolean } = {}):
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return { providers: null, legacyApiKeys: {} };
 
-    const storedList: StoredTtsProvider[] = [];
+    const seen = new Set<string>();
+    const storedList: StoredTtsProviderRecord[] = [];
     const legacyApiKeys: Record<string, string> = {};
     let hasLegacyKeyField = false;
 
@@ -687,19 +765,20 @@ export function readStoredTtsProviders(options: { stripLegacy?: boolean } = {}):
       if (!item || typeof item !== 'object') continue;
       const record = item as Record<string, unknown>;
       const id = typeof record.id === 'string' ? record.id.trim() : '';
-      if (!id) continue;
-      const { apiKey, ...rest } = record;
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      storedList.push(pickStoredTtsProviderRecord(record, id));
+
       if (Object.prototype.hasOwnProperty.call(record, 'apiKey')) {
         hasLegacyKeyField = true;
-        if (typeof apiKey === 'string') {
-          const cleanKey = apiKey.trim();
+        if (typeof record.apiKey === 'string') {
+          const cleanKey = record.apiKey.trim();
           if (cleanKey) {
             legacyApiKeys[id] = cleanKey;
             providerApiKeysMemory.set(id, cleanKey);
           }
         }
       }
-      storedList.push({ ...rest, id } as StoredTtsProvider);
     }
 
     // 历史版本若在 localStorage 残留明文 apiKey 字段，读入当前会话内存后立即剥离
@@ -711,7 +790,7 @@ export function readStoredTtsProviders(options: { stripLegacy?: boolean } = {}):
       }
     }
 
-    return { providers: hydrateProviderKeys(storedList), legacyApiKeys };
+    return { providers: materializeStoredProviders(storedList), legacyApiKeys };
   } catch {
     return { providers: null, legacyApiKeys: {} };
   }
@@ -724,14 +803,15 @@ export function stripStoredTtsProviderSecrets(): void {
     if (!raw) return;
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return;
-    const storedList: StoredTtsProvider[] = [];
+    const seen = new Set<string>();
+    const storedList: StoredTtsProviderRecord[] = [];
     for (const item of parsed) {
       if (!item || typeof item !== 'object') continue;
       const record = item as Record<string, unknown>;
       const id = typeof record.id === 'string' ? record.id.trim() : '';
-      if (!id) continue;
-      const { apiKey: _apiKey, ...rest } = record;
-      storedList.push({ ...rest, id } as StoredTtsProvider);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      storedList.push(pickStoredTtsProviderRecord(record, id));
     }
     localStorage.setItem(TTS_PROVIDERS_STORAGE_KEY, JSON.stringify(storedList));
   } catch {
@@ -745,7 +825,8 @@ export function writeTtsProviders(list: TtsProvider[]): TtsProvider[] {
 
   for (const item of list) {
     keepIds.add(item.id);
-    if (item.apiKey) providerApiKeysMemory.set(item.id, item.apiKey);
+    const cleanKey = typeof item.apiKey === 'string' ? item.apiKey.trim() : '';
+    if (cleanKey) providerApiKeysMemory.set(item.id, cleanKey);
     else providerApiKeysMemory.delete(item.id);
     storedList.push(toStoredTtsProvider(item));
   }
@@ -762,14 +843,21 @@ export function writeTtsProviders(list: TtsProvider[]): TtsProvider[] {
   } catch {
     // 忽略配额异常，保留当前会话内存态
   }
-  return list.map(item => ({ ...item }));
+  return list.map(item => ({
+    ...toStoredTtsProvider(item),
+    apiKey: typeof item.apiKey === 'string' ? item.apiKey.trim() : ''
+  }));
 }
 
 export function upsertProviderInList(list: TtsProvider[], provider: TtsProvider): TtsProvider[] {
-  const idx = list.findIndex(item => item.id === provider.id);
-  if (idx < 0) return [...list, { ...provider }];
+  const copy: TtsProvider = {
+    ...toStoredTtsProvider(provider),
+    apiKey: typeof provider.apiKey === 'string' ? provider.apiKey.trim() : ''
+  };
+  const idx = list.findIndex(item => item.id === copy.id);
+  if (idx < 0) return [...list, copy];
   const next = list.slice();
-  next[idx] = { ...provider };
+  next[idx] = copy;
   return next;
 }
 

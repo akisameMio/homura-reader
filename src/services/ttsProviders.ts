@@ -863,11 +863,21 @@ function extractLocaleFromVoice(voice: string, fallback = 'zh-CN'): string {
   return match ? match[1] : fallback;
 }
 
+let reqIdSeq = 0;
+
 function createReqId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
+  if (typeof crypto !== 'undefined') {
+    if (typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    if (typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(8);
+      crypto.getRandomValues(bytes);
+      return `homura-${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
+    }
   }
-  return `homura-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  reqIdSeq += 1;
+  return `homura-${Date.now().toString(36)}-${reqIdSeq.toString(36)}`;
 }
 
 function resolveAzureEndpoint(provider: TtsProvider, path: 'tts' | 'voices'): string {

@@ -21,6 +21,7 @@ import {
   removePresetFromList,
   removeProviderFromList,
   renderHttpTtsRequest,
+  stripStoredTtsProviderSecrets,
   TTS_BREAKPOINT_LIMIT,
   TTS_PRESETS_STORAGE_KEY,
   TTS_PROVIDERS_STORAGE_KEY,
@@ -879,20 +880,46 @@ test('ttsProviders: 提供商 ID 使用加密随机源，且提供商 apiKey 不
     const sameSession = readStoredTtsProviders();
     assert.equal(sameSession.providers[0].apiKey, 'sk-provider-session');
 
-    // 模拟历史版本残留明文 apiKey：读入会话内存后应立即剥离
+    // 模拟历史版本残留明文 apiKey 与未知敏感字段：读入会话内存后应按白名单剥离
     clearTtsProviderApiKeysMemory();
     localStorage.setItem(TTS_PROVIDERS_STORAGE_KEY, JSON.stringify([{
       id: 'prov_legacy',
       type: 'openai',
       name: 'Legacy Provider',
+      rate: 1.25,
+      pitch: 1.05,
       baseUrl: 'https://api.example.com/v1',
-      apiKey: 'sk-provider-legacy'
+      model: 'gpt-4o-mini-tts',
+      voice: 'nova',
+      responseFormat: 'mp3',
+      region: 'eastasia',
+      stylePrompt: 'gentle',
+      timeoutMs: 25000,
+      apiKey: 'sk-provider-legacy',
+      extraSecret: 'should-not-persist'
     }]));
     const migrated = readStoredTtsProviders();
     assert.equal(migrated.providers[0].apiKey, 'sk-provider-legacy');
     assert.equal(migrated.legacyApiKeys.prov_legacy, 'sk-provider-legacy');
     const stripped = JSON.parse(localStorage.getItem(TTS_PROVIDERS_STORAGE_KEY));
     assert.equal(stripped[0].apiKey, undefined);
+    assert.equal(stripped[0].extraSecret, undefined);
+    assert.equal(stripped[0].rate, 1.25);
+    assert.equal(stripped[0].voice, 'nova');
+    assert.equal(stripped[0].stylePrompt, 'gentle');
+
+    // stripStoredTtsProviderSecrets 应同样按白名单清洗残留敏感字段并去重
+    localStorage.setItem(TTS_PROVIDERS_STORAGE_KEY, JSON.stringify([
+      { id: 'prov_clean', type: 'azure', name: 'Azure A', region: 'eastasia', apiKey: 'sk-1', token: 'drop-me' },
+      { id: 'prov_clean', type: 'azure', name: 'Azure Dup', region: 'westus', apiKey: 'sk-2' }
+    ]));
+    stripStoredTtsProviderSecrets();
+    const cleaned = JSON.parse(localStorage.getItem(TTS_PROVIDERS_STORAGE_KEY));
+    assert.equal(cleaned.length, 1);
+    assert.equal(cleaned[0].name, 'Azure A');
+    assert.equal(cleaned[0].region, 'eastasia');
+    assert.equal(cleaned[0].apiKey, undefined);
+    assert.equal(cleaned[0].token, undefined);
   });
 });
 

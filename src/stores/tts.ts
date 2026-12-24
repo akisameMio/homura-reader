@@ -37,8 +37,6 @@ import {
   DEFAULT_TTS_SETTINGS,
   TTS_PRESETS_STORAGE_KEY,
   TTS_PROVIDERS_STORAGE_KEY,
-  applyPresetApiKeys,
-  applyProviderApiKeys,
   clearTtsBreakpoints,
   clearTtsHttpPresetApiKeysMemory,
   clearTtsProviderApiKeysMemory,
@@ -46,6 +44,8 @@ import {
   extractPresetApiKeys,
   extractProviderApiKeys,
   getTtsBreakpoint,
+  hydrateTtsPresets,
+  hydrateTtsProviders,
   readStoredTtsHttpPresets,
   readStoredTtsProviders,
   readTtsSettings,
@@ -54,6 +54,8 @@ import {
   saveTtsBreakpoint,
   stripStoredTtsHttpPresetSecrets,
   stripStoredTtsProviderSecrets,
+  syncPresetSessionApiKeys,
+  syncProviderSessionApiKeys,
   upsertPresetInList,
   upsertProviderInList,
   writeTtsHttpPresets,
@@ -170,8 +172,10 @@ export const useTtsStore = defineStore('tts', () => {
       for (const id of Object.keys(merged)) {
         if (!validIds.has(id)) delete merged[id];
       }
-      providers.value = applyProviderApiKeys(providers.value, merged);
-      presets.value = applyPresetApiKeys(presets.value, merged);
+      syncProviderSessionApiKeys(providers.value, merged);
+      syncPresetSessionApiKeys(presets.value, merged);
+      providers.value = hydrateTtsProviders(providers.value);
+      presets.value = hydrateTtsPresets(presets.value);
       if (hasLegacy) {
         if (Object.keys(merged).length > 0) {
           await invokeNativeCommand(null, 'tts_http_save_credentials', { apiKeys: merged });
@@ -1294,8 +1298,8 @@ export const useTtsStore = defineStore('tts', () => {
 
   function deletePreset(id: string) {
     dirtyCredentialIds.add(id);
-    const next = removePresetFromList(presets.value, id);
-    presets.value = writeTtsHttpPresets(next);
+    const next = writeTtsHttpPresets(removePresetFromList(presets.value, id));
+    presets.value = next;
     if (providers.value.length > 1) {
       const nextProvs = writeTtsProviders(removeProviderFromList(providers.value, id));
       providers.value = nextProvs;
