@@ -1484,6 +1484,7 @@ export default {
   '已选择': 'Selected',
   '测试语音': 'Test voice',
   '试听中…': 'Testing…',
+  '停止试听': 'Stop preview',
   '配置': 'Configure',
   '复制': 'Duplicate',
   '听书偏好': 'Listening preferences',
@@ -1610,5 +1611,6 @@ export default {
   '朗读进度': 'Reading progress',
   '第 {0} / {1} 句': 'Sentence {0} / {1}',
   '已预载 {0} 句': '{0} buffered',
+  '合成中': 'Synthesizing',
   '合成中…': 'Synthesizing…',
 } satisfies Readonly<Record<string, string>>;

@@ -87,6 +87,7 @@ import type {
   TtsEngineEvent,
   TtsHttpPreset,
   TtsPrefetchItem,
+  TtsPreviewStatus,
   TtsProvider,
   TtsSegment,
   TtsSettings,
@@ -132,6 +133,8 @@ export const useTtsStore = defineStore('tts', () => {
   const segmentsCount = ref(0);
   const currentText = ref('');
   const status = ref<TtsStatus>('idle');
+  const previewStatus = ref<TtsPreviewStatus>('idle');
+  const previewTargetId = ref('');
   const errorMessage = ref('');
   const followPaused = ref(false);
   const sleepTimerMode = ref<TtsSleepTimerMode>('off');
@@ -282,6 +285,12 @@ export const useTtsStore = defineStore('tts', () => {
   let currentSegments: TtsSegment[] = [];
   let chmLoadPromise: Promise<void> | null = null;
   let previewUtteranceId = '';
+
+  function resetPreviewState() {
+    previewUtteranceId = '';
+    previewStatus.value = 'idle';
+    previewTargetId.value = '';
+  }
 
   let progressTicker: ReturnType<typeof setInterval> | null = null;
   let sleepTimerInterval: ReturnType<typeof setInterval> | null = null;
@@ -632,8 +641,10 @@ export const useTtsStore = defineStore('tts', () => {
 
     // 试听事件复用主引擎与共享原生通道，避免覆盖 Android 全局 EventChannel
     if (event.utteranceId && previewUtteranceId && event.utteranceId === previewUtteranceId) {
-      if (event.type === 'done' || event.type === 'error' || event.type === 'cancel') {
-        previewUtteranceId = '';
+      if (event.type === 'start') {
+        previewStatus.value = 'playing';
+      } else if (event.type === 'done' || event.type === 'error' || event.type === 'cancel') {
+        resetPreviewState();
       }
       return;
     }
@@ -875,7 +886,7 @@ export const useTtsStore = defineStore('tts', () => {
 
     const uttId = `utt_${++utteranceSeq}`;
     activeUtteranceId = uttId;
-    previewUtteranceId = '';
+    resetPreviewState();
 
     try {
       if (settings.value.engine === 'http') {
@@ -1119,7 +1130,7 @@ export const useTtsStore = defineStore('tts', () => {
   async function stop(options: { saveBreakpoint?: boolean } = {}) {
     playbackToken++;
     activeUtteranceId = '';
-    previewUtteranceId = '';
+    resetPreviewState();
     pausedByTransientFocus = false;
     ducked = false;
     clearSleepTimer();
@@ -1378,7 +1389,7 @@ export const useTtsStore = defineStore('tts', () => {
       ? { ...target, activeStyleId: styleId }
       : target;
     const tempProvider = voicePackToProvider(effectivePack, { rate: settings.value.rate });
-    await previewProvider(tempProvider, sampleText);
+    await previewProvider(tempProvider, sampleText, { targetId: packId });
   }
 
   async function saveProvider(provider: TtsProvider, options: { activate?: boolean } = {}) {
@@ -1567,46 +1578,68 @@ export const useTtsStore = defineStore('tts', () => {
     }
   }
 
-  async function previewProvider(target: TtsProvider, sampleText?: string) {
+  async function stopPreview() {
+    const wasPreviewing = Boolean(previewUtteranceId) || previewStatus.value !== 'idle';
+    resetPreviewState();
+    if (!wasPreviewing) return;
+    // 若正文听书当前并未运行，停止底层引擎以立即中断试听音频或合成请求；保留已暂停的正文断点
+    if (status.value !== 'playing' && status.value !== 'loading') {
+      await engine?.stop().catch(() => {});
+      refreshAudioCacheStats();
+    }
+  }
+
+  async function previewProvider(target: TtsProvider, sampleText?: string, options?: { targetId?: string }) {
     if (status.value === 'playing' || status.value === 'loading') {
       await pause();
     }
+    if (previewUtteranceId || previewStatus.value !== 'idle') {
+      await stopPreview();
+    }
     const textToSpeak = (sampleText ?? '').trim() || getDefaultPreviewText(target);
     const desiredKind: TtsSettings['engine'] = target.type === 'system' ? 'system' : 'http';
-    if (desiredKind === 'http') {
-      await credentialsReady;
-    }
-    const prevKind = engineKind;
-    let targetEngine: TtsEngineAdapter;
-    if (engine && prevKind === desiredKind) {
-      targetEngine = engine;
-    } else {
-      // 复用主 store 回调与共享 androidMediaBridge，避免试听覆写全局 EventChannel
-      targetEngine = createTtsEngine(desiredKind, {
-        onEvent: handleEngineEvent,
-        androidMediaBridge
-      });
-      await targetEngine.init();
-      if (engine) {
-        const old = engine;
-        engine = targetEngine;
-        engineKind = desiredKind;
-        await old.dispose().catch(() => {});
-      } else {
-        engine = targetEngine;
-        engineKind = desiredKind;
-      }
-    }
     const uttId = `preview_${Date.now()}_${++utteranceSeq}`;
     previewUtteranceId = uttId;
-    const tempSettings: TtsSettings = {
-      ...settings.value,
-      engine: desiredKind,
-      rate: target.rate,
-      pitch: target.pitch,
-      voiceId: target.type === 'system' ? target.voiceId : settings.value.voiceId
-    };
+    previewTargetId.value = options?.targetId ?? target.id;
+    previewStatus.value = 'loading';
     try {
+      if (desiredKind === 'http') {
+        await credentialsReady;
+        if (previewUtteranceId !== uttId || disposed) return;
+      }
+      const prevKind = engineKind;
+      let targetEngine: TtsEngineAdapter;
+      if (engine && prevKind === desiredKind) {
+        targetEngine = engine;
+      } else {
+        // 复用主 store 回调与共享 androidMediaBridge，避免试听覆写全局 EventChannel
+        targetEngine = createTtsEngine(desiredKind, {
+          onEvent: handleEngineEvent,
+          androidMediaBridge
+        });
+        await targetEngine.init();
+        if (previewUtteranceId !== uttId || disposed) {
+          await targetEngine.dispose().catch(() => {});
+          return;
+        }
+        if (engine) {
+          const old = engine;
+          engine = targetEngine;
+          engineKind = desiredKind;
+          await old.dispose().catch(() => {});
+        } else {
+          engine = targetEngine;
+          engineKind = desiredKind;
+        }
+      }
+      if (previewUtteranceId !== uttId || disposed) return;
+      const tempSettings: TtsSettings = {
+        ...settings.value,
+        engine: desiredKind,
+        rate: target.rate,
+        pitch: target.pitch,
+        voiceId: target.type === 'system' ? target.voiceId : settings.value.voiceId
+      };
       await targetEngine.speak({
         utteranceId: uttId,
         text: textToSpeak,
@@ -1617,7 +1650,8 @@ export const useTtsStore = defineStore('tts', () => {
       });
       refreshAudioCacheStats();
     } catch (err) {
-      if (previewUtteranceId === uttId) previewUtteranceId = '';
+      if (previewUtteranceId === uttId) resetPreviewState();
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       throw err;
     }
   }
@@ -1658,7 +1692,7 @@ export const useTtsStore = defineStore('tts', () => {
       engine = null;
       void target.dispose().catch(() => {});
     }
-    previewUtteranceId = '';
+    resetPreviewState();
     androidMediaBridge.clearChannel();
   });
 
@@ -1672,6 +1706,8 @@ export const useTtsStore = defineStore('tts', () => {
     segmentsCount,
     currentText,
     status,
+    previewStatus,
+    previewTargetId,
     errorMessage,
     followPaused,
     sleepTimerMode,
@@ -1737,6 +1773,7 @@ export const useTtsStore = defineStore('tts', () => {
     clearAudioCache,
     previewProvider,
     previewVoice,
+    stopPreview,
     openListeningBookInReader,
     getBookBreakpoint
   };

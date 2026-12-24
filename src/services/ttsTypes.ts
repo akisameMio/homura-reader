@@ -9,6 +9,8 @@ export type TtsEngineKind = 'system' | 'http';
 
 export type TtsStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
 
+export type TtsPreviewStatus = 'idle' | 'loading' | 'playing';
+
 export type TtsSleepTimerMode = 'off' | '15m' | '30m' | '60m' | 'chapter';
 
 export type TtsHttpPresetMode = 'openai' | 'custom';

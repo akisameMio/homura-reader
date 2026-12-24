@@ -18,7 +18,7 @@
               name="clover-8"
               tone="inherit"
               class="tts-stage-watermark"
-              :class="{ 'is-playing': previewBusyId === activeProvider.id || tts.isPlaying }"
+              :class="{ 'is-playing': isStageAudioPlaying }"
             />
 
             <div class="tts-stage-head">
@@ -36,7 +36,7 @@
             <div class="tts-wave-stage">
               <div
                 class="tts-waveform"
-                :class="{ 'is-active': previewBusyId === activeProvider.id || tts.isPlaying }"
+                :class="{ 'is-active': isStageAudioPlaying }"
                 aria-hidden="true"
               >
                 <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
@@ -48,11 +48,20 @@
               <button
                 type="button"
                 class="md-filled-button tts-stage-test-btn"
-                :disabled="previewBusyId === activeProvider.id"
+                :aria-busy="isStagePreviewLoading"
                 @click="runProviderTest(activeProvider)"
               >
-                <MdIcon name="volume_up" :size="18" />
-                <span>{{ previewBusyId === activeProvider.id ? t('试听中…') : t('测试语音') }}</span>
+                <svg
+                  v-if="isStagePreviewLoading"
+                  class="tts-synth-spinner"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
+                  <circle class="tts-synth-spinner-track" cx="12" cy="12" r="9" />
+                  <circle class="tts-synth-spinner-arc" cx="12" cy="12" r="9" />
+                </svg>
+                <MdIcon v-else :name="isStagePreviewPlaying ? 'stop' : 'volume_up'" :size="18" />
+                <span>{{ stagePreviewButtonLabel }}</span>
               </button>
               <button
                 type="button"
@@ -232,12 +241,21 @@
                   <MdIconButton
                     type="button"
                     class="tts-pack-icon-btn"
-                    :disabled="previewBusyId === pack.id"
-                    :title="t('试听角色音色')"
-                    :aria-label="t('试听角色音色')"
+                    :aria-busy="isVoicePackPreviewLoading(pack.id)"
+                    :title="voicePackPreviewLabel(pack.id)"
+                    :aria-label="voicePackPreviewLabel(pack.id)"
                     @click="onPreviewVoicePack(pack)"
                   >
-                    <MdIcon name="volume_up" :size="18" />
+                    <svg
+                      v-if="isVoicePackPreviewLoading(pack.id)"
+                      class="tts-synth-spinner"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                    >
+                      <circle class="tts-synth-spinner-track" cx="12" cy="12" r="9" />
+                      <circle class="tts-synth-spinner-arc" cx="12" cy="12" r="9" />
+                    </svg>
+                    <MdIcon v-else :name="isVoicePackPreviewPlaying(pack.id) ? 'stop' : 'volume_up'" :size="18" />
                   </MdIconButton>
                   <MdIconButton
                     type="button"
@@ -793,7 +811,6 @@ const openMenuId = ref<string | null>(null);
 const editorOpen = ref(false);
 const editingProvider = shallowRef<TtsProvider | null>(null);
 const pendingDelete = shallowRef<TtsProvider | null>(null);
-const previewBusyId = ref<string | null>(null);
 const previewErrorById = reactive<Record<string, string>>({});
 const packImportError = ref('');
 const drawerScrubbing = ref(false);
@@ -855,6 +872,31 @@ const primaryAction = computed(() => {
 const activeProvider = computed<TtsProvider | null>(() => (
   tts.activeProvider || tts.providers[0] || null
 ));
+
+const isStagePreviewTarget = computed(() => {
+  if (!tts.previewTargetId) return false;
+  if (activeProvider.value && tts.previewTargetId === activeProvider.value.id) return true;
+  if (tts.activeVoicePackId && tts.previewTargetId === tts.activeVoicePackId) return true;
+  return false;
+});
+
+const isStagePreviewLoading = computed(() => (
+  tts.previewStatus === 'loading' && isStagePreviewTarget.value
+));
+
+const isStagePreviewPlaying = computed(() => (
+  tts.previewStatus === 'playing' && isStagePreviewTarget.value
+));
+
+const isStageAudioPlaying = computed(() => (
+  tts.status === 'playing' || isStagePreviewPlaying.value
+));
+
+const stagePreviewButtonLabel = computed(() => {
+  if (isStagePreviewLoading.value) return t('合成中');
+  if (isStagePreviewPlaying.value) return t('停止试听');
+  return t('测试语音');
+});
 
 const activePreviewText = computed(() => {
   const provider = activeProvider.value;
@@ -970,16 +1012,31 @@ async function onPickDrawerVoicePack(packId: string, styleId?: string) {
   emit('voice-picked');
 }
 
+function isVoicePackPreviewLoading(packId: string): boolean {
+  return tts.previewStatus === 'loading' && tts.previewTargetId === packId;
+}
+
+function isVoicePackPreviewPlaying(packId: string): boolean {
+  return tts.previewStatus === 'playing' && tts.previewTargetId === packId;
+}
+
+function voicePackPreviewLabel(packId: string): string {
+  if (isVoicePackPreviewLoading(packId)) return t('合成中');
+  if (isVoicePackPreviewPlaying(packId)) return t('停止试听');
+  return t('试听角色音色');
+}
+
 async function onPreviewVoicePack(pack: TtsVoicePack) {
-  if (previewBusyId.value) return;
-  previewBusyId.value = pack.id;
+  if (isVoicePackPreviewLoading(pack.id)) return;
+  if (isVoicePackPreviewPlaying(pack.id)) {
+    await tts.stopPreview();
+    return;
+  }
   packImportError.value = '';
   try {
     await tts.previewVoicePack(pack.id, pack.activeStyleId);
   } catch (err) {
     packImportError.value = formatTtsError(err);
-  } finally {
-    previewBusyId.value = null;
   }
 }
 
@@ -1084,15 +1141,16 @@ async function confirmDeleteProvider() {
 }
 
 async function runProviderTest(item: TtsProvider) {
-  if (previewBusyId.value) return;
-  previewBusyId.value = item.id;
+  if (isStagePreviewLoading.value) return;
+  if (isStagePreviewPlaying.value) {
+    await tts.stopPreview();
+    return;
+  }
   delete previewErrorById[item.id];
   try {
     await tts.previewProvider(item);
   } catch (err) {
     previewErrorById[item.id] = formatTtsError(err);
-  } finally {
-    previewBusyId.value = null;
   }
 }
 
@@ -1368,9 +1426,58 @@ defineExpose({
   font-weight: 600;
 }
 
-.tts-stage-test-btn:disabled {
-  opacity: 0.65;
-  cursor: wait;
+.tts-stage-test-btn {
+  min-width: 112px;
+  justify-content: center;
+}
+
+.tts-stage-test-btn[aria-busy="true"],
+.tts-pack-icon-btn[aria-busy="true"] {
+  cursor: default;
+}
+
+.tts-synth-spinner {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  animation: tts-synth-rotate 1.4s linear infinite;
+}
+
+.tts-synth-spinner-track {
+  fill: none;
+  stroke: color-mix(in oklab, currentColor 24%, transparent);
+  stroke-width: 2.6;
+}
+
+.tts-synth-spinner-arc {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-dasharray: 4 56;
+  stroke-dashoffset: 0;
+  animation: tts-synth-dash 1.4s ease-in-out infinite;
+}
+
+@keyframes tts-synth-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes tts-synth-dash {
+  0% {
+    stroke-dasharray: 4 56;
+    stroke-dashoffset: 0;
+  }
+  50% {
+    stroke-dasharray: 38 56;
+    stroke-dashoffset: -14;
+  }
+  100% {
+    stroke-dasharray: 4 56;
+    stroke-dashoffset: -56.5;
+  }
 }
 
 .tts-stage-edit-btn {
@@ -2795,6 +2902,16 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   .tts-stage-watermark.is-playing,
   .tts-waveform.is-active i {
     animation: none;
+  }
+
+  .tts-synth-spinner {
+    animation-duration: 2.4s;
+  }
+
+  .tts-synth-spinner-arc {
+    animation: none;
+    stroke-dasharray: 18 56;
+    stroke-dashoffset: 0;
   }
 }
 </style>
