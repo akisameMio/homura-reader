@@ -52,6 +52,18 @@ import {
   formatTtsError,
   resolveAudioPlaybackRate
 } from '../src/services/ttsEngines.ts';
+import {
+  TTS_VOICE_PACKS_STORAGE_KEY,
+  clearTtsVoicePacksMemory,
+  parseServerVoicePacksResponse,
+  parseVoicePackArchive,
+  parseVoicePackManifestJson,
+  readTtsVoicePacks,
+  resolveVoicePackDiscoveryUrl,
+  voicePackToProvider,
+  writeTtsVoicePacks
+} from '../src/services/ttsVoicePacks.ts';
+import JSZip from 'jszip';
 
 test('ttsText: 默认跳过 rt/rp 与噪音节点，保留正文并过滤装饰行', () => {
   const html = `
@@ -990,3 +1002,65 @@ test('ttsStore: Tauri 原生环境下提供商 apiKey 隔离至原生凭据命�
     }
   });
 });
+
+test('ttsVoicePacks: 清单解析、.hvpack 归档解析、服务端发现与提供商转换', async () => {
+  assert.equal(
+    resolveVoicePackDiscoveryUrl('http://127.0.0.1:9880/tts'),
+    'http://127.0.0.1:9880/packs'
+  );
+
+  const manifestObj = {
+    schemaVersion: 1,
+    id: 'pack_anon_test',
+    name: '千早爱音',
+    character: '千早爱音',
+    series: "BanG Dream! It's MyGO!!!!!",
+    engine: 'gpt-sovits',
+    textLang: 'zh',
+    responseFormat: 'wav',
+    avatarText: '音',
+    tags: ['MyGO!!!!!', 'GPT-SoVITS V2'],
+    activeStyleId: 'default',
+    styles: [
+      { id: 'default', label: '元气日常', refAudioPath: 'D:\\refs\\anon-003.wav', promptText: 'パートはギターです', promptLang: 'all_ja' },
+      { id: 'warm', label: '温柔期待', refAudioPath: 'D:\\refs\\anon-006.wav', promptText: '嬉しいな', promptLang: 'all_ja' }
+    ]
+  };
+
+  const parsed = parseVoicePackManifestJson(JSON.stringify(manifestObj));
+  assert.equal(parsed.character, '千早爱音');
+  assert.equal(parsed.styles.length, 2);
+  assert.equal(parsed.activeStyleId, 'default');
+
+  const provider = voicePackToProvider({ ...parsed, activeStyleId: 'warm' });
+  assert.equal(provider.type, 'gpt-sovits');
+  assert.equal(provider.refAudioPath, 'D:\\refs\\anon-006.wav');
+  assert.equal(provider.promptLang, 'all_ja');
+  assert.match(provider.name, /千早爱音.*温柔期待/);
+
+  const zip = new JSZip();
+  zip.file('manifest.json', JSON.stringify(manifestObj));
+  const zipBytes = await zip.generateAsync({ type: 'uint8array' });
+  const fromZip = await parseVoicePackArchive(zipBytes, 'anon.hvpack');
+  assert.equal(fromZip.id, 'pack_anon_test');
+  assert.equal(fromZip.source, 'imported');
+
+  const discovered = parseServerVoicePacksResponse(
+    JSON.stringify({ schemaVersion: 1, packs: [manifestObj] }),
+    'http://127.0.0.1:9880/tts'
+  );
+  assert.equal(discovered.length, 1);
+  assert.equal(discovered[0].source, 'local-server');
+  assert.equal(discovered[0].baseUrl, 'http://127.0.0.1:9880/tts');
+
+  await withMockBrowserEnv(async () => {
+    clearTtsVoicePacksMemory();
+    writeTtsVoicePacks(discovered);
+    const raw = JSON.parse(localStorage.getItem(TTS_VOICE_PACKS_STORAGE_KEY));
+    assert.equal(raw.length, 1);
+    assert.equal(raw[0].character, '千早爱音');
+    clearTtsVoicePacksMemory();
+    assert.equal(readTtsVoicePacks()[0].id, 'pack_anon_test');
+  });
+});
+

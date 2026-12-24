@@ -18,9 +18,23 @@ import { HomuraStore } from '../services/storage.ts';
 import {
   createAndroidMediaBridge,
   createTtsEngine,
+  fetchLocalVoicePacks,
   fetchProviderRemoteVoices,
   formatTtsError
 } from '../services/ttsEngines.ts';
+import {
+  TTS_VOICE_PACKS_STORAGE_KEY,
+  clearTtsVoicePacksMemory,
+  mergeDiscoveredVoicePacks,
+  parseVoicePackArchive,
+  readActiveVoicePackId,
+  readTtsVoicePacks,
+  removeVoicePackFromList,
+  upsertVoicePackInList,
+  voicePackToProvider,
+  writeActiveVoicePackId,
+  writeTtsVoicePacks
+} from '../services/ttsVoicePacks.ts';
 import { canUseNativeBridge, invokeNativeCommand } from '../services/nativeRuntime.ts';
 import {
   DEFAULT_SYSTEM_PROVIDER_ID,
@@ -63,6 +77,7 @@ import {
   writeTtsSettings
 } from '../services/ttsSettings.ts';
 import {
+  DEFAULT_MAX_SEGMENT_LENGTH,
   extractChapterSegments,
   findSegmentByTextPrefix
 } from '../services/ttsText.ts';
@@ -71,12 +86,14 @@ import type {
   TtsEngineAdapter,
   TtsEngineEvent,
   TtsHttpPreset,
+  TtsPrefetchItem,
   TtsProvider,
   TtsSegment,
   TtsSettings,
   TtsSleepTimerMode,
   TtsStatus,
-  TtsVoiceInfo
+  TtsVoiceInfo,
+  TtsVoicePack
 } from '../services/ttsTypes.ts';
 import type { Book, BookMetadata, ChapterItem, ReadingProgress } from '../types.ts';
 import { useReaderStore } from './reader.ts';
@@ -84,6 +101,8 @@ import { useShelfStore } from './shelf.ts';
 
 const BACKGROUND_FLUSH_INTERVAL_MS = 15_000;
 const BREAKPOINT_SAVE_DEBOUNCE_MS = 800;
+const HTTP_PREFETCH_LOOKAHEAD = 4;
+const LOCAL_TTS_MAX_SEGMENT_LENGTH = 68;
 const SLEEP_DURATIONS_MS: Readonly<Record<Exclude<TtsSleepTimerMode, 'off' | 'chapter'>, number>> = {
   '15m': 15 * 60 * 1000,
   '30m': 30 * 60 * 1000,
@@ -139,10 +158,17 @@ export const useTtsStore = defineStore('tts', () => {
 
   const providers = shallowRef<TtsProvider[]>(initialProviders);
   const activeProviderId = ref<string>(resolveInitialActiveProviderId(initialProviders, settings.value));
+  const voicePacks = shallowRef<TtsVoicePack[]>(readTtsVoicePacks());
+  const activeVoicePackId = ref<string>(readActiveVoicePackId());
+  const voicePacksLoading = ref(false);
+  const voicePacksError = ref('');
   const voices = shallowRef<TtsVoiceInfo[]>([]);
   const voicesLoading = ref(false);
   const audioCacheBytes = ref(0);
   const audioCacheEntries = ref(0);
+  const bufferedAheadCount = ref(0);
+  const sentenceCurrentSec = ref(0);
+  const sentenceDurationSec = ref(0);
   const dirtyCredentialIds = new Set<string>();
   let credentialsGeneration = 0;
 
@@ -215,7 +241,18 @@ export const useTtsStore = defineStore('tts', () => {
   }
 
   const handleStorageChange = (event: StorageEvent) => {
-    if (event.key !== null && event.key !== TTS_PRESETS_STORAGE_KEY && event.key !== TTS_PROVIDERS_STORAGE_KEY) return;
+    if (
+      event.key !== null
+      && event.key !== TTS_PRESETS_STORAGE_KEY
+      && event.key !== TTS_PROVIDERS_STORAGE_KEY
+      && event.key !== TTS_VOICE_PACKS_STORAGE_KEY
+    ) return;
+    if (event.key === TTS_VOICE_PACKS_STORAGE_KEY || event.key === null) {
+      clearTtsVoicePacksMemory();
+      voicePacks.value = readTtsVoicePacks();
+      activeVoicePackId.value = readActiveVoicePackId();
+      if (event.key === TTS_VOICE_PACKS_STORAGE_KEY) return;
+    }
     clearTtsHttpPresetApiKeysMemory();
     clearTtsProviderApiKeysMemory();
     dirtyCredentialIds.clear();
@@ -275,6 +312,10 @@ export const useTtsStore = defineStore('tts', () => {
     if (hit) return hit;
     return providers.value.find(item => item.type === 'system') ?? providers.value[0];
   });
+  const activeVoicePack = computed<TtsVoicePack | null>(() => {
+    if (!activeVoicePackId.value) return null;
+    return voicePacks.value.find(item => item.id === activeVoicePackId.value) ?? null;
+  });
   const hasPrevSentence = computed(() => segmentIndex.value > 0 || chapterIndex.value > 0);
   const hasNextSentence = computed(() => (
     segmentIndex.value + 1 < segmentsCount.value
@@ -282,10 +323,30 @@ export const useTtsStore = defineStore('tts', () => {
   ));
   const hasPrevChapter = computed(() => chapterIndex.value > 0);
   const hasNextChapter = computed(() => chapterIndex.value + 1 < chaptersCount.value);
+  const sentenceAudioProgress = computed(() => (
+    sentenceDurationSec.value > 0
+      ? Math.min(1, Math.max(0, sentenceCurrentSec.value / sentenceDurationSec.value))
+      : 0
+  ));
   const chapterProgressRatio = computed(() => {
     if (segmentsCount.value <= 0) return 0;
-    return Math.min(1, Math.max(0, segmentIndex.value / Math.max(1, segmentsCount.value - 1)));
+    if (segmentsCount.value === 1) return sentenceAudioProgress.value;
+    const raw = (segmentIndex.value + sentenceAudioProgress.value) / segmentsCount.value;
+    return Math.min(1, Math.max(0, raw));
   });
+  const chapterBufferedRatio = computed(() => {
+    if (segmentsCount.value <= 0) return 0;
+    const reached = Math.min(segmentsCount.value, segmentIndex.value + 1 + bufferedAheadCount.value);
+    return Math.min(1, Math.max(chapterProgressRatio.value, reached / segmentsCount.value));
+  });
+
+  function resolveMaxSegmentLength(provider?: TtsProvider | null): number {
+    const target = provider ?? activeProvider.value;
+    if (target && target.type === 'gpt-sovits') {
+      return LOCAL_TTS_MAX_SEGMENT_LENGTH;
+    }
+    return DEFAULT_MAX_SEGMENT_LENGTH;
+  }
 
   function currentEffectiveVolume(): number {
     const base = settings.value.volume;
@@ -306,7 +367,8 @@ export const useTtsStore = defineStore('tts', () => {
     const entry = cachedChapters[idx];
     if (!entry) return [];
     return extractChapterSegments(entry.html, idx, {
-      preferRubyText: settings.value.preferRubyText
+      preferRubyText: settings.value.preferRubyText,
+      maxSegmentLength: resolveMaxSegmentLength()
     });
   }
 
@@ -581,6 +643,12 @@ export const useTtsStore = defineStore('tts', () => {
       return;
     }
 
+    if (event.type === 'progress') {
+      sentenceCurrentSec.value = event.currentTime;
+      sentenceDurationSec.value = event.duration;
+      return;
+    }
+
     if (event.type === 'start') {
       if (status.value === 'loading') {
         status.value = 'playing';
@@ -695,18 +763,36 @@ export const useTtsStore = defineStore('tts', () => {
   function makePrefetchCacheKey(cIdx: number, sIdx: number): string {
     const prov = activeProvider.value;
     const presetKey = settings.value.engine === 'http'
-      ? `${prov?.id || activePreset.value?.id || 'none'}:${prov?.type || 'openai'}:${prov?.voice || ''}:${prov?.model || ''}`
+      ? `${prov?.id || activePreset.value?.id || 'none'}:${prov?.type || 'openai'}:${prov?.voice || ''}:${prov?.model || ''}:${prov?.refAudioPath || ''}:${prov?.promptLang || ''}`
       : settings.value.voiceId;
     return `${bookId.value}|${cIdx}|${sIdx}|${presetKey}|${settings.value.rate}|${settings.value.preferRubyText ? 1 : 0}`;
+  }
+
+  function refreshBufferedAheadCount() {
+    if (settings.value.engine !== 'http' || !engine?.hasCached || !currentSegments.length) {
+      bufferedAheadCount.value = 0;
+      return;
+    }
+    let count = 0;
+    for (let offset = 1; offset <= HTTP_PREFETCH_LOOKAHEAD; offset++) {
+      const idx = segmentIndex.value + offset;
+      if (idx >= currentSegments.length) break;
+      const key = makePrefetchCacheKey(chapterIndex.value, idx);
+      if (!engine.hasCached(key)) break;
+      count++;
+    }
+    bufferedAheadCount.value = count;
   }
 
   function refreshAudioCacheStats() {
     const stats = engine?.getCacheStats?.() ?? { entries: 0, bytes: 0 };
     audioCacheEntries.value = stats.entries;
     audioCacheBytes.value = stats.bytes;
+    refreshBufferedAheadCount();
   }
 
   function clearAudioCache() {
+    engine?.cancelPrefetches?.();
     engine?.clearCache?.();
     refreshAudioCacheStats();
   }
@@ -715,32 +801,54 @@ export const useTtsStore = defineStore('tts', () => {
     return fetchProviderRemoteVoices(target);
   }
 
-  function schedulePrefetchNext(cIdx: number, sIdx: number) {
-    if (settings.value.engine !== 'http' || !engine?.prefetch) return;
-    const preset = activePreset.value;
-    const prov = activeProvider.value?.type !== 'system' ? activeProvider.value : null;
-    if (!preset && !prov) return;
-    let nextKey = '';
-    let nextText = '';
-
-    if (sIdx + 1 < currentSegments.length) {
-      nextKey = makePrefetchCacheKey(cIdx, sIdx + 1);
-      nextText = currentSegments[sIdx + 1].text;
-    } else if (sleepTimerMode.value !== 'chapter') {
+  function buildLookaheadPrefetchItems(cIdx: number, sIdx: number): TtsPrefetchItem[] {
+    const items: TtsPrefetchItem[] = [];
+    for (let offset = 1; offset <= HTTP_PREFETCH_LOOKAHEAD; offset++) {
+      const targetIdx = sIdx + offset;
+      if (targetIdx < currentSegments.length) {
+        items.push({
+          cacheKey: makePrefetchCacheKey(cIdx, targetIdx),
+          text: currentSegments[targetIdx].text
+        });
+      }
+    }
+    if (items.length < HTTP_PREFETCH_LOOKAHEAD && sleepTimerMode.value !== 'chapter') {
       const nextChap = cIdx + 1;
       if (nextChap < cachedChapters.length && !cachedChapters[nextChap].chmLazy) {
         const nextSegs = extractSegmentsForChapter(nextChap);
-        if (nextSegs.length > 0) {
-          nextKey = makePrefetchCacheKey(nextChap, 0);
-          nextText = nextSegs[0].text;
+        const remain = HTTP_PREFETCH_LOOKAHEAD - items.length;
+        for (let i = 0; i < Math.min(remain, nextSegs.length); i++) {
+          items.push({
+            cacheKey: makePrefetchCacheKey(nextChap, i),
+            text: nextSegs[i].text
+          });
         }
       }
     }
+    return items;
+  }
 
-    if (!nextKey) return;
-    void engine.prefetch(nextKey, nextText, settings.value, preset, prov).finally(() => {
-      refreshAudioCacheStats();
-    });
+  function schedulePrefetchWindow(cIdx: number, sIdx: number) {
+    if (settings.value.engine !== 'http' || !engine) return;
+    const preset = activePreset.value;
+    const prov = activeProvider.value?.type !== 'system' ? activeProvider.value : null;
+    if (!preset && !prov) return;
+
+    const items = buildLookaheadPrefetchItems(cIdx, sIdx);
+    if (!items.length) return;
+
+    if (engine.prefetchBatch) {
+      engine.prefetchBatch(items, settings.value, preset, prov, () => {
+        refreshAudioCacheStats();
+      });
+      return;
+    }
+
+    if (engine.prefetch) {
+      void engine.prefetch(items[0].cacheKey, items[0].text, settings.value, preset, prov).finally(() => {
+        refreshAudioCacheStats();
+      });
+    }
   }
 
   async function findPlayableChapter(startIdx: number, direction: 1 | -1 = 1): Promise<{ chapterIdx: number; segments: TtsSegment[] } | null> {
@@ -759,6 +867,8 @@ export const useTtsStore = defineStore('tts', () => {
     if (!seg || token !== playbackToken || disposed) return;
 
     currentText.value = seg.text;
+    sentenceCurrentSec.value = 0;
+    sentenceDurationSec.value = 0;
     errorMessage.value = '';
     status.value = 'loading';
     scheduleBreakpointSave();
@@ -776,7 +886,11 @@ export const useTtsStore = defineStore('tts', () => {
       if (token !== playbackToken || disposed) return;
       syncMetadata();
       const cacheKey = makePrefetchCacheKey(chapterIndex.value, segmentIndex.value);
-      schedulePrefetchNext(chapterIndex.value, segmentIndex.value);
+      const alreadyCached = Boolean(activeEngine.hasCached?.(cacheKey));
+      // 仅当当前句已命中预缓冲时提前续推前瞻窗口；未命中时先保证当前句第一时间合成播放
+      if (alreadyCached) {
+        schedulePrefetchWindow(chapterIndex.value, segmentIndex.value);
+      }
       await activeEngine.speak({
         utteranceId: uttId,
         text: seg.text,
@@ -794,6 +908,9 @@ export const useTtsStore = defineStore('tts', () => {
         effectiveVolume: currentEffectiveVolume()
       });
       if (token !== playbackToken || disposed) return;
+      if (!alreadyCached) {
+        schedulePrefetchWindow(chapterIndex.value, segmentIndex.value);
+      }
       refreshAudioCacheStats();
       if (status.value === 'loading') {
         status.value = 'playing';
@@ -1026,6 +1143,9 @@ export const useTtsStore = defineStore('tts', () => {
     chapterTitle.value = '';
     segmentIndex.value = 0;
     segmentsCount.value = 0;
+    bufferedAheadCount.value = 0;
+    sentenceCurrentSec.value = 0;
+    sentenceDurationSec.value = 0;
     currentText.value = '';
     errorMessage.value = '';
     followPaused.value = false;
@@ -1035,6 +1155,18 @@ export const useTtsStore = defineStore('tts', () => {
     chaptersCount.value = 0;
     cachedFormat = '';
     currentSegments = [];
+  }
+
+  async function seekToSegment(targetSegment: number) {
+    if (!bookId.value || !currentSegments.length) return;
+    const clamped = Math.max(0, Math.min(currentSegments.length - 1, Math.round(targetSegment)));
+    followPaused.value = false;
+    pausedByTransientFocus = false;
+    segmentIndex.value = clamped;
+    sentenceCurrentSec.value = 0;
+    sentenceDurationSec.value = 0;
+    const token = ++playbackToken;
+    await speakCurrentSegment(token);
   }
 
   async function nextSentence() {
@@ -1113,10 +1245,24 @@ export const useTtsStore = defineStore('tts', () => {
     presets.value = writeTtsHttpPresets(nextPresets);
   }
 
-  async function selectProvider(id: string) {
+  async function selectProvider(id: string, options: { keepVoicePack?: boolean } = {}) {
     const target = providers.value.find(item => item.id === id);
     if (!target) return;
+    const prevMaxLen = resolveMaxSegmentLength(activeProvider.value);
     activeProviderId.value = target.id;
+    if (!options.keepVoicePack) {
+      const matchedPack = voicePacks.value.find(p => `provider_vpack_${p.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36)}` === target.id);
+      activeVoicePackId.value = writeActiveVoicePackId(matchedPack ? matchedPack.id : '');
+    }
+    const nextMaxLen = resolveMaxSegmentLength(target);
+    if (prevMaxLen !== nextMaxLen && bookId.value && cachedChapters.length) {
+      const prevText = currentText.value;
+      currentSegments = extractSegmentsForChapter(chapterIndex.value);
+      segmentsCount.value = currentSegments.length;
+      const matched = prevText ? findSegmentByTextPrefix(currentSegments, prevText) : -1;
+      segmentIndex.value = matched >= 0 ? matched : Math.min(segmentIndex.value, Math.max(0, currentSegments.length - 1));
+      currentText.value = currentSegments[segmentIndex.value]?.text || '';
+    }
     const isSystem = target.type === 'system';
     await updateSettings({
       engine: isSystem ? 'system' : 'http',
@@ -1126,6 +1272,113 @@ export const useTtsStore = defineStore('tts', () => {
       activePresetId: isSystem ? settings.value.activePresetId : target.id,
       activeProviderId: target.id
     });
+  }
+
+  function resolveLocalDiscoveryBaseUrl(explicitBaseUrl?: string): string {
+    if (explicitBaseUrl && explicitBaseUrl.trim()) return explicitBaseUrl.trim();
+    if (activeProvider.value?.type === 'gpt-sovits' && activeProvider.value.baseUrl) {
+      return activeProvider.value.baseUrl;
+    }
+    const gsv = providers.value.find(item => item.type === 'gpt-sovits' && item.baseUrl);
+    if (gsv?.baseUrl) return gsv.baseUrl;
+    const packWithUrl = voicePacks.value.find(item => item.baseUrl);
+    if (packWithUrl?.baseUrl) return packWithUrl.baseUrl;
+    return 'http://127.0.0.1:9880/tts';
+  }
+
+  async function discoverLocalVoicePacks(baseUrl?: string, options: { silent?: boolean } = {}): Promise<TtsVoicePack[]> {
+    voicePacksLoading.value = true;
+    if (!options.silent) voicePacksError.value = '';
+    try {
+      const targetUrl = resolveLocalDiscoveryBaseUrl(baseUrl);
+      const discovered = await fetchLocalVoicePacks(targetUrl);
+      if (discovered.length > 0) {
+        const merged = writeTtsVoicePacks(mergeDiscoveredVoicePacks(voicePacks.value, discovered));
+        voicePacks.value = merged;
+        // 若当前已激活的 GPT-SoVITS 指向同一本地服务且尚未绑定音色包，自动关联以显示角色信息
+        if (!activeVoicePackId.value && activeProvider.value?.type === 'gpt-sovits') {
+          const curRef = activeProvider.value.refAudioPath.trim();
+          const matched = merged.find(p => p.styles.some(s => s.refAudioPath && s.refAudioPath === curRef))
+            ?? (merged.length === 1 ? merged[0] : null);
+          if (matched) {
+            activeVoicePackId.value = writeActiveVoicePackId(matched.id);
+          }
+        }
+      }
+      voicePacksError.value = '';
+      return discovered;
+    } catch (err) {
+      if (!options.silent) {
+        voicePacksError.value = formatTtsError(err);
+      }
+      return [];
+    } finally {
+      voicePacksLoading.value = false;
+    }
+  }
+
+  async function selectVoicePack(packId: string, styleId?: string) {
+    const target = voicePacks.value.find(item => item.id === packId);
+    if (!target) return;
+    const nextStyleId = styleId && target.styles.some(s => s.id === styleId)
+      ? styleId
+      : target.activeStyleId;
+    const updatedPack: TtsVoicePack = nextStyleId === target.activeStyleId
+      ? target
+      : { ...target, activeStyleId: nextStyleId };
+    if (updatedPack !== target) {
+      voicePacks.value = writeTtsVoicePacks(upsertVoicePackInList(voicePacks.value, updatedPack));
+    }
+    activeVoicePackId.value = writeActiveVoicePackId(updatedPack.id);
+
+    const linkedId = `provider_vpack_${updatedPack.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36)}`;
+    const existing = providers.value.find(item => item.id === linkedId) ?? null;
+    const nextProvider = voicePackToProvider(updatedPack, {
+      existingProvider: existing,
+      rate: existing?.rate ?? settings.value.rate
+    });
+
+    // 若音色或情感切换，清掉旧音色预缓冲，确保下一句立刻使用新声线
+    engine?.cancelPrefetches?.();
+    dirtyCredentialIds.add(nextProvider.id);
+    const nextList = writeTtsProviders(upsertProviderInList(providers.value, nextProvider));
+    providers.value = nextList;
+    syncPresetsFromProviders(nextList);
+    persistNativeCredentials();
+    await selectProvider(nextProvider.id, { keepVoicePack: true });
+  }
+
+  async function importVoicePackFile(file: File): Promise<TtsVoicePack> {
+    voicePacksError.value = '';
+    const buf = await file.arrayBuffer();
+    const pack = await parseVoicePackArchive(buf, file.name, resolveLocalDiscoveryBaseUrl());
+    voicePacks.value = writeTtsVoicePacks(upsertVoicePackInList(voicePacks.value, pack));
+    await selectVoicePack(pack.id);
+    return pack;
+  }
+
+  async function deleteVoicePack(packId: string): Promise<boolean> {
+    const next = writeTtsVoicePacks(removeVoicePackFromList(voicePacks.value, packId));
+    if (next.length === voicePacks.value.length) return false;
+    voicePacks.value = next;
+    if (activeVoicePackId.value === packId) {
+      activeVoicePackId.value = writeActiveVoicePackId('');
+    }
+    const linkedId = `provider_vpack_${packId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36)}`;
+    if (providers.value.length > 1 && providers.value.some(item => item.id === linkedId)) {
+      await deleteProvider(linkedId);
+    }
+    return true;
+  }
+
+  async function previewVoicePack(packId: string, styleId?: string, sampleText?: string) {
+    const target = voicePacks.value.find(item => item.id === packId);
+    if (!target) return;
+    const effectivePack: TtsVoicePack = styleId && target.styles.some(s => s.id === styleId)
+      ? { ...target, activeStyleId: styleId }
+      : target;
+    const tempProvider = voicePackToProvider(effectivePack, { rate: settings.value.rate });
+    await previewProvider(tempProvider, sampleText);
   }
 
   async function saveProvider(provider: TtsProvider, options: { activate?: boolean } = {}) {
@@ -1428,10 +1681,19 @@ export const useTtsStore = defineStore('tts', () => {
     providers,
     activeProviderId,
     activeProvider,
+    voicePacks,
+    activeVoicePackId,
+    activeVoicePack,
+    voicePacksLoading,
+    voicePacksError,
     voices,
     voicesLoading,
     audioCacheBytes,
     audioCacheEntries,
+    bufferedAheadCount,
+    sentenceCurrentSec,
+    sentenceDurationSec,
+    sentenceAudioProgress,
     isActive,
     isPlaying,
     activePreset,
@@ -1440,9 +1702,11 @@ export const useTtsStore = defineStore('tts', () => {
     hasPrevChapter,
     hasNextChapter,
     chapterProgressRatio,
+    chapterBufferedRatio,
     startFromReader,
     startFromSegment,
     startFromTextPrefix,
+    seekToSegment,
     togglePlayPause,
     pause,
     resume,
@@ -1460,6 +1724,11 @@ export const useTtsStore = defineStore('tts', () => {
     saveProvider,
     duplicateProvider,
     deleteProvider,
+    discoverLocalVoicePacks,
+    selectVoicePack,
+    importVoicePackFile,
+    deleteVoicePack,
+    previewVoicePack,
     savePreset,
     deletePreset,
     refreshVoices,

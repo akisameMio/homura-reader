@@ -19,6 +19,7 @@ export const useUiStore = defineStore('ui', () => {
   const settingsOpen = ref(false);
   const tocOpen = ref(false);
   const ttsOpen = ref(false);
+  const ttsDrawerPage = ref<'main' | 'providers' | 'voices'>('main');
   // 字体浮层：贴顶栏的小菜单，打开期间等同抽屉，钉住工具栏并收起箭头
   const fontMenuOpen = ref(false);
   const fontMenuFromSettings = ref(false);
@@ -111,12 +112,13 @@ export const useUiStore = defineStore('ui', () => {
     showChrome();
   }
 
-  function openTts() {
+  function openTts(initialPage: 'main' | 'providers' | 'voices' = 'main') {
     footnotePreview.value = null;
     fontMenuOpen.value = false;
     fontMenuFromSettings.value = false;
     settingsOpen.value = false;
     tocOpen.value = false;
+    ttsDrawerPage.value = initialPage;
     ttsOpen.value = true;
     clearHideTimer();
     readerChromeVisible.value = true;
@@ -124,12 +126,13 @@ export const useUiStore = defineStore('ui', () => {
 
   function closeTts() {
     ttsOpen.value = false;
+    ttsDrawerPage.value = 'main';
     showChrome();
   }
 
   function toggleTts() {
     if (ttsOpen.value) closeTts();
-    else openTts();
+    else openTts('main');
   }
 
   // 字体抽屉与其他阅读抽屉互斥，打开时钉住工具栏。
@@ -328,6 +331,7 @@ export const useUiStore = defineStore('ui', () => {
     settingsOpen,
     tocOpen,
     ttsOpen,
+    ttsDrawerPage,
     readerDrawerOpen,
     fontMenuOpen,
     fontMenuFromSettings,

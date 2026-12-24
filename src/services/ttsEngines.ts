@@ -20,6 +20,10 @@ import {
   renderProviderVoiceListRequest
 } from './ttsProviders.ts';
 import { clampNumber, renderHttpTtsRequest, TTS_PITCH_MAX, TTS_PITCH_MIN, TTS_RATE_MAX, TTS_RATE_MIN, TTS_VOLUME_MAX, TTS_VOLUME_MIN } from './ttsSettings.ts';
+import {
+  parseServerVoicePacksResponse,
+  resolveVoicePackDiscoveryUrl
+} from './ttsVoicePacks.ts';
 import type {
   TtsAndroidMediaBridge,
   TtsAudioFocus,
@@ -30,15 +34,17 @@ import type {
   TtsMediaAction,
   TtsMetadataPayload,
   TtsPlaybackStatePayload,
+  TtsPrefetchItem,
   TtsProvider,
   TtsRenderedHttpRequest,
   TtsSettings,
   TtsSpeakOptions,
-  TtsVoiceInfo
+  TtsVoiceInfo,
+  TtsVoicePack
 } from './ttsTypes.ts';
 
-export const TTS_AUDIO_CACHE_MAX_ENTRIES = 6;
-export const TTS_AUDIO_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+export const TTS_AUDIO_CACHE_MAX_ENTRIES = 16;
+export const TTS_AUDIO_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 
 const WEB_SPEECH_VOICES_TIMEOUT_MS = 1_500;
 const DEFAULT_ANDROID_PLUGIN = 'android-tts';
@@ -731,6 +737,29 @@ function revokeBlobUrl(url: string) {
   }
 }
 
+interface QueuedPrefetchTask {
+  cacheKey: string;
+  text: string;
+  settings: TtsSettings;
+  preset?: TtsHttpPreset | null;
+  provider?: TtsProvider | null;
+  onProgress?: () => void;
+}
+
+function isLocalTtsEndpoint(urlText: string): boolean {
+  try {
+    const host = new URL(urlText).hostname.toLowerCase();
+    return host === 'localhost'
+      || host === '127.0.0.1'
+      || host === '::1'
+      || host === '[::1]'
+      || /^192\.168\./.test(host)
+      || /^10\./.test(host);
+  } catch {
+    return false;
+  }
+}
+
 class HttpTtsEngine implements TtsEngineAdapter {
   readonly kind: TtsEngineKind = 'http';
   private onEvent: (event: TtsEngineEvent) => void;
@@ -738,11 +767,17 @@ class HttpTtsEngine implements TtsEngineAdapter {
   private audio: HTMLAudioElement | null = null;
   private cache: AudioBlobCache<AudioCacheItem>;
   private inflightPrefetch = new Map<string, Promise<AudioCacheItem | null>>();
+  private prefetchQueue: QueuedPrefetchTask[] = [];
+  private activePrefetchKey: string | null = null;
+  private activePrefetchAbort: AbortController | null = null;
+  private prefetchRunning = false;
+  private speakingFetchActive = false;
   private activeAbort: AbortController | null = null;
   private activeUtteranceId = '';
   private activeObjectUrl: string | null = null;
   private activeSpeedAppliedInRequest = true;
   private mediaSessionBound = false;
+  private lastProgressEmitAt = 0;
 
   constructor(options: TtsEngineCreateOptions) {
     this.onEvent = options.onEvent;
@@ -758,6 +793,21 @@ class HttpTtsEngine implements TtsEngineAdapter {
     });
   }
 
+  private emitAudioProgress(audio: HTMLAudioElement, force = false) {
+    if (!this.activeUtteranceId) return;
+    const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+    const currentTime = Number.isFinite(audio.currentTime) && audio.currentTime >= 0 ? audio.currentTime : 0;
+    const now = Date.now();
+    if (!force && now - this.lastProgressEmitAt < 120) return;
+    this.lastProgressEmitAt = now;
+    this.onEvent({
+      type: 'progress',
+      utteranceId: this.activeUtteranceId,
+      currentTime,
+      duration
+    });
+  }
+
   private ensureAudioElement(): HTMLAudioElement {
     if (this.audio) return this.audio;
     if (typeof Audio === 'undefined') {
@@ -768,11 +818,19 @@ class HttpTtsEngine implements TtsEngineAdapter {
     audio.addEventListener('playing', () => {
       if (!this.activeUtteranceId) return;
       this.syncMediaSessionPlayback('playing');
+      this.emitAudioProgress(audio, true);
       this.onEvent({ type: 'start', utteranceId: this.activeUtteranceId });
+    });
+    audio.addEventListener('loadedmetadata', () => {
+      this.emitAudioProgress(audio, true);
+    });
+    audio.addEventListener('timeupdate', () => {
+      this.emitAudioProgress(audio, false);
     });
     audio.addEventListener('ended', () => {
       const uttId = this.activeUtteranceId;
       if (!uttId) return;
+      this.emitAudioProgress(audio, true);
       this.onEvent({ type: 'done', utteranceId: uttId });
     });
     audio.addEventListener('error', () => {
@@ -923,10 +981,14 @@ class HttpTtsEngine implements TtsEngineAdapter {
     settings: TtsSettings,
     preset?: TtsHttpPreset | null,
     provider?: TtsProvider | null,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    priority: 'high' | 'prefetch' = 'high'
   ): Promise<{ item: AudioCacheItem; speedAppliedInRequest: boolean }> {
     const req = this.renderRequest(text, settings, preset, provider);
-    const raw = await this.fetchRawBytes(req, signal);
+    const headers = (provider?.type === 'gpt-sovits' || isLocalTtsEndpoint(req.url))
+      ? { ...req.headers, 'X-TTS-Priority': priority }
+      : req.headers;
+    const raw = await this.fetchRawBytes({ ...req, headers }, signal);
     const decoded = decodeProviderAudioResponse(
       raw.bytes,
       raw.contentType,
@@ -959,6 +1021,96 @@ class HttpTtsEngine implements TtsEngineAdapter {
     };
   }
 
+  hasCached(cacheKey: string): boolean {
+    return Boolean(cacheKey) && this.cache.has(cacheKey);
+  }
+
+  cancelPrefetches(): void {
+    this.prefetchQueue.length = 0;
+    this.activePrefetchAbort?.abort();
+    this.activePrefetchAbort = null;
+    this.activePrefetchKey = null;
+  }
+
+  private pumpPrefetchQueue(): void {
+    if (this.prefetchRunning || this.speakingFetchActive || this.prefetchQueue.length === 0) return;
+    this.prefetchRunning = true;
+
+    const step = async () => {
+      try {
+        while (this.prefetchQueue.length > 0 && !this.speakingFetchActive) {
+          const nextTask = this.prefetchQueue.shift()!;
+          if (!nextTask.cacheKey || !nextTask.text.trim()) continue;
+          if (this.cache.has(nextTask.cacheKey) || this.inflightPrefetch.has(nextTask.cacheKey)) continue;
+
+          const controller = new AbortController();
+          this.activePrefetchKey = nextTask.cacheKey;
+          this.activePrefetchAbort = controller;
+
+          const promise = this.synthesizeAudio(
+            nextTask.text,
+            nextTask.settings,
+            nextTask.preset,
+            nextTask.provider,
+            controller.signal,
+            'prefetch'
+          )
+            .then(({ item }) => {
+              this.cache.set(nextTask.cacheKey, item);
+              nextTask.onProgress?.();
+              return item;
+            })
+            .catch(() => null)
+            .finally(() => {
+              this.inflightPrefetch.delete(nextTask.cacheKey);
+              if (this.activePrefetchKey === nextTask.cacheKey) {
+                this.activePrefetchKey = null;
+                this.activePrefetchAbort = null;
+              }
+            });
+
+          this.inflightPrefetch.set(nextTask.cacheKey, promise);
+          await promise;
+        }
+      } finally {
+        this.prefetchRunning = false;
+        if (!this.speakingFetchActive && this.prefetchQueue.length > 0) {
+          this.pumpPrefetchQueue();
+        }
+      }
+    };
+
+    void step();
+  }
+
+  prefetchBatch(
+    items: TtsPrefetchItem[],
+    settings: TtsSettings,
+    preset?: TtsHttpPreset | null,
+    provider?: TtsProvider | null,
+    onProgress?: () => void
+  ): void {
+    if (!preset && !provider) return;
+    const desiredKeys = new Set(items.map(item => item.cacheKey).filter(Boolean));
+    // 当前正在预拉的句段不在最新前瞻窗口内时立即中止，避免无用算力堵住本地队列
+    if (this.activePrefetchKey && !desiredKeys.has(this.activePrefetchKey)) {
+      this.activePrefetchAbort?.abort();
+      this.activePrefetchAbort = null;
+      this.activePrefetchKey = null;
+    }
+    this.prefetchQueue = items
+      .filter(item => Boolean(item.cacheKey && item.text.trim()) && !this.cache.has(item.cacheKey) && item.cacheKey !== this.activePrefetchKey)
+      .map(item => ({
+        cacheKey: item.cacheKey,
+        text: item.text,
+        settings,
+        preset,
+        provider,
+        onProgress
+      }));
+    this.pumpPrefetchQueue();
+  }
+
   async prefetch(
     cacheKey: string,
     text: string,
@@ -968,7 +1120,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
   ): Promise<void> {
     if (!cacheKey || (!preset && !provider) || !text.trim()) return;
     if (this.cache.has(cacheKey) || this.inflightPrefetch.has(cacheKey)) return;
-    const task = this.synthesizeAudio(text, settings, preset, provider)
+    const task = this.synthesizeAudio(text, settings, preset, provider, undefined, 'prefetch')
       .then(({ item }) => {
         this.cache.set(cacheKey, item);
         return item;
@@ -1019,10 +1171,27 @@ class HttpTtsEngine implements TtsEngineAdapter {
     }
 
     if (!entry) {
-      const synthesized = await this.synthesizeAudio(options.text, options.settings, preset, provider, controller.signal);
-      entry = synthesized.item;
-      speedAppliedInRequest = synthesized.speedAppliedInRequest;
-      if (cacheKey) this.cache.set(cacheKey, entry);
+      // 未命中预缓冲时取消陈旧预加载，确保当前播放句优先获得服务端推理资源
+      if (this.activePrefetchKey !== cacheKey) {
+        this.cancelPrefetches();
+      }
+      this.speakingFetchActive = true;
+      try {
+        const synthesized = await this.synthesizeAudio(
+          options.text,
+          options.settings,
+          preset,
+          provider,
+          controller.signal,
+          'high'
+        );
+        entry = synthesized.item;
+        speedAppliedInRequest = synthesized.speedAppliedInRequest;
+        if (cacheKey) this.cache.set(cacheKey, entry);
+      } finally {
+        this.speakingFetchActive = false;
+        this.pumpPrefetchQueue();
+      }
     }
 
     if (controller.signal.aborted || this.activeUtteranceId !== uttId) {
@@ -1074,6 +1243,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
     this.activeUtteranceId = '';
     this.activeAbort?.abort();
     this.activeAbort = null;
+    this.cancelPrefetches();
     if (this.audio) {
       try {
         this.audio.pause();
@@ -1165,6 +1335,43 @@ export async function fetchProviderRemoteVoices(provider: TtsProvider): Promise<
   }
 
   return parseProviderVoiceListResponse(provider.type, jsonText);
+}
+
+/** 从本地推理服务的 /packs 端点发现可用角色音色包（Tauri 走 Rust 代理，Web 走 fetch）。 */
+export async function fetchLocalVoicePacks(baseUrl: string, timeoutMs = 8_000): Promise<TtsVoicePack[]> {
+  const url = resolveVoicePackDiscoveryUrl(baseUrl);
+  const core = getTauriCore();
+  let jsonText = '';
+
+  if (core && canUseNativeBridge()) {
+    const response = await core.invoke('tts_http_synthesize', {
+      args: {
+        url,
+        method: 'GET',
+        headers: {},
+        body: null,
+        timeoutMs
+      }
+    }) as { audioBase64?: string } | null;
+    const b64 = response?.audioBase64 || '';
+    if (!b64) throw new Error('本地音色服务未返回数据');
+    jsonText = new TextDecoder('utf-8').decode(base64ToBytes(b64));
+  } else {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { method: 'GET', signal: controller.signal });
+      if (!res.ok) {
+        const errText = (await res.text().catch(() => '')).slice(0, 200);
+        throw new Error(`发现本地角色音色失败（${res.status}）${errText ? `：${errText}` : ''}`);
+      }
+      jsonText = await res.text();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return parseServerVoicePacksResponse(jsonText, baseUrl);
 }
 
 export function createTtsEngine(kind: TtsEngineKind, options: TtsEngineCreateOptions): TtsEngineAdapter {

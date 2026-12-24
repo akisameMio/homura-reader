@@ -13,7 +13,7 @@
     :title="sheetTitle"
     :close-label="t('关闭听书面板')"
     :back-label="sheetBackLabel"
-    :footer-class="page === 'providers' ? '' : 'reader-tts-footer-hidden'"
+    :footer-class="page === 'main' ? 'reader-tts-footer-hidden' : ''"
     @close="ui.closeTts()"
     @back="returnToMain"
     @cancel="handleCancel"
@@ -23,18 +23,20 @@
       ref="contentRef"
       :drawer-page="page"
       @open-providers="openProviders"
+      @open-voices="openVoices"
       @provider-picked="returnToMain"
+      @voice-picked="returnToMain"
     />
 
     <template #footer>
       <button
-        v-if="page === 'providers'"
+        v-if="page === 'providers' || page === 'voices'"
         type="button"
         class="md-tonal-button"
         @click="openMoreSettings"
       >
         <MdIcon name="tune" :size="18" />
-        <span>{{ t('管理语音提供商') }}</span>
+        <span>{{ page === 'voices' ? t('管理角色音色') : t('管理语音提供商') }}</span>
       </button>
     </template>
   </MobileBottomSheet>
@@ -48,7 +50,7 @@ import MdIcon from './MdIcon.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import TtsSettingsContent from './TtsSettingsContent.vue';
 
-type TtsDrawerPage = 'main' | 'providers';
+type TtsDrawerPage = 'main' | 'providers' | 'voices';
 
 const ui = useUiStore();
 const { t } = useI18n();
@@ -57,12 +59,14 @@ const sheetRef = shallowRef<InstanceType<typeof MobileBottomSheet> | null>(null)
 const contentRef = shallowRef<InstanceType<typeof TtsSettingsContent> | null>(null);
 const page = ref<TtsDrawerPage>('main');
 
-const sheetTitle = computed(() => (
-  page.value === 'providers' ? t('选择语音提供商') : t('听书')
-));
+const sheetTitle = computed(() => {
+  if (page.value === 'providers') return t('选择语音提供商');
+  if (page.value === 'voices') return t('角色音色');
+  return t('听书');
+});
 
 const sheetBackLabel = computed(() => (
-  page.value === 'providers' ? t('返回听书') : ''
+  page.value !== 'main' ? t('返回听书') : ''
 ));
 
 function scrollSheetTop() {
@@ -73,12 +77,23 @@ function scrollSheetTop() {
 
 watch(() => ui.ttsOpen, open => {
   if (!open) return;
-  page.value = 'main';
+  page.value = ui.ttsDrawerPage || 'main';
+  scrollSheetTop();
+});
+
+watch(() => ui.ttsDrawerPage, nextPage => {
+  if (!ui.ttsOpen) return;
+  page.value = nextPage || 'main';
   scrollSheetTop();
 });
 
 function openProviders() {
   page.value = 'providers';
+  scrollSheetTop();
+}
+
+function openVoices() {
+  page.value = 'voices';
   scrollSheetTop();
 }
 
@@ -88,7 +103,7 @@ function returnToMain() {
 }
 
 function handleCancel() {
-  if (page.value === 'providers') {
+  if (page.value !== 'main') {
     returnToMain();
     return;
   }

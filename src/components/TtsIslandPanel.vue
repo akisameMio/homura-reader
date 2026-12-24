@@ -19,11 +19,31 @@
     <p v-if="tts.status === 'error' && tts.errorMessage" class="tts-island-error" role="alert">{{ tts.errorMessage }}</p>
 
     <div class="tts-island-progress">
-      <div class="tts-island-bar" aria-hidden="true">
-        <span class="tts-island-bar-fill" :style="{ width: `${progressPercent}%` }"></span>
+      <div
+        class="tts-island-scrubber"
+        :style="{
+          '--tts-progress': `${progressPercent}%`,
+          '--tts-buffered': `${bufferedPercent}%`
+        }"
+      >
+        <div class="tts-island-bar" aria-hidden="true">
+          <span class="tts-island-bar-buffered"></span>
+          <span class="tts-island-bar-fill"></span>
+        </div>
+        <input
+          v-if="tts.segmentsCount > 1"
+          class="tts-island-range"
+          type="range"
+          :min="0"
+          :max="Math.max(0, tts.segmentsCount - 1)"
+          :step="1"
+          :value="tts.segmentIndex"
+          :aria-label="t('朗读进度')"
+          @change="onSeekChange"
+        />
       </div>
       <div class="tts-island-controls">
-        <span class="tts-island-count tts-island-tabular">{{ sentenceCounter }}</span>
+        <span class="tts-island-count tts-island-tabular">{{ sentenceCounter }} · {{ progressPercent }}%</span>
         <div class="tts-island-steps">
           <MdIconButton
             ref="prevBtnRef"
@@ -69,6 +89,14 @@ const { t } = useI18n();
 const prevBtnRef = shallowRef<InstanceType<typeof MdIconButton> | null>(null);
 
 const progressPercent = computed(() => Math.round(Math.min(1, Math.max(0, tts.chapterProgressRatio)) * 100));
+const bufferedPercent = computed(() => Math.round(Math.min(1, Math.max(0, tts.chapterBufferedRatio)) * 100));
+
+function onSeekChange(event: Event) {
+  const val = Number((event.target as HTMLInputElement).value);
+  if (Number.isFinite(val)) {
+    void tts.seekToSegment(Math.round(val));
+  }
+}
 const sentenceCounter = computed(() => (
   tts.segmentsCount > 0 ? `${tts.segmentIndex + 1} / ${tts.segmentsCount}` : '—'
 ));
@@ -215,19 +243,49 @@ defineExpose({
   gap: 6px;
 }
 
+.tts-island-scrubber {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 18px;
+}
+
 .tts-island-bar {
-  height: 4px;
+  position: relative;
+  width: 100%;
+  height: 5px;
   overflow: hidden;
   border-radius: 999px;
   background: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
 }
 
+.tts-island-bar-buffered {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--tts-buffered, 0%);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--md-primary) 26%, transparent);
+  transition: width 220ms var(--md-ease-emphasized);
+}
+
 .tts-island-bar-fill {
+  position: relative;
   display: block;
+  width: var(--tts-progress, 0%);
   height: 100%;
   border-radius: 999px;
   background: var(--md-primary);
-  transition: width 220ms var(--md-ease-emphasized);
+  transition: width 180ms var(--md-ease-emphasized);
+}
+
+.tts-island-range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .tts-island-controls {
@@ -263,6 +321,7 @@ defineExpose({
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .tts-island-bar-buffered,
   .tts-island-bar-fill {
     transition: none;
   }

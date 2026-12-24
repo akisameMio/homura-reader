@@ -145,9 +145,47 @@ export type TtsEngineEvent =
   | { type: 'done'; utteranceId: string }
   | { type: 'cancel'; utteranceId: string }
   | { type: 'error'; utteranceId: string; message: string }
+  | { type: 'progress'; utteranceId: string; currentTime: number; duration: number }
   | { type: 'media-action'; action: TtsMediaAction }
   | { type: 'audio-noisy' }
   | { type: 'audio-focus'; focus: TtsAudioFocus };
+
+export type TtsVoicePackEngine = 'gpt-sovits' | 'openai-compat' | 'custom-http' | 'onnx';
+
+export interface TtsVoicePackStyle {
+  id: string;
+  label: string;
+  refAudioPath: string;
+  promptText: string;
+  promptLang: string;
+  speedFactor?: number;
+}
+
+export interface TtsVoicePack {
+  id: string;
+  name: string;
+  character: string;
+  series: string;
+  description: string;
+  engine: TtsVoicePackEngine;
+  source: 'local-server' | 'imported';
+  baseUrl: string;
+  textLang: string;
+  responseFormat: string;
+  model: string;
+  voice: string;
+  avatarText: string;
+  avatarDataUrl: string;
+  tags: string[];
+  styles: TtsVoicePackStyle[];
+  activeStyleId: string;
+  createdAt: number;
+}
+
+export interface TtsPrefetchItem {
+  cacheKey: string;
+  text: string;
+}
 
 export interface TtsSpeakOptions {
   utteranceId: string;
@@ -191,6 +229,15 @@ export interface TtsEngineAdapter {
     preset?: TtsHttpPreset | null,
     provider?: TtsProvider | null
   ): Promise<void>;
+  prefetchBatch?(
+    items: TtsPrefetchItem[],
+    settings: TtsSettings,
+    preset?: TtsHttpPreset | null,
+    provider?: TtsProvider | null,
+    onProgress?: () => void
+  ): void;
+  hasCached?(cacheKey: string): boolean;
+  cancelPrefetches?(): void;
   setVolume?(volume: number): void;
   updateMetadata?(payload: TtsMetadataPayload): Promise<void>;
   setPlaybackState?(payload: TtsPlaybackStatePayload): Promise<void>;
