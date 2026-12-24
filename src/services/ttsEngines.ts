@@ -1337,6 +1337,8 @@ export async function fetchProviderRemoteVoices(provider: TtsProvider): Promise<
   return parseProviderVoiceListResponse(provider.type, jsonText);
 }
 
+const MAX_LOCAL_PACKS_RESPONSE_BYTES = 512 * 1024;
+
 /** 从本地推理服务的 /packs 端点发现可用角色音色包（Tauri 走 Rust 代理，Web 走 fetch）。 */
 export async function fetchLocalVoicePacks(baseUrl: string, timeoutMs = 8_000): Promise<TtsVoicePack[]> {
   const url = resolveVoicePackDiscoveryUrl(baseUrl);
@@ -1355,17 +1357,29 @@ export async function fetchLocalVoicePacks(baseUrl: string, timeoutMs = 8_000): 
     }) as { audioBase64?: string } | null;
     const b64 = response?.audioBase64 || '';
     if (!b64) throw new Error('本地音色服务未返回数据');
-    jsonText = new TextDecoder('utf-8').decode(base64ToBytes(b64));
+    const rawBytes = base64ToBytes(b64);
+    if (rawBytes.byteLength > MAX_LOCAL_PACKS_RESPONSE_BYTES) {
+      throw new Error('本地音色列表响应超过 512 KB 安全上限');
+    }
+    jsonText = new TextDecoder('utf-8').decode(rawBytes);
   } else {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(url, { method: 'GET', signal: controller.signal });
+      const res = await fetch(url, { method: 'GET', redirect: 'error', signal: controller.signal });
       if (!res.ok) {
         const errText = (await res.text().catch(() => '')).slice(0, 200);
         throw new Error(`发现本地角色音色失败（${res.status}）${errText ? `：${errText}` : ''}`);
       }
-      jsonText = await res.text();
+      const contentLen = Number(res.headers.get('content-length') || '0');
+      if (Number.isFinite(contentLen) && contentLen > MAX_LOCAL_PACKS_RESPONSE_BYTES) {
+        throw new Error('本地音色列表响应超过 512 KB 安全上限');
+      }
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength > MAX_LOCAL_PACKS_RESPONSE_BYTES) {
+        throw new Error('本地音色列表响应超过 512 KB 安全上限');
+      }
+      jsonText = new TextDecoder('utf-8').decode(new Uint8Array(buf));
     } finally {
       clearTimeout(timer);
     }
