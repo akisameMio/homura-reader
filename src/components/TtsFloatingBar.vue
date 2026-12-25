@@ -207,8 +207,8 @@ const snapSpring = linearSupported
   ? createSpringLinearEasing({ stiffness: 260, damping: 0.92, epsilon: 0.004, samples: 36 })
   : { duration: 240, easing: FALLBACK_EASE };
 const morphSpring = linearSupported
-  ? createSpringLinearEasing({ stiffness: 300, damping: 0.96, epsilon: 0.004, samples: 32 })
-  : { duration: 240, easing: FALLBACK_EASE };
+  ? createSpringLinearEasing({ stiffness: 420, damping: 0.96, epsilon: 0.012, samples: 32 })
+  : { duration: 260, easing: FALLBACK_EASE };
 
 const SNAP_FALLBACK_MS = Math.max(280, snapSpring.duration + 60);
 
@@ -987,8 +987,8 @@ onBeforeUnmount(() => {
   transform-origin: left center;
   will-change: transform, opacity;
   transition:
-    box-shadow 180ms var(--md-ease-emphasized),
-    opacity 260ms var(--md-ease-emphasized);
+    box-shadow 220ms var(--md-ease-emphasized),
+    opacity var(--tts-morph-duration, 260ms) var(--md-ease-emphasized);
 }
 
 .tts-floating-pill.is-right-docked .tts-floating-pill-body {
@@ -1002,18 +1002,29 @@ onBeforeUnmount(() => {
     0 1px 4px -2px color-mix(in oklab, var(--md-shadow-color-soft) 8%, transparent);
 }
 
-/* 闲置休眠时收拢次按钮与展开区，仅留贴边主播放/暂停圆球 */
+/* 闲置休眠时收拢次按钮与展开区，仅留贴边正圆主播放/暂停球 */
 .tts-pill-aux {
   display: grid;
   grid-template-columns: 1fr;
+  margin-left: 2px;
+  margin-right: 0;
   opacity: 1;
   transition:
-    grid-template-columns var(--tts-morph-duration, 240ms) var(--tts-morph-ease, cubic-bezier(0.22, 1, 0.36, 1)),
-    opacity 180ms var(--md-ease-emphasized);
+    grid-template-columns var(--tts-morph-duration, 260ms) var(--tts-morph-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    margin var(--tts-morph-duration, 260ms) var(--tts-morph-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    opacity var(--tts-morph-duration, 260ms) var(--md-ease-emphasized);
 }
 
-.tts-pill-aux.is-dormant {
+.tts-floating-pill.is-right-docked .tts-pill-aux {
+  margin-left: 0;
+  margin-right: 2px;
+}
+
+.tts-pill-aux.is-dormant,
+.tts-floating-pill.is-right-docked .tts-pill-aux.is-dormant {
   grid-template-columns: 0fr;
+  margin-left: 0;
+  margin-right: 0;
   opacity: 0;
 }
 
@@ -1023,23 +1034,10 @@ onBeforeUnmount(() => {
   gap: 2px;
   min-width: 0;
   overflow: hidden;
-  padding-left: 2px;
-  transform: translate3d(0, 0, 0);
-  transition: transform var(--tts-morph-duration, 240ms) var(--tts-morph-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .tts-floating-pill.is-right-docked .tts-pill-aux-inner {
   flex-direction: row-reverse;
-  padding-left: 0;
-  padding-right: 2px;
-}
-
-.tts-pill-aux.is-dormant .tts-pill-aux-inner {
-  transform: translate3d(-8px, 0, 0);
-}
-
-.tts-floating-pill.is-right-docked .tts-pill-aux.is-dormant .tts-pill-aux-inner {
-  transform: translate3d(8px, 0, 0);
 }
 
 .tts-floating-pill.is-dragging .tts-floating-pill-body {
@@ -1095,16 +1093,16 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
-/* 展开控制区：网格宽度弹簧展开 + 内部按钮方向滑入 */
+/* 展开控制区：网格宽度与透明度对称同步展开/收起 */
 .tts-pill-extras {
   display: grid;
   grid-template-columns: 0fr;
   opacity: 0;
   margin-inline: -1px;
   transition:
-    grid-template-columns var(--tts-morph-duration, 240ms) var(--tts-morph-ease, cubic-bezier(0.22, 1, 0.36, 1)),
-    margin-inline var(--tts-morph-duration, 240ms) var(--tts-morph-ease, cubic-bezier(0.22, 1, 0.36, 1)),
-    opacity 180ms var(--md-ease-emphasized);
+    grid-template-columns var(--tts-morph-duration, 260ms) var(--tts-morph-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    margin-inline var(--tts-morph-duration, 260ms) var(--tts-morph-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    opacity var(--tts-morph-duration, 260ms) var(--md-ease-emphasized);
 }
 
 .tts-pill-extras.is-expanded {
@@ -1119,19 +1117,10 @@ onBeforeUnmount(() => {
   gap: 2px;
   min-width: 0;
   overflow: hidden;
-  padding-inline: 1px 2px;
-  transform: translate3d(-8px, 0, 0);
-  transition: transform var(--tts-morph-duration, 240ms) var(--tts-morph-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .tts-floating-pill.is-right-docked .tts-pill-extras-inner {
   flex-direction: row-reverse;
-  padding-inline: 2px 1px;
-  transform: translate3d(8px, 0, 0);
-}
-
-.tts-pill-extras.is-expanded .tts-pill-extras-inner {
-  transform: translate3d(0, 0, 0);
 }
 
 .tts-pill-rate {

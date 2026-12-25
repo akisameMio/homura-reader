@@ -655,6 +655,7 @@ function toStoredTtsProvider(provider: TtsProvider): StoredTtsProvider {
     promptText: provider.promptText,
     promptLang: provider.promptLang,
     stylePrompt: provider.stylePrompt,
+    consistentProsody: provider.consistentProsody,
     method: provider.method,
     headersJson: provider.headersJson,
     bodyTemplate: provider.bodyTemplate,
@@ -688,6 +689,7 @@ function pickStoredTtsProviderRecord(
   if (typeof record.promptText === 'string') stored.promptText = record.promptText;
   if (typeof record.promptLang === 'string') stored.promptLang = record.promptLang;
   if (typeof record.stylePrompt === 'string') stored.stylePrompt = record.stylePrompt;
+  if (typeof record.consistentProsody === 'boolean') stored.consistentProsody = record.consistentProsody;
   if (typeof record.method === 'string') stored.method = record.method as TtsHttpMethod;
   if (typeof record.headersJson === 'string') stored.headersJson = record.headersJson;
   if (typeof record.bodyTemplate === 'string') stored.bodyTemplate = record.bodyTemplate;

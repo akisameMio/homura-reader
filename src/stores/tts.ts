@@ -23,6 +23,18 @@ import {
   formatTtsError
 } from '../services/ttsEngines.ts';
 import {
+  TTS_INTER_PARAGRAPH_PAUSE_MS,
+  buildChunkSequenceFrom,
+  buildPlaybackChunkFrom,
+  extractContextWindow,
+  getProviderChunkOptions,
+  getSegmentStartRatio,
+  resolveSegmentIndexAtRatio,
+  shouldPauseBetweenChunks,
+  type TtsChunkOptions,
+  type TtsPlaybackChunk
+} from '../services/ttsChunking.ts';
+import {
   MAX_VOICE_PACK_ARCHIVE_BYTES,
   TTS_VOICE_PACKS_STORAGE_KEY,
   clearTtsVoicePacksMemory,
@@ -302,7 +314,16 @@ export const useTtsStore = defineStore('tts', () => {
   let playbackToken = 0;
   let utteranceSeq = 0;
   let activeUtteranceId = '';
+  let activeChunk: TtsPlaybackChunk | null = null;
+  let chunkPauseTimer: ReturnType<typeof setTimeout> | null = null;
   let pausedByTransientFocus = false;
+
+  function clearChunkPauseTimer() {
+    if (chunkPauseTimer !== null) {
+      clearTimeout(chunkPauseTimer);
+      chunkPauseTimer = null;
+    }
+  }
   let ducked = false;
   let disposed = false;
 
@@ -658,6 +679,14 @@ export const useTtsStore = defineStore('tts', () => {
     if (event.type === 'progress') {
       sentenceCurrentSec.value = event.currentTime;
       sentenceDurationSec.value = event.duration;
+      if (activeChunk && activeChunk.spans.length > 1 && event.duration > 0) {
+        const nextSegIdx = resolveSegmentIndexAtRatio(activeChunk, event.currentTime / event.duration);
+        if (nextSegIdx !== segmentIndex.value && nextSegIdx >= 0 && nextSegIdx < currentSegments.length) {
+          segmentIndex.value = nextSegIdx;
+          currentText.value = currentSegments[nextSegIdx].text;
+          scheduleBreakpointSave();
+        }
+      }
       return;
     }
 
@@ -772,12 +801,22 @@ export const useTtsStore = defineStore('tts', () => {
     return !cachedChapters[idx]?.chmLazy;
   }
 
-  function makePrefetchCacheKey(cIdx: number, sIdx: number): string {
+  function isChunkingEnabled(): boolean {
+    return settings.value.engine === 'http'
+      && activeProvider.value?.type !== 'system'
+      && activeProvider.value?.consistentProsody !== false;
+  }
+
+  function getChunkOptions(): TtsChunkOptions {
+    return getProviderChunkOptions(activeProvider.value?.type, isChunkingEnabled());
+  }
+
+  function makeChunkCacheKey(chunk: TtsPlaybackChunk): string {
     const prov = activeProvider.value;
     const presetKey = settings.value.engine === 'http'
-      ? `${prov?.id || activePreset.value?.id || 'none'}:${prov?.type || 'openai'}:${prov?.voice || ''}:${prov?.model || ''}:${prov?.refAudioPath || ''}:${prov?.promptLang || ''}`
+      ? `${prov?.id || activePreset.value?.id || 'none'}:${prov?.type || 'openai'}:${prov?.voice || ''}:${prov?.model || ''}:${prov?.refAudioPath || ''}:${prov?.promptLang || ''}:${prov?.stylePrompt || ''}:${prov?.consistentProsody !== false ? 1 : 0}`
       : settings.value.voiceId;
-    return `${bookId.value}|${cIdx}|${sIdx}|${presetKey}|${settings.value.rate}|${settings.value.preferRubyText ? 1 : 0}`;
+    return `${bookId.value}|${chunk.id}|${presetKey}|${settings.value.rate}|${settings.value.preferRubyText ? 1 : 0}`;
   }
 
   function refreshBufferedAheadCount() {
@@ -785,13 +824,13 @@ export const useTtsStore = defineStore('tts', () => {
       bufferedAheadCount.value = 0;
       return;
     }
+    const startIdx = activeChunk ? activeChunk.endSegmentIndex + 1 : segmentIndex.value + 1;
+    const futureChunks = buildChunkSequenceFrom(currentSegments, startIdx, chapterIndex.value, HTTP_PREFETCH_LOOKAHEAD, getChunkOptions());
     let count = 0;
-    for (let offset = 1; offset <= HTTP_PREFETCH_LOOKAHEAD; offset++) {
-      const idx = segmentIndex.value + offset;
-      if (idx >= currentSegments.length) break;
-      const key = makePrefetchCacheKey(chapterIndex.value, idx);
+    for (const chunk of futureChunks) {
+      const key = makeChunkCacheKey(chunk);
       if (!engine.hasCached(key)) break;
-      count++;
+      count += chunk.endSegmentIndex - chunk.startSegmentIndex + 1;
     }
     bufferedAheadCount.value = count;
   }
@@ -813,27 +852,40 @@ export const useTtsStore = defineStore('tts', () => {
     return fetchProviderRemoteVoices(target);
   }
 
-  function buildLookaheadPrefetchItems(cIdx: number, sIdx: number): TtsPrefetchItem[] {
+  function buildLookaheadPrefetchItems(cIdx: number, afterSegmentIdx: number): TtsPrefetchItem[] {
     const items: TtsPrefetchItem[] = [];
-    for (let offset = 1; offset <= HTTP_PREFETCH_LOOKAHEAD; offset++) {
-      const targetIdx = sIdx + offset;
-      if (targetIdx < currentSegments.length) {
-        items.push({
-          cacheKey: makePrefetchCacheKey(cIdx, targetIdx),
-          text: currentSegments[targetIdx].text
-        });
-      }
+    const chunkOptions = getChunkOptions();
+    const useContext = isChunkingEnabled();
+    const toPrefetchItem = (segs: TtsSegment[], chunk: TtsPlaybackChunk): TtsPrefetchItem => {
+      const ctx = useContext ? extractContextWindow(segs, chunk.startSegmentIndex, chunk.endSegmentIndex) : undefined;
+      return {
+        cacheKey: makeChunkCacheKey(chunk),
+        text: chunk.text,
+        ...(ctx?.previousText ? { previousText: ctx.previousText } : {}),
+        ...(ctx?.nextText ? { nextText: ctx.nextText } : {}),
+        ...(useContext ? { speechMix: chunk.speechMix, roleSpans: chunk.roleSpans } : {})
+      };
+    };
+
+    const currentChapterChunks = buildChunkSequenceFrom(
+      currentSegments,
+      afterSegmentIdx + 1,
+      cIdx,
+      HTTP_PREFETCH_LOOKAHEAD,
+      chunkOptions
+    );
+    for (const chunk of currentChapterChunks) {
+      items.push(toPrefetchItem(currentSegments, chunk));
     }
+
     if (items.length < HTTP_PREFETCH_LOOKAHEAD && sleepTimerMode.value !== 'chapter') {
       const nextChap = cIdx + 1;
       if (nextChap < cachedChapters.length && !cachedChapters[nextChap].chmLazy) {
         const nextSegs = extractSegmentsForChapter(nextChap);
         const remain = HTTP_PREFETCH_LOOKAHEAD - items.length;
-        for (let i = 0; i < Math.min(remain, nextSegs.length); i++) {
-          items.push({
-            cacheKey: makePrefetchCacheKey(nextChap, i),
-            text: nextSegs[i].text
-          });
+        const nextChunks = buildChunkSequenceFrom(nextSegs, 0, nextChap, remain, chunkOptions);
+        for (const chunk of nextChunks) {
+          items.push(toPrefetchItem(nextSegs, chunk));
         }
       }
     }
@@ -875,8 +927,13 @@ export const useTtsStore = defineStore('tts', () => {
   }
 
   async function speakCurrentSegment(token: number) {
+    clearChunkPauseTimer();
     const seg = currentSegments[segmentIndex.value];
     if (!seg || token !== playbackToken || disposed) return;
+
+    const chunk = buildPlaybackChunkFrom(currentSegments, segmentIndex.value, chapterIndex.value, getChunkOptions());
+    if (!chunk) return;
+    activeChunk = chunk;
 
     currentText.value = seg.text;
     sentenceCurrentSec.value = 0;
@@ -897,19 +954,26 @@ export const useTtsStore = defineStore('tts', () => {
       const activeEngine = await ensureEngine();
       if (token !== playbackToken || disposed) return;
       syncMetadata();
-      const cacheKey = makePrefetchCacheKey(chapterIndex.value, segmentIndex.value);
+      const cacheKey = makeChunkCacheKey(chunk);
+      const useContext = isChunkingEnabled();
+      const context = useContext
+        ? extractContextWindow(currentSegments, chunk.startSegmentIndex, chunk.endSegmentIndex)
+        : undefined;
       const alreadyCached = Boolean(activeEngine.hasCached?.(cacheKey));
-      // 仅当当前句已命中预缓冲时提前续推前瞻窗口；未命中时先保证当前句第一时间合成播放
+      // 仅当当前块已命中预缓冲时提前续推前瞻窗口；未命中时先保证当前块第一时间合成播放
       if (alreadyCached) {
-        schedulePrefetchWindow(chapterIndex.value, segmentIndex.value);
+        schedulePrefetchWindow(chapterIndex.value, chunk.endSegmentIndex);
       }
       await activeEngine.speak({
         utteranceId: uttId,
-        text: seg.text,
+        text: chunk.text,
         settings: settings.value,
         preset: activePreset.value,
         provider: activeProvider.value?.type !== 'system' ? activeProvider.value : null,
         cacheKey,
+        ...(context?.previousText ? { previousText: context.previousText } : {}),
+        ...(context?.nextText ? { nextText: context.nextText } : {}),
+        ...(useContext ? { speechMix: chunk.speechMix, roleSpans: chunk.roleSpans } : {}),
         metadata: {
           title: bookTitle.value || 'HOMURA',
           subtitle: chapterTitle.value || '',
@@ -921,7 +985,7 @@ export const useTtsStore = defineStore('tts', () => {
       });
       if (token !== playbackToken || disposed) return;
       if (!alreadyCached) {
-        schedulePrefetchWindow(chapterIndex.value, segmentIndex.value);
+        schedulePrefetchWindow(chapterIndex.value, chunk.endSegmentIndex);
       }
       refreshAudioCacheStats();
       if (status.value === 'loading') {
@@ -940,6 +1004,7 @@ export const useTtsStore = defineStore('tts', () => {
   }
 
   async function loadAndSpeak(targetChapter: number, targetSegment: number, direction: 1 | -1 = 1) {
+    clearChunkPauseTimer();
     const token = ++playbackToken;
     const prevChapter = chapterIndex.value;
     const found = await findPlayableChapter(targetChapter, direction);
@@ -966,9 +1031,26 @@ export const useTtsStore = defineStore('tts', () => {
   }
 
   async function advanceAfterSentenceDone() {
-    if (segmentIndex.value + 1 < currentSegments.length) {
-      segmentIndex.value += 1;
+    clearChunkPauseTimer();
+    const prevChunk = activeChunk;
+    const nextIdx = (prevChunk ? prevChunk.endSegmentIndex : segmentIndex.value) + 1;
+    if (nextIdx < currentSegments.length) {
+      const nextChunk = buildPlaybackChunkFrom(currentSegments, nextIdx, chapterIndex.value, getChunkOptions());
+      const pauseMs = settings.value.engine === 'http' && shouldPauseBetweenChunks(prevChunk, nextChunk)
+        ? TTS_INTER_PARAGRAPH_PAUSE_MS
+        : 0;
       const token = ++playbackToken;
+      segmentIndex.value = nextIdx;
+      if (pauseMs > 0) {
+        currentText.value = currentSegments[nextIdx].text;
+        await new Promise<void>(resolve => {
+          chunkPauseTimer = setTimeout(() => {
+            chunkPauseTimer = null;
+            resolve();
+          }, pauseMs);
+        });
+        if (token !== playbackToken || disposed) return;
+      }
       await speakCurrentSegment(token);
       return;
     }
@@ -1086,6 +1168,7 @@ export const useTtsStore = defineStore('tts', () => {
   }
 
   async function pause() {
+    clearChunkPauseTimer();
     playbackToken++;
     stopProgressTicker(true);
     persistBreakpointNow();
@@ -1129,8 +1212,10 @@ export const useTtsStore = defineStore('tts', () => {
   }
 
   async function stop(options: { saveBreakpoint?: boolean } = {}) {
+    clearChunkPauseTimer();
     playbackToken++;
     activeUtteranceId = '';
+    activeChunk = null;
     resetPreviewState();
     pausedByTransientFocus = false;
     ducked = false;
@@ -1169,11 +1254,25 @@ export const useTtsStore = defineStore('tts', () => {
     currentSegments = [];
   }
 
+  function trySeekWithinActiveChunk(targetSegment: number): boolean {
+    if (!activeChunk || activeChunk.chapterIndex !== chapterIndex.value) return false;
+    if (status.value !== 'playing' || sentenceDurationSec.value <= 0 || !engine?.seekTo) return false;
+    const startRatio = getSegmentStartRatio(activeChunk, targetSegment);
+    if (startRatio === null) return false;
+    segmentIndex.value = targetSegment;
+    currentText.value = currentSegments[targetSegment]?.text || '';
+    engine.seekTo(startRatio * sentenceDurationSec.value);
+    scheduleBreakpointSave();
+    return true;
+  }
+
   async function seekToSegment(targetSegment: number) {
     if (!bookId.value || !currentSegments.length) return;
+    clearChunkPauseTimer();
     const clamped = Math.max(0, Math.min(currentSegments.length - 1, Math.round(targetSegment)));
     followPaused.value = false;
     pausedByTransientFocus = false;
+    if (trySeekWithinActiveChunk(clamped)) return;
     segmentIndex.value = clamped;
     sentenceCurrentSec.value = 0;
     sentenceDurationSec.value = 0;
@@ -1183,8 +1282,11 @@ export const useTtsStore = defineStore('tts', () => {
 
   async function nextSentence() {
     if (!bookId.value || !cachedChapters.length) return;
+    clearChunkPauseTimer();
     if (segmentIndex.value + 1 < currentSegments.length) {
-      segmentIndex.value += 1;
+      const targetIdx = segmentIndex.value + 1;
+      if (trySeekWithinActiveChunk(targetIdx)) return;
+      segmentIndex.value = targetIdx;
       const token = ++playbackToken;
       await speakCurrentSegment(token);
     } else if (chapterIndex.value + 1 < cachedChapters.length) {
@@ -1194,8 +1296,11 @@ export const useTtsStore = defineStore('tts', () => {
 
   async function prevSentence() {
     if (!bookId.value || !cachedChapters.length) return;
+    clearChunkPauseTimer();
     if (segmentIndex.value > 0) {
-      segmentIndex.value -= 1;
+      const targetIdx = segmentIndex.value - 1;
+      if (trySeekWithinActiveChunk(targetIdx)) return;
+      segmentIndex.value = targetIdx;
       const token = ++playbackToken;
       await speakCurrentSegment(token);
     } else if (chapterIndex.value > 0) {
@@ -1398,6 +1503,7 @@ export const useTtsStore = defineStore('tts', () => {
 
   async function saveProvider(provider: TtsProvider, options: { activate?: boolean } = {}) {
     const normalized = normalizeProvider(provider);
+    const prev = providers.value.find(item => item.id === normalized.id);
     dirtyCredentialIds.add(normalized.id);
     const nextList = writeTtsProviders(upsertProviderInList(providers.value, normalized));
     providers.value = nextList;
@@ -1406,6 +1512,9 @@ export const useTtsStore = defineStore('tts', () => {
 
     const shouldActivate = options.activate === true || normalized.id === activeProviderId.value;
     if (shouldActivate) {
+      if (prev && (prev.stylePrompt !== normalized.stylePrompt || prev.consistentProsody !== normalized.consistentProsody)) {
+        clearAudioCache();
+      }
       await selectProvider(normalized.id);
     }
   }
@@ -1688,6 +1797,7 @@ export const useTtsStore = defineStore('tts', () => {
       window.removeEventListener('storage', handleStorageChange);
     }
     stopLifecycleListener();
+    clearChunkPauseTimer();
     clearSleepTimer();
     clearBreakpointTimer();
     stopProgressTicker(false);

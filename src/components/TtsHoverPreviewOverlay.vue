@@ -9,7 +9,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, shallowRef, watch } from 'vue';
-import type { TtsHoverRect } from '../services/ttsHighlight.ts';
+import { separateAdjacentLineRects, type TtsHoverRect } from '../services/ttsHighlight.ts';
 import {
   axesSettled,
   makeAxis,
@@ -312,7 +312,9 @@ function snapAllTo(padded: TtsHoverRect[], nextKey: string, nextBounds: typeof l
 function syncPreview(nextKey: string, rawRects: TtsHoverRect[], vertical: boolean, immediate: boolean) {
   const profile = activeProfile();
   const snap = immediate || prefersReducedMotion();
-  const padded = nextKey && rawRects.length > 0 ? rawRects.map(r => padRect(r, vertical)) : [];
+  const padded = nextKey && rawRects.length > 0
+    ? separateAdjacentLineRects(rawRects.map(r => padRect(r, vertical)), vertical, 2)
+    : [];
 
   if (!padded.length) {
     lastKey = '';

@@ -581,8 +581,8 @@
             />
 
             <MdTextField
-              v-if="draft.type === 'mimo'"
-              id="tts-mimo-style"
+              v-if="draft.type === 'mimo' || draft.type === 'gemini' || draft.type === 'openai'"
+              id="tts-style-prompt"
               v-model="draft.stylePrompt"
               :multiline="isMimoVoiceDesign"
               :rows="isMimoVoiceDesign ? 3 : undefined"
@@ -590,7 +590,7 @@
               autocomplete="off"
               :placeholder="isMimoVoiceDesign
                 ? t('例如：清亮微甜的中高音少女声，语速轻快自然')
-                : t('例如：温柔自然、略带笑意（可选）')"
+                : t('留空默认平稳连贯旁白（可选）')"
             />
 
             <MdTextField
@@ -690,6 +690,15 @@
               @update:model-value="v => draft.pitch = Number(v)"
             />
           </div>
+
+          <MdSwitch
+            v-if="draft.type !== 'system'"
+            class="tts-prosody-switch"
+            :model-value="draft.consistentProsody"
+            @update:model-value="v => draft.consistentProsody = Boolean(v)"
+          >
+            <span class="tts-prosody-switch-label">{{ t('保持跨段语气连贯') }}</span>
+          </MdSwitch>
         </div>
       </template>
 
@@ -784,6 +793,7 @@ import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
 import MdRange from './MdRange.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
+import MdSwitch from './MdSwitch.vue';
 import MdTextField from './MdTextField.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import TtsProviderBadge from './TtsProviderBadge.vue';
@@ -1474,6 +1484,20 @@ html[data-surface-material="frosted"] .tts-header-action {
   flex-direction: column;
   gap: 14px;
   padding: 14px 16px;
+}
+
+.tts-prosody-switch {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 50%, transparent);
+}
+
+.tts-prosody-switch-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--md-on-surface);
 }
 
 .tts-slider-item {

@@ -36,6 +36,7 @@ import type {
   TtsPlaybackStatePayload,
   TtsPrefetchItem,
   TtsProvider,
+  TtsProviderRequestContext,
   TtsRenderedHttpRequest,
   TtsSettings,
   TtsSpeakOptions,
@@ -743,6 +744,7 @@ interface QueuedPrefetchTask {
   settings: TtsSettings;
   preset?: TtsHttpPreset | null;
   provider?: TtsProvider | null;
+  context?: TtsProviderRequestContext;
   onProgress?: () => void;
 }
 
@@ -965,10 +967,11 @@ class HttpTtsEngine implements TtsEngineAdapter {
     text: string,
     settings: TtsSettings,
     preset?: TtsHttpPreset | null,
-    provider?: TtsProvider | null
+    provider?: TtsProvider | null,
+    context?: TtsProviderRequestContext
   ): TtsRenderedHttpRequest {
     if (provider && provider.type !== 'system') {
-      return renderProviderHttpRequest(provider, text, settings.rate);
+      return renderProviderHttpRequest(provider, text, settings.rate, context);
     }
     if (!preset) {
       throw new Error('请先在听书设置中配置并选择一个语音提供商');
@@ -982,9 +985,10 @@ class HttpTtsEngine implements TtsEngineAdapter {
     preset?: TtsHttpPreset | null,
     provider?: TtsProvider | null,
     signal?: AbortSignal,
-    priority: 'high' | 'prefetch' = 'high'
+    priority: 'high' | 'prefetch' = 'high',
+    context?: TtsProviderRequestContext
   ): Promise<{ item: AudioCacheItem; speedAppliedInRequest: boolean }> {
-    const req = this.renderRequest(text, settings, preset, provider);
+    const req = this.renderRequest(text, settings, preset, provider, context);
     const headers = (provider?.type === 'gpt-sovits' || isLocalTtsEndpoint(req.url))
       ? { ...req.headers, 'X-TTS-Priority': priority }
       : req.headers;
@@ -1053,7 +1057,8 @@ class HttpTtsEngine implements TtsEngineAdapter {
             nextTask.preset,
             nextTask.provider,
             controller.signal,
-            'prefetch'
+            'prefetch',
+            nextTask.context
           )
             .then(({ item }) => {
               this.cache.set(nextTask.cacheKey, item);
@@ -1106,6 +1111,14 @@ class HttpTtsEngine implements TtsEngineAdapter {
         settings,
         preset,
         provider,
+        context: (item.previousText || item.nextText || item.speechMix || item.roleSpans?.length)
+          ? {
+            previousText: item.previousText,
+            nextText: item.nextText,
+            speechMix: item.speechMix,
+            roleSpans: item.roleSpans
+          }
+          : undefined,
         onProgress
       }));
     this.pumpPrefetchQueue();
@@ -1156,6 +1169,16 @@ class HttpTtsEngine implements TtsEngineAdapter {
     }
 
     const cacheKey = options.cacheKey || '';
+    const context: TtsProviderRequestContext | undefined = (
+      options.previousText || options.nextText || options.speechMix || options.roleSpans?.length
+    )
+      ? {
+        previousText: options.previousText,
+        nextText: options.nextText,
+        speechMix: options.speechMix,
+        roleSpans: options.roleSpans
+      }
+      : undefined;
     let entry: AudioCacheItem | undefined;
     let speedAppliedInRequest = true;
 
@@ -1165,7 +1188,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
         entry = (await this.inflightPrefetch.get(cacheKey)) ?? undefined;
       }
       if (entry) {
-        const rendered = this.renderRequest(options.text, options.settings, preset, provider);
+        const rendered = this.renderRequest(options.text, options.settings, preset, provider, context);
         speedAppliedInRequest = rendered.speedAppliedInRequest;
       }
     }
@@ -1183,7 +1206,8 @@ class HttpTtsEngine implements TtsEngineAdapter {
           preset,
           provider,
           controller.signal,
-          'high'
+          'high',
+          context
         );
         entry = synthesized.item;
         speedAppliedInRequest = synthesized.speedAppliedInRequest;
@@ -1258,6 +1282,20 @@ class HttpTtsEngine implements TtsEngineAdapter {
     this.cache.clear();
     if (currentUrl) revokeBlobUrl(currentUrl);
     this.syncMediaSessionPlayback('none');
+  }
+
+  seekTo(seconds: number): void {
+    const audio = this.audio;
+    if (!audio) return;
+    const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+    if (duration <= 0) return;
+    const clamped = Math.min(Math.max(0, duration - 0.05), Math.max(0, seconds));
+    try {
+      audio.currentTime = clamped;
+      this.emitAudioProgress(audio, true);
+    } catch {
+      // 忽略尚未可 seek 的瞬时状态
+    }
   }
 
   setVolume(volume: number): void {

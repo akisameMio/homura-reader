@@ -1615,4 +1615,6 @@ export default {
   '合成中…': 'Synthesizing…',
   '展开听书控制': 'Expand listening controls',
   '收起听书控制': 'Collapse listening controls',
+  '保持跨段语气连贯': 'Consistent prosody across paragraphs',
+  '留空默认平稳连贯旁白（可选）': 'Leave blank for steady audiobook narration (optional)',
 } satisfies Readonly<Record<string, string>>;

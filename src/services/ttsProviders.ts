@@ -19,10 +19,13 @@ import {
   renderHttpTtsRequest
 } from './ttsSettings.ts';
 import type {
+  TtsChunkRoleSpan,
+  TtsChunkSpeechMix,
   TtsHttpMethod,
   TtsHttpPreset,
   TtsHttpResponseMode,
   TtsProvider,
+  TtsProviderRequestContext,
   TtsProviderType,
   TtsRenderedHttpRequest,
   TtsSettings,
@@ -30,6 +33,131 @@ import type {
 } from './ttsTypes.ts';
 
 export const DEFAULT_SYSTEM_PROVIDER_ID = 'provider_system_default';
+export const DEFAULT_TTS_SEED = 42;
+export const DEFAULT_AUDIOBOOK_STYLE_PROMPT_ZH = '你是专业有声书演播员。旁白叙述保持沉稳自然、前后声线与语速连贯一致；遇到引号「」『』“”内的角色对话时，结合上下文自然切入说话人的口吻、停顿与情绪张力，与旁白明显区分；以破折号开头的内心独白或讯息带轻柔内省感；对话结束后平滑回归旁白。';
+export const DEFAULT_AUDIOBOOK_STYLE_PROMPT_EN = 'Perform as a skilled audiobook narrator: keep narration steady, natural, and consistent in voice and pace; shift naturally into expressive, conversational delivery for quoted dialogue based on context; read dashed inner monologues softly and reflectively; return smoothly to narration afterward.';
+
+const AZURE_CHAT_STYLE_VOICE_SUFFIXES = [
+  'XiaoxiaoNeural',
+  'YunxiNeural',
+  'XiaoyiNeural',
+  'YunjianNeural',
+  'JennyNeural',
+  'AriaNeural'
+];
+
+function buildMimoUserPrompt(
+  userStyle: string,
+  consistentProsody: boolean,
+  context?: TtsProviderRequestContext,
+  options?: { isDesign?: boolean }
+): string {
+  const isDesign = options?.isDesign === true;
+  const hasContext = Boolean(context?.speechMix || context?.previousText?.trim());
+  if (userStyle && (!hasContext || !consistentProsody)) return userStyle;
+  if (!userStyle && !consistentProsody) return '';
+
+  const parts: string[] = [];
+  parts.push(userStyle || DEFAULT_AUDIOBOOK_STYLE_PROMPT_ZH);
+
+  if (isDesign && consistentProsody && hasContext) {
+    parts.push('请在保持上述设定声线稳定的前提下演播：旁白沉稳连贯，引号内角色对话结合语境自然演绎说话语气，破折号独白轻柔内省。');
+  }
+
+  if (consistentProsody && context?.speechMix) {
+    if (context.speechMix === 'dialogue') {
+      parts.push('本段为角色对话，请用鲜活自然的说话口吻演绎，体现停顿与情绪张力。');
+    } else if (context.speechMix === 'mixed') {
+      parts.push('本段包含旁白与对话交替，请在旁白保持沉稳、在引号台词处明显切换为生动自然的说话口吻。');
+    } else if (context.speechMix === 'monologue') {
+      parts.push('本段为内心独白或讯息，请以贴近思绪的轻柔内省语气朗读。');
+    }
+  }
+
+  if (consistentProsody && context?.previousText?.trim()) {
+    const rawPrev = context.previousText.trim();
+    const snippet = rawPrev.length > 120 ? rawPrev.slice(rawPrev.length - 120).trimStart() : rawPrev;
+    parts.push(`上文语境（仅供衔接情绪与语气，切勿朗读）：${snippet}`);
+  }
+
+  return parts.join('\n');
+}
+
+function buildOpenAiInstructions(
+  userStyle: string,
+  consistentProsody: boolean,
+  supportsInstructions: boolean,
+  context?: TtsProviderRequestContext
+): string {
+  if (!userStyle && !(consistentProsody && supportsInstructions)) return '';
+  const parts: string[] = [userStyle || DEFAULT_AUDIOBOOK_STYLE_PROMPT_EN];
+  if (consistentProsody && context?.speechMix) {
+    if (context.speechMix === 'dialogue') {
+      parts.push('This passage is spoken dialogue; deliver it naturally and expressively.');
+    } else if (context.speechMix === 'mixed') {
+      parts.push('This passage alternates narration and dialogue; clearly distinguish steady narration from expressive quoted lines.');
+    } else if (context.speechMix === 'monologue') {
+      parts.push('This passage is inner monologue; read softly and reflectively.');
+    }
+  }
+  return parts.join(' ');
+}
+
+function buildGeminiInlineStyle(
+  userStyle: string,
+  consistentProsody: boolean,
+  context?: TtsProviderRequestContext
+): string {
+  if (userStyle) return userStyle;
+  if (!consistentProsody) return '';
+  if (context?.speechMix === 'dialogue') return '以鲜活自然的说话口吻演绎以下台词';
+  if (context?.speechMix === 'mixed') return '以有声书方式朗读，旁白沉稳，引号对话自然入戏并拉开层次';
+  if (context?.speechMix === 'monologue') return '以轻柔内省的语气朗读以下独白';
+  return '以沉稳自然的有声书旁白语气朗读';
+}
+
+function resolveElevenLabsStability(speechMix?: TtsChunkSpeechMix): number {
+  if (speechMix === 'dialogue') return 0.45;
+  if (speechMix === 'monologue') return 0.58;
+  if (speechMix === 'mixed') return 0.55;
+  return 0.72;
+}
+
+function formatSignedPercent(delta: number): string {
+  const rounded = Math.round(delta);
+  return `${rounded >= 0 ? '+' : ''}${rounded}%`;
+}
+
+function buildAzureRoleSsml(
+  voiceName: string,
+  lang: string,
+  baseRate: number,
+  basePitch: number,
+  roleSpans: readonly TtsChunkRoleSpan[]
+): string {
+  const supportsChatStyle = AZURE_CHAT_STYLE_VOICE_SUFFIXES.some(suffix => voiceName.endsWith(suffix));
+  const baseRatePct = Math.round((baseRate - 1) * 100);
+  const basePitchPct = Math.round((basePitch - 1) * 100);
+  const needsMsttsNs = supportsChatStyle && roleSpans.some(span => span.role === 'dialogue');
+
+  const body = roleSpans.map((span, idx) => {
+    const breakTag = idx > 0 && span.breakBefore ? '<break time="140ms"/>' : '';
+    const escapedText = escapeXml(span.text);
+    if (span.role === 'dialogue') {
+      if (supportsChatStyle) {
+        return `${breakTag}<mstts:express-as style="chat" styledegree="1.15"><prosody rate="${formatSignedPercent(baseRatePct)}" pitch="${formatSignedPercent(basePitchPct)}">${escapedText}</prosody></mstts:express-as>`;
+      }
+      return `${breakTag}<prosody rate="${formatSignedPercent(baseRatePct + 3)}" pitch="${formatSignedPercent(basePitchPct + 2)}">${escapedText}</prosody>`;
+    }
+    if (span.role === 'monologue') {
+      return `${breakTag}<prosody rate="${formatSignedPercent(baseRatePct - 4)}" pitch="${formatSignedPercent(basePitchPct)}">${escapedText}</prosody>`;
+    }
+    return `${breakTag}<prosody rate="${formatSignedPercent(baseRatePct)}" pitch="${formatSignedPercent(basePitchPct)}">${escapedText}</prosody>`;
+  }).join('');
+
+  const nsAttr = needsMsttsNs ? ' xmlns:mstts="https://www.w3.org/2001/mstts"' : '';
+  return `<speak version="1.0" xml:lang="${escapeXml(lang)}"${nsAttr}><voice name="${escapeXml(voiceName)}">${body}</voice></speak>`;
+}
 
 /** 提供商 ID 使用 Web Crypto 加密随机源，避免可预测的 Math.random()。 */
 export function generateProviderId(type: TtsProviderType): string {
@@ -663,6 +791,7 @@ export function createDefaultProvider(
     promptText: '',
     promptLang: meta.defaultPromptLang ?? 'zh',
     stylePrompt: '',
+    consistentProsody: true,
     method: 'POST',
     headersJson: '',
     bodyTemplate: '',
@@ -703,6 +832,7 @@ export function normalizeProvider(value: unknown): TtsProvider {
     promptText: typeof source.promptText === 'string' ? source.promptText : '',
     promptLang: str('promptLang', meta.defaultPromptLang ?? 'zh') || 'zh',
     stylePrompt: typeof source.stylePrompt === 'string' ? source.stylePrompt : '',
+    consistentProsody: source.consistentProsody !== false,
     method,
     headersJson: typeof source.headersJson === 'string' ? source.headersJson : '',
     bodyTemplate: typeof source.bodyTemplate === 'string' ? source.bodyTemplate : '',
@@ -1024,11 +1154,14 @@ export function parseProviderVoiceListResponse(
 export function renderProviderHttpRequest(
   provider: TtsProvider,
   text: string,
-  rateOverride?: number
+  rateOverride?: number,
+  context?: TtsProviderRequestContext
 ): TtsRenderedHttpRequest {
   const normalized = normalizeProvider(provider);
   const clampedRate = roundTo(clampNumber(rateOverride ?? normalized.rate, TTS_RATE_MIN, TTS_RATE_MAX, 1.0));
   const preferredFormat = normalized.responseFormat || getProviderCatalogItem(normalized.type).defaultFormat || 'mp3';
+  const consistentProsody = normalized.consistentProsody !== false;
+  const userStyle = normalized.stylePrompt.trim();
 
   if (normalized.type === 'system') {
     throw new Error('系统 TTS 无需发送 HTTP 请求');
@@ -1063,9 +1196,12 @@ export function renderProviderHttpRequest(
     const lang = extractLocaleFromVoice(voiceName, 'zh-CN');
     const ratePct = Math.round((clampedRate - 1) * 100);
     const pitchPct = Math.round((normalized.pitch - 1) * 100);
-    const rateAttr = `${ratePct >= 0 ? '+' : ''}${ratePct}%`;
-    const pitchAttr = `${pitchPct >= 0 ? '+' : ''}${pitchPct}%`;
-    const ssml = `<speak version="1.0" xml:lang="${escapeXml(lang)}"><voice name="${escapeXml(voiceName)}"><prosody rate="${rateAttr}" pitch="${pitchAttr}">${escapeXml(text)}</prosody></voice></speak>`;
+    const useRoleSsml = consistentProsody
+      && Boolean(context?.roleSpans?.length)
+      && context!.roleSpans!.some(span => span.role !== 'narration');
+    const ssml = useRoleSsml
+      ? buildAzureRoleSsml(voiceName, lang, clampedRate, normalized.pitch, context!.roleSpans!)
+      : `<speak version="1.0" xml:lang="${escapeXml(lang)}"><voice name="${escapeXml(voiceName)}"><prosody rate="${formatSignedPercent(ratePct)}" pitch="${formatSignedPercent(pitchPct)}">${escapeXml(text)}</prosody></voice></speak>`;
     return {
       url: validateHttpUrl(resolveAzureEndpoint(normalized, 'tts')),
       method: 'POST',
@@ -1120,19 +1256,23 @@ export function renderProviderHttpRequest(
       throw new Error('请先填写 GPT-SoVITS 的参考音频路径（ref_audio_path）');
     }
     const url = validateHttpUrl(normalized.baseUrl || meta.defaultBaseUrl);
+    const bodyPayload: Record<string, unknown> = {
+      text,
+      text_lang: normalized.voice || meta.defaultVoice || 'zh',
+      ref_audio_path: normalized.refAudioPath.trim(),
+      prompt_text: normalized.promptText,
+      prompt_lang: normalized.promptLang || meta.defaultPromptLang || 'zh',
+      media_type: (preferredFormat || 'wav').toLowerCase(),
+      speed_factor: clampedRate
+    };
+    if (consistentProsody) {
+      bodyPayload.seed = DEFAULT_TTS_SEED;
+    }
     return {
       url,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text,
-        text_lang: normalized.voice || meta.defaultVoice || 'zh',
-        ref_audio_path: normalized.refAudioPath.trim(),
-        prompt_text: normalized.promptText,
-        prompt_lang: normalized.promptLang || meta.defaultPromptLang || 'zh',
-        media_type: (preferredFormat || 'wav').toLowerCase(),
-        speed_factor: clampedRate
-      }),
+      body: JSON.stringify(bodyPayload),
       timeoutMs: normalized.timeoutMs,
       speedAppliedInRequest: true,
       responseMode: 'binary',
@@ -1151,12 +1291,12 @@ export function renderProviderHttpRequest(
       ? base
       : (/\/v\d+$/i.test(base) ? `${base}/chat/completions` : `${base}/v1/chat/completions`);
     const messages: Array<{ role: 'user' | 'assistant'; content: string }> = [];
-    const style = normalized.stylePrompt.trim();
-    if (isDesign && !style) {
+    if (isDesign && !userStyle) {
       throw new Error('mimo-v2.5-tts-voicedesign 需先填写音色描述');
     }
-    if (style) {
-      messages.push({ role: 'user', content: style });
+    const effectiveStyle = buildMimoUserPrompt(userStyle, consistentProsody, context, { isDesign });
+    if (effectiveStyle) {
+      messages.push({ role: 'user', content: effectiveStyle });
     }
     messages.push({ role: 'assistant', content: text });
     const fmt = (preferredFormat || meta.defaultFormat || 'mp3').toLowerCase();
@@ -1237,13 +1377,21 @@ export function renderProviderHttpRequest(
     const url = validateHttpUrl(resolveOpenAiSpeechUrl(base));
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (normalized.apiKey) headers.Authorization = `Bearer ${normalized.apiKey}`;
-    const payload = {
-      model: normalized.model || getProviderCatalogItem(normalized.type).defaultModel || 'tts-1',
+    const model = normalized.model || getProviderCatalogItem(normalized.type).defaultModel || 'tts-1';
+    const payload: Record<string, unknown> = {
+      model,
       input: text,
       voice: normalized.voice || getProviderCatalogItem(normalized.type).defaultVoice || 'alloy',
       response_format: preferredFormat.toLowerCase(),
       speed: clampedRate
     };
+    if (normalized.type === 'openai') {
+      const supportsInstructions = /^gpt-4o/i.test(model);
+      const effectiveInstructions = buildOpenAiInstructions(userStyle, consistentProsody, supportsInstructions, context);
+      if (effectiveInstructions) {
+        payload.instructions = effectiveInstructions;
+      }
+    }
     return {
       url,
       method: 'POST',
@@ -1267,6 +1415,12 @@ export function renderProviderHttpRequest(
         ? base
         : `${base}/models/${encodeURIComponent(model)}:generateContent`
     );
+    // Gemini TTS 端点不支持 temperature / systemInstruction（会报 400 INVALID_ARGUMENT），
+    // 通过官方内联自然语言风格前缀锚定演播语气。
+    const effectiveGeminiStyle = buildGeminiInlineStyle(userStyle, consistentProsody, context);
+    const geminiText = effectiveGeminiStyle
+      ? `${effectiveGeminiStyle.replace(/[:：\s]+$/, '')}:\n${text}`
+      : text;
     return {
       url,
       method: 'POST',
@@ -1275,7 +1429,7 @@ export function renderProviderHttpRequest(
         'x-goog-api-key': apiKey
       },
       body: JSON.stringify({
-        contents: [{ parts: [{ text }] }],
+        contents: [{ parts: [{ text: geminiText }] }],
         generationConfig: {
           responseModalities: ['AUDIO'],
           speechConfig: {
@@ -1369,6 +1523,24 @@ export function renderProviderHttpRequest(
       parsed.searchParams.set('output_format', preferredFormat);
     }
     const clampedElevenSpeed = roundTo(clampNumber(clampedRate, 0.7, 1.2, 1.0));
+    const voiceSettings: Record<string, unknown> = {
+      speed: clampedElevenSpeed
+    };
+    const bodyPayload: Record<string, unknown> = {
+      text,
+      model_id: normalized.model || meta.defaultModel,
+      voice_settings: voiceSettings
+    };
+    if (consistentProsody) {
+      voiceSettings.stability = resolveElevenLabsStability(context?.speechMix);
+      bodyPayload.seed = DEFAULT_TTS_SEED;
+      if (context?.previousText?.trim()) {
+        bodyPayload.previous_text = context.previousText.trim();
+      }
+      if (context?.nextText?.trim()) {
+        bodyPayload.next_text = context.nextText.trim();
+      }
+    }
     return {
       url: parsed.toString(),
       method: 'POST',
@@ -1376,13 +1548,7 @@ export function renderProviderHttpRequest(
         'Content-Type': 'application/json',
         'xi-api-key': apiKey
       },
-      body: JSON.stringify({
-        text,
-        model_id: normalized.model || meta.defaultModel,
-        voice_settings: {
-          speed: clampedElevenSpeed
-        }
-      }),
+      body: JSON.stringify(bodyPayload),
       timeoutMs: normalized.timeoutMs,
       speedAppliedInRequest: clampedElevenSpeed === clampedRate,
       responseMode: 'binary',

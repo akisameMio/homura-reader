@@ -981,6 +981,76 @@ export function collectActiveTtsHighlightRects(
   return trimFullwidthPunctuationEdges(merged, { first: firstSample, last: lastSample }, verticalText);
 }
 
+/**
+ * 消除多行高亮色块之间的纵向（横排）或横向（竖排）重叠，
+ * 按中线对称微调相邻两行边界并保留至少 minGap 像素的干净细缝；
+ * 仅对在正交轴上有投影重叠的同栏相邻行生效，跨栏/跨页互不干扰。
+ */
+export function separateAdjacentLineRects(
+  rects: readonly TtsHoverRect[],
+  verticalText = false,
+  minGap = 2
+): TtsHoverRect[] {
+  const result = rects.map(r => ({ ...r }));
+  if (result.length <= 1) return result;
+  const MIN_THICKNESS = 6;
+  const gap = Math.max(0, minGap);
+
+  if (verticalText) {
+    // vertical-rl：从右到左排序，每列向左邻接下一列
+    const order = result.map((_, idx) => idx).sort((a, b) => result[b].left - result[a].left);
+    for (let oi = 1; oi < order.length; oi++) {
+      const curr = result[order[oi]];
+      for (let oj = oi - 1; oj >= 0; oj--) {
+        const prev = result[order[oj]];
+        const overlapY = Math.min(prev.top + prev.height, curr.top + curr.height) - Math.max(prev.top, curr.top);
+        if (overlapY <= 0) continue;
+        const currRight = curr.left + curr.width;
+        if (currRight + gap > prev.left) {
+          const mid = (currRight + prev.left) / 2;
+          const nextCurrRight = Math.max(curr.left + MIN_THICKNESS, mid - gap / 2);
+          const nextPrevLeft = Math.min(prev.left + prev.width - MIN_THICKNESS, mid + gap / 2);
+          if (nextCurrRight < currRight) {
+            curr.width = nextCurrRight - curr.left;
+          }
+          if (nextPrevLeft > prev.left) {
+            prev.width = (prev.left + prev.width) - nextPrevLeft;
+            prev.left = nextPrevLeft;
+          }
+        }
+        break;
+      }
+    }
+    return result;
+  }
+
+  // 横排：从上到下排序，每行向下邻接下一行
+  const order = result.map((_, idx) => idx).sort((a, b) => result[a].top - result[b].top);
+  for (let oi = 1; oi < order.length; oi++) {
+    const curr = result[order[oi]];
+    for (let oj = oi - 1; oj >= 0; oj--) {
+      const prev = result[order[oj]];
+      const overlapX = Math.min(prev.left + prev.width, curr.left + curr.width) - Math.max(prev.left, curr.left);
+      if (overlapX <= 0) continue;
+      const prevBottom = prev.top + prev.height;
+      if (prevBottom + gap > curr.top) {
+        const mid = (prevBottom + curr.top) / 2;
+        const nextPrevBottom = Math.max(prev.top + MIN_THICKNESS, mid - gap / 2);
+        const nextCurrTop = Math.min(curr.top + curr.height - MIN_THICKNESS, mid + gap / 2);
+        if (nextPrevBottom < prevBottom) {
+          prev.height = nextPrevBottom - prev.top;
+        }
+        if (nextCurrTop > curr.top) {
+          curr.height = (curr.top + curr.height) - nextCurrTop;
+          curr.top = nextCurrTop;
+        }
+      }
+      break;
+    }
+  }
+  return result;
+}
+
 /** 根据 epubColumns 的几何模型（支持横排与 vertical-rl）计算元素所在列索引 */
 export function resolveEpubColumnIndexForElement(
   el: Element,

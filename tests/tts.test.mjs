@@ -8,6 +8,7 @@ import {
   extractSentencePrefixAtCharIndex,
   isPointInHoverRects,
   mergeLineRects,
+  separateAdjacentLineRects,
   trimFullwidthPunctuationEdges
 } from '../src/services/ttsHighlight.ts';
 import {
@@ -1223,5 +1224,198 @@ test('ttsHighlight: trimFullwidthPunctuationEdges 裁切全角首尾标点空余
   assert.equal(Number(vertical[0].top.toFixed(1)), 18.4);
   assert.equal(Number(vertical[0].height.toFixed(1)), 102.8);
 });
+
+test('ttsHighlight: separateAdjacentLineRects 消除横排/竖排多行重叠并保留行间细缝且不干扰跨栏', () => {
+  // 横排三行重叠（每行高 28，行距 25）
+  const horiz = separateAdjacentLineRects([
+    { left: 150, top: 100, width: 200, height: 28 },
+    { left: 20, top: 125, width: 330, height: 28 },
+    { left: 20, top: 150, width: 100, height: 28 }
+  ], false, 2);
+  assert.equal(Number((horiz[1].top - (horiz[0].top + horiz[0].height)).toFixed(1)), 2);
+  assert.equal(Number((horiz[2].top - (horiz[1].top + horiz[1].height)).toFixed(1)), 2);
+
+  // 双页跨栏（水平无交集）不应互相裁剪
+  const spread = separateAdjacentLineRects([
+    { left: 20, top: 600, width: 300, height: 28 },
+    { left: 420, top: 100, width: 300, height: 28 }
+  ], false, 2);
+  assert.deepEqual(spread, [
+    { left: 20, top: 600, width: 300, height: 28 },
+    { left: 420, top: 100, width: 300, height: 28 }
+  ]);
+
+  // 竖排 vertical-rl 相邻列重叠
+  const vert = separateAdjacentLineRects([
+    { left: 200, top: 20, width: 28, height: 200 },
+    { left: 175, top: 20, width: 28, height: 200 }
+  ], true, 2);
+  assert.equal(Number((vert[0].left - (vert[1].left + vert[1].width)).toFixed(1)), 2);
+});
+
+test('ttsProviders: consistentProsody 默认开启、白名单持久化与各厂商稳态参数', () => {
+  // 默认开启，兼容旧配置缺少该字段
+  const defaultOpenAi = createDefaultProvider('openai', { apiKey: 'sk-o', model: 'gpt-4o-mini-tts' });
+  assert.equal(defaultOpenAi.consistentProsody, true);
+
+  // OpenAI gpt-4o* 开启时自动注入 instructions，关闭时不注入
+  const oaOnBody = JSON.parse(renderProviderHttpRequest(defaultOpenAi, '你好').body);
+  assert.ok(typeof oaOnBody.instructions === 'string' && oaOnBody.instructions.length > 0);
+  const oaOff = createDefaultProvider('openai', { apiKey: 'sk-o', model: 'gpt-4o-mini-tts', consistentProsody: false });
+  const oaOffBody = JSON.parse(renderProviderHttpRequest(oaOff, '你好').body);
+  assert.equal('instructions' in oaOffBody, false);
+  // tts-1 未填 stylePrompt 时不额外加 instructions
+  const oaLegacy = createDefaultProvider('openai', { apiKey: 'sk-o', model: 'tts-1', consistentProsody: true });
+  assert.equal('instructions' in JSON.parse(renderProviderHttpRequest(oaLegacy, '你好').body), false);
+  // 用户填写 stylePrompt 优先于默认提示
+  const oaCustom = createDefaultProvider('openai', { apiKey: 'sk-o', model: 'tts-1', stylePrompt: 'calm narrator' });
+  assert.equal(JSON.parse(renderProviderHttpRequest(oaCustom, '你好').body).instructions, 'calm narrator');
+
+  // Gemini 通过内联风格前缀锚定，且严禁传 temperature / systemInstruction
+  const gmOn = createDefaultProvider('gemini', { apiKey: 'gm-key', consistentProsody: true });
+  const gmOnBody = JSON.parse(renderProviderHttpRequest(gmOn, '第一段').body);
+  assert.equal('systemInstruction' in gmOnBody, false);
+  assert.equal('temperature' in gmOnBody.generationConfig, false);
+  assert.match(gmOnBody.contents[0].parts[0].text, /:\n第一段$/);
+  const gmOff = createDefaultProvider('gemini', { apiKey: 'gm-key', consistentProsody: false });
+  const gmOffBody = JSON.parse(renderProviderHttpRequest(gmOff, '第一段').body);
+  assert.equal(gmOffBody.contents[0].parts[0].text, '第一段');
+
+  // MiMo 标准模型缺省注入平稳旁白提示；关闭时不注入；voicedesign 仍强制必填
+  const mimoOn = createDefaultProvider('mimo', { apiKey: 'mm-key', consistentProsody: true });
+  const mimoOnBody = JSON.parse(renderProviderHttpRequest(mimoOn, '正文').body);
+  assert.equal(mimoOnBody.messages.length, 2);
+  assert.equal(mimoOnBody.messages[0].role, 'user');
+  const mimoOff = createDefaultProvider('mimo', { apiKey: 'mm-key', consistentProsody: false });
+  const mimoOffBody = JSON.parse(renderProviderHttpRequest(mimoOff, '正文').body);
+  assert.deepEqual(mimoOffBody.messages, [{ role: 'assistant', content: '正文' }]);
+
+  // ElevenLabs 传 seed、差异 stability 与前后文窗口
+  const elOn = createDefaultProvider('elevenlabs', { apiKey: 'el-key', consistentProsody: true });
+  const elOnBody = JSON.parse(renderProviderHttpRequest(elOn, '当前段', 1.0, {
+    previousText: '前文结尾',
+    nextText: '后文开头'
+  }).body);
+  assert.equal(elOnBody.seed, 42);
+  assert.equal(elOnBody.voice_settings.stability, 0.72);
+  assert.equal(elOnBody.previous_text, '前文结尾');
+  assert.equal(elOnBody.next_text, '后文开头');
+
+  const elDialogueBody = JSON.parse(renderProviderHttpRequest(elOn, '「我决定了」', 1.0, { speechMix: 'dialogue' }).body);
+  assert.equal(elDialogueBody.voice_settings.stability, 0.45);
+  const elMonoBody = JSON.parse(renderProviderHttpRequest(elOn, '——我必须阻止。', 1.0, { speechMix: 'monologue' }).body);
+  assert.equal(elMonoBody.voice_settings.stability, 0.58);
+
+  const elOff = createDefaultProvider('elevenlabs', { apiKey: 'el-key', consistentProsody: false });
+  const elOffBody = JSON.parse(renderProviderHttpRequest(elOff, '当前段', 1.0, {
+    previousText: '前文结尾',
+    nextText: '后文开头'
+  }).body);
+  assert.equal('seed' in elOffBody, false);
+  assert.equal('stability' in elOffBody.voice_settings, false);
+  assert.equal('previous_text' in elOffBody, false);
+  assert.equal('next_text' in elOffBody, false);
+
+  // GPT-SoVITS 固定 seed
+  const svOn = createDefaultProvider('gpt-sovits', { refAudioPath: '/tmp/a.wav', consistentProsody: true });
+  assert.equal(JSON.parse(renderProviderHttpRequest(svOn, '测试').body).seed, 42);
+  const svOff = createDefaultProvider('gpt-sovits', { refAudioPath: '/tmp/a.wav', consistentProsody: false });
+  assert.equal('seed' in JSON.parse(renderProviderHttpRequest(svOff, '测试').body), false);
+});
+
+test('ttsProviders: MiMo 演播导演指令、上文参考、OpenAI/Gemini 分层与 Azure 多角色 SSML', () => {
+  // MiMo：user 携带旁白/对话分层导演指令与上文语境，assistant 正文严禁改动
+  const mimoProv = createDefaultProvider('mimo', { apiKey: 'mm-key', consistentProsody: true });
+  const mimoMixed = JSON.parse(renderProviderHttpRequest(mimoProv, '斗真宣告道\n「我决定了」', 1.0, {
+    speechMix: 'mixed',
+    previousText: '阿黛尔本想抗议。'
+  }).body);
+  assert.equal(mimoMixed.messages[0].role, 'user');
+  assert.match(mimoMixed.messages[0].content, /旁白/);
+  assert.match(mimoMixed.messages[0].content, /上文语境（仅供衔接情绪与语气，切勿朗读）：阿黛尔本想抗议。/);
+  assert.deepEqual(mimoMixed.messages[1], { role: 'assistant', content: '斗真宣告道\n「我决定了」' });
+
+  // OpenAI：instructions 随 speechMix 动态区分
+  const oaProv = createDefaultProvider('openai', { apiKey: 'sk-o', model: 'gpt-4o-mini-tts', consistentProsody: true });
+  const oaDlg = JSON.parse(renderProviderHttpRequest(oaProv, '「我决定了」', 1.0, { speechMix: 'dialogue' }).body);
+  assert.match(oaDlg.instructions, /spoken dialogue/i);
+
+  // Gemini：按 speechMix 切换克制内联前缀，且绝不含 temperature / systemInstruction
+  const gmProv = createDefaultProvider('gemini', { apiKey: 'gm-key', consistentProsody: true });
+  const gmDlg = JSON.parse(renderProviderHttpRequest(gmProv, '「我决定了」', 1.0, { speechMix: 'dialogue' }).body);
+  assert.equal('temperature' in gmDlg.generationConfig, false);
+  assert.equal('systemInstruction' in gmDlg, false);
+  assert.match(gmDlg.contents[0].parts[0].text, /台词:\n「我决定了」$/);
+
+  // Azure：支持 chat 风格的神经音色输出 mstts:express-as，其他音色回退轻微 prosody 差异
+  const azChat = createDefaultProvider('azure', {
+    apiKey: 'az-key',
+    region: 'eastasia',
+    voice: 'zh-CN-XiaoxiaoNeural',
+    consistentProsody: true
+  });
+  const azChatSsml = renderProviderHttpRequest(azChat, '斗真宣告道\n「我决定了」', 1.0, {
+    speechMix: 'mixed',
+    roleSpans: [
+      { role: 'narration', text: '斗真宣告道' },
+      { role: 'dialogue', text: '「我决定了」', breakBefore: true }
+    ]
+  }).body;
+  assert.match(azChatSsml, /xmlns:mstts="https:\/\/www\.w3\.org\/2001\/mstts"/);
+  assert.match(azChatSsml, /<break time="140ms"\/>/);
+  assert.match(azChatSsml, /<mstts:express-as style="chat" styledegree="1\.15">/);
+
+  const azPlain = createDefaultProvider('azure', {
+    apiKey: 'az-key',
+    region: 'eastasia',
+    voice: 'zh-CN-CustomNeural',
+    consistentProsody: true
+  });
+  const azPlainSsml = renderProviderHttpRequest(azPlain, '斗真宣告道\n「我决定了」', 1.0, {
+    speechMix: 'mixed',
+    roleSpans: [
+      { role: 'narration', text: '斗真宣告道' },
+      { role: 'dialogue', text: '「我决定了」', breakBefore: true }
+    ]
+  }).body;
+  assert.equal(azPlainSsml.includes('mstts:express-as'), false);
+  assert.match(azPlainSsml, /rate="\+3%" pitch="\+2%"/);
+
+  // MiMo voicedesign：保留用户音色描述置顶与必填校验，无 audio.voice；
+  // 开启 consistentProsody 且带 context 时追加演播分层与上文参考，关闭或无 context 时仅发纯音色描述
+  const designOn = createDefaultProvider('mimo', {
+    apiKey: 'mm-key',
+    model: 'mimo-v2.5-tts-voicedesign',
+    stylePrompt: '清亮微甜的少女声',
+    consistentProsody: true
+  });
+  const designWithCtx = JSON.parse(renderProviderHttpRequest(designOn, '斗真宣告道\n「我决定了」', 1.0, {
+    speechMix: 'mixed',
+    previousText: '阿黛尔本想抗议。'
+  }).body);
+  assert.equal('voice' in designWithCtx.audio, false);
+  assert.ok(designWithCtx.messages[0].content.startsWith('清亮微甜的少女声\n'));
+  assert.match(designWithCtx.messages[0].content, /保持上述设定声线稳定/);
+  assert.match(designWithCtx.messages[0].content, /旁白与对话交替/);
+  assert.match(designWithCtx.messages[0].content, /上文语境（仅供衔接情绪与语气，切勿朗读）：阿黛尔本想抗议。/);
+  assert.deepEqual(designWithCtx.messages[1], { role: 'assistant', content: '斗真宣告道\n「我决定了」' });
+
+  const designNoCtx = JSON.parse(renderProviderHttpRequest(designOn, '试听文本').body);
+  assert.equal(designNoCtx.messages[0].content, '清亮微甜的少女声');
+
+  const designOff = createDefaultProvider('mimo', {
+    apiKey: 'mm-key',
+    model: 'mimo-v2.5-tts-voicedesign',
+    stylePrompt: '清亮微甜的少女声',
+    consistentProsody: false
+  });
+  const designOffWithCtx = JSON.parse(renderProviderHttpRequest(designOff, '斗真宣告道\n「我决定了」', 1.0, {
+    speechMix: 'mixed',
+    previousText: '阿黛尔本想抗议。'
+  }).body);
+  assert.equal(designOffWithCtx.messages[0].content, '清亮微甜的少女声');
+});
+
+
 
 

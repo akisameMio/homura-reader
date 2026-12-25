@@ -93,6 +93,7 @@ export interface TtsProvider {
   promptText: string;
   promptLang: string;
   stylePrompt: string;
+  consistentProsody: boolean;
   method: TtsHttpMethod;
   headersJson: string;
   bodyTemplate: string;
@@ -184,9 +185,30 @@ export interface TtsVoicePack {
   createdAt: number;
 }
 
+export type TtsSpeechRole = 'narration' | 'dialogue' | 'monologue';
+
+export type TtsChunkSpeechMix = 'narration' | 'dialogue' | 'monologue' | 'mixed';
+
+export interface TtsChunkRoleSpan {
+  role: TtsSpeechRole;
+  text: string;
+  breakBefore?: boolean;
+}
+
+export interface TtsProviderRequestContext {
+  previousText?: string;
+  nextText?: string;
+  speechMix?: TtsChunkSpeechMix;
+  roleSpans?: TtsChunkRoleSpan[];
+}
+
 export interface TtsPrefetchItem {
   cacheKey: string;
   text: string;
+  previousText?: string;
+  nextText?: string;
+  speechMix?: TtsChunkSpeechMix;
+  roleSpans?: TtsChunkRoleSpan[];
 }
 
 export interface TtsSpeakOptions {
@@ -196,6 +218,10 @@ export interface TtsSpeakOptions {
   preset?: TtsHttpPreset | null;
   provider?: TtsProvider | null;
   cacheKey?: string;
+  previousText?: string;
+  nextText?: string;
+  speechMix?: TtsChunkSpeechMix;
+  roleSpans?: TtsChunkRoleSpan[];
   /** Android / 媒体会话同步的标题元信息（HTTP 引擎与系统引擎共用） */
   metadata?: TtsMetadataPayload;
   canPrev?: boolean;
@@ -240,6 +266,7 @@ export interface TtsEngineAdapter {
   ): void;
   hasCached?(cacheKey: string): boolean;
   cancelPrefetches?(): void;
+  seekTo?(seconds: number): void;
   setVolume?(volume: number): void;
   updateMetadata?(payload: TtsMetadataPayload): Promise<void>;
   setPlaybackState?(payload: TtsPlaybackStatePayload): Promise<void>;
