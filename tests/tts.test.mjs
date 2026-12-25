@@ -285,7 +285,7 @@ test('ttsEngines: 内存音频缓存 LRU/字节上限回收与播放速率计算
 });
 
 test('ttsProviders: 旧配置迁移、多系统卡片与保底防删空', () => {
-  assert.equal(TTS_PROVIDER_CATALOG.length, 16);
+  assert.equal(TTS_PROVIDER_CATALOG.length, 18);
   const legacySettings = normalizeTtsSettings({
     engine: 'http',
     voiceId: 'ja-JP',

@@ -172,6 +172,168 @@
           </div>
         </section>
 
+        <!-- 本地离线模型：桌面端 Kokoro-82M INT8（sherpa-onnx 按需下载与校验） -->
+        <section
+          v-if="tts.localTtsStatus?.supported"
+          class="tts-surface-card tts-local-models-card"
+          :aria-label="t('本地离线模型')"
+        >
+          <div class="tts-surface-head">
+            <h2 class="tts-surface-title">
+              <M3Shape name="puffy-diamond" tone="primary" icon="download" :icon-size="16" class="tts-surface-badge" />
+              <span>{{ t('本地离线模型') }}</span>
+              <span class="tts-group-count tts-tabular">{{ localInstalledCount }} / {{ localModelItems.length }}</span>
+            </h2>
+            <div class="tts-surface-actions">
+              <button
+                type="button"
+                class="md-tonal-button tts-pack-action-btn"
+                :aria-expanded="localMirrorOpen"
+                @click="localMirrorOpen = !localMirrorOpen"
+              >
+                <MdIcon name="language" :size="16" />
+                <span>{{ t('下载镜像') }}</span>
+              </button>
+              <button
+                type="button"
+                class="md-tonal-button tts-pack-action-btn"
+                :disabled="Boolean(tts.localTtsInstallingId)"
+                @click="onImportLocalRuntimeOrModel"
+              >
+                <MdIcon name="upload_file" :size="16" />
+                <span>{{ t('导入离线包') }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="localMirrorOpen" class="tts-local-mirror-panel">
+            <div class="tts-local-mirror-row">
+              <input
+                v-model="localMirrorDraft"
+                type="url"
+                class="tts-local-mirror-input"
+                :placeholder="t('GitHub 镜像前缀（可选 HTTPS，留空直连）')"
+                :aria-label="t('GitHub 镜像')"
+                autocomplete="off"
+                @keydown.enter.prevent="onSaveLocalMirror"
+              />
+            </div>
+            <div class="tts-local-mirror-row">
+              <input
+                v-model="localHfMirrorDraft"
+                type="url"
+                class="tts-local-mirror-input"
+                :placeholder="t('HF 镜像前缀（如 https://hf-mirror.com，留空直连）')"
+                :aria-label="t('Hugging Face 镜像')"
+                autocomplete="off"
+                @keydown.enter.prevent="onSaveLocalMirror"
+              />
+              <button
+                type="button"
+                class="md-tonal-button tts-local-action-btn"
+                @click="onSaveLocalMirror"
+              >
+                <span>{{ t('保存') }}</span>
+              </button>
+              <button
+                v-if="tts.localTtsMirrorUrl || tts.localTtsHfMirrorUrl"
+                type="button"
+                class="md-text-button tts-local-action-btn"
+                @click="onClearLocalMirror"
+              >
+                <span>{{ t('恢复官方') }}</span>
+              </button>
+            </div>
+          </div>
+
+          <p v-if="localMirrorError || tts.localTtsError" class="tts-stage-error tts-pack-error" role="alert">
+            {{ localMirrorError || tts.localTtsError }}
+          </p>
+
+          <div class="tts-local-model-list">
+            <article
+              v-for="item in localModelItems"
+              :key="item.id"
+              class="tts-local-model-card"
+              :class="{ 'is-selected': isLocalModelActive(item.id) }"
+            >
+              <div class="tts-local-model-head">
+                <TtsProviderBadge :type="item.providerType" size="sm" :selected="isLocalModelActive(item.id)" />
+                <div class="tts-provider-copy">
+                  <span class="tts-provider-title">{{ t(item.label) }}</span>
+                  <span class="tts-provider-sub">
+                    {{ t(item.sub) }} ·
+                    <span class="tts-tabular">{{ item.sizeLabel }}</span>
+                  </span>
+                </div>
+                <span v-if="item.installed" class="tts-mode-chip">{{ t('已安装') }}</span>
+                <span v-else class="tts-mode-chip">{{ t(item.tierLabel) }}</span>
+              </div>
+
+              <div v-if="tts.localTtsInstallingId === item.id && tts.localTtsProgress" class="tts-local-progress">
+                <div class="tts-local-progress-track">
+                  <span
+                    class="tts-local-progress-fill"
+                    :style="{ width: `${localProgressPercent}%` }"
+                  ></span>
+                </div>
+                <span class="tts-local-progress-text tts-tabular">{{ localProgressLabel }}</span>
+              </div>
+
+              <div class="tts-local-model-foot">
+                <div class="tts-local-model-tags">
+                  <span v-for="tag in item.tags" :key="tag" class="tts-mode-chip">{{ t(tag) }}</span>
+                  <span v-if="item.hardwareNote" class="tts-mode-chip">{{ t(item.hardwareNote) }}</span>
+                </div>
+                <div class="tts-local-model-actions">
+                  <template v-if="!item.supported">
+                    <span class="tts-mode-chip">{{ t('当前架构暂不支持') }}</span>
+                  </template>
+                  <template v-else-if="tts.localTtsInstallingId === item.id">
+                    <button
+                      type="button"
+                      class="md-tonal-button tts-local-action-btn"
+                      @click="tts.cancelLocalModelInstall(item.id)"
+                    >
+                      <span>{{ t('取消') }}</span>
+                    </button>
+                  </template>
+                  <template v-else-if="item.installed">
+                    <button
+                      type="button"
+                      class="md-tonal-button tts-local-action-btn"
+                      :disabled="isLocalModelActive(item.id)"
+                      @click="tts.activateLocalModel(item.id)"
+                    >
+                      <span>{{ isLocalModelActive(item.id) ? t('使用中') : t('设为当前') }}</span>
+                    </button>
+                    <MdIconButton
+                      type="button"
+                      class="tts-pack-icon-btn"
+                      :title="t('卸载模型')"
+                      :aria-label="t('卸载模型')"
+                      @click="tts.uninstallLocalModel(item.id)"
+                    >
+                      <MdIcon name="delete" :size="17" />
+                    </MdIconButton>
+                  </template>
+                  <template v-else>
+                    <button
+                      type="button"
+                      class="md-tonal-button tts-local-action-btn"
+                      :disabled="Boolean(tts.localTtsInstallingId)"
+                      @click="tts.installLocalModel(item.id)"
+                    >
+                      <MdIcon name="download" :size="16" />
+                      <span>{{ t('下载安装') }}</span>
+                    </button>
+                  </template>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+
         <!-- 角色音色包：支持本地服务动态发现与 .hvpack/.zip 导入 -->
         <section class="tts-surface-card tts-voice-packs-card" :aria-label="t('角色音色')">
           <div class="tts-surface-head">
@@ -770,6 +932,10 @@ import {
   TTS_RATE_MAX,
   TTS_RATE_MIN
 } from '../services/ttsSettings.ts';
+import {
+  LOCAL_TTS_MODEL_CATALOG,
+  type LocalTtsModelId
+} from '../services/ttsLocalModels.ts';
 import { resolveActiveVoicePackStyle } from '../services/ttsVoicePacks.ts';
 import type { TtsProvider, TtsSleepTimerMode, TtsVoicePack } from '../services/ttsTypes.ts';
 import { useReaderStore } from '../stores/reader.ts';
@@ -1189,6 +1355,85 @@ function onDocumentKeydown(event: KeyboardEvent) {
   }
 }
 
+const localMirrorOpen = ref(false);
+const localMirrorDraft = ref('');
+const localHfMirrorDraft = ref('');
+const localMirrorError = ref('');
+
+function formatLocalModelSize(bytes: number): string {
+  const mib = bytes / (1024 * 1024);
+  if (mib >= 1024) {
+    return `${(mib / 1024).toFixed(2)} GB`;
+  }
+  return `${Math.max(1, Math.round(mib))} MB`;
+}
+
+const localModelItems = computed(() => {
+  const statusMap = new Map(
+    (tts.localTtsStatus?.models ?? []).map(m => [m.id, m])
+  );
+  return LOCAL_TTS_MODEL_CATALOG.map(meta => {
+    const st = statusMap.get(meta.id);
+    const supported = st ? st.supported : (meta.engine === 'qwen3' ? Boolean(tts.localTtsStatus?.llamaSupported) : Boolean(tts.localTtsStatus?.supported));
+    const runtimeOk = st ? st.runtimeInstalled : Boolean(tts.localTtsStatus?.runtimeInstalled);
+    const installed = Boolean(st?.installed && runtimeOk);
+    const bytes = installed ? (st?.sizeBytes || meta.approxBytes) : meta.approxBytes;
+    return {
+      ...meta,
+      supported,
+      installed,
+      sizeLabel: formatLocalModelSize(bytes)
+    };
+  });
+});
+
+const localInstalledCount = computed(() => localModelItems.value.filter(item => item.installed).length);
+
+const localProgressPercent = computed(() => {
+  const frac = tts.localTtsProgress?.fraction;
+  if (typeof frac === 'number' && Number.isFinite(frac)) {
+    return Math.round(Math.min(1, Math.max(0, frac)) * 100);
+  }
+  return 0;
+});
+
+const localProgressLabel = computed(() => {
+  const p = tts.localTtsProgress;
+  if (!p) return '';
+  if (p.stage === 'verifying') return t('校验中…');
+  if (p.stage === 'extracting-runtime') return t('解压运行时…');
+  if (p.stage === 'extracting') return t('解压模型…');
+  if (p.stage === 'done') return t('已完成');
+  return `${localProgressPercent.value}%`;
+});
+
+function isLocalModelActive(modelId: LocalTtsModelId): boolean {
+  const meta = LOCAL_TTS_MODEL_CATALOG.find(item => item.id === modelId);
+  if (!meta) return false;
+  return tts.activeProvider?.type === meta.providerType && tts.activeProvider.model === modelId;
+}
+
+function onSaveLocalMirror() {
+  localMirrorError.value = '';
+  try {
+    localMirrorDraft.value = tts.setLocalTtsMirrorUrl(localMirrorDraft.value);
+    localHfMirrorDraft.value = tts.setLocalTtsHfMirrorUrl(localHfMirrorDraft.value);
+    localMirrorOpen.value = false;
+  } catch (err) {
+    localMirrorError.value = formatTtsError(err);
+  }
+}
+
+function onClearLocalMirror() {
+  localMirrorError.value = '';
+  localMirrorDraft.value = tts.setLocalTtsMirrorUrl('');
+  localHfMirrorDraft.value = tts.setLocalTtsHfMirrorUrl('');
+}
+
+async function onImportLocalRuntimeOrModel() {
+  await tts.importLocalArchive('auto');
+}
+
 onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown);
   document.addEventListener('keydown', onDocumentKeydown);
@@ -1196,6 +1441,9 @@ onMounted(() => {
   if (tts.settings.engine === 'system' && tts.voices.length === 0) {
     void tts.refreshVoices();
   }
+  localMirrorDraft.value = tts.localTtsMirrorUrl;
+  localHfMirrorDraft.value = tts.localTtsHfMirrorUrl;
+  void tts.refreshLocalTtsStatus();
   void tts.discoverLocalVoicePacks(undefined, { silent: true });
 });
 
@@ -2619,6 +2867,125 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
 .tts-style-chip:focus-visible {
   outline: 2px solid var(--md-primary);
   outline-offset: 1px;
+}
+
+.tts-local-model-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.tts-local-model-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 18px;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
+  background: var(--md-surface);
+  transition:
+    background-color 180ms var(--md-ease-emphasized),
+    border-color 180ms var(--md-ease-emphasized);
+}
+
+.tts-local-model-card.is-selected {
+  border-color: color-mix(in oklab, var(--md-primary) 42%, transparent);
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.tts-local-model-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.tts-local-model-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tts-local-model-tags,
+.tts-local-model-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tts-local-action-btn {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.tts-local-mirror-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.tts-local-mirror-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tts-local-mirror-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 58%, transparent);
+  border-radius: 12px;
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+  font-size: 12px;
+}
+
+.tts-local-mirror-input:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 1px;
+}
+
+.tts-local-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tts-local-progress-track {
+  flex: 1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--md-outline-variant) 48%, transparent);
+}
+
+.tts-local-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--md-primary);
+  transition: width 160ms var(--md-ease-emphasized);
+}
+
+.tts-local-progress-text {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--md-on-surface-variant);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tts-local-model-card,
+  .tts-local-progress-fill {
+    transition: none;
+  }
 }
 
 .tts-voice-pack-empty {

@@ -85,9 +85,9 @@
       <path :fill="`url(#tts-g-minimax-${uid})`" fill-rule="nonzero" d="M16.278 2c1.156 0 2.093.927 2.093 2.07v12.501a.74.74 0 00.744.709.74.74 0 00.743-.709V9.099a2.06 2.06 0 012.071-2.049A2.06 2.06 0 0124 9.1v6.561a.649.649 0 01-.652.645.649.649 0 01-.653-.645V9.1a.762.762 0 00-.766-.758.762.762 0 00-.766.758v7.472a2.037 2.037 0 01-2.048 2.026 2.037 2.037 0 01-2.048-2.026v-12.5a.785.785 0 00-.788-.753.785.785 0 00-.789.752l-.001 15.904A2.037 2.037 0 0113.441 22a2.037 2.037 0 01-2.048-2.026V18.04c0-.356.292-.645.652-.645.36 0 .652.289.652.645v1.934c0 .263.142.506.372.638.23.131.514.131.744 0a.734.734 0 00.372-.638V4.07c0-1.143.937-2.07 2.093-2.07zm-5.674 0c1.156 0 2.093.927 2.093 2.07v11.523a.648.648 0 01-.652.645.648.648 0 01-.652-.645V4.07a.785.785 0 00-.789-.78.785.785 0 00-.789.78v14.013a2.06 2.06 0 01-2.07 2.048 2.06 2.06 0 01-2.071-2.048V9.1a.762.762 0 00-.766-.758.762.762 0 00-.766.758v3.8a2.06 2.06 0 01-2.071 2.049A2.06 2.06 0 010 12.9v-1.378c0-.357.292-.646.652-.646.36 0 .653.29.653.646V12.9c0 .418.343.757.766.757s.766-.339.766-.757V9.099a2.06 2.06 0 012.07-2.048 2.06 2.06 0 012.071 2.048v8.984c0 .419.343.758.767.758.423 0 .766-.339.766-.758V4.07c0-1.143.937-2.07 2.093-2.07z" />
     </svg>
 
-    <!-- Qwen 通义千问：官方电光蓝六边形交错标 -->
-    <svg v-else-if="type === 'qwen'" class="tts-badge-svg" viewBox="0 0 24 24">
-      <path fill="#082DFF" d="M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z" />
+    <!-- Qwen 通义千问 / 本地 Qwen3-TTS：官方六边形交错标 -->
+    <svg v-else-if="type === 'qwen' || type === 'local-qwen3'" class="tts-badge-svg" viewBox="0 0 24 24">
+      <path :fill="type === 'local-qwen3' ? 'currentColor' : '#082DFF'" d="M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z" />
     </svg>
 
     <!-- 谷歌翻译：官方 Google Translate 矢量标 -->
@@ -277,8 +277,15 @@ const monogram = computed(() => getProviderCatalogItem(props.type).monogram);
   border-color: color-mix(in oklab, var(--md-secondary, var(--md-primary)) 14%, transparent);
 }
 
+.tts-provider-badge.is-type-local-kokoro,
+.tts-provider-badge.is-type-local-qwen3 {
+  background: var(--md-tertiary-container, var(--md-secondary-container));
+  color: var(--md-on-tertiary-container, var(--md-on-secondary-container));
+  border-color: color-mix(in oklab, var(--md-tertiary, var(--md-primary)) 16%, transparent);
+}
+
 /* 深色与纯黑模式：低饱和暗调衬底 + 黑系图标反白高对比 */
-html[data-mode="dark"] .tts-provider-badge:not(.is-selected):not(.is-type-system):not(.is-type-custom) {
+html[data-mode="dark"] .tts-provider-badge:not(.is-selected):not(.is-type-system):not(.is-type-custom):not(.is-type-local-kokoro):not(.is-type-local-qwen3) {
   background: color-mix(in oklab, var(--md-surface-high) 86%, var(--md-surface));
   border-color: color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
 }
@@ -291,7 +298,7 @@ html[data-mode="dark"] .tts-provider-badge.is-type-elevenlabs:not(.is-selected) 
 }
 
 /* 磨砂玻璃模式 */
-html[data-surface-material="frosted"] .tts-provider-badge:not(.is-selected):not(.is-type-system):not(.is-type-custom) {
+html[data-surface-material="frosted"] .tts-provider-badge:not(.is-selected):not(.is-type-system):not(.is-type-custom):not(.is-type-local-kokoro):not(.is-type-local-qwen3) {
   border-color: color-mix(in oklab, var(--md-glass-border) 72%, transparent);
 }
 
@@ -308,7 +315,9 @@ html[data-surface-material="frosted"] .tts-provider-badge:not(.is-selected):not(
 }
 
 .tts-provider-badge.is-selected.is-type-system,
-.tts-provider-badge.is-selected.is-type-custom {
+.tts-provider-badge.is-selected.is-type-custom,
+.tts-provider-badge.is-selected.is-type-local-kokoro,
+.tts-provider-badge.is-selected.is-type-local-qwen3 {
   background: var(--md-on-primary);
   color: var(--md-primary);
 }

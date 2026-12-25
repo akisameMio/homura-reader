@@ -280,6 +280,205 @@
         </div>
       </template>
 
+      <!-- Kokoro 本地离线模型（桌面端 sherpa-onnx） -->
+      <template v-else-if="draft.type === 'local-kokoro'">
+        <h3 class="md-mobile-sheet-label">{{ t('模型与音色') }}</h3>
+        <div class="md-mobile-sheet-card">
+          <button
+            type="button"
+            class="md-mobile-sheet-row tts-select-row"
+            @click="openModelPicker"
+          >
+            <span class="md-mobile-sheet-copy">
+              <b>{{ t('选择模型') }}</b>
+              <small>{{ selectedModelSummary }}</small>
+            </span>
+            <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
+          </button>
+          <div class="tts-card-divider"></div>
+          <button
+            type="button"
+            class="md-mobile-sheet-row tts-select-row"
+            @click="openVoicePicker"
+          >
+            <span class="md-mobile-sheet-copy">
+              <b>{{ t('选择音色') }}</b>
+              <small>{{ selectedLocalKokoroVoiceSummary }}</small>
+            </span>
+            <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
+          </button>
+        </div>
+
+        <div
+          v-if="localKokoroNotInstalled"
+          class="md-mobile-sheet-card md-mobile-sheet-notice tts-local-install-notice"
+          role="note"
+        >
+          <MdIcon name="download" :size="18" />
+          <div class="md-mobile-sheet-copy">
+            <b>{{ t('当前模型尚未安装') }}</b>
+          </div>
+          <button
+            type="button"
+            class="md-tonal-button tts-local-inline-btn"
+            :disabled="Boolean(tts.localTtsInstallingId)"
+            @click="installSelectedLocalModel"
+          >
+            <span>{{ tts.localTtsInstallingId === draft.model ? t('下载中…') : t('下载安装') }}</span>
+          </button>
+        </div>
+
+        <h3 class="md-mobile-sheet-label">{{ t('语音参数') }}</h3>
+        <div class="md-mobile-sheet-card tts-sliders-block">
+          <div class="tts-slider-item">
+            <div class="tts-slider-head">
+              <span>{{ t('语音速度') }}</span>
+              <b class="tts-tabular">{{ formatFactor(draft.rate) }}×</b>
+            </div>
+            <MdRange
+              :model-value="draft.rate"
+              :min="TTS_RATE_MIN"
+              :max="TTS_RATE_MAX"
+              :step="0.05"
+              show-value-indicator
+              :value-label="`${formatFactor(draft.rate)}×`"
+              :aria-label="t('语音速度')"
+              @update:model-value="v => draft.rate = Number(v)"
+            />
+          </div>
+          <MdSwitch
+            class="tts-prosody-switch"
+            :model-value="draft.consistentProsody"
+            @update:model-value="v => draft.consistentProsody = Boolean(v)"
+          >
+            <span class="tts-prosody-switch-label">{{ t('保持跨段语气连贯') }}</span>
+          </MdSwitch>
+        </div>
+      </template>
+
+      <!-- Qwen3-TTS 本地旗舰模型（桌面端 llama.cpp Sidecar） -->
+      <template v-else-if="draft.type === 'local-qwen3'">
+        <h3 class="md-mobile-sheet-label">{{ t('模型与音色') }}</h3>
+        <div class="md-mobile-sheet-card">
+          <button
+            type="button"
+            class="md-mobile-sheet-row tts-select-row"
+            @click="openModelPicker"
+          >
+            <span class="md-mobile-sheet-copy">
+              <b>{{ t('选择模型') }}</b>
+              <small>{{ selectedModelSummary }}</small>
+            </span>
+            <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
+          </button>
+          <div class="tts-card-divider"></div>
+          <button
+            type="button"
+            class="md-mobile-sheet-row tts-select-row"
+            @click="openVoicePicker"
+          >
+            <span class="md-mobile-sheet-copy">
+              <b>{{ t('朗读语种') }}</b>
+              <small>{{ selectedLocalQwenLangSummary }}</small>
+            </span>
+            <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
+          </button>
+        </div>
+
+        <div
+          v-if="localQwenUnsupported"
+          class="md-mobile-sheet-card md-mobile-sheet-notice tts-local-install-notice"
+          role="note"
+        >
+          <MdIcon name="info" :size="18" />
+          <div class="md-mobile-sheet-copy">
+            <b>{{ t('当前系统架构暂无预编译运行时') }}</b>
+          </div>
+        </div>
+        <div
+          v-else-if="localQwenNotInstalled"
+          class="md-mobile-sheet-card md-mobile-sheet-notice tts-local-install-notice"
+          role="note"
+        >
+          <MdIcon name="download" :size="18" />
+          <div class="md-mobile-sheet-copy">
+            <b>{{ t('当前模型尚未安装') }}</b>
+          </div>
+          <button
+            type="button"
+            class="md-tonal-button tts-local-inline-btn"
+            :disabled="Boolean(tts.localTtsInstallingId)"
+            @click="installSelectedLocalModel"
+          >
+            <span>{{ tts.localTtsInstallingId === draft.model ? t('下载中…') : t('下载安装') }}</span>
+          </button>
+        </div>
+
+        <h3 class="md-mobile-sheet-label">{{ t('参考音克隆') }}</h3>
+        <div class="md-mobile-sheet-card tts-fields-card">
+          <div class="tts-local-ref-row">
+            <button
+              type="button"
+              class="md-mobile-sheet-row tts-select-row tts-local-ref-pick"
+              @click="onPickLocalQwenRefAudio"
+            >
+              <span class="md-mobile-sheet-copy">
+                <b>{{ t('参考音频（WAV / MP3）') }}</b>
+                <small>{{ draft.refAudioPath || t('点击选择 3–15 秒清晰人声') }}</small>
+              </span>
+              <MdIcon name="upload_file" :size="18" class="tts-row-chevron" />
+            </button>
+            <MdIconButton
+              v-if="draft.refAudioPath"
+              type="button"
+              class="tts-local-ref-clear"
+              :title="t('清除参考音频')"
+              :aria-label="t('清除参考音频')"
+              @click="clearLocalQwenRefAudio"
+            >
+              <MdIcon name="close" :size="17" />
+            </MdIconButton>
+          </div>
+          <MdTextField
+            id="tts-qwen3-ref-text"
+            v-model="draft.promptText"
+            :label="t('参考音频原文')"
+            :placeholder="t('可选 · 填写后启用 ICL 高保真克隆')"
+            autocomplete="off"
+          />
+          <p v-if="!draft.refAudioPath" class="tts-local-ref-hint">
+            {{ t('未提供参考音频时音色可能随段落波动，建议选取 3–15 秒清晰人声。') }}
+          </p>
+        </div>
+
+        <h3 class="md-mobile-sheet-label">{{ t('语音参数') }}</h3>
+        <div class="md-mobile-sheet-card tts-sliders-block">
+          <div class="tts-slider-item">
+            <div class="tts-slider-head">
+              <span>{{ t('语音速度') }}</span>
+              <b class="tts-tabular">{{ formatFactor(draft.rate) }}×</b>
+            </div>
+            <MdRange
+              :model-value="draft.rate"
+              :min="TTS_RATE_MIN"
+              :max="TTS_RATE_MAX"
+              :step="0.05"
+              show-value-indicator
+              :value-label="`${formatFactor(draft.rate)}×`"
+              :aria-label="t('语音速度')"
+              @update:model-value="v => draft.rate = Number(v)"
+            />
+          </div>
+          <MdSwitch
+            class="tts-prosody-switch"
+            :model-value="draft.consistentProsody"
+            @update:model-value="v => draft.consistentProsody = Boolean(v)"
+          >
+            <span class="tts-prosody-switch-label">{{ t('保持跨段语气连贯') }}</span>
+          </MdSwitch>
+        </div>
+      </template>
+
       <!-- GPT-SoVITS 本地自托管 -->
       <template v-else-if="draft.type === 'gpt-sovits'">
         <h3 class="md-mobile-sheet-label">{{ t('本地服务配置') }}</h3>
@@ -786,6 +985,13 @@ import {
   TTS_RATE_MAX,
   TTS_RATE_MIN
 } from '../services/ttsSettings.ts';
+import {
+  QWEN3_TTS_LANG_OPTIONS,
+  getLocalKokoroVoices,
+  getLocalTtsModelMeta,
+  pickLocalTtsRefAudio,
+  type LocalTtsModelId
+} from '../services/ttsLocalModels.ts';
 import type { TtsHttpMethod, TtsProvider, TtsProviderType, TtsVoiceInfo } from '../services/ttsTypes.ts';
 import { useTtsStore } from '../stores/tts.ts';
 import MdIcon from './MdIcon.vue';
@@ -807,7 +1013,7 @@ interface VoiceListItem {
   searchKey: string;
 }
 
-const LOCAL_AND_FREE_TYPES: readonly TtsProviderType[] = ['system', 'gpt-sovits', 'google-translate'];
+const LOCAL_AND_FREE_TYPES: readonly TtsProviderType[] = ['system', 'local-kokoro', 'local-qwen3', 'gpt-sovits', 'google-translate'];
 const CUSTOM_TYPES: readonly TtsProviderType[] = ['custom'];
 
 const props = defineProps<{
@@ -965,6 +1171,8 @@ watch(
     loadDraft(props.provider);
     if (draft.value.type === 'system' && tts.voices.length === 0) {
       void refreshSystemVoices();
+    } else if ((draft.value.type === 'local-kokoro' || draft.value.type === 'local-qwen3') && !tts.localTtsStatus) {
+      void tts.refreshLocalTtsStatus();
     }
     scrollSheetTop();
   },
@@ -984,7 +1192,12 @@ function openModelPicker() {
 
 function pickModelOption(value: string) {
   draft.value.model = value;
-  if (draft.value.type === 'mimo') {
+  if (draft.value.type === 'local-kokoro') {
+    const voices = getLocalKokoroVoices(value);
+    if (!voices.some(v => v.value === draft.value.voice)) {
+      draft.value.voice = getLocalTtsModelMeta(value).defaultVoice;
+    }
+  } else if (draft.value.type === 'mimo') {
     if (isMimoVoiceCloneModel(value) && !isAudioDataUri(draft.value.voice)) {
       draft.value.voice = '';
     } else if (
@@ -1096,7 +1309,7 @@ function selectProviderType(nextType: TtsProviderType) {
   if (!alreadySame) {
     const meta = getProviderCatalogItem(nextType);
     const keepId = draft.value.id;
-    const keepApiKey = nextType === 'system' || nextType === 'google-translate' || nextType === 'gpt-sovits' ? '' : draft.value.apiKey;
+    const keepApiKey = nextType === 'system' || nextType === 'local-kokoro' || nextType === 'local-qwen3' || nextType === 'google-translate' || nextType === 'gpt-sovits' ? '' : draft.value.apiKey;
     const keepRate = draft.value.rate;
     draft.value = createDefaultProvider(nextType, {
       id: keepId,
@@ -1107,6 +1320,8 @@ function selectProviderType(nextType: TtsProviderType) {
   }
   if (nextType === 'system' && tts.voices.length === 0) {
     void refreshSystemVoices();
+  } else if ((nextType === 'local-kokoro' || nextType === 'local-qwen3') && !tts.localTtsStatus) {
+    void tts.refreshLocalTtsStatus();
   }
   providerPickerReturnToForm.value = true;
   page.value = 'form';
@@ -1149,15 +1364,20 @@ function voiceMatchesLang(lang: string | undefined, filter: string): boolean {
 }
 
 const showVoiceLangFilter = computed(() => {
-  if (draft.value.type === 'system' || draft.value.type === 'google-translate' || draft.value.type === 'gpt-sovits') {
+  if (draft.value.type === 'system' || draft.value.type === 'google-translate' || draft.value.type === 'gpt-sovits' || draft.value.type === 'local-qwen3') {
     return false;
   }
+  if (draft.value.type === 'local-kokoro') return true;
   if (isRemoteVoiceMode.value && remoteVoices.value.length > 0) return true;
   return Boolean(currentMeta.value.suggestedVoices?.some(opt => Boolean(opt.lang)));
 });
 
 const presetVoiceOptions = computed<VoiceListItem[]>(() => {
-  const presets = currentMeta.value.suggestedVoices ?? [];
+  const presets = draft.value.type === 'local-kokoro'
+    ? getLocalKokoroVoices(draft.value.model)
+    : draft.value.type === 'local-qwen3'
+      ? QWEN3_TTS_LANG_OPTIONS
+      : (currentMeta.value.suggestedVoices ?? []);
   const filter = showVoiceLangFilter.value ? remoteVoiceLang.value : 'all';
   return presets
     .filter(opt => voiceMatchesLang(opt.lang, filter))
@@ -1247,6 +1467,65 @@ const selectedModelSummary = computed(() => {
   if (draft.value.model) return draft.value.model;
   return t('共 {0} 个预设模型 · 点击选择', { 0: currentMeta.value.suggestedModels?.length ?? 0 });
 });
+
+const selectedLocalKokoroVoiceSummary = computed(() => {
+  const voices = getLocalKokoroVoices(draft.value.model);
+  const matched = voices.find(v => v.value === draft.value.voice);
+  if (matched) return `${matched.label} · ${matched.sub}`;
+  return draft.value.voice || getLocalTtsModelMeta(draft.value.model).defaultVoice;
+});
+
+const localKokoroNotInstalled = computed(() => {
+  if (draft.value.type !== 'local-kokoro') return false;
+  if (!tts.localTtsStatus?.supported) return false;
+  const entry = tts.localTtsStatus.models.find(m => m.id === draft.value.model);
+  return !entry?.installed || !(entry.runtimeInstalled ?? tts.localTtsStatus.runtimeInstalled);
+});
+
+const selectedLocalQwenLangSummary = computed(() => {
+  const matched = QWEN3_TTS_LANG_OPTIONS.find(v => v.value === draft.value.voice);
+  if (matched) return `${t(matched.label)} · ${matched.sub}`;
+  return draft.value.voice || t('自动识别语种');
+});
+
+const localQwenUnsupported = computed(() => {
+  if (draft.value.type !== 'local-qwen3') return false;
+  if (!tts.localTtsStatus) return false;
+  return !tts.localTtsStatus.llamaSupported;
+});
+
+const localQwenNotInstalled = computed(() => {
+  if (draft.value.type !== 'local-qwen3') return false;
+  if (!tts.localTtsStatus?.llamaSupported) return false;
+  const entry = tts.localTtsStatus.models.find(m => m.id === draft.value.model);
+  return !entry?.installed || !tts.localTtsStatus.llamaRuntimeInstalled;
+});
+
+async function onPickLocalQwenRefAudio() {
+  try {
+    const info = await pickLocalTtsRefAudio();
+    if (info) {
+      draft.value.refAudioPath = info.refId;
+      editorError.value = '';
+    }
+  } catch (err) {
+    editorError.value = formatTtsError(err);
+  }
+}
+
+function clearLocalQwenRefAudio() {
+  draft.value.refAudioPath = '';
+  draft.value.promptText = '';
+}
+
+async function installSelectedLocalModel() {
+  if (draft.value.type === 'local-qwen3') {
+    await tts.installLocalModel((draft.value.model || 'qwen3-tts-0_6b-base') as LocalTtsModelId);
+    return;
+  }
+  if (draft.value.type !== 'local-kokoro') return;
+  await tts.installLocalModel((draft.value.model || 'kokoro-zh-v1_1') as LocalTtsModelId);
+}
 
 const selectedVoiceSummary = computed(() => {
   if (remoteVoicesLoading.value) return t('正在拉取音色…');
@@ -1498,6 +1777,41 @@ html[data-surface-material="frosted"] .tts-header-action {
   font-size: 13px;
   font-weight: 500;
   color: var(--md-on-surface);
+}
+
+.tts-local-install-notice {
+  margin-top: 10px;
+  align-items: center;
+  gap: 10px;
+}
+
+.tts-local-inline-btn {
+  flex: none;
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.tts-local-ref-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tts-local-ref-pick {
+  flex: 1;
+  min-width: 0;
+}
+
+.tts-local-ref-clear {
+  flex: none;
+}
+
+.tts-local-ref-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--md-on-surface-variant);
 }
 
 .tts-slider-item {

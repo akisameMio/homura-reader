@@ -667,6 +667,17 @@
       transform: translateX(-50%);
       pointer-events: none;
     }
+    .md-reader-footer-bubble-parent {
+      margin: 0 0 2px;
+      overflow: hidden;
+      color: var(--md-reader-ink-faint);
+      font-size: 10.5px;
+      font-weight: 500;
+      line-height: 1.25;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
     .md-reader-footer-bubble-title {
       margin: 0;
       overflow: hidden;

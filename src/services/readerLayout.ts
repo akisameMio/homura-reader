@@ -262,6 +262,262 @@ export function resolveProseStyle(layout: ReaderLayoutPrefs = {}, _metrics: Reco
 export interface ReaderChapterTick {
   percent: number;
   pageIndex: number;
+  /** 刻度专属名称（如大卷/大部标题），悬停刻度时优先显示 */
+  label?: string;
+  /** 刻度对应的父级目录名称（不重复时供气泡副标题展示） */
+  parentLabel?: string | null;
+}
+
+export interface ReaderOutlineTickCandidate {
+  title: string;
+  depth: number;
+  pageIndex: number | null;
+  percent: number | null;
+}
+
+export interface ResolveChapterTicksOptions {
+  /** 滑条实际可用长度（px），横排为宽、竖排为高 */
+  trackSizePx: number;
+  /** 宽屏下允许显示的最大刻度数，默认 25 */
+  maxCount?: number;
+  /** 相邻刻度最小像素间距，默认 18px */
+  minGapPx?: number;
+  /** 两端留白百分比，默认 1.5% */
+  edgePercent?: number;
+}
+
+export const CHAPTER_TICK_MAX_COUNT = 25;
+export const CHAPTER_TICK_MIN_GAP_PX = 18;
+export const CHAPTER_TICK_EDGE_PERCENT = 1.5;
+
+export function normalizeDuplicateParentTitle(parentTitle: string | null | undefined, chapterTitle: string): string | null {
+  const parent = String(parentTitle || '').trim();
+  const title = String(chapterTitle || '').trim();
+  if (!parent || !title) return null;
+  const normParent = parent.replace(/\s+/g, ' ').toLowerCase();
+  const normTitle = title.replace(/\s+/g, ' ').toLowerCase();
+  if (normTitle === normParent || normTitle.includes(normParent)) return null;
+  return parent;
+}
+
+interface PositionedOutlineNode {
+  title: string;
+  depth: number;
+  pageIndex: number;
+  percent: number;
+  parentTitle: string | null;
+}
+
+function buildPositionedOutlineNodes(entries: readonly ReaderOutlineTickCandidate[]): PositionedOutlineNode[] {
+  if (!entries.length) return [];
+  const inheritedPosition = new Array<{ pageIndex: number; percent: number } | null>(entries.length).fill(null);
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    if (entry.pageIndex !== null && entry.percent !== null && Number.isFinite(entry.percent)) {
+      inheritedPosition[i] = { pageIndex: entry.pageIndex, percent: entry.percent };
+      continue;
+    }
+    // 纯分组父节点（如“旧约”）本身无页码时，继承其首个有效子节点的位置。
+    for (let j = i + 1; j < entries.length; j++) {
+      const next = entries[j]!;
+      if (next.depth <= entry.depth) break;
+      if (next.pageIndex !== null && next.percent !== null && Number.isFinite(next.percent)) {
+        inheritedPosition[i] = { pageIndex: next.pageIndex, percent: next.percent };
+        break;
+      }
+    }
+  }
+
+  const stack: Array<{ depth: number; title: string }> = [];
+  const nodes: PositionedOutlineNode[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    const title = String(entry.title || '').trim();
+    while (stack.length > 0 && stack[stack.length - 1]!.depth >= entry.depth) {
+      stack.pop();
+    }
+    const parentTitle = stack.length > 0 ? stack[stack.length - 1]!.title : null;
+    const pos = inheritedPosition[i];
+    if (pos) {
+      nodes.push({
+        title,
+        depth: entry.depth,
+        pageIndex: pos.pageIndex,
+        percent: pos.percent,
+        parentTitle
+      });
+    }
+    if (title) stack.push({ depth: entry.depth, title });
+  }
+  return nodes;
+}
+
+function selectLevelTicks(
+  candidates: readonly ReaderChapterTick[],
+  effectiveMaxCount: number,
+  minGapPercent: number,
+  edgePercent: number
+): { fits: boolean; ticks: ReaderChapterTick[]; interiorCount: number } {
+  // 按 pageIndex 去重（同页取靠后者，以便较深层子节点覆盖同起点的父节点，或保留单层顺序）
+  const byPage = new Map<number, ReaderChapterTick>();
+  for (const item of candidates) {
+    if (!Number.isFinite(item.percent)) continue;
+    if (item.percent < edgePercent || item.percent > 100 - edgePercent) continue;
+    byPage.set(item.pageIndex, item);
+  }
+  const interior = Array.from(byPage.values()).sort((a, b) => a.percent - b.percent);
+  if (interior.length === 0) return { fits: false, ticks: [], interiorCount: 0 };
+  if (interior.length > effectiveMaxCount) return { fits: false, ticks: [], interiorCount: interior.length };
+
+  const ticks: ReaderChapterTick[] = [];
+  let lastPercent = -Infinity;
+  for (const item of interior) {
+    if (item.percent - lastPercent < minGapPercent) continue;
+    ticks.push({
+      percent: Math.round(item.percent * 10) / 10,
+      pageIndex: item.pageIndex,
+      ...(item.label ? { label: item.label } : {}),
+      ...(item.parentLabel !== undefined ? { parentLabel: item.parentLabel } : {})
+    });
+    lastPercent = item.percent;
+  }
+  return { fits: true, ticks, interiorCount: interior.length };
+}
+
+/**
+ * 计算进度滑块上要展示的章节刻度：
+ * 1. 按宽屏上限 + 轨道像素宽度算出当前屏幕容量；
+ * 2. 有多级目录时从最外层往下挑“不拥挤且尽量细”的层级；
+ * 3. 无多级目录（或最外层也超标）时，总数超标直接返回空数组，不再做无意义的伪随机抽样；
+ * 4. 总数合适时仅跳过局部挨得过近的极短章节。
+ */
+export function resolveChapterTicks(
+  outlineCandidates: readonly ReaderOutlineTickCandidate[],
+  flatCandidates: readonly ReaderChapterTick[],
+  options: ResolveChapterTicksOptions
+): ReaderChapterTick[] {
+  const maxCount = Math.max(1, Math.floor(options.maxCount ?? CHAPTER_TICK_MAX_COUNT));
+  const minGapPx = Math.max(1, options.minGapPx ?? CHAPTER_TICK_MIN_GAP_PX);
+  const edgePercent = Math.max(0, Math.min(20, options.edgePercent ?? CHAPTER_TICK_EDGE_PERCENT));
+  const trackSizePx = Number.isFinite(options.trackSizePx) && options.trackSizePx > 0 ? options.trackSizePx : 600;
+  const usablePx = trackSizePx * ((100 - edgePercent * 2) / 100);
+  const capacityByWidth = Math.floor(usablePx / minGapPx);
+  const effectiveMaxCount = Math.min(maxCount, capacityByWidth);
+  if (effectiveMaxCount <= 0) return [];
+  const minGapPercent = (minGapPx / trackSizePx) * 100;
+
+  const positionedOutline = buildPositionedOutlineNodes(outlineCandidates);
+  if (positionedOutline.length > 0) {
+    const depths = Array.from(new Set(positionedOutline.map(node => node.depth))).sort((a, b) => a - b);
+    let bestTicks: ReaderChapterTick[] = [];
+    for (const targetDepth of depths) {
+      const levelCandidates: ReaderChapterTick[] = [];
+      for (const node of positionedOutline) {
+        if (node.depth > targetDepth) continue;
+        levelCandidates.push({
+          percent: node.percent,
+          pageIndex: node.pageIndex,
+          ...(node.title ? { label: node.title } : {}),
+          parentLabel: node.title ? normalizeDuplicateParentTitle(node.parentTitle, node.title) : null
+        });
+      }
+      const result = selectLevelTicks(levelCandidates, effectiveMaxCount, minGapPercent, edgePercent);
+      if (result.fits) {
+        bestTicks = result.ticks;
+      } else if (result.interiorCount > effectiveMaxCount) {
+        // 一旦因数量超标放不下，立刻停止下钻，保留上一层（若最外层就超标则保持空数组）。
+        break;
+      }
+    }
+    return bestTicks;
+  }
+
+  const flatResult = selectLevelTicks(flatCandidates, effectiveMaxCount, minGapPercent, edgePercent);
+  return flatResult.fits ? flatResult.ticks : [];
+}
+
+export interface OutlineContextEntry {
+  title: string;
+  depth: number;
+  chapterIndex?: number | null;
+  pageIndex?: number | null;
+  fragment?: string;
+}
+
+export interface ReaderBubbleContext {
+  parentTitle: string | null;
+  chapterTitle: string;
+}
+
+/**
+ * 为预览气泡解析当前页的「父级卷/部名 + 章节名」。
+ * 仅在多级目录中存在父节点且当前标题未包含父级名时返回 parentTitle。
+ */
+export function resolveOutlineBubbleContext(
+  entries: readonly OutlineContextEntry[],
+  target: {
+    pageIndex: number;
+    chapterIndex?: number;
+    anchorIds?: readonly string[];
+    fallbackTitle: string;
+    bookTitle?: string;
+  }
+): ReaderBubbleContext {
+  const fallback = String(target.fallbackTitle || '').trim();
+  const bookTitle = String(target.bookTitle || '').trim();
+
+  if (!entries.length) {
+    return { parentTitle: null, chapterTitle: fallback || bookTitle };
+  }
+
+  let activeIdx = -1;
+  if (typeof target.chapterIndex === 'number') {
+    const anchors = target.anchorIds || [];
+    if (anchors.length > 0) {
+      activeIdx = entries.findIndex(
+        entry => entry.chapterIndex === target.chapterIndex && !!entry.fragment && anchors.includes(entry.fragment)
+      );
+    }
+    if (activeIdx < 0) {
+      activeIdx = entries.findIndex(entry => entry.chapterIndex === target.chapterIndex);
+    }
+    if (activeIdx < 0) {
+      for (let i = 0; i < entries.length; i++) {
+        const idx = entries[i]!.chapterIndex;
+        if (idx != null && idx <= target.chapterIndex) activeIdx = i;
+      }
+    }
+  } else {
+    for (let i = 0; i < entries.length; i++) {
+      const idx = entries[i]!.pageIndex;
+      if (idx != null && idx <= target.pageIndex) activeIdx = i;
+    }
+  }
+
+  if (activeIdx < 0) {
+    return { parentTitle: null, chapterTitle: fallback || bookTitle };
+  }
+
+  const activeEntry = entries[activeIdx]!;
+  const activeTitle = String(activeEntry.title || '').trim();
+  const chapterTitle = fallback || activeTitle || bookTitle;
+
+  let rawParent: string | null = null;
+  for (let i = activeIdx - 1; i >= 0; i--) {
+    const candidate = entries[i]!;
+    if (candidate.depth < activeEntry.depth) {
+      const trimmed = String(candidate.title || '').trim();
+      if (trimmed) {
+        rawParent = trimmed;
+        break;
+      }
+    }
+  }
+
+  return {
+    parentTitle: normalizeDuplicateParentTitle(rawParent, chapterTitle),
+    chapterTitle
+  };
 }
 
 export const CHAPTER_TICK_SNAP_RADIUS_PX = 8;

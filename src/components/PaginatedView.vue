@@ -191,19 +191,20 @@ function clearTtsActiveHighlight(immediate = false) {
 }
 
 function syncTtsActiveHighlight(immediate = false) {
+  const draggingHorizontal = drag.active && drag.axis === 'x';
   if (
     isManga.value
     || !tts.isActive
     || tts.bookId !== reader.currentBook?.id
     || !tts.currentText
     || props.opening
-    || drag.active
+    || draggingHorizontal
     || activePaperTurn
     || gesturePreview
     || renderBusy
     || pendingRender
   ) {
-    clearTtsActiveHighlight(immediate || Boolean(drag.active || activePaperTurn || gesturePreview || renderBusy || pendingRender));
+    clearTtsActiveHighlight(immediate || Boolean(draggingHorizontal || activePaperTurn || gesturePreview || renderBusy || pendingRender));
     return;
   }
   const stage = activeStageEl();
@@ -1331,7 +1332,7 @@ async function runReaderRender(direction: string, index = reader.currentIndex) {
     if (runId === renderRunId) {
       renderBusy = false;
       flushQueuedTurn();
-      if (!renderBusy && !activePaperTurn && !gesturePreview && !drag.active && !isManga.value) {
+      if (!renderBusy && !activePaperTurn && !gesturePreview && !(drag.active && drag.axis === 'x') && !isManga.value) {
         scheduleTtsActiveHighlightSync(false);
       }
     }
@@ -1562,6 +1563,7 @@ function cancelGestureTurn(velocity = 0) {
     });
   } else {
     resetStageTransform();
+    if (!isManga.value) scheduleTtsActiveHighlightSync(false);
     scheduleIdlePreload();
   }
 }
@@ -1830,7 +1832,17 @@ function onPointerDown(e: PointerEvent) {
   lastPointerType = e.pointerType;
   allowMouseClick = false;
   suppressMouseClick = false;
-  stopPaperTurn();
+  if (
+    activePaperTurn
+    || gesturePreview
+    || settlingCover
+    || finishBufferFade
+    || reader.activeTransitionAnims.length > 0
+    || loadingIndicatorTimer !== null
+    || gestureLoadingTimer !== null
+  ) {
+    stopPaperTurn();
+  }
   pressedLink = (reader.currentBook?.format === 'epub' || reader.currentBook?.format === 'chm')
     ? epubLinkAtPoint(activeStageEl(), e.clientX, e.clientY)
     : null;
@@ -2124,7 +2136,10 @@ function onPointerCancel(event?: PointerEvent) {
   allowMouseClick = false;
   suppressMouseClick = true;
   if (gesturePreview) cancelGestureTurn();
-  else resetStageTransform();
+  else {
+    resetStageTransform();
+    if (!isManga.value) scheduleTtsActiveHighlightSync(false);
+  }
 }
 
 onMounted(() => {

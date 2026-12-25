@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  LOCAL_TTS_MODEL_CATALOG,
+  getLocalKokoroVoices,
+  getLocalTtsModelMeta,
+  resolveKokoroSpeakerId,
+  resolveQwen3TtsLang,
+  validateLocalTtsMirrorUrl
+} from '../src/services/ttsLocalModels.ts';
+import {
+  createDefaultProvider,
+  isProviderRemoteOnline,
+  renderProviderHttpRequest,
+  resolveQwen3SamplingParams,
+  summarizeProvider
+} from '../src/services/ttsProviders.ts';
+
+test('LOCAL_TTS_MODEL_CATALOG 与音色映射覆盖中英主力、日语多语与 Qwen3 旗舰模型', () => {
+  assert.equal(LOCAL_TTS_MODEL_CATALOG.length, 3);
+  assert.equal(getLocalTtsModelMeta('kokoro-zh-v1_1').defaultVoice, '3');
+  assert.equal(getLocalTtsModelMeta('kokoro-multi-v1_0').defaultVoice, '37');
+  assert.equal(getLocalTtsModelMeta('qwen3-tts-0_6b-base').providerType, 'local-qwen3');
+  assert.equal(getLocalTtsModelMeta('qwen3-tts-0_6b-base').defaultVoice, 'auto');
+
+  const zhVoices = getLocalKokoroVoices('kokoro-zh-v1_1');
+  assert.ok(zhVoices.some(v => v.value === '3' && v.lang === 'zh'));
+  assert.ok(zhVoices.some(v => v.value === '59' && v.lang === 'zh'));
+
+  const jaVoices = getLocalKokoroVoices('kokoro-multi-v1_0');
+  assert.ok(jaVoices.some(v => v.value === '37' && v.lang === 'ja'));
+  assert.ok(jaVoices.some(v => v.value === '45' && v.lang === 'zh'));
+
+  assert.equal(resolveKokoroSpeakerId('kokoro-zh-v1_1', '59'), 59);
+  assert.equal(resolveKokoroSpeakerId('kokoro-multi-v1_0', 'jf_alpha'), 37);
+  assert.equal(resolveKokoroSpeakerId('kokoro-zh-v1_1', 'invalid'), 3);
+  assert.equal(resolveKokoroSpeakerId('kokoro-zh-v1_1', '999'), 3);
+});
+
+test('validateLocalTtsMirrorUrl 严格拦截非 HTTPS、凭据与路径穿越', () => {
+  assert.deepEqual(validateLocalTtsMirrorUrl(''), { ok: true, value: '' });
+  assert.deepEqual(
+    validateLocalTtsMirrorUrl('https://gh-proxy.com/'),
+    { ok: true, value: 'https://gh-proxy.com' }
+  );
+  assert.equal(validateLocalTtsMirrorUrl('http://insecure.example').ok, false);
+  assert.equal(validateLocalTtsMirrorUrl('https://user:pass@proxy.example').ok, false);
+  assert.equal(validateLocalTtsMirrorUrl('https://proxy.example/../bad').ok, false);
+  assert.equal(validateLocalTtsMirrorUrl('https://proxy.example?a=1').ok, false);
+});
+
+test('local-kokoro 提供商归类为本地离线并正确生成摘要', () => {
+  const prov = createDefaultProvider('local-kokoro');
+  assert.equal(prov.type, 'local-kokoro');
+  assert.equal(prov.model, 'kokoro-zh-v1_1');
+  assert.equal(prov.voice, '3');
+  assert.equal(isProviderRemoteOnline(prov), false);
+  assert.match(summarizeProvider(prov), /v1\.1/);
+  assert.match(summarizeProvider(prov), /zf_001/);
+  assert.throws(() => renderProviderHttpRequest(prov, '测试'), /原生推理/);
+});
+
+test('local-qwen3 提供商、语种自动识别与采样参数分层正确', () => {
+  const prov = createDefaultProvider('local-qwen3');
+  assert.equal(prov.type, 'local-qwen3');
+  assert.equal(prov.model, 'qwen3-tts-0_6b-base');
+  assert.equal(prov.voice, 'auto');
+  assert.equal(isProviderRemoteOnline(prov), false);
+  assert.match(summarizeProvider(prov), /Qwen3 0\.6B/);
+  assert.throws(() => renderProviderHttpRequest(prov, '测试'), /原生推理/);
+
+  const withClone = { ...prov, refAudioPath: 'a1b2c3d4e5f60708.wav' };
+  assert.match(summarizeProvider(withClone), /克隆/);
+
+  assert.equal(resolveQwen3TtsLang('auto', '你好，欢迎来到夜之城'), 'zh');
+  assert.equal(resolveQwen3TtsLang('auto', 'こんにちは、世界'), 'ja');
+  assert.equal(resolveQwen3TtsLang('auto', '안녕하세요'), 'ko');
+  assert.equal(resolveQwen3TtsLang('auto', 'Hello world'), 'en');
+  assert.equal(resolveQwen3TtsLang('ja', 'Hello'), 'ja');
+  assert.equal(resolveQwen3TtsLang('invalid', '你好'), 'zh');
+
+  assert.deepEqual(resolveQwen3SamplingParams(true, 'narration'), { seed: 42, temperature: 0.62 });
+  assert.deepEqual(resolveQwen3SamplingParams(true, 'monologue'), { seed: 42, temperature: 0.68 });
+  assert.deepEqual(resolveQwen3SamplingParams(true, 'mixed'), { seed: 42, temperature: 0.74 });
+  assert.deepEqual(resolveQwen3SamplingParams(true, 'dialogue'), { seed: 42, temperature: 0.8 });
+  assert.deepEqual(resolveQwen3SamplingParams(false, 'narration'), { seed: -1, temperature: 0.8 });
+});

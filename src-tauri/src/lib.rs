@@ -23,6 +23,8 @@ mod sync_webdav;
 mod system_fonts;
 mod text_decoder;
 mod tts_http;
+mod tts_local;
+mod tts_local_llama;
 mod tts_native;
 mod update_downloader;
 mod webdav_books;
@@ -119,6 +121,7 @@ pub fn run() {
         .manage(native_reference::NativeReferenceState::default())
         .manage(metadata_store::MetadataState::default())
         .manage(dev_storybook::StorybookDevState::default())
+        .manage(tts_local::TtsLocalState::default())
         .manage(tts_native::TtsNativeState::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -199,6 +202,14 @@ pub fn run() {
             tts_http::tts_http_save_credentials,
             tts_http::tts_http_load_credentials,
             tts_http::tts_http_clear_credentials,
+            tts_local::tts_local_status,
+            tts_local::tts_local_install,
+            tts_local::tts_local_cancel,
+            tts_local::tts_local_uninstall,
+            tts_local::tts_local_import_archive,
+            tts_local::tts_local_pick_ref_audio,
+            tts_local::tts_local_synthesize,
+            tts_local::tts_local_unload,
         ])
         .setup(|app| {
             #[cfg(desktop)]
@@ -246,11 +257,13 @@ pub fn run() {
                     window_state::save_current(&window);
                 }
                 app.state::<dev_storybook::StorybookDevState>().cleanup();
+                app.state::<tts_local::TtsLocalState>().unload();
                 app.state::<tts_native::TtsNativeState>().stop_all();
             }
             #[cfg(desktop)]
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<dev_storybook::StorybookDevState>().cleanup();
+                app.state::<tts_local::TtsLocalState>().unload();
                 app.state::<tts_native::TtsNativeState>().stop_all();
             }
             #[cfg(not(desktop))]

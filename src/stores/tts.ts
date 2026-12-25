@@ -35,6 +35,23 @@ import {
   type TtsPlaybackChunk
 } from '../services/ttsChunking.ts';
 import {
+  cancelLocalTtsInstall,
+  getLocalTtsModelMeta,
+  getLocalTtsStatus,
+  importLocalTtsArchive,
+  installLocalTtsModel,
+  readLocalTtsHfMirrorUrl,
+  readLocalTtsMirrorUrl,
+  uninstallLocalTtsModel,
+  unloadLocalTts,
+  writeLocalTtsHfMirrorUrl,
+  writeLocalTtsMirrorUrl,
+  type LocalTtsDownloadProgress,
+  type LocalTtsImportTargetId,
+  type LocalTtsModelId,
+  type LocalTtsStatus
+} from '../services/ttsLocalModels.ts';
+import {
   MAX_VOICE_PACK_ARCHIVE_BYTES,
   TTS_VOICE_PACKS_STORAGE_KEY,
   clearTtsVoicePacksMemory,
@@ -178,6 +195,13 @@ export const useTtsStore = defineStore('tts', () => {
   const activeVoicePackId = ref<string>(readActiveVoicePackId());
   const voicePacksLoading = ref(false);
   const voicePacksError = ref('');
+  const localTtsStatus = shallowRef<LocalTtsStatus | null>(null);
+  const localTtsLoading = ref(false);
+  const localTtsInstallingId = ref('');
+  const localTtsProgress = ref<LocalTtsDownloadProgress | null>(null);
+  const localTtsError = ref('');
+  const localTtsMirrorUrl = ref(readLocalTtsMirrorUrl());
+  const localTtsHfMirrorUrl = ref(readLocalTtsHfMirrorUrl());
   const voices = shallowRef<TtsVoiceInfo[]>([]);
   const voicesLoading = ref(false);
   const audioCacheBytes = ref(0);
@@ -1231,6 +1255,7 @@ export const useTtsStore = defineStore('tts', () => {
     if (engine) {
       await engine.stop().catch(() => {});
     }
+    void unloadLocalTts();
     refreshAudioCacheStats();
     androidMediaBridge.setPlaybackState({ state: 'stopped', canPrev: false, canNext: false }).catch(() => {});
     bookId.value = '';
@@ -1769,6 +1794,118 @@ export const useTtsStore = defineStore('tts', () => {
     }
   }
 
+  async function refreshLocalTtsStatus() {
+    localTtsLoading.value = true;
+    try {
+      localTtsStatus.value = await getLocalTtsStatus();
+    } catch (err) {
+      localTtsError.value = formatTtsError(err);
+    } finally {
+      localTtsLoading.value = false;
+    }
+  }
+
+  function setLocalTtsMirrorUrl(raw: string): string {
+    const saved = writeLocalTtsMirrorUrl(raw);
+    localTtsMirrorUrl.value = saved;
+    localTtsError.value = '';
+    return saved;
+  }
+
+  function setLocalTtsHfMirrorUrl(raw: string): string {
+    const saved = writeLocalTtsHfMirrorUrl(raw);
+    localTtsHfMirrorUrl.value = saved;
+    localTtsError.value = '';
+    return saved;
+  }
+
+  async function installLocalModel(modelId: LocalTtsModelId) {
+    if (localTtsInstallingId.value) return;
+    localTtsInstallingId.value = modelId;
+    localTtsError.value = '';
+    localTtsProgress.value = {
+      modelId,
+      stage: 'downloading',
+      downloadedBytes: 0,
+      totalBytes: null,
+      fraction: null
+    };
+    try {
+      localTtsStatus.value = await installLocalTtsModel(modelId, {
+        mirrorUrl: localTtsMirrorUrl.value,
+        hfMirrorUrl: localTtsHfMirrorUrl.value,
+        onProgress: payload => {
+          localTtsProgress.value = payload;
+        }
+      });
+    } catch (err) {
+      const msg = formatTtsError(err);
+      if (msg !== 'CANCELLED') {
+        localTtsError.value = msg;
+      }
+      await refreshLocalTtsStatus();
+    } finally {
+      localTtsInstallingId.value = '';
+      localTtsProgress.value = null;
+    }
+  }
+
+  async function cancelLocalModelInstall(modelId?: string) {
+    await cancelLocalTtsInstall(modelId || localTtsInstallingId.value);
+  }
+
+  async function uninstallLocalModel(modelId: LocalTtsModelId) {
+    localTtsError.value = '';
+    try {
+      const meta = getLocalTtsModelMeta(modelId);
+      if (
+        (activeProvider.value?.type === 'local-kokoro' || activeProvider.value?.type === 'local-qwen3')
+        && activeProvider.value.type === meta.providerType
+        && activeProvider.value.model === modelId
+      ) {
+        await stop();
+      }
+      localTtsStatus.value = await uninstallLocalTtsModel(modelId);
+    } catch (err) {
+      localTtsError.value = formatTtsError(err);
+    }
+  }
+
+  async function importLocalArchive(targetId: LocalTtsImportTargetId = 'auto') {
+    if (localTtsInstallingId.value) return;
+    localTtsInstallingId.value = targetId;
+    localTtsError.value = '';
+    try {
+      localTtsStatus.value = await importLocalTtsArchive(targetId, payload => {
+        localTtsProgress.value = payload;
+      });
+    } catch (err) {
+      localTtsError.value = formatTtsError(err);
+    } finally {
+      localTtsInstallingId.value = '';
+      localTtsProgress.value = null;
+    }
+  }
+
+  async function activateLocalModel(modelId: LocalTtsModelId) {
+    const meta = getLocalTtsModelMeta(modelId);
+    const existing = providers.value.find(
+      item => item.type === meta.providerType && item.model === modelId
+    );
+    if (existing) {
+      await selectProvider(existing.id);
+      return;
+    }
+    const created = createDefaultProvider(meta.providerType, {
+      name: meta.label,
+      model: modelId,
+      voice: meta.defaultVoice
+    });
+    await saveProvider(created, { activate: true });
+  }
+
+  const activateLocalKokoroModel = activateLocalModel;
+
   async function previewVoice(sampleText?: string) {
     return previewProvider(activeProvider.value, sampleText);
   }
@@ -1836,6 +1973,22 @@ export const useTtsStore = defineStore('tts', () => {
     activeVoicePack,
     voicePacksLoading,
     voicePacksError,
+    localTtsStatus,
+    localTtsLoading,
+    localTtsInstallingId,
+    localTtsProgress,
+    localTtsError,
+    localTtsMirrorUrl,
+    localTtsHfMirrorUrl,
+    refreshLocalTtsStatus,
+    setLocalTtsMirrorUrl,
+    setLocalTtsHfMirrorUrl,
+    installLocalModel,
+    cancelLocalModelInstall,
+    uninstallLocalModel,
+    importLocalArchive,
+    activateLocalModel,
+    activateLocalKokoroModel,
     voices,
     voicesLoading,
     audioCacheBytes,

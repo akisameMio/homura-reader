@@ -198,6 +198,138 @@ test('触屏长按拖动章节刻度磁吸带滞回，继续拖动超出释放�
     resolveTouchChapterSnap(ticks, 361, 100, 1000, 25),
     { snappedTick: ticks[1], newlySnapped: true }
   );
+  assert.equal(resolveTouchChapterSnap([], 350, 100, 1000, null).snappedTick, null);
   assert.deepEqual(resolveTouchChapterSnap([], 350, 100, 1000, null), { snappedTick: null, newlySnapped: false });
   assert.deepEqual(resolveTouchChapterSnap(ticks, 350, 100, 0, null), { snappedTick: null, newlySnapped: false });
+});
+
+test('多级目录刻度自动挑不拥挤且尽量细的层级，窄屏或超密时回退上层甚至隐藏', async () => {
+  const { resolveChapterTicks } = await import('../src/services/readerLayout.ts');
+
+  // 2 卷（旧约/新约，其中纯分组父节点无页码）下挂 20 章：宽屏下可画 20 章，窄屏（300px 容量约 16）自动退回 2 卷
+  const outline = [
+    { title: '第一卷', depth: 0, pageIndex: null, percent: null },
+    ...Array.from({ length: 10 }, (_, i) => ({
+      title: `第 ${i + 1} 章`,
+      depth: 1,
+      pageIndex: i * 50,
+      percent: (i / 20) * 100
+    })),
+    { title: '第二卷', depth: 0, pageIndex: null, percent: null },
+    ...Array.from({ length: 10 }, (_, i) => ({
+      title: `第 ${i + 11} 章`,
+      depth: 1,
+      pageIndex: (i + 10) * 50,
+      percent: ((i + 10) / 20) * 100
+    }))
+  ];
+
+  const desktopTicks = resolveChapterTicks(outline, [], { trackSizePx: 800 });
+  assert.equal(desktopTicks.length, 19);
+  assert.equal(desktopTicks[0].label, '第 2 章');
+  assert.equal(desktopTicks[0].parentLabel, '第一卷');
+
+  const mobileTicks = resolveChapterTicks(outline, [], { trackSizePx: 300 });
+  assert.equal(mobileTicks.length, 1);
+  assert.equal(mobileTicks[0].label, '第二卷');
+  assert.equal(mobileTicks[0].parentLabel, null);
+  assert.equal(mobileTicks[0].percent, 50);
+
+  // 圣经场景：depth 0 为 2 项（旧约/新约），depth 1 为 66 卷（超过 25 上限）=> 停在 depth 0
+  const bibleTwoParts = [
+    { title: '旧约', depth: 0, pageIndex: 0, percent: 0 },
+    ...Array.from({ length: 39 }, (_, i) => ({
+      title: `旧约书卷 ${i + 1}`,
+      depth: 1,
+      pageIndex: i * 200,
+      percent: (i / 66) * 100
+    })),
+    { title: '新约', depth: 0, pageIndex: 7800, percent: 75 },
+    ...Array.from({ length: 27 }, (_, i) => ({
+      title: `新约书卷 ${i + 1}`,
+      depth: 1,
+      pageIndex: 7800 + i * 100,
+      percent: 75 + (i / 27) * 24
+    }))
+  ];
+  const bibleTicks = resolveChapterTicks(bibleTwoParts, [], { trackSizePx: 900 });
+  assert.deepEqual(bibleTicks, [{ percent: 75, pageIndex: 7800, label: '新约', parentLabel: null }]);
+
+  // 最外层就有 66 卷 => 超标直接隐藏全部刻度
+  const bibleFlatVolumes = Array.from({ length: 66 }, (_, i) => ({
+    title: `书卷 ${i + 1}`,
+    depth: 0,
+    pageIndex: i * 100,
+    percent: (i / 66) * 100
+  }));
+  assert.deepEqual(resolveChapterTicks(bibleFlatVolumes, [], { trackSizePx: 900 }), []);
+});
+
+test('无多级目录时：千章扁平长篇直接隐藏刻度；章节数合适时仅跳过局部挨太近的极短章节', async () => {
+  const { resolveChapterTicks } = await import('../src/services/readerLayout.ts');
+
+  const thousandChapters = Array.from({ length: 1000 }, (_, i) => ({
+    percent: ((i + 1) / 1001) * 100,
+    pageIndex: (i + 1) * 10
+  }));
+  assert.deepEqual(resolveChapterTicks([], thousandChapters, { trackSizePx: 900 }), []);
+
+  // 10 章里第 2 章与第 3 章仅差 0.5%（约 4px < 18px），只跳过第 3 章，其余保留
+  const normalWithTinyPreface = [
+    { percent: 10, pageIndex: 10 },
+    { percent: 10.5, pageIndex: 11 },
+    { percent: 25, pageIndex: 25 },
+    { percent: 50, pageIndex: 50 },
+    { percent: 75, pageIndex: 75 }
+  ];
+  const ticks = resolveChapterTicks([], normalWithTinyPreface, { trackSizePx: 800 });
+  assert.deepEqual(ticks, [
+    { percent: 10, pageIndex: 10 },
+    { percent: 25, pageIndex: 25 },
+    { percent: 50, pageIndex: 50 },
+    { percent: 75, pageIndex: 75 }
+  ]);
+});
+
+test('预览气泡父级卷名补全：多级目录补全父级，章节名已包含卷名时不重复拼接', async () => {
+  const { resolveOutlineBubbleContext } = await import('../src/services/readerLayout.ts');
+  const entries = [
+    { title: '第一卷 黎明', depth: 0, chapterIndex: 0 },
+    { title: 'Chapter 1', depth: 1, chapterIndex: 0 },
+    { title: 'Chapter 2', depth: 1, chapterIndex: 1 },
+    { title: '出埃及记', depth: 0, chapterIndex: 2 },
+    { title: '出埃及记 Chapter 27', depth: 1, chapterIndex: 2 }
+  ];
+
+  assert.deepEqual(
+    resolveOutlineBubbleContext(entries, {
+      pageIndex: 15,
+      chapterIndex: 1,
+      fallbackTitle: 'Chapter 2',
+      bookTitle: '测试书'
+    }),
+    { parentTitle: '第一卷 黎明', chapterTitle: 'Chapter 2' }
+  );
+
+  // 章节名已包含父级“出埃及记”，不重复展示父级卷名
+  assert.deepEqual(
+    resolveOutlineBubbleContext(entries, {
+      pageIndex: 100,
+      chapterIndex: 2,
+      fallbackTitle: '出埃及记 Chapter 27',
+      bookTitle: '圣经'
+    }),
+    { parentTitle: null, chapterTitle: '出埃及记 Chapter 27' }
+  );
+
+  // 页面自身缺少章节名时，优先用目录条目标题而不是直接回落书名
+  assert.deepEqual(
+    resolveOutlineBubbleContext(entries, {
+      pageIndex: 15,
+      chapterIndex: 1,
+      fallbackTitle: '',
+      bookTitle: '测试书'
+    }),
+    { parentTitle: '第一卷 黎明', chapterTitle: 'Chapter 2' }
+  );
 });

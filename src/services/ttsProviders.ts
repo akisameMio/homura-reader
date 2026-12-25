@@ -8,6 +8,13 @@
    ========================================================================== */
 
 import {
+  KOKORO_ZH_V1_1_VOICES,
+  LOCAL_TTS_MODEL_CATALOG,
+  QWEN3_TTS_LANG_OPTIONS,
+  getLocalKokoroVoices,
+  getLocalTtsModelMeta
+} from './ttsLocalModels.ts';
+import {
   TTS_PITCH_MAX,
   TTS_PITCH_MIN,
   TTS_RATE_MAX,
@@ -121,6 +128,20 @@ function resolveElevenLabsStability(speechMix?: TtsChunkSpeechMix): number {
   if (speechMix === 'monologue') return 0.58;
   if (speechMix === 'mixed') return 0.55;
   return 0.72;
+}
+
+/** 按跨段一致性与句段角色计算 Qwen3-TTS 本地采样参数。 */
+export function resolveQwen3SamplingParams(
+  consistentProsody: boolean,
+  speechMix?: TtsChunkSpeechMix
+): { seed: number; temperature: number } {
+  if (!consistentProsody) {
+    return { seed: -1, temperature: 0.8 };
+  }
+  if (speechMix === 'dialogue') return { seed: DEFAULT_TTS_SEED, temperature: 0.8 };
+  if (speechMix === 'mixed') return { seed: DEFAULT_TTS_SEED, temperature: 0.74 };
+  if (speechMix === 'monologue') return { seed: DEFAULT_TTS_SEED, temperature: 0.68 };
+  return { seed: DEFAULT_TTS_SEED, temperature: 0.62 };
 }
 
 function formatSignedPercent(delta: number): string {
@@ -238,6 +259,60 @@ export const TTS_PROVIDER_CATALOG: readonly TtsProviderCatalogItem[] = Object.fr
     defaultCluster: '',
     requiresApiKey: false,
     supportsPitch: true
+  },
+  {
+    type: 'local-kokoro',
+    label: 'Kokoro 本地离线',
+    shortLabel: 'Kokoro',
+    monogram: '本',
+    tag: '免费 · 本地离线 CPU',
+    isOnline: false,
+    defaultName: 'Kokoro 本地离线',
+    defaultBaseUrl: '',
+    defaultModel: LOCAL_TTS_MODEL_CATALOG[0].id,
+    defaultVoice: LOCAL_TTS_MODEL_CATALOG[0].defaultVoice,
+    defaultFormat: 'wav',
+    defaultCluster: '',
+    requiresApiKey: false,
+    supportsPitch: false,
+    suggestedModels: LOCAL_TTS_MODEL_CATALOG.filter(item => item.engine === 'kokoro').map(item => ({
+      value: item.id,
+      label: item.label,
+      sub: item.sub
+    })),
+    suggestedVoices: KOKORO_ZH_V1_1_VOICES.map(v => ({
+      value: v.value,
+      label: v.label,
+      sub: v.sub,
+      lang: v.lang
+    }))
+  },
+  {
+    type: 'local-qwen3',
+    label: 'Qwen3-TTS 本地旗舰',
+    shortLabel: 'Qwen3 本地',
+    monogram: '千',
+    tag: '免费 · 本地离线旗舰',
+    isOnline: false,
+    defaultName: 'Qwen3-TTS 本地旗舰',
+    defaultBaseUrl: '',
+    defaultModel: 'qwen3-tts-0_6b-base',
+    defaultVoice: 'auto',
+    defaultFormat: 'wav',
+    defaultCluster: '',
+    requiresApiKey: false,
+    supportsPitch: false,
+    suggestedModels: LOCAL_TTS_MODEL_CATALOG.filter(item => item.engine === 'qwen3').map(item => ({
+      value: item.id,
+      label: item.label,
+      sub: item.sub
+    })),
+    suggestedVoices: QWEN3_TTS_LANG_OPTIONS.map(v => ({
+      value: v.value,
+      label: v.label,
+      sub: v.sub,
+      lang: v.lang
+    }))
   },
   {
     type: 'google-translate',
@@ -732,7 +807,7 @@ export function isAudioDataUri(value: string): boolean {
 
 /** 判断该提供商是否会把朗读正文发送到远端在线服务器（系统 TTS 与本机回环地址返回 false）。 */
 export function isProviderRemoteOnline(provider: Pick<TtsProvider, 'type' | 'baseUrl'>): boolean {
-  if (provider.type === 'system') return false;
+  if (provider.type === 'system' || provider.type === 'local-kokoro' || provider.type === 'local-qwen3') return false;
   const raw = String(provider.baseUrl || '').trim();
   if (raw) {
     try {
@@ -925,6 +1000,18 @@ export function summarizeProvider(provider: TtsProvider): string {
   const meta = getProviderCatalogItem(provider.type);
   if (provider.type === 'system') {
     return provider.voiceId ? `${meta.shortLabel} · ${provider.voiceId}` : meta.shortLabel;
+  }
+  if (provider.type === 'local-kokoro') {
+    const modelMeta = getLocalTtsModelMeta(provider.model);
+    const voices = getLocalKokoroVoices(provider.model);
+    const matched = voices.find(v => v.value === provider.voice);
+    return `${modelMeta.shortLabel} · ${matched ? matched.label : (provider.voice || modelMeta.defaultVoice)}`;
+  }
+  if (provider.type === 'local-qwen3') {
+    const modelMeta = getLocalTtsModelMeta(provider.model);
+    const langOpt = QWEN3_TTS_LANG_OPTIONS.find(v => v.value === provider.voice);
+    const langLabel = langOpt ? langOpt.label : (provider.voice || '自动识别');
+    return provider.refAudioPath ? `${modelMeta.shortLabel} · ${langLabel} · 克隆` : `${modelMeta.shortLabel} · ${langLabel}`;
   }
   if (provider.type === 'google-translate') {
     const matched = GOOGLE_TRANSLATE_VOICES.find(opt => opt.value === provider.voice);
@@ -1165,6 +1252,14 @@ export function renderProviderHttpRequest(
 
   if (normalized.type === 'system') {
     throw new Error('系统 TTS 无需发送 HTTP 请求');
+  }
+
+  if (normalized.type === 'local-kokoro') {
+    throw new Error('Kokoro 本地离线模型直接走原生推理，无需发送 HTTP 请求');
+  }
+
+  if (normalized.type === 'local-qwen3') {
+    throw new Error('Qwen3-TTS 本地旗舰模型直接走原生推理，无需发送 HTTP 请求');
   }
 
   if (normalized.type === 'google-translate') {

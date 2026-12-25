@@ -135,6 +135,7 @@
             :style="{ '--reader-footer-bubble-progress': `${bubbleProgress}%` }"
             aria-hidden="true"
           >
+            <p v-if="bubbleParentTitle" class="md-reader-footer-bubble-parent">{{ bubbleParentTitle }}</p>
             <p class="md-reader-footer-bubble-title">{{ bubbleChapterTitle }}</p>
             <p class="md-reader-footer-bubble-page">{{ bubblePageLabel }}</p>
           </div>
@@ -173,7 +174,16 @@ import { useReaderStore } from '../stores/reader.ts';
 import { useTtsStore } from '../stores/tts.ts';
 import { useUiStore } from '../stores/ui.ts';
 import { isAndroid } from '../services/platform.ts';
-import { findChapterTickAtX, resolveReaderFolios, resolveTouchChapterSnap, type ReaderChapterTick } from '../services/readerLayout.ts';
+import {
+  findChapterTickAtX,
+  resolveChapterTicks,
+  resolveOutlineBubbleContext,
+  resolveReaderFolios,
+  resolveTouchChapterSnap,
+  type OutlineContextEntry,
+  type ReaderChapterTick,
+  type ReaderOutlineTickCandidate
+} from '../services/readerLayout.ts';
 import MdIcon from './MdIcon.vue';
 import type { ReaderPage } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
@@ -184,6 +194,7 @@ const reader = useReaderStore();
 const tts = useTtsStore();
 const ui = useUiStore();
 const rangeEl = shallowRef<HTMLInputElement | null>(null);
+const trackSizePx = ref(600);
 const scrubbing = ref(false);
 const dragging = ref(false);
 const trackVisible = ref(true);
@@ -379,49 +390,128 @@ const progress = computed(() => {
 });
 const rangeValue = computed(() => continuousSingleSection.value ? progress.value : sliderValue.value);
 
+const bookOutlineEntries = computed<OutlineContextEntry[]>(() => {
+  const book = reader.currentBook;
+  if (!book) return [];
+  if (book.format === 'epub' && book.type !== 'manga' && Array.isArray(book.epubOutline) && book.epubOutline.length) {
+    return book.epubOutline.map(entry => ({
+      title: entry.title,
+      depth: entry.depth,
+      chapterIndex: entry.chapterIndex,
+      fragment: entry.fragment
+    }));
+  }
+  if (Array.isArray(book.chmOutline) && book.chmOutline.length) {
+    return book.chmOutline.map(entry => ({
+      title: entry.title,
+      depth: entry.depth,
+      chapterIndex: entry.chapterIndex,
+      fragment: entry.fragment
+    }));
+  }
+  if (book.format === 'pdf') {
+    void reader.pdfOutlineRevision;
+    if (Array.isArray(book.outline) && book.outline.length) {
+      return book.outline.map(entry => ({
+        title: entry.title,
+        depth: entry.depth,
+        pageIndex: entry.page != null ? Math.max(0, entry.page - 1) : null
+      }));
+    }
+  }
+  if (book.format === 'epub' && book.type === 'manga' && Array.isArray(book.toc) && book.toc.length) {
+    return book.toc.map(entry => ({
+      title: entry.title,
+      depth: entry.depth,
+      pageIndex: entry.pageIndex
+    }));
+  }
+  return [];
+});
+
+function resolveOutlineEntryPageIndex(entry: OutlineContextEntry, pages: readonly ReaderPage[]): number | null {
+  if (typeof entry.pageIndex === 'number' && entry.pageIndex >= 0 && entry.pageIndex < pages.length) {
+    return entry.pageIndex;
+  }
+  if (typeof entry.chapterIndex === 'number') {
+    const range = chapterPageRanges.value.get(entry.chapterIndex);
+    if (!range) return null;
+    if (entry.fragment) {
+      for (let idx = range.start; idx <= range.end; idx++) {
+        const anchors = pages[idx]?.anchorIds;
+        if (Array.isArray(anchors) && anchors.includes(entry.fragment)) return idx;
+      }
+    }
+    return range.start;
+  }
+  return null;
+}
+
 const chapterTicks = computed<ReaderChapterTick[]>(() => {
   const pages = reader.activePages;
   const bookChapters = reader.currentBook?.chapters || [];
-  // 触屏拖动沿用长按前的字符权重刻度，避免手指下方的章节在起拖时移位。
-  if ((!seeking.value || touchWeightedProgress.value !== null) && isNovelPaginating.value && chapterCharPrefix.value) {
+  if (reader.currentBook?.type === 'manga') return [];
+  const weightedMode = (!seeking.value || touchWeightedProgress.value !== null)
+    && isNovelPaginating.value
+    && Boolean(chapterCharPrefix.value);
+
+  const outlineEntries = bookOutlineEntries.value;
+  const outlineCandidates: ReaderOutlineTickCandidate[] = [];
+  const flatCandidates: ReaderChapterTick[] = [];
+
+  if (weightedMode && chapterCharPrefix.value) {
     const prefix = chapterCharPrefix.value;
     const totalWeight = prefix[prefix.length - 1];
     if (!totalWeight || prefix.length < 4) return [];
-    const ticks: ReaderChapterTick[] = [];
-    let lastPercent = -10;
-    for (let i = 1; i < prefix.length - 1; i++) {
-      if (isSplitContinuationChapter(bookChapters, i, i - 1)) continue;
-      const pageIndex = chapterPageRanges.value.get(i)?.start;
-      if (pageIndex === undefined) continue;
-      const pct = (prefix[i] / totalWeight) * 100;
-      if (pct < 1.5 || pct > 98.5 || pct - lastPercent < 2.2) continue;
-      ticks.push({ percent: Math.round(pct * 10) / 10, pageIndex });
-      lastPercent = pct;
+    if (outlineEntries.length) {
+      for (const entry of outlineEntries) {
+        const pageIndex = resolveOutlineEntryPageIndex(entry, pages);
+        const pct = pageIndex !== null && typeof entry.chapterIndex === 'number' && entry.chapterIndex >= 0 && entry.chapterIndex < prefix.length - 1
+          ? (prefix[entry.chapterIndex]! / totalWeight) * 100
+          : null;
+        outlineCandidates.push({ title: entry.title, depth: entry.depth, pageIndex, percent: pct });
+      }
+    } else {
+      for (let i = 1; i < prefix.length - 1; i++) {
+        if (isSplitContinuationChapter(bookChapters, i, i - 1)) continue;
+        const pageIndex = chapterPageRanges.value.get(i)?.start;
+        if (pageIndex === undefined) continue;
+        flatCandidates.push({ percent: (prefix[i]! / totalWeight) * 100, pageIndex });
+      }
     }
-    return ticks;
+    return resolveChapterTicks(outlineCandidates, flatCandidates, { trackSizePx: trackSizePx.value });
   }
+
   const max = maxIndex.value;
-  if (max <= 0 || pages.length < 3 || reader.currentBook?.type === 'manga') return [];
+  if (max <= 0 || pages.length < 3) return [];
   const sectionRatios = isVerticalTrack.value
     && Array.isArray(reader.webtoonSectionRatios)
     && reader.webtoonSectionRatios.length === pages.length
     ? reader.webtoonSectionRatios
     : null;
-  const ticks: ReaderChapterTick[] = [];
-  let prevChapter = pages[0]?.chapterIndex;
-  let lastPercent = -10;
-  for (let i = 1; i < pages.length; i++) {
-    const chapter = pages[i]?.chapterIndex;
-    if (chapter === undefined || chapter === prevChapter) continue;
-    const isCont = typeof prevChapter === 'number' && isSplitContinuationChapter(bookChapters, chapter, prevChapter);
-    prevChapter = chapter;
-    if (isCont) continue;
-    const pct = sectionRatios ? sectionRatios[i]! * 100 : (i / max) * 100;
-    if (pct < 1.5 || pct > 98.5 || pct - lastPercent < 2.2) continue;
-    ticks.push({ percent: Math.round(pct * 10) / 10, pageIndex: i });
-    lastPercent = pct;
+
+  if (outlineEntries.length) {
+    for (const entry of outlineEntries) {
+      const pageIndex = resolveOutlineEntryPageIndex(entry, pages);
+      const pct = pageIndex !== null
+        ? (sectionRatios ? sectionRatios[pageIndex]! * 100 : (pageIndex / max) * 100)
+        : null;
+      outlineCandidates.push({ title: entry.title, depth: entry.depth, pageIndex, percent: pct });
+    }
+  } else {
+    let prevChapter = pages[0]?.chapterIndex;
+    for (let i = 1; i < pages.length; i++) {
+      const chapter = pages[i]?.chapterIndex;
+      if (chapter === undefined || chapter === prevChapter) continue;
+      const isCont = typeof prevChapter === 'number' && isSplitContinuationChapter(bookChapters, chapter, prevChapter);
+      prevChapter = chapter;
+      if (isCont) continue;
+      const pct = sectionRatios ? sectionRatios[i]! * 100 : (i / max) * 100;
+      flatCandidates.push({ percent: pct, pageIndex: i });
+    }
   }
-  return ticks;
+
+  return resolveChapterTicks(outlineCandidates, flatCandidates, { trackSizePx: trackSizePx.value });
 });
 
 const previewPage = computed(() => reader.activePages[previewIndex.value]);
@@ -441,7 +531,23 @@ const bubbleVisible = computed(() => seeking.value || hoveredTick.value !== null
 const bubbleTargetIndex = computed(() => hoveredTick.value ? hoveredTick.value.pageIndex : previewIndex.value);
 const bubbleTargetPage = computed(() => reader.activePages[bubbleTargetIndex.value]);
 const bubbleTargetPageNumber = computed(() => pageNumberFor(bubbleTargetPage.value, bubbleTargetIndex.value));
-const bubbleChapterTitle = computed(() => chapterTitleFor(bubbleTargetPage.value));
+const bubbleContext = computed(() => {
+  if (hoveredTick.value?.label) {
+    return {
+      parentTitle: hoveredTick.value.parentLabel ?? null,
+      chapterTitle: hoveredTick.value.label
+    };
+  }
+  return resolveOutlineBubbleContext(bookOutlineEntries.value, {
+    pageIndex: bubbleTargetIndex.value,
+    chapterIndex: bubbleTargetPage.value?.chapterIndex,
+    anchorIds: bubbleTargetPage.value?.anchorIds,
+    fallbackTitle: rawChapterTitleFor(bubbleTargetPage.value),
+    bookTitle: reader.currentBook?.title
+  });
+});
+const bubbleParentTitle = computed(() => bubbleContext.value.parentTitle);
+const bubbleChapterTitle = computed(() => bubbleContext.value.chapterTitle);
 const bubbleProgress = computed(() => hoveredTick.value ? hoveredTick.value.percent : progress.value);
 const bubbleNovelProgress = computed(() => hoveredTick.value ? (isNovelPaginating.value ? hoveredTick.value.percent : null) : previewNovelProgress.value);
 const bubblePageLabel = computed(() => {
@@ -512,7 +618,7 @@ function pageNumberFor(page: ReaderPage | undefined, index: number) {
   return index + 1;
 }
 
-function chapterTitleFor(page: ReaderPage | undefined) {
+function rawChapterTitleFor(page: ReaderPage | undefined) {
   const explicit = String(page?.chapterTitle || '').trim();
   if (explicit) return explicit;
   const chapters = reader.currentBook?.chapters;
@@ -521,7 +627,11 @@ function chapterTitleFor(page: ReaderPage | undefined) {
     const title = String(chapters[chapterIndex as number]?.title || '').trim();
     if (title) return title;
   }
-  return reader.currentBook?.title || '';
+  return '';
+}
+
+function chapterTitleFor(page: ReaderPage | undefined) {
+  return rawChapterTitleFor(page) || reader.currentBook?.title || '';
 }
 
 function clampSliderValue(value: number) {
@@ -931,11 +1041,32 @@ function onKeydown(event: KeyboardEvent) {
   commit();
 }
 
+function syncTrackSize() {
+  const bounds = rangeEl.value?.getBoundingClientRect();
+  if (!bounds) return;
+  const size = isVerticalTrack.value ? bounds.height : bounds.width;
+  if (Number.isFinite(size) && size > 0) trackSizePx.value = size;
+}
+
+let trackResizeObserver: ResizeObserver | null = null;
+watch([rangeEl, isVerticalTrack], ([el]) => {
+  trackResizeObserver?.disconnect();
+  trackResizeObserver = null;
+  if (!el) return;
+  syncTrackSize();
+  if (typeof ResizeObserver !== 'undefined') {
+    trackResizeObserver = new ResizeObserver(() => syncTrackSize());
+    trackResizeObserver.observe(el);
+  }
+}, { immediate: true });
+
 // 系统级打断（切后台 / 窗口失焦）时兜底复位，避免 chromePinned 被永久钉住
 function abortPointer() {
   if (pointerActive.value) endPointer(false);
 }
 onMounted(() => {
+  syncTrackSize();
+  window.addEventListener('resize', syncTrackSize);
   window.addEventListener('blur', abortPointer);
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onWindowPointerUp);
@@ -943,9 +1074,12 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   abortPointer();
+  trackResizeObserver?.disconnect();
+  trackResizeObserver = null;
   if (pageCountTimer) clearTimeout(pageCountTimer);
   if (touchHoldTimer) clearTimeout(touchHoldTimer);
   if (revealChangeTimer) clearTimeout(revealChangeTimer);
+  window.removeEventListener('resize', syncTrackSize);
   window.removeEventListener('blur', abortPointer);
   window.removeEventListener('pointermove', onPointerMove);
   window.removeEventListener('pointerup', onWindowPointerUp);

@@ -13,4 +13,12 @@ commands.allow = [
   "tts_http_save_credentials",
   "tts_http_load_credentials",
   "tts_http_clear_credentials",
+  "tts_local_status",
+  "tts_local_install",
+  "tts_local_cancel",
+  "tts_local_uninstall",
+  "tts_local_import_archive",
+  "tts_local_pick_ref_audio",
+  "tts_local_synthesize",
+  "tts_local_unload",
 ]

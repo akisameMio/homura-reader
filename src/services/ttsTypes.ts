@@ -17,6 +17,8 @@ export type TtsHttpPresetMode = 'openai' | 'custom';
 
 export type TtsProviderType =
   | 'system'
+  | 'local-kokoro'
+  | 'local-qwen3'
   | 'google-translate'
   | 'azure'
   | 'google-cloud'

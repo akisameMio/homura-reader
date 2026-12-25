@@ -14,10 +14,18 @@
 import { base64ToBytes, canUseNativeBridge } from './nativeRuntime.ts';
 import { isAndroid } from './platform.ts';
 import {
+  QWEN3_TTS_LANG_OPTIONS,
+  getLocalKokoroVoices,
+  resolveKokoroSpeakerId,
+  resolveQwen3TtsLang,
+  synthesizeLocalTts
+} from './ttsLocalModels.ts';
+import {
   decodeProviderAudioResponse,
   parseProviderVoiceListResponse,
   renderProviderHttpRequest,
-  renderProviderVoiceListRequest
+  renderProviderVoiceListRequest,
+  resolveQwen3SamplingParams
 } from './ttsProviders.ts';
 import { clampNumber, renderHttpTtsRequest, TTS_PITCH_MAX, TTS_PITCH_MIN, TTS_RATE_MAX, TTS_RATE_MIN, TTS_VOLUME_MAX, TTS_VOLUME_MIN } from './ttsSettings.ts';
 import {
@@ -900,6 +908,22 @@ class HttpTtsEngine implements TtsEngineAdapter {
   }
 
   async listVoices(_settings?: TtsSettings, preset?: TtsHttpPreset | null, provider?: TtsProvider | null): Promise<TtsVoiceInfo[]> {
+    if (provider?.type === 'local-kokoro') {
+      return getLocalKokoroVoices(provider.model).map(v => ({
+        id: v.value,
+        name: v.label,
+        lang: v.lang,
+        local: true
+      }));
+    }
+    if (provider?.type === 'local-qwen3') {
+      return QWEN3_TTS_LANG_OPTIONS.map(v => ({
+        id: v.value,
+        name: v.label,
+        lang: v.lang,
+        local: true
+      }));
+    }
     const voice = provider?.voice || preset?.voice || '';
     if (!voice) return [];
     return [{
@@ -970,6 +994,30 @@ class HttpTtsEngine implements TtsEngineAdapter {
     provider?: TtsProvider | null,
     context?: TtsProviderRequestContext
   ): TtsRenderedHttpRequest {
+    if (provider?.type === 'local-kokoro') {
+      return {
+        url: 'local://kokoro',
+        method: 'POST',
+        headers: {},
+        body: null,
+        timeoutMs: provider.timeoutMs || 60_000,
+        speedAppliedInRequest: true,
+        responseMode: 'binary',
+        preferredFormat: 'wav'
+      };
+    }
+    if (provider?.type === 'local-qwen3') {
+      return {
+        url: 'local://qwen3',
+        method: 'POST',
+        headers: {},
+        body: null,
+        timeoutMs: provider.timeoutMs || 180_000,
+        speedAppliedInRequest: false,
+        responseMode: 'binary',
+        preferredFormat: 'wav'
+      };
+    }
     if (provider && provider.type !== 'system') {
       return renderProviderHttpRequest(provider, text, settings.rate, context);
     }
@@ -988,6 +1036,53 @@ class HttpTtsEngine implements TtsEngineAdapter {
     priority: 'high' | 'prefetch' = 'high',
     context?: TtsProviderRequestContext
   ): Promise<{ item: AudioCacheItem; speedAppliedInRequest: boolean }> {
+    if (provider?.type === 'local-kokoro') {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const speakerId = resolveKokoroSpeakerId(provider.model, provider.voice);
+      const localRes = await synthesizeLocalTts({
+        modelId: provider.model || 'kokoro-zh-v1_1',
+        text,
+        speakerId,
+        speed: settings.rate
+      });
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const finalBytes = base64ToBytes(localRes.audioBase64);
+      if (finalBytes.byteLength <= 0) throw new Error('Kokoro 本地模型返回了空音频');
+      const arrayBuffer = finalBytes.buffer.slice(finalBytes.byteOffset, finalBytes.byteOffset + finalBytes.byteLength) as ArrayBuffer;
+      const blob = new Blob([arrayBuffer], { type: localRes.contentType || 'audio/wav' });
+      const url = URL.createObjectURL(blob);
+      return {
+        item: { url, size: blob.size, contentType: localRes.contentType || 'audio/wav' },
+        speedAppliedInRequest: true
+      };
+    }
+    if (provider?.type === 'local-qwen3') {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const { seed, temperature } = resolveQwen3SamplingParams(
+        provider.consistentProsody !== false,
+        context?.speechMix
+      );
+      const localRes = await synthesizeLocalTts({
+        modelId: provider.model || 'qwen3-tts-0_6b-base',
+        text,
+        lang: resolveQwen3TtsLang(provider.voice, text),
+        refAudioId: provider.refAudioPath || undefined,
+        refAudioText: provider.promptText || undefined,
+        seed,
+        temperature
+      });
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const finalBytes = base64ToBytes(localRes.audioBase64);
+      if (finalBytes.byteLength <= 0) throw new Error('Qwen3-TTS 本地模型返回了空音频');
+      const arrayBuffer = finalBytes.buffer.slice(finalBytes.byteOffset, finalBytes.byteOffset + finalBytes.byteLength) as ArrayBuffer;
+      const blob = new Blob([arrayBuffer], { type: localRes.contentType || 'audio/wav' });
+      const url = URL.createObjectURL(blob);
+      // llama-server 对不支持原生变速的 Qwen3-TTS 会拒绝 speed != 1.0，统一由播放端 playbackRate 控制语速
+      return {
+        item: { url, size: blob.size, contentType: localRes.contentType || 'audio/wav' },
+        speedAppliedInRequest: false
+      };
+    }
     const req = this.renderRequest(text, settings, preset, provider, context);
     const headers = (provider?.type === 'gpt-sovits' || isLocalTtsEndpoint(req.url))
       ? { ...req.headers, 'X-TTS-Priority': priority }
