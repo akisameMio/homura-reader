@@ -1613,4 +1613,6 @@ export default {
   '已预载 {0} 句': '{0} buffered',
   '合成中': 'Synthesizing',
   '合成中…': 'Synthesizing…',
+  '展开听书控制': 'Expand listening controls',
+  '收起听书控制': 'Collapse listening controls',
 } satisfies Readonly<Record<string, string>>;

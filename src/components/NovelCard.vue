@@ -33,13 +33,14 @@ const props = defineProps({
   activeSlot: { type: Boolean, default: true }
 });
 const emit = defineEmits<{
-  'tts-highlight': [payload: { chapterIndex: number; columnIndex?: number; found: boolean }];
+  'tts-highlight': [payload: { chapterIndex: number; columnIndex?: number; pageNumber?: number; found: boolean }];
 }>();
 
 const reader = useReaderStore();
 const tts = useTtsStore();
 const flowRef = shallowRef<HTMLElement | null>(null);
 let lastHighlightKey = '';
+let lastHighlightResult: { chapterIndex: number; pageNumber?: number; found: boolean } | null = null;
 
 function syncProseHighlight(force = false) {
   if (props.page.type === 'epub-column') return;
@@ -56,18 +57,25 @@ function syncProseHighlight(force = false) {
     if (lastHighlightKey) {
       clearTtsHighlights(el);
       lastHighlightKey = '';
-      if (props.activeSlot) emit('tts-highlight', { chapterIndex, found: false });
+      lastHighlightResult = null;
+      if (props.activeSlot) emit('tts-highlight', { chapterIndex, pageNumber: props.page.pageNumber, found: false });
     }
     return;
   }
 
   const key = `${bookId}|${chapterIndex}|${props.page.pageNumber}|${tts.currentText}|${tts.settings.preferRubyText ? 1 : 0}`;
-  if (!force && key === lastHighlightKey) return;
+  if (!force && key === lastHighlightKey) {
+    if (props.activeSlot && lastHighlightResult) {
+      emit('tts-highlight', lastHighlightResult);
+    }
+    return;
+  }
   const hit = applyTtsHighlight(el, tts.currentText, {
     preferRubyText: tts.settings.preferRubyText
   });
   lastHighlightKey = key;
-  if (props.activeSlot) emit('tts-highlight', { chapterIndex, found: Boolean(hit) });
+  lastHighlightResult = { chapterIndex, pageNumber: props.page.pageNumber, found: Boolean(hit) };
+  if (props.activeSlot) emit('tts-highlight', lastHighlightResult);
 }
 
 onMounted(() => syncProseHighlight(true));

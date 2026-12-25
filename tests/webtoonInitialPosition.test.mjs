@@ -25,11 +25,13 @@ compiled = compiled.replace(/import .* from ['"]([^'"]+)['"];?/g, (line, specifi
   if (specifier.endsWith('/reader.ts')) return 'const useReaderStore = () => globalThis.webtoonTestReader;';
   if (specifier.endsWith('/theme.ts')) return "const useThemeStore = () => ({ readerSurfaceMode: 'settings', effectiveSurfaceMode: 'light' });";
   if (specifier.endsWith('/tts.ts')) return "const useTtsStore = () => ({ isActive: false, bookId: '', chapterIndex: -1, currentText: '', followPaused: false, settings: { preferRubyText: false }, setFollowPaused() {}, startFromTextPrefix() {} });";
+  if (specifier.endsWith('/ui.ts')) return 'const useUiStore = () => ({ readerDrawerOpen: false, imagePreview: null });';
   if (specifier.endsWith('/pagination.ts')) return 'const decodePageImage = async () => true; const releaseDistantPageUrls = () => {};';
   if (specifier.endsWith('/runtimeLogs.ts')) return 'const logRuntimeOperation = () => {};';
   if (specifier.endsWith('/useI18n.ts')) return 'const useI18n = () => ({ t: value => value });';
   if (specifier.endsWith('/ReaderFooter.vue')) return 'const ReaderFooter = { render: () => null };';
   if (specifier.endsWith('/TtsContextMenu.vue')) return 'const TtsContextMenu = { render: () => null };';
+  if (specifier.endsWith('/TtsHoverPreviewOverlay.vue')) return 'const TtsHoverPreviewOverlay = { render: () => null };';
   if (specifier.endsWith('/EpubScrollChapter.vue')) return 'const EpubScrollChapter = { render: () => null };';
   if (specifier.startsWith('../')) return line.replace(specifier, new URL('../src/components/' + specifier, import.meta.url).href);
   return line;

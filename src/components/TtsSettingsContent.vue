@@ -628,7 +628,7 @@
             :disabled="!canStartCurrentBook && !isCurrentBookActive"
             @click="runPrimaryAction()"
           >
-            <MdIcon :name="primaryAction.icon" :size="18" filled />
+            <TtsPlayPauseMorphIcon :playing="primaryAction.icon === 'pause'" :size="18" />
             <span>{{ primaryAction.label }}</span>
           </button>
           <MdIconButton
@@ -782,6 +782,7 @@ import MdRange from './MdRange.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdSwitch from './MdSwitch.vue';
 import SystemDialog from './SystemDialog.vue';
+import TtsPlayPauseMorphIcon from './TtsPlayPauseMorphIcon.vue';
 import TtsProviderBadge from './TtsProviderBadge.vue';
 import TtsProviderEditorSheet from './TtsProviderEditorSheet.vue';
 
@@ -1170,7 +1171,7 @@ function openMoreSettings() {
 
 function focusInitial() {
   if (!props.settingsOnly && primaryBtnRef.value) {
-    primaryBtnRef.value.focus();
+    primaryBtnRef.value.focus({ preventScroll: true });
   }
 }
 

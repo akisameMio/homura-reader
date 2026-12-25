@@ -55,6 +55,7 @@ let mountedShadowHtml = '';
 let resizeObserver: ResizeObserver | null = null;
 let cachedGeometry: EpubColumnGeometry | null = null;
 let lastAppliedHighlightKey = '';
+let lastHighlightResult: { chapterIndex: number; columnIndex?: number; found: boolean } | null = null;
 
 function syncTtsHighlight(force = false) {
   if (!shadowRoot) return;
@@ -69,13 +70,19 @@ function syncTtsHighlight(force = false) {
     if (lastAppliedHighlightKey) {
       clearTtsHighlights(shadowRoot);
       lastAppliedHighlightKey = '';
+      lastHighlightResult = null;
       if (props.activeSlot) emit('tts-highlight', { chapterIndex, found: false });
     }
     return;
   }
 
   const key = `${bookId}|${chapterIndex}|${tts.currentText}|${tts.settings.preferRubyText ? 1 : 0}`;
-  if (!force && key === lastAppliedHighlightKey) return;
+  if (!force && key === lastAppliedHighlightKey) {
+    if (props.activeSlot && lastHighlightResult) {
+      emit('tts-highlight', lastHighlightResult);
+    }
+    return;
+  }
 
   const hit = applyTtsHighlight(shadowRoot, tts.currentText, {
     preferRubyText: tts.settings.preferRubyText
@@ -94,8 +101,9 @@ function syncTtsHighlight(force = false) {
       );
     }
   }
+  lastHighlightResult = { chapterIndex, columnIndex, found: Boolean(hit) };
   if (props.activeSlot) {
-    emit('tts-highlight', { chapterIndex, columnIndex, found: Boolean(hit) });
+    emit('tts-highlight', lastHighlightResult);
   }
 }
 

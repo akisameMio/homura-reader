@@ -62,6 +62,7 @@ html[data-android-webview] .md-mobile-sheet {
 .md-reader-sheet-layer {
   position: absolute;
   inset: 0;
+  overflow: clip;
   pointer-events: none;
 }
 .md-reader-sheet-layer > .md-scrim,

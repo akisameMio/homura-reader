@@ -4,6 +4,13 @@ import { registerHooks } from 'node:module';
 import { JSDOM } from 'jsdom';
 import { createPinia, disposePinia, setActivePinia } from 'pinia';
 import {
+  collectActiveTtsHighlightRects,
+  extractSentencePrefixAtCharIndex,
+  isPointInHoverRects,
+  mergeLineRects,
+  trimFullwidthPunctuationEdges
+} from '../src/services/ttsHighlight.ts';
+import {
   extractChapterSegments,
   findSegmentByTextPrefix,
   isDecorativeOnlyText,
@@ -1126,6 +1133,95 @@ test('ttsVoicePacks: 安全边界（防 SSRF 外传、跨源重定向、Zip 炸�
   const fakeAvatarBytes = await fakeAvatarZip.generateAsync({ type: 'uint8array' });
   const parsedImg = await parseVoicePackArchive(fakeAvatarBytes, 'img.hvpack');
   assert.equal(parsedImg.avatarDataUrl, '', '非 PNG/JPEG/WEBP 魔数的伪造头像不应生成 data URL');
+});
+
+test('ttsHighlight: mergeLineRects 横排/竖排同行同列合并与退化矩形过滤', () => {
+  const horizontal = mergeLineRects([
+    { left: 10, top: 20, width: 40, height: 22 },
+    { left: 52, top: 21, width: 38, height: 21 },
+    { left: 0, top: 20, width: 0.4, height: 22 },
+    { left: 10, top: 52, width: 60, height: 22 }
+  ], false);
+  assert.equal(horizontal.length, 2);
+  assert.deepEqual(horizontal[0], { left: 10, top: 20, width: 80, height: 22 });
+  assert.deepEqual(horizontal[1], { left: 10, top: 52, width: 60, height: 22 });
+
+  const vertical = mergeLineRects([
+    { left: 200, top: 10, width: 24, height: 40 },
+    { left: 201, top: 52, width: 23, height: 30 },
+    { left: 160, top: 10, width: 24, height: 50 }
+  ], true);
+  assert.equal(vertical.length, 2);
+  assert.deepEqual(vertical[0], { left: 200, top: 10, width: 24, height: 72 });
+  assert.deepEqual(vertical[1], { left: 160, top: 10, width: 24, height: 50 });
+
+  assert.equal(extractSentencePrefixAtCharIndex('第一句。第二句在这里！第三句。', 6), '第二句在这里！');
+  assert.equal(isPointInHoverRects(25, 30, horizontal, 1.5), true);
+  assert.equal(isPointInHoverRects(91, 30, horizontal, 1.5), true);
+  assert.equal(isPointInHoverRects(95, 30, horizontal, 1.5), false);
+});
+
+test('ttsHighlight: collectActiveTtsHighlightRects 收集当前朗读锚点矩形并按视口裁剪与同行合并', () => {
+  const makeRect = (left, top, width, height) => ({
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height
+  });
+  const fakeRoot = {
+    querySelectorAll(selector) {
+      assert.equal(selector, '[data-homura-tts-active]');
+      return [
+        { getClientRects: () => [makeRect(10, 20, 40, 22), makeRect(52, 21, 50, 21)] },
+        { getClientRects: () => [makeRect(220, 20, 40, 22), makeRect(10, 52, 60, 22)] }
+      ];
+    }
+  };
+  const clip = makeRect(0, 0, 90, 100);
+  const clipped = collectActiveTtsHighlightRects(fakeRoot, { clipRect: clip, verticalText: false });
+  assert.deepEqual(clipped, [
+    { left: 10, top: 20, width: 80, height: 22 },
+    { left: 10, top: 52, width: 60, height: 22 }
+  ]);
+});
+
+test('ttsHighlight: trimFullwidthPunctuationEdges 裁切全角首尾标点空余半格并跳过半角/未对齐情形', () => {
+  const trimmed = trimFullwidthPunctuationEdges(
+    [
+      { left: 10, top: 20, width: 120, height: 22 },
+      { left: 10, top: 52, width: 100, height: 22 }
+    ],
+    {
+      first: { char: '「', rect: { left: 10, top: 20, width: 20, height: 22 } },
+      last: { char: '。', rect: { left: 90, top: 52, width: 20, height: 22 } }
+    },
+    false
+  );
+  assert.equal(Number(trimmed[0].left.toFixed(1)), 18.4);
+  assert.equal(Number(trimmed[0].width.toFixed(1)), 111.6);
+  assert.equal(Number(trimmed[1].width.toFixed(1)), 91.2);
+
+  // 已被压缩为半宽的标点（width < height * 0.65）不应二次裁切
+  const halfwidth = trimFullwidthPunctuationEdges(
+    [{ left: 10, top: 20, width: 100, height: 22 }],
+    { last: { char: '。', rect: { left: 100, top: 20, width: 10, height: 22 } } },
+    false
+  );
+  assert.equal(halfwidth[0].width, 100);
+
+  // 竖排同样裁切上下全角标点空余半格
+  const vertical = trimFullwidthPunctuationEdges(
+    [{ left: 200, top: 10, width: 22, height: 120 }],
+    {
+      first: { char: '（', rect: { left: 200, top: 10, width: 22, height: 20 } },
+      last: { char: '）', rect: { left: 200, top: 110, width: 22, height: 20 } }
+    },
+    true
+  );
+  assert.equal(Number(vertical[0].top.toFixed(1)), 18.4);
+  assert.equal(Number(vertical[0].height.toFixed(1)), 102.8);
 });
 
 

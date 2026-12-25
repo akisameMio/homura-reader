@@ -10,7 +10,8 @@ import { transform } from 'esbuild';
 const { window } = new JSDOM('<div id="app"></div>');
 Object.assign(globalThis, {
   window, document: window.document, Element: window.Element,
-  HTMLElement: window.HTMLElement, SVGElement: window.SVGElement, Node: window.Node
+  HTMLElement: window.HTMLElement, SVGElement: window.SVGElement, Node: window.Node,
+  requestAnimationFrame: () => 1, cancelAnimationFrame() {}
 });
 let reducedMotion = false;
 window.matchMedia = () => ({ matches: reducedMotion });
@@ -32,6 +33,7 @@ compiled = compiled.replace(/import \{ useViewport \} from [^;]+;/, 'const useVi
 compiled = compiled.replace("import NovelCard from './NovelCard.vue';", "const NovelCard = { props: ['page'], template: '<article>{{ page.html }}</article>' };");
 compiled = compiled.replace("import ReaderFooter from './ReaderFooter.vue';", 'const ReaderFooter = { render: () => null };');
 compiled = compiled.replace("import TtsContextMenu from './TtsContextMenu.vue';", 'const TtsContextMenu = { render: () => null };');
+compiled = compiled.replace("import TtsHoverPreviewOverlay from './TtsHoverPreviewOverlay.vue';", 'const TtsHoverPreviewOverlay = { render: () => null };');
 compiled = compiled.replace(/from '(\.\.\/[^']+\.ts)'/g, (_, path) => `from '${new URL('../src/components/' + path, import.meta.url).href}'`);
 const { code } = await transform(compiled, { loader: 'ts', format: 'esm', target: 'esnext' });
 const { default: PaginatedView } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);

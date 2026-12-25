@@ -783,9 +783,9 @@
       }
     }
 
-    /* 手机悬浮胶囊底栏预留高度（64px 栏高 + 24px 呼吸位 + 迷你播放器留白） */
+    /* 手机悬浮胶囊底栏预留高度（64px 栏高 + 24px 呼吸位） */
     .md-bottom-nav-space {
-      padding-bottom: calc(5.5rem + var(--homura-mini-player-space, 0px) + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+      padding-bottom: calc(5.5rem + var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
     }
 
     .md-scrim {

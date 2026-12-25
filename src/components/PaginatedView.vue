@@ -63,6 +63,24 @@
       </template>
     </div>
 
+    <TtsHoverPreviewOverlay
+      v-if="!isManga"
+      style="z-index: 24"
+      variant="active"
+      :rects="ttsActiveHighlight.rects"
+      :preview-key="ttsActiveHighlight.key"
+      :vertical="isVerticalNovel"
+      :immediate="ttsActiveHighlight.immediate"
+    />
+
+    <TtsHoverPreviewOverlay
+      v-if="!isManga"
+      style="z-index: 25"
+      :rects="ttsHoverPreview.rects"
+      :preview-key="ttsHoverPreview.key"
+      :vertical="isVerticalNovel"
+    />
+
     <header
       v-if="!isManga && !opening && reader.currentBook?.title"
       class="reader-running-header"
@@ -99,7 +117,7 @@ import type { DecodedBackground } from '../composables/useBackground.ts';
 import { useThemeStore } from '../stores/theme.ts';
 import { useTtsStore } from '../stores/tts.ts';
 import { useUiStore } from '../stores/ui.ts';
-import { resolveSegmentTextFromNode } from '../services/ttsHighlight.ts';
+import { collectActiveTtsHighlightRects, isPointInHoverRects, resolveSegmentRectsAtPoint, resolveSegmentTextAtPoint, type TtsHoverRect } from '../services/ttsHighlight.ts';
 import { normalizeReadableText } from '../services/ttsText.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import { isAndroid } from '../services/platform.ts';
@@ -120,6 +138,7 @@ import { clearOriginalImageSource, enhanceImageElement, getOriginalImageSource, 
 import NovelCard from './NovelCard.vue';
 import ReaderFooter from './ReaderFooter.vue';
 import TtsContextMenu from './TtsContextMenu.vue';
+import TtsHoverPreviewOverlay from './TtsHoverPreviewOverlay.vue';
 import type { Book, ReaderPage } from '../types.ts';
 
 interface SlotVM {
@@ -151,6 +170,122 @@ const ttsMenu = shallowRef<{ open: boolean; x: number; y: number; chapterIndex: 
   chapterIndex: 0,
   textPrefix: ''
 });
+const ttsHoverPreview = shallowRef<{ key: string; rects: TtsHoverRect[] }>({ key: '', rects: [] });
+const ttsActiveHighlight = shallowRef<{ key: string; rects: TtsHoverRect[]; immediate: boolean }>({ key: '', rects: [], immediate: false });
+let ttsHoverRaf = 0;
+let ttsHoverPendingPoint: { x: number; y: number } | null = null;
+let ttsHoverClientRects: TtsHoverRect[] = [];
+let ttsActiveSyncRaf = 0;
+let ttsActiveSyncImmediate = false;
+const isVerticalNovel = computed(() => !isManga.value && reader.layoutConfig.verticalText === true && reader.layoutConfig.direction !== 'vertical');
+
+function clearTtsActiveHighlight(immediate = false) {
+  if (ttsActiveSyncRaf) {
+    cancelAnimationFrame(ttsActiveSyncRaf);
+    ttsActiveSyncRaf = 0;
+  }
+  ttsActiveSyncImmediate = false;
+  if (ttsActiveHighlight.value.key || ttsActiveHighlight.value.rects.length) {
+    ttsActiveHighlight.value = { key: '', rects: [], immediate };
+  }
+}
+
+function syncTtsActiveHighlight(immediate = false) {
+  if (
+    isManga.value
+    || !tts.isActive
+    || tts.bookId !== reader.currentBook?.id
+    || !tts.currentText
+    || props.opening
+    || drag.active
+    || activePaperTurn
+    || gesturePreview
+    || renderBusy
+    || pendingRender
+  ) {
+    clearTtsActiveHighlight(immediate || Boolean(drag.active || activePaperTurn || gesturePreview || renderBusy || pendingRender));
+    return;
+  }
+  const stage = activeStageEl();
+  const stageRect = pageStage.value?.getBoundingClientRect();
+  if (!stage || !stageRect || stageRect.width <= 0 || stageRect.height <= 0) {
+    clearTtsActiveHighlight(immediate);
+    return;
+  }
+  const verticalText = isVerticalNovel.value;
+  const collected: TtsHoverRect[] = [];
+
+  for (const host of stage.querySelectorAll<HTMLElement>('.epub-shadow-host, .epub-column-host')) {
+    const shadow = host.shadowRoot;
+    if (!shadow) continue;
+    const clipEl = shadow.querySelector<HTMLElement>('.epub-viewport') || host;
+    const clipRect = clipEl.getBoundingClientRect();
+    if (clipRect.width <= 0 || clipRect.height <= 0) continue;
+    const rects = collectActiveTtsHighlightRects(shadow, { clipRect, verticalText });
+    for (const r of rects) {
+      collected.push({
+        left: r.left - stageRect.left,
+        top: r.top - stageRect.top,
+        width: r.width,
+        height: r.height
+      });
+    }
+  }
+
+  for (const flow of stage.querySelectorAll<HTMLElement>('.reader-page-flow[data-chapter-index]:not(.epub-shadow-host)')) {
+    const clipRect = flow.getBoundingClientRect();
+    if (clipRect.width <= 0 || clipRect.height <= 0) continue;
+    const rects = collectActiveTtsHighlightRects(flow, { clipRect, verticalText });
+    for (const r of rects) {
+      collected.push({
+        left: r.left - stageRect.left,
+        top: r.top - stageRect.top,
+        width: r.width,
+        height: r.height
+      });
+    }
+  }
+
+  if (!collected.length) {
+    clearTtsActiveHighlight(immediate);
+    return;
+  }
+  ttsActiveHighlight.value = {
+    key: `${tts.chapterIndex}:${tts.currentText}`,
+    rects: collected,
+    immediate
+  };
+}
+
+function scheduleTtsActiveHighlightSync(immediate = false) {
+  if (!tts.isActive) {
+    clearTtsActiveHighlight(immediate);
+    return;
+  }
+  if (immediate) ttsActiveSyncImmediate = true;
+  if (ttsActiveSyncRaf) return;
+  ttsActiveSyncRaf = requestAnimationFrame(() => {
+    ttsActiveSyncRaf = 0;
+    const snap = ttsActiveSyncImmediate;
+    ttsActiveSyncImmediate = false;
+    syncTtsActiveHighlight(snap);
+  });
+}
+
+function clearTtsHoverPreview() {
+  if (ttsHoverRaf) {
+    cancelAnimationFrame(ttsHoverRaf);
+    ttsHoverRaf = 0;
+  }
+  ttsHoverPendingPoint = null;
+  ttsHoverClientRects = [];
+  if (ttsHoverPreview.value.key || ttsHoverPreview.value.rects.length) {
+    ttsHoverPreview.value = { key: '', rects: [] };
+  }
+  if (gestureEl.value?.style.cursor === 'pointer') {
+    setGestureCursor('');
+  }
+}
 
 function closeTtsContextMenu() {
   if (!ttsMenu.value.open) return;
@@ -163,61 +298,179 @@ function startTtsFromContextMenu() {
   void tts.startFromTextPrefix(chapterIndex, textPrefix);
 }
 
-function probeReadingNodeAtPoint(x: number, y: number): { node: Node; root: Element | ShadowRoot; chapterIndex: number } | null {
-  const gesture = gestureEl.value;
-  if (!gesture) return null;
-  const prevPointer = gesture.style.pointerEvents;
-  gesture.style.pointerEvents = 'none';
-  try {
-    const doc = document as Document & {
-      caretPositionFromPoint?: (px: number, py: number) => { offsetNode: Node } | null;
-      caretRangeFromPoint?: (px: number, py: number) => Range | null;
-    };
-    const topEl = document.elementFromPoint(x, y);
-    if (!topEl) return null;
+function probeReadingTextAtPoint(x: number, y: number): { chapterIndex: number; textPrefix: string } | null {
+  const stage = activeStageEl();
+  if (!stage) return null;
+  const preferRubyText = tts.settings.preferRubyText;
+  const verticalText = reader.layoutConfig.verticalText === true && reader.layoutConfig.direction !== 'vertical';
 
-    // 优先穿透 Shadow DOM（EPUB 多栏卡片）
-    const shadow = (topEl as HTMLElement).shadowRoot;
-    if (shadow) {
-      const shadowExt = shadow as ShadowRoot & {
-        caretPositionFromPoint?: (px: number, py: number) => { offsetNode: Node } | null;
-        elementFromPoint?: (px: number, py: number) => Element | null;
-      };
-      const innerEl = shadowExt.elementFromPoint?.(x, y) ?? null;
-      const caretNode = shadowExt.caretPositionFromPoint?.(x, y)?.offsetNode
-        ?? doc.caretRangeFromPoint?.(x, y)?.startContainer
-        ?? innerEl;
-      const docEl = shadow.querySelector<HTMLElement>('.epub-doc[data-chapter-index]');
-      const chapterIndex = Number(docEl?.getAttribute('data-chapter-index') ?? topEl.getAttribute('data-chapter-index'));
-      if (caretNode && Number.isInteger(chapterIndex) && chapterIndex >= 0) {
-        return { node: caretNode, root: shadow, chapterIndex };
-      }
+  // 优先扫描当前激活槽位内的 EPUB Shadow DOM 多栏卡片（绕过 WebKit caretRangeFromPoint 无法穿透 Shadow DOM 的限制）
+  for (const host of stage.querySelectorAll<HTMLElement>('.epub-shadow-host, .epub-column-host')) {
+    const shadow = host.shadowRoot;
+    if (!shadow) continue;
+    const clipEl = shadow.querySelector<HTMLElement>('.epub-viewport') || host;
+    const clipRect = clipEl.getBoundingClientRect();
+    if (clipRect.width <= 0 || clipRect.height <= 0) continue;
+    if (x < clipRect.left - 24 || x > clipRect.right + 24 || y < clipRect.top - 24 || y > clipRect.bottom + 24) {
+      continue;
     }
+    const docEl = shadow.querySelector<HTMLElement>('.epub-doc[data-chapter-index]');
+    const chapterIndex = Number(docEl?.getAttribute('data-chapter-index') ?? host.getAttribute('data-chapter-index'));
+    if (!Number.isInteger(chapterIndex) || chapterIndex < 0) continue;
+    const textPrefix = resolveSegmentTextAtPoint(shadow, x, y, {
+      preferRubyText,
+      clipRect,
+      verticalText
+    });
+    if (textPrefix) return { chapterIndex, textPrefix };
+  }
 
-    const flow = topEl.closest<HTMLElement>('.reader-page-flow[data-chapter-index]');
-    if (!flow) return null;
+  for (const flow of stage.querySelectorAll<HTMLElement>('.reader-page-flow[data-chapter-index]:not(.epub-shadow-host)')) {
+    const rect = flow.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    if (x < rect.left - 24 || x > rect.right + 24 || y < rect.top - 24 || y > rect.bottom + 24) {
+      continue;
+    }
     const chapterIndex = Number(flow.getAttribute('data-chapter-index'));
-    if (!Number.isInteger(chapterIndex) || chapterIndex < 0) return null;
-    const caretNode = doc.caretPositionFromPoint?.(x, y)?.offsetNode
-      ?? doc.caretRangeFromPoint?.(x, y)?.startContainer
-      ?? topEl;
-    return { node: caretNode, root: flow, chapterIndex };
-  } finally {
-    gesture.style.pointerEvents = prevPointer;
+    if (!Number.isInteger(chapterIndex) || chapterIndex < 0) continue;
+    const textPrefix = resolveSegmentTextAtPoint(flow, x, y, {
+      preferRubyText,
+      clipRect: rect,
+      verticalText
+    });
+    if (textPrefix) return { chapterIndex, textPrefix };
+  }
+
+  return null;
+}
+
+function probeReadingRectsAtPoint(x: number, y: number): { chapterIndex: number; textPrefix: string; rects: TtsHoverRect[]; isSpeakingActive: boolean } | null {
+  const stage = activeStageEl();
+  if (!stage) return null;
+  const preferRubyText = tts.settings.preferRubyText;
+  const verticalText = isVerticalNovel.value;
+
+  for (const host of stage.querySelectorAll<HTMLElement>('.epub-shadow-host, .epub-column-host')) {
+    const shadow = host.shadowRoot;
+    if (!shadow) continue;
+    const clipEl = shadow.querySelector<HTMLElement>('.epub-viewport') || host;
+    const clipRect = clipEl.getBoundingClientRect();
+    if (clipRect.width <= 0 || clipRect.height <= 0) continue;
+    if (x < clipRect.left - 24 || x > clipRect.right + 24 || y < clipRect.top - 24 || y > clipRect.bottom + 24) {
+      continue;
+    }
+    const docEl = shadow.querySelector<HTMLElement>('.epub-doc[data-chapter-index]');
+    const chapterIndex = Number(docEl?.getAttribute('data-chapter-index') ?? host.getAttribute('data-chapter-index'));
+    if (!Number.isInteger(chapterIndex) || chapterIndex < 0) continue;
+    const result = resolveSegmentRectsAtPoint(shadow, x, y, {
+      preferRubyText,
+      clipRect,
+      verticalText
+    });
+    if (result) return { chapterIndex, ...result };
+  }
+
+  for (const flow of stage.querySelectorAll<HTMLElement>('.reader-page-flow[data-chapter-index]:not(.epub-shadow-host)')) {
+    const rect = flow.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    if (x < rect.left - 24 || x > rect.right + 24 || y < rect.top - 24 || y > rect.bottom + 24) {
+      continue;
+    }
+    const chapterIndex = Number(flow.getAttribute('data-chapter-index'));
+    if (!Number.isInteger(chapterIndex) || chapterIndex < 0) continue;
+    const result = resolveSegmentRectsAtPoint(flow, x, y, {
+      preferRubyText,
+      clipRect: rect,
+      verticalText
+    });
+    if (result) return { chapterIndex, ...result };
+  }
+
+  return null;
+}
+
+function runTtsHoverProbe() {
+  ttsHoverRaf = 0;
+  const pt = ttsHoverPendingPoint;
+  ttsHoverPendingPoint = null;
+  if (!pt || !isTtsDirectJumpActive() || drag.active || activePaperTurn || gesturePreview || renderBusy || pendingRender || ui.imagePreview || ttsMenu.value.open) {
+    clearTtsHoverPreview();
+    return;
+  }
+  const bounds = gestureEl.value?.getBoundingClientRect();
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
+    clearTtsHoverPreview();
+    setGestureCursor('');
+    return;
+  }
+  const target = readerImageAtPoint(activeStageEl(), pt.x, pt.y);
+  if (target && shouldOpenPreviewOnTap(target, pt.x, pt.y, bounds)) {
+    clearTtsHoverPreview();
+    setGestureCursor('zoom-in');
+    return;
+  }
+  if ((reader.currentBook?.format === 'epub' || reader.currentBook?.format === 'chm') && epubLinkAtPoint(activeStageEl(), pt.x, pt.y)) {
+    clearTtsHoverPreview();
+    setGestureCursor('pointer');
+    return;
+  }
+  const stageRect = pageStage.value?.getBoundingClientRect();
+  if (!stageRect || stageRect.width <= 0 || stageRect.height <= 0) {
+    clearTtsHoverPreview();
+    return;
+  }
+  const hit = probeReadingRectsAtPoint(pt.x, pt.y);
+  if (!hit || hit.isSpeakingActive || !hit.rects.length) {
+    clearTtsHoverPreview();
+    return;
+  }
+  ttsHoverClientRects = hit.rects;
+  const nextKey = `${hit.chapterIndex}:${hit.textPrefix}`;
+  if (ttsHoverPreview.value.key !== nextKey) {
+    const localRects = hit.rects.map(r => ({
+      left: r.left - stageRect.left,
+      top: r.top - stageRect.top,
+      width: r.width,
+      height: r.height
+    }));
+    ttsHoverPreview.value = { key: nextKey, rects: localRects };
+  }
+  setGestureCursor('pointer');
+}
+
+function scheduleTtsHoverProbe(x: number, y: number) {
+  ttsHoverPendingPoint = { x, y };
+  if (!ttsHoverRaf) {
+    ttsHoverRaf = requestAnimationFrame(runTtsHoverProbe);
   }
 }
 
+function isTtsDirectJumpActive(): boolean {
+  return !isManga.value
+    && Boolean(reader.currentBook?.id)
+    && !reader.openingBook
+    && !ui.readerDrawerOpen
+    && tts.isActive
+    && tts.bookId === reader.currentBook?.id;
+}
+
+function tryStartTtsAtPoint(x: number, y: number): boolean {
+  if (!isTtsDirectJumpActive()) return false;
+  const hit = probeReadingTextAtPoint(x, y);
+  if (!hit) return false;
+  closeTtsContextMenu();
+  void tts.startFromTextPrefix(hit.chapterIndex, hit.textPrefix);
+  return true;
+}
+
+let lastTouchTap = { time: 0, x: 0, y: 0, toggledChrome: false };
+let lastMouseTap = { time: 0, x: 0, y: 0, toggledChrome: false };
+
 function onContextMenu(event: MouseEvent) {
+  clearTtsHoverPreview();
   if (isManga.value || !reader.currentBook || reader.openingBook || ui.readerDrawerOpen) return;
-  const hit = probeReadingNodeAtPoint(event.clientX, event.clientY);
+  const hit = probeReadingTextAtPoint(event.clientX, event.clientY);
   if (!hit) {
-    closeTtsContextMenu();
-    return;
-  }
-  const textPrefix = resolveSegmentTextFromNode(hit.node, hit.root, {
-    preferRubyText: tts.settings.preferRubyText
-  });
-  if (!textPrefix) {
     closeTtsContextMenu();
     return;
   }
@@ -226,7 +479,7 @@ function onContextMenu(event: MouseEvent) {
     x: event.clientX,
     y: event.clientY,
     chapterIndex: hit.chapterIndex,
-    textPrefix
+    textPrefix: hit.textPrefix
   };
 }
 
@@ -243,16 +496,81 @@ function findChunkedNovelPageForText(chapterIndex: number, targetText: string): 
   return -1;
 }
 
-function onTtsHighlight(payload: { chapterIndex: number; columnIndex?: number; found: boolean }) {
-  invalidateSnapshots();
-  if (isManga.value || !tts.isActive || tts.bookId !== reader.currentBook?.id || tts.followPaused) return;
-  if (!payload.found || payload.chapterIndex !== tts.chapterIndex) return;
-  if (typeof payload.columnIndex !== 'number') return;
+let lastKnownTtsLoc: {
+  bookId: string;
+  chapterIndex: number;
+  text: string;
+  columnIndex?: number;
+  pageNumber?: number;
+} | null = null;
 
+function isTtsHighlightInSpread(
+  spread: ReaderPage[],
+  loc: { chapterIndex: number; columnIndex?: number; pageNumber?: number }
+): boolean {
+  if (typeof loc.columnIndex === 'number') {
+    return spread.some(p => p.chapterIndex === loc.chapterIndex && (p.columnIndex ?? 0) === loc.columnIndex);
+  }
+  if (typeof loc.pageNumber === 'number') {
+    return spread.some(p => p.chapterIndex === loc.chapterIndex && p.pageNumber === loc.pageNumber);
+  }
+  return spread.some(p => p.chapterIndex === loc.chapterIndex);
+}
+
+function syncFollowPausedWithCurrentSpread() {
+  if (isManga.value || !tts.isActive || tts.bookId !== reader.currentBook?.id || !tts.followPaused) return;
+  if (props.opening || !reader.activePages.length) return;
   const spread = reader.getSpreadPair(reader.currentIndex);
-  if (spread.some(p => p.chapterIndex === payload.chapterIndex && (p.columnIndex ?? 0) === payload.columnIndex)) {
+  if (
+    lastKnownTtsLoc
+    && lastKnownTtsLoc.bookId === tts.bookId
+    && lastKnownTtsLoc.chapterIndex === tts.chapterIndex
+    && lastKnownTtsLoc.text === tts.currentText
+  ) {
+    if (isTtsHighlightInSpread(spread, lastKnownTtsLoc)) {
+      tts.setFollowPaused(false);
+    }
     return;
   }
+  const isEpubCol = spread.some(p => p.type === 'epub-column');
+  if (!isEpubCol && tts.currentText) {
+    const targetPage = findChunkedNovelPageForText(tts.chapterIndex, tts.currentText);
+    if (targetPage >= 0 && spread.some(p => reader.activePages[targetPage] === p)) {
+      tts.setFollowPaused(false);
+    }
+  }
+}
+
+function onTtsHighlight(payload: { chapterIndex: number; columnIndex?: number; pageNumber?: number; found: boolean }) {
+  invalidateSnapshots();
+  if (isManga.value || !tts.isActive || tts.bookId !== reader.currentBook?.id) {
+    clearTtsActiveHighlight(false);
+    return;
+  }
+  if (!payload.found || payload.chapterIndex !== tts.chapterIndex) {
+    scheduleTtsActiveHighlightSync(false);
+    return;
+  }
+
+  lastKnownTtsLoc = {
+    bookId: tts.bookId,
+    chapterIndex: payload.chapterIndex,
+    text: tts.currentText,
+    columnIndex: payload.columnIndex,
+    pageNumber: payload.pageNumber
+  };
+
+  const spread = reader.getSpreadPair(reader.currentIndex);
+  if (isTtsHighlightInSpread(spread, payload)) {
+    if (tts.followPaused) tts.setFollowPaused(false);
+    scheduleTtsActiveHighlightSync(false);
+    return;
+  }
+  if (tts.followPaused || typeof payload.columnIndex !== 'number') {
+    scheduleTtsActiveHighlightSync(false);
+    return;
+  }
+
   const pages = reader.activePages;
   let targetIdx = pages.findIndex(p => p.chapterIndex === payload.chapterIndex && (p.columnIndex ?? 0) === payload.columnIndex);
   if (targetIdx < 0) {
@@ -260,6 +578,8 @@ function onTtsHighlight(payload: { chapterIndex: number; columnIndex?: number; f
   }
   if (targetIdx >= 0 && targetIdx !== reader.currentIndex) {
     reader.jumpToPage(targetIdx);
+  } else {
+    scheduleTtsActiveHighlightSync(false);
   }
 }
 
@@ -394,6 +714,7 @@ function revealFromSkeleton(slot: number) {
     skeletonRevealTimer = null;
     el.classList.remove('is-cover-revealing', 'is-cover-loading-double');
   }, 230);
+  if (!isManga.value) scheduleTtsActiveHighlightSync(false);
 }
 const isSlideLike = (style: string) => style === 'slide' || style === 'push';
 const coverEnabled = () => isSlideLike(theme.transitionStyle) && !prefersReducedMotion();
@@ -495,6 +816,7 @@ function remapRenderedSpread(index: number, pair: ReaderPage[], total: number) {
   const next = slotVMs.value.slice();
   next[reader.activeBufferSlot] = buildSlotVM(pair, total);
   slotVMs.value = next;
+  if (!isManga.value) scheduleTtsActiveHighlightSync(true);
 }
 
 function isMangaImgReady(image: HTMLImageElement | null, page: ReaderPage | undefined) {
@@ -592,6 +914,8 @@ function showSlot(slot: number, settled = true) {
   if (settled && isManga.value) {
     syncSlotEnhancement(slot, 'high');
     emit('page-shown', stageEls[slot]);
+  } else if (settled && !isManga.value) {
+    scheduleTtsActiveHighlightSync(false);
   }
 }
 
@@ -773,6 +1097,8 @@ async function resolveCurlSnapshot(options: {
 }
 
 async function renderReaderViewport(transitionDir: string, targetIndex: number) {
+  clearTtsHoverPreview();
+  if (initialized) clearTtsActiveHighlight(true);
   const book = reader.currentBook;
   if (!book) return;
   const myToken = ++reader.renderToken;
@@ -1005,6 +1331,9 @@ async function runReaderRender(direction: string, index = reader.currentIndex) {
     if (runId === renderRunId) {
       renderBusy = false;
       flushQueuedTurn();
+      if (!renderBusy && !activePaperTurn && !gesturePreview && !drag.active && !isManga.value) {
+        scheduleTtsActiveHighlightSync(false);
+      }
     }
   }
 }
@@ -1034,6 +1363,7 @@ function slideDragOffset(dx: number) {
 }
 
 function prepareGestureTurn() {
+  clearTtsActiveHighlight(true);
   const style = drag.style;
   if (!isSlideLike(style) && style !== 'curl') return false;
   const forward = (style === 'curl' || drag.dx === 0) && gesturePreview
@@ -1415,6 +1745,7 @@ function isBoundaryDrag() {
 }
 
 function turnFromCanvas(zone: 'left' | 'right', originY: number) {
+  clearTtsHoverPreview();
   closeTtsContextMenu();
   const index = reader.currentIndex;
   turnOriginY = originY;
@@ -1444,9 +1775,18 @@ function setGestureCursor(cursor: string) {
 function updateHoverCursor(e: PointerEvent) {
   if (e.pointerType !== 'mouse' || e.buttons) return;
   if (!reader.currentBook || reader.openingBook || pendingRender || ui.readerDrawerOpen || ui.imagePreview) {
+    clearTtsHoverPreview();
     setGestureCursor('');
     return;
   }
+  if (isTtsDirectJumpActive() && !activePaperTurn && !gesturePreview && !renderBusy && !ttsMenu.value.open) {
+    if (ttsHoverClientRects.length > 0 && isPointInHoverRects(e.clientX, e.clientY, ttsHoverClientRects, 1.5)) {
+      return;
+    }
+    scheduleTtsHoverProbe(e.clientX, e.clientY);
+    return;
+  }
+  clearTtsHoverPreview();
   const bounds = gestureEl.value?.getBoundingClientRect();
   if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
     setGestureCursor('');
@@ -1457,10 +1797,14 @@ function updateHoverCursor(e: PointerEvent) {
 }
 
 function onPointerLeave() {
+  clearTtsHoverPreview();
   setGestureCursor('');
 }
 
 function onPointerDown(e: PointerEvent) {
+  if (e.pointerType !== 'mouse' || e.button !== 0) {
+    clearTtsHoverPreview();
+  }
   if (e.pointerType === 'mouse' && e.button === 0) {
     e.preventDefault();
     window.getSelection?.()?.removeAllRanges?.();
@@ -1580,6 +1924,8 @@ function onPointerMove(e: PointerEvent) {
     ui.hideChrome();
   }
   if (drag.axis === 'x') {
+    clearTtsHoverPreview();
+    clearTtsActiveHighlight(true);
     if (isBoundaryDrag()) {
       if (gesturePreview) stopPaperTurn();
       resetStageTransform();
@@ -1642,10 +1988,26 @@ function onPointerUp(e: PointerEvent) {
       return;
     }
     if (result.type === 'tap' && tryOpenImagePreview(e.clientX, e.clientY, bounds)) return;
+    const isTouchTap = result.type === 'tap' && e.pointerType !== 'mouse';
+    if (isTouchTap) {
+      const now = Date.now();
+      const isDoubleTap = now - lastTouchTap.time <= 340
+        && Math.hypot(e.clientX - lastTouchTap.x, e.clientY - lastTouchTap.y) <= 28;
+      if (isDoubleTap) {
+        const shouldRestoreChrome = lastTouchTap.toggledChrome;
+        lastTouchTap = { time: 0, x: 0, y: 0, toggledChrome: false };
+        if (tryStartTtsAtPoint(e.clientX, e.clientY)) {
+          if (shouldRestoreChrome) ui.toggleChrome();
+          return;
+        }
+      }
+    }
     if (result.zone === 'left' || result.zone === 'right') {
+      if (isTouchTap) lastTouchTap = { time: 0, x: 0, y: 0, toggledChrome: false };
       if (isAndroid && ui.readerChromeVisible) ui.hideChrome();
       turnFromCanvas(result.zone, drag.startY - bounds.top);
     } else {
+      if (isTouchTap) lastTouchTap = { time: Date.now(), x: e.clientX, y: e.clientY, toggledChrome: true };
       turnOriginY = null;
       logRuntimeOperation('切换阅读工具栏');
       ui.toggleChrome();
@@ -1673,10 +2035,12 @@ function onPointerUp(e: PointerEvent) {
       if (reader.activeTransitionAnims[0] === bounce) {
         reader.activeTransitionAnims = [];
       }
+      if (!isManga.value) scheduleTtsActiveHighlightSync(false);
     };
   } else {
     if (e.pointerType === 'mouse') suppressMouseClick = true;
     resetStageTransform();
+    if (!isManga.value) scheduleTtsActiveHighlightSync(false);
   }
 }
 
@@ -1730,10 +2094,23 @@ function onClick(e: MouseEvent) {
   const bounds = gestureEl.value?.getBoundingClientRect();
   if (!bounds || bounds.width <= 0) return;
   if (tryOpenImagePreview(e.clientX, e.clientY, bounds)) return;
+  const now = Date.now();
+  const isDoubleClick = e.detail >= 2
+    || (now - lastMouseTap.time <= 360 && Math.hypot(e.clientX - lastMouseTap.x, e.clientY - lastMouseTap.y) <= 24);
+  if (isDoubleClick) {
+    const shouldRestoreChrome = lastMouseTap.toggledChrome && now - lastMouseTap.time <= 360;
+    lastMouseTap = { time: 0, x: 0, y: 0, toggledChrome: false };
+    if (tryStartTtsAtPoint(e.clientX, e.clientY)) {
+      if (shouldRestoreChrome) ui.toggleChrome();
+      return;
+    }
+  }
   const zone = classifyReaderGesture({ dx: 0, dy: 0, duration: 0, width: bounds.width, x: e.clientX - bounds.left }).zone;
   if (zone === 'left' || zone === 'right') {
+    lastMouseTap = { time: 0, x: 0, y: 0, toggledChrome: false };
     turnFromCanvas(zone, e.clientY - bounds.top);
   } else {
+    lastMouseTap = { time: now, x: e.clientX, y: e.clientY, toggledChrome: true };
     turnOriginY = null;
     logRuntimeOperation('切换阅读工具栏');
     ui.toggleChrome();
@@ -1752,11 +2129,15 @@ function onPointerCancel(event?: PointerEvent) {
 
 onMounted(() => {
   stageResizeObserver = new ResizeObserver(() => {
+    clearTtsHoverPreview();
     onPointerCancel();
     stopPaperTurn();
     invalidateSnapshots();
     applyReaderGeometry();
-    if (!isManga.value) reader.handleViewportChange();
+    if (!isManga.value) {
+      reader.handleViewportChange();
+      scheduleTtsActiveHighlightSync(true);
+    }
   });
   if (pageStage.value) stageResizeObserver!.observe(pageStage.value);
   window.addEventListener('blur', onPointerCancel as EventListener);
@@ -1777,8 +2158,10 @@ onMounted(() => {
       isCompact.value
     ],
     () => {
+      clearTtsHoverPreview();
       invalidateSnapshots();
       applyReaderGeometry();
+      if (!isManga.value) scheduleTtsActiveHighlightSync(true);
     }
   );
   watch(
@@ -1794,7 +2177,8 @@ onMounted(() => {
     ],
     invalidateSnapshots
   );
-  watch(() => [theme.transitionStyle, reader.layoutConfig.direction, reader.layoutConfig.spread, ui.readerDrawerOpen], () => {
+  watch(() => [theme.transitionStyle, reader.layoutConfig.direction, reader.layoutConfig.spread, ui.readerDrawerOpen, ui.imagePreview], () => {
+    clearTtsHoverPreview();
     onPointerCancel();
     stopPaperTurn();
   });
@@ -1805,8 +2189,20 @@ onMounted(() => {
   watch(
     () => [tts.isActive, tts.bookId, tts.chapterIndex, tts.currentText, tts.followPaused],
     () => {
+      clearTtsHoverPreview();
       invalidateSnapshots();
-      void nextTick(followTtsInPaginatedView);
+      void nextTick(() => {
+        syncFollowPausedWithCurrentSpread();
+        followTtsInPaginatedView();
+        scheduleTtsActiveHighlightSync(false);
+      });
+    }
+  );
+  watch(
+    () => reader.currentIndex,
+    () => {
+      clearTtsHoverPreview();
+      syncFollowPausedWithCurrentSpread();
     }
   );
   applyReaderGeometry();
@@ -1817,6 +2213,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  clearTtsHoverPreview();
+  clearTtsActiveHighlight(true);
   enhanceGeneration++;
   reader.renderToken++;
   renderRunId++;
