@@ -161,3 +161,68 @@ test('原生返回超限时保持超限分类，不泄露原始异常或尝试�
   await assert.rejects(client.read(), error => error.code === 'LIMIT_EXCEEDED' && !error.message.includes('confidential'));
   assert.equal(fetched, false);
 });
+
+test('兼容坚果云等返回未加引号 ETag 的 WebDAV 服务并原样透传 If-Match', async () => {
+  let document = null;
+  let revision = 0;
+  const seenIfMatch = [];
+  const server = createServer(async (request, response) => {
+    const etag = `jianguoyun_rev-${revision}`;
+    if (request.method === 'GET') {
+      if (document === null) { response.writeHead(404).end(); return; }
+      response.writeHead(200, { ETag: etag, 'Content-Type': 'application/json' }).end(document);
+      return;
+    }
+    if (request.method === 'PUT') {
+      if (document === null) {
+        if (request.headers['if-none-match'] !== '*') { response.writeHead(412).end(); return; }
+      } else {
+        seenIfMatch.push(request.headers['if-match']);
+        if (request.headers['if-match'] !== etag) { response.writeHead(412).end(); return; }
+      }
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      document = body;
+      revision++;
+      response.writeHead(201).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const client = new WebDavClient({ url: `http://127.0.0.1:${server.address().port}/dav/HOMURA`, username: 'u', password: 'p' });
+    assert.deepEqual(await client.read(), { document: null, etag: null });
+    await client.write({ schemaVersion: 1, records: [] }, null);
+    const first = await client.read();
+    assert.equal(first.etag, 'jianguoyun_rev-1');
+    assert.deepEqual(first.document, { schemaVersion: 1, records: [] });
+    await client.write({ schemaVersion: 1, records: [{ id: 1 }] }, first.etag);
+    await assert.rejects(client.write({ stale: true }, first.etag), error => error instanceof WebDavError && error.code === 'CONFLICT');
+    assert.deepEqual(seenIfMatch, ['jianguoyun_rev-1', 'jianguoyun_rev-1']);
+    const second = await client.read();
+    assert.equal(second.etag, 'jianguoyun_rev-2');
+    assert.deepEqual(second.document, { schemaVersion: 1, records: [{ id: 1 }] });
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('未加引号弱 ETag、通配符与非法字符仍被拒绝，429/503 映射为限流且日志不泄露原始标识', async t => {
+  const client = new WebDavClient({ url: 'https://example.com/dav/', username: '', password: '' });
+  for (const bad of ['W/bare', 'w/"weak"', '*', 'a,b', 'a b', '"unterminated', 'x'.repeat(1025)]) {
+    globalThis.fetch = async () => new Response('{}', { headers: { ETag: bad } });
+    await assert.rejects(client.read(), error => error.code === 'UNSUPPORTED');
+    await assert.rejects(client.write({}, bad), error => error.code === 'INVALID_DATA');
+  }
+  const warn = t.mock.method(console, 'warn', () => {});
+  globalThis.fetch = async () => new Response('', { status: 412, headers: { ETag: 'secret_bare_token_99' } });
+  await assert.rejects(client.write({}, 'secret_bare_token_98'), error => error.code === 'CONFLICT' && error.status === 412);
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ['[HOMURA] WebDAV PUT HTTP 412, ETag=unquoted, If-Match']
+  ]);
+  globalThis.fetch = async () => new Response('', { status: 429 });
+  await assert.rejects(client.read(), error => error.code === 'RATE_LIMITED' && error.status === 429);
+  globalThis.fetch = async () => new Response('', { status: 503 });
+  await assert.rejects(client.read(), error => error.code === 'RATE_LIMITED' && error.status === 503);
+});

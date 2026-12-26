@@ -166,7 +166,7 @@ async fn resolve_private(url: &Url) -> Result<Option<Vec<SocketAddr>>, String> {
     Ok(Some(addrs))
 }
 
-fn strong_etag(value: &str) -> bool {
+fn quoted_strong_etag(value: &str) -> bool {
     value.len() <= 1024
         && value.starts_with('"')
         && value.ends_with('"')
@@ -174,6 +174,23 @@ fn strong_etag(value: &str) -> bool {
         && value.as_bytes()[1..value.len() - 1]
             .iter()
             .all(|byte| *byte == 0x21 || (0x23..=0x7e).contains(byte) || *byte >= 0x80)
+}
+
+// 兼容坚果云等返回未加引号 ETag 的 WebDAV 服务：仅接受安全可见 ASCII 令牌，排除弱 ETag 前缀与通配符。
+fn unquoted_etag(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 1024
+        && value != "*"
+        && !value.starts_with("W/")
+        && !value.starts_with("w/")
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(byte, b'.' | b'_' | b':' | b'=' | b'+' | b'/' | b'-')
+        })
+}
+
+fn strong_etag(value: &str) -> bool {
+    quoted_strong_etag(value) || unquoted_etag(value)
 }
 
 fn http_builder(
@@ -294,7 +311,8 @@ async fn request(
     let client = connection_client(app, &root, &username, proxy).await?;
     let mut request = client
         .request(method.clone(), url)
-        .header(header::ACCEPT, "application/json");
+        .header(header::ACCEPT, "application/json")
+        .header(header::ACCEPT_ENCODING, "identity");
     if !username.is_empty() || !password.is_empty() {
         request = request.basic_auth(username, Some(password));
     }
@@ -315,6 +333,8 @@ async fn request(
         .headers()
         .get(header::ETAG)
         .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
         .map(str::to_owned);
     if method != Method::GET
         || !response.status().is_success()
@@ -727,7 +747,16 @@ mod tests {
             assert!(endpoint(url).is_err());
         }
         assert!(strong_etag("\"v1\""));
+        assert!(strong_etag("7a8b9c0d1e2f"));
+        assert!(strong_etag("abc-123_def.456:789+0/="));
+        assert!(!strong_etag(""));
+        assert!(!strong_etag("*"));
         assert!(!strong_etag("W/\"v1\""));
+        assert!(!strong_etag("w/\"v1\""));
+        assert!(!strong_etag("W/bare"));
+        assert!(!strong_etag("\"unterminated"));
+        assert!(!strong_etag("with space"));
+        assert!(!strong_etag("a,b"));
         assert!(!strong_etag("\"v1\"\r\nx: 1"));
     }
 
@@ -807,6 +836,10 @@ mod tests {
                     "if-match: \"v1\"",
                     &b"HTTP/1.1 412 Precondition Failed\r\nETag: W/\"v2\"\r\nContent-Length: 1\r\nConnection: close\r\n\r\n\xff"[..],
                 ),
+                (
+                    "if-match: bare-etag-1",
+                    &b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"[..],
+                ),
             ] {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -826,6 +859,7 @@ mod tests {
         for (etag, expected_status, expected_etag) in [
             (None, 204, None),
             (Some("\"v1\"".into()), 412, Some("W/\"v2\"")),
+            (Some("bare-etag-1".into()), 201, None),
         ] {
             let result = tauri::async_runtime::block_on(request(
                 url.clone(),
