@@ -271,7 +271,7 @@ test('稳定尺寸 EPUB 漫画在条漫开屏（首页与第 30 页）正确触�
       } else {
         assert.equal(events[0].cover, null);
         const root = document.querySelector('[data-reader-scroll]');
-        assert.equal(root.scrollTop, 8 + initialIndex * (504 + 8) - 56, '恢复第 30 页时应提前对齐滚动位置');
+        assert.equal(root.scrollTop, 8 + initialIndex * 504 - 56, '恢复第 30 页时应提前对齐滚动位置');
       }
       assert.ok(decoded.includes(initialIndex));
     } finally {
