@@ -150,7 +150,6 @@
           type="button"
           class="island-update-orb island-tts-orb"
           :class="{ 'is-playing': tts.isPlaying, 'is-error': tts.status === 'error' }"
-          :title="ttsOrbTitle"
           :aria-label="ttsOrbTitle"
           aria-haspopup="dialog"
           @click="openTtsSurface"
@@ -169,7 +168,6 @@
             'is-ready': updates.hasPendingInstall,
             'is-checking': updates.updateStatus === 'loading'
           }"
-          :title="updateOrbTitle"
           :aria-label="updateOrbTitle"
           aria-haspopup="dialog"
           @click="openUpdate"
@@ -203,7 +201,6 @@
         'is-docking': surfaceLeaving
       }"
       :style="{ width: `${buttonWidth}px` }"
-      :title="buttonTitle"
       :aria-label="buttonLabel"
       :aria-haspopup="buttonHasPopup"
       :aria-expanded="buttonExpanded"
@@ -470,9 +467,6 @@ const buttonWidth = computed(() => {
   const actionWidth = Math.ceil(30 + iconWidth + iconGap + labelLength * 13.2);
   return Math.min(Math.floor(surfaceWidth.value * 0.58), Math.max(minWidth, actionWidth));
 });
-const buttonTitle = computed(() => (
-  actionFaceShown.value ? heldAction.value?.label || t('处理中') : importButtonTitle.value
-));
 const buttonLabel = computed(() => (
   actionFaceShown.value ? heldAction.value?.label || t('处理中') : importButtonLabel.value
 ));

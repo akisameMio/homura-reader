@@ -1,7 +1,7 @@
 <template>
   <section class="reader-settings-card typography-preview-card" :aria-label="t('排版预览')">
     <div class="typography-preview-head">
-      <div class="typography-preview-metrics" :title="metricsTitle">
+      <div class="typography-preview-metrics">
         <span class="typography-preview-title">
           <MdIcon name="auto_stories" :size="14" />
           {{ t('排版预览') }}
@@ -17,7 +17,6 @@
         type="button"
         class="typography-preview-switch"
         :aria-pressed="showBookExcerpt"
-        :title="showBookExcerpt ? t('切换到中英示例') : t('切换到当前书摘')"
         @click="toggleSampleSource"
       >
         {{ showBookExcerpt ? t('当前书摘') : t('中英示例') }}
@@ -102,12 +101,6 @@ const marginLabel = computed(() => {
   const matched = READER_MARGIN_OPTIONS.find(option => option.value === props.pageMargin);
   return matched ? t(matched.label) : t('标准');
 });
-
-const metricsTitle = computed(() => (
-  props.fontSummary
-    ? `${props.fontSize} px · ${lineHeightRatio.value}× · ${props.fontSummary}`
-    : `${props.fontSize} px · ${lineHeightRatio.value}×`
-));
 
 const paperClass = computed(() => {
   if (theme.readerSurfaceMode === 'parchment') return 'is-paper-parchment';

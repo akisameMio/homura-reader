@@ -6,7 +6,6 @@
     :class="{ 'is-checked': modelValue, 'is-animating': isAnimating }"
     :aria-checked="modelValue"
     :disabled="disabled"
-    :title="title || undefined"
     @click="toggle"
   >
     <span class="md-switch-label"><slot /></span>
@@ -25,7 +24,6 @@ import { makeAxis, prefersReducedMotion, runSpring, snapAxes } from '../services
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
-  title: { type: String, default: '' },
   disabled: { type: Boolean, default: false }
 });
 

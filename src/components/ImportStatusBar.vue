@@ -31,7 +31,6 @@
               type="button"
               class="import-stop-button shrink-0"
               :disabled="activeStore.cancelRequested"
-              :title="activeStore.cancelRequested ? t('正在停止导入') : t('停止导入')"
               :aria-label="activeStore.cancelRequested ? t('正在停止导入') : t('停止导入')"
               @click="activeStore.requestCancel()"
             >

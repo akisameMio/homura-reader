@@ -19,9 +19,10 @@
       }
     }
 
-    /* MD3 Expressive 连续滑块：纯色胶囊轨道 + 末端单止点 + 4×32px 竖条手柄，48px 触控高度 */
+    /* MD3 Expressive 连续滑块：纯色胶囊轨道 + 末端单止点 + 4×32px 竖条手柄，48px 触控高度，行程与离散滑块统一为 7px 端点留白 */
     .md-range {
       --md-range-progress: 0%;
+      --md-range-ratio: 0;
       position: relative;
       display: flex;
       align-items: center;
@@ -48,13 +49,13 @@
       pointer-events: none;
     }
 
-    /* 连续滑块活动段：左端全圆角、右端紧贴手柄切出轻圆角 */
+    /* 连续滑块活动段：左端全圆角、右端紧贴手柄切出轻圆角，行程与离散滑块一致 */
     .md-range-fill {
       position: absolute;
       top: 0;
       bottom: 0;
       left: 0;
-      width: var(--md-range-progress);
+      width: calc(7px + (100% - 14px) * var(--md-range-ratio));
       border-radius: 999px 2px 2px 999px;
       background-color: var(--md-primary);
       overflow: hidden;
@@ -78,11 +79,11 @@
       opacity: 0;
     }
 
-    /* 手柄用表面色光环在轨道上切出视觉留白，不参与命中 */
+    /* 手柄用表面色光环在轨道上切出视觉留白，不参与命中；与离散滑块共用 7px 端点中心行程 */
     .md-range-thumb {
       position: absolute;
       top: 50%;
-      left: clamp(2px, var(--md-range-progress), calc(100% - 2px));
+      left: calc(7px + (100% - 14px) * var(--md-range-ratio));
       z-index: 2;
       width: 4px;
       height: 32px;
@@ -153,10 +154,7 @@
       cursor: default;
     }
 
-    /* MD3 Expressive 离散滑块：轨道内全档位刻度圆点 + 拖动数值悬浮胶囊 */
-    .md-range.is-discrete .md-range-fill {
-      width: calc(7px + (100% - 14px) * var(--md-range-ratio));
-    }
+    /* MD3 Expressive 离散滑块：轨道内全档位刻度圆点（几何与指示器已与基础规则统一） */
     .md-range.is-discrete .md-range-stop {
       position: absolute;
       top: 50%;
@@ -176,18 +174,15 @@
     .md-range.is-discrete .md-range-stop.is-current {
       opacity: 0;
     }
-    .md-range.is-discrete .md-range-thumb {
-      left: calc(7px + (100% - 14px) * var(--md-range-ratio));
-    }
 
-    /* 拖动/键盘聚焦时在手柄上方弹出的深色数值胶囊 */
+    /* 拖动/键盘聚焦时在手柄上方弹出的深色数值胶囊（连续与离散统一规格） */
     .md-range-indicator {
       position: absolute;
       bottom: calc(50% + 22px);
-      left: clamp(28px, var(--md-range-progress), calc(100% - 28px));
+      left: calc(7px + (100% - 14px) * var(--md-range-ratio));
       z-index: 4;
       box-sizing: border-box;
-      min-width: 56px;
+      min-width: 68px;
       height: 28px;
       padding: 0 10px;
       border-radius: 999px;
@@ -204,10 +199,6 @@
       transform: translate(-50%, 6px) scale(0.84);
       transform-origin: center bottom;
       pointer-events: none;
-    }
-    .md-range.is-discrete .md-range-indicator {
-      min-width: 68px;
-      left: calc(7px + (100% - 14px) * var(--md-range-ratio));
     }
     .md-range.is-dragging .md-range-indicator,
     .md-range-input:focus-visible + .md-range-track .md-range-indicator {

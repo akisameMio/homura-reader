@@ -11,10 +11,11 @@ HOMURA · 桌面端本地离线 TTS 引擎与模型管理（sherpa-onnx C-API）
 ========================================================================== */
 
 use crate::tts_local_llama::{
-    self, discover_llama_server, discover_qwen3_files, has_verified_file, llama_runtime_dir,
-    ref_voices_dir, validate_ref_audio_id, LlamaTtsRequest, LLAMA_RUNTIME_SPEC,
-    LLAMA_RUNTIME_VERSION, MAX_GGUF_DOWNLOAD_BYTES, MAX_REF_AUDIO_BYTES,
-    MODEL_ID_QWEN3_0_6B_BASE, QWEN3_MMPROJ_SPEC, QWEN3_TALKER_SPEC, QWEN3_TOTAL_APPROX_BYTES,
+    self, discover_llama_server, discover_qwen3_files, estimate_qwen3_max_frames,
+    has_verified_file, llama_runtime_dir, ref_voices_dir, validate_ref_audio_id, LlamaTtsRequest,
+    LocalTtsStreamEvent, LLAMA_RUNTIME_SPEC, LLAMA_RUNTIME_VERSION, MAX_GGUF_DOWNLOAD_BYTES,
+    MAX_REF_AUDIO_BYTES, MODEL_ID_QWEN3_0_6B_BASE, QWEN3_MMPROJ_SPEC, QWEN3_TALKER_SPEC,
+    QWEN3_TOTAL_APPROX_BYTES,
 };
 #[cfg(desktop)]
 use crate::tts_local_llama::LoadedLlamaServer;
@@ -196,6 +197,12 @@ pub struct LocalTtsSynthesizeArgs {
     pub seed: Option<i64>,
     #[serde(default)]
     pub temperature: Option<f32>,
+    #[serde(default)]
+    pub request_id: Option<String>,
+    #[serde(default)]
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub max_frames: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -206,6 +213,15 @@ pub struct LocalTtsSynthesizeResponse {
     pub sample_rate: i32,
 }
 
+#[cfg(desktop)]
+struct ActiveLlamaSynth {
+    request_id: String,
+    priority: String,
+    task: tauri::async_runtime::JoinHandle<()>,
+}
+
+const MAX_CANCELLED_SYNTH_IDS: usize = 64;
+
 #[derive(Default)]
 pub struct TtsLocalState {
     active_downloads: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -215,10 +231,15 @@ pub struct TtsLocalState {
     llama_server: Mutex<Option<LoadedLlamaServer>>,
     #[cfg(desktop)]
     llama_synth_lock: tokio::sync::Mutex<()>,
+    #[cfg(desktop)]
+    active_llama_synth: Mutex<Option<ActiveLlamaSynth>>,
+    #[cfg(desktop)]
+    cancelled_synth_ids: Mutex<Vec<String>>,
 }
 
 impl TtsLocalState {
     pub fn unload(&self) {
+        self.cancel_synth(None);
         #[cfg(desktop)]
         {
             if let Ok(mut guard) = self.engine.lock() {
@@ -226,6 +247,86 @@ impl TtsLocalState {
             }
             if let Ok(mut guard) = self.llama_server.lock() {
                 *guard = None;
+            }
+        }
+    }
+
+    pub fn cancel_synth(&self, request_id: Option<&str>) {
+        #[cfg(not(desktop))]
+        {
+            let _ = request_id;
+        }
+        #[cfg(desktop)]
+        {
+            if let Some(id) = request_id.map(str::trim).filter(|s| !s.is_empty()) {
+                self.record_cancelled_id(id);
+                if let Ok(mut active) = self.active_llama_synth.lock() {
+                    if active.as_ref().is_some_and(|item| item.request_id == id) {
+                        if let Some(prev) = active.take() {
+                            prev.task.abort();
+                        }
+                    }
+                }
+            } else if let Ok(mut active) = self.active_llama_synth.lock() {
+                if let Some(prev) = active.take() {
+                    self.record_cancelled_id(&prev.request_id);
+                    prev.task.abort();
+                }
+            }
+        }
+    }
+
+    #[cfg(desktop)]
+    fn record_cancelled_id(&self, id: &str) {
+        if id.is_empty() {
+            return;
+        }
+        if let Ok(mut list) = self.cancelled_synth_ids.lock() {
+            if !list.iter().any(|item| item == id) {
+                if list.len() >= MAX_CANCELLED_SYNTH_IDS {
+                    list.remove(0);
+                }
+                list.push(id.to_string());
+            }
+        }
+    }
+
+    #[cfg(desktop)]
+    fn take_cancelled_id(&self, id: &str) -> bool {
+        if id.is_empty() {
+            return false;
+        }
+        if let Ok(mut list) = self.cancelled_synth_ids.lock() {
+            if let Some(pos) = list.iter().position(|item| item == id) {
+                list.remove(pos);
+                return true;
+            }
+        }
+        false
+    }
+
+    #[cfg(desktop)]
+    fn preempt_for_high_priority(&self, incoming_id: &str) {
+        if let Ok(mut active) = self.active_llama_synth.lock() {
+            let should_abort = active
+                .as_ref()
+                .is_some_and(|item| item.request_id != incoming_id && item.priority != "high");
+            if should_abort {
+                if let Some(prev) = active.take() {
+                    self.record_cancelled_id(&prev.request_id);
+                    prev.task.abort();
+                }
+            }
+        }
+    }
+
+    #[cfg(desktop)]
+    fn clear_active_synth(&self, request_id: &str) {
+        if let Ok(mut active) = self.active_llama_synth.lock() {
+            if active.as_ref().is_some_and(|item| item.request_id == request_id) {
+                if let Some(prev) = active.take() {
+                    prev.task.abort();
+                }
             }
         }
     }
@@ -1927,13 +2028,42 @@ pub async fn tts_local_pick_ref_audio(
 }
 
 #[cfg(desktop)]
-async fn synthesize_qwen3(
+struct ActiveSynthCleanup<'a> {
+    state: &'a TtsLocalState,
+    request_id: String,
+}
+
+#[cfg(desktop)]
+impl Drop for ActiveSynthCleanup<'_> {
+    fn drop(&mut self) {
+        self.state.clear_active_synth(&self.request_id);
+    }
+}
+
+#[cfg(desktop)]
+async fn prepare_qwen3_request(
     app: &AppHandle,
     state: &State<'_, TtsLocalState>,
     args: LocalTtsSynthesizeArgs,
     trimmed_text: String,
-) -> Result<LocalTtsSynthesizeResponse, String> {
-    let _guard = state.llama_synth_lock.lock().await;
+    stream: bool,
+    response_format: &'static str,
+) -> Result<(u16, String, LlamaTtsRequest, String, String), String> {
+    let request_id = args
+        .request_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("qwen_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+    let priority = args
+        .priority
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| *s == "prefetch" || *s == "high")
+        .unwrap_or("high")
+        .to_string();
+
     let root = local_root(app)?;
     let rt_dest = llama_runtime_dir(&root);
     let m_dest = model_dir(&root, MODEL_ID_QWEN3_0_6B_BASE);
@@ -1971,6 +2101,10 @@ async fn synthesize_qwen3(
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string())
     });
+
+    if state.take_cancelled_id(&request_id) {
+        return Err("CANCELLED".into());
+    }
 
     let (port, api_key, need_wait) = {
         let mut server_guard = state
@@ -2041,20 +2175,78 @@ async fn synthesize_qwen3(
         .to_string();
     let seed = args.seed.unwrap_or(42);
     let temperature = args.temperature.unwrap_or(0.68).clamp(0.0, 2.0);
+    let n_predict = args
+        .max_frames
+        .map(|v| v.clamp(64, 512))
+        .unwrap_or_else(|| estimate_qwen3_max_frames(&trimmed_text));
     // 绝不传递 speed 字段：llama-server 对不支持原生变速的 Qwen3-TTS 会返回 HTTP 400
     let req = LlamaTtsRequest {
         input: trimmed_text,
         lang,
         repeat_penalty: 1.05,
-        n_predict: 512,
-        response_format: "wav",
+        n_predict,
+        response_format,
+        stream,
         seed,
         temperature,
         speaker_ref_b64,
         speaker_ref_text,
     };
+    Ok((port, api_key, req, request_id, priority))
+}
 
-    let wav_bytes = tts_local_llama::synthesize_wav(port, &api_key, &req).await?;
+#[cfg(desktop)]
+async fn synthesize_qwen3(
+    app: &AppHandle,
+    state: &State<'_, TtsLocalState>,
+    args: LocalTtsSynthesizeArgs,
+    trimmed_text: String,
+) -> Result<LocalTtsSynthesizeResponse, String> {
+    let incoming_id = args
+        .request_id
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string();
+    let is_high = args.priority.as_deref().unwrap_or("high") != "prefetch";
+    if is_high {
+        // 高优先级播放请求在等待 -np 1 锁前立即抢占取消正在进行的预缓冲
+        state.preempt_for_high_priority(&incoming_id);
+    }
+
+    let _guard = state.llama_synth_lock.lock().await;
+    if !incoming_id.is_empty() && state.take_cancelled_id(&incoming_id) {
+        return Err("CANCELLED".into());
+    }
+    let (port, api_key, req, request_id, priority) =
+        prepare_qwen3_request(app, state, args, trimmed_text, false, "wav").await?;
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<Vec<u8>, String>>();
+    let key_clone = api_key.clone();
+    let task = tauri::async_runtime::spawn(async move {
+        let res = tts_local_llama::synthesize_wav(port, &key_clone, &req).await;
+        let _ = tx.send(res);
+    });
+    if let Ok(mut active) = state.active_llama_synth.lock() {
+        if state.take_cancelled_id(&request_id) {
+            task.abort();
+            return Err("CANCELLED".into());
+        }
+        *active = Some(ActiveLlamaSynth {
+            request_id: request_id.clone(),
+            priority,
+            task,
+        });
+    }
+    let _cleanup = ActiveSynthCleanup {
+        state: state.inner(),
+        request_id,
+    };
+
+    let wav_bytes = match rx.await {
+        Ok(res) => res?,
+        Err(_) => return Err("CANCELLED".into()),
+    };
     if let Ok(mut g) = state.llama_server.lock() {
         if let Some(s) = g.as_mut() {
             s.last_used = Instant::now();
@@ -2065,6 +2257,106 @@ async fn synthesize_qwen3(
         content_type: "audio/wav".to_string(),
         sample_rate: 24_000,
     })
+}
+
+#[tauri::command]
+pub async fn tts_local_synthesize_stream(
+    app: AppHandle,
+    state: State<'_, TtsLocalState>,
+    args: LocalTtsSynthesizeArgs,
+    on_event: tauri::ipc::Channel<LocalTtsStreamEvent>,
+) -> Result<(), String> {
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, state, args, on_event);
+        return Err("当前平台暂不支持桌面离线流式推理引擎".into());
+    }
+    #[cfg(desktop)]
+    {
+        let trimmed = args.text.trim().to_string();
+        if trimmed.is_empty() {
+            return Err("待合成文本为空".into());
+        }
+        if args.model_id != MODEL_ID_QWEN3_0_6B_BASE {
+            return Err("当前模型暂不支持原生流式合成".into());
+        }
+        let incoming_id = args
+            .request_id
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string();
+        if args.priority.as_deref().unwrap_or("high") != "prefetch" {
+            state.preempt_for_high_priority(&incoming_id);
+        }
+
+        let _guard = state.llama_synth_lock.lock().await;
+        if !incoming_id.is_empty() && state.take_cancelled_id(&incoming_id) {
+            return Err("CANCELLED".into());
+        }
+        let (port, api_key, req, request_id, priority) =
+            prepare_qwen3_request(&app, &state, args, trimmed, true, "pcm16").await?;
+
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<i32, String>>();
+        let key_clone = api_key.clone();
+        let task = tauri::async_runtime::spawn(async move {
+            let res = tts_local_llama::synthesize_pcm16_stream(
+                port,
+                &key_clone,
+                &req,
+                |bytes, sample_rate| {
+                    on_event
+                        .send(LocalTtsStreamEvent::Chunk {
+                            pcm16_base64: STANDARD.encode(bytes),
+                            sample_rate,
+                        })
+                        .map_err(|_| "CANCELLED".to_string())
+                },
+            )
+            .await;
+            if let Ok(sr) = res {
+                let _ = on_event.send(LocalTtsStreamEvent::Done { sample_rate: sr });
+            }
+            let _ = tx.send(res);
+        });
+        if let Ok(mut active) = state.active_llama_synth.lock() {
+            if state.take_cancelled_id(&request_id) {
+                task.abort();
+                return Err("CANCELLED".into());
+            }
+            *active = Some(ActiveLlamaSynth {
+                request_id: request_id.clone(),
+                priority,
+                task,
+            });
+        }
+        let _cleanup = ActiveSynthCleanup {
+            state: state.inner(),
+            request_id,
+        };
+
+        match rx.await {
+            Ok(Ok(_sr)) => {
+                if let Ok(mut g) = state.llama_server.lock() {
+                    if let Some(s) = g.as_mut() {
+                        s.last_used = Instant::now();
+                    }
+                }
+                Ok(())
+            }
+            Ok(Err(err)) => Err(err),
+            Err(_) => Err("CANCELLED".into()),
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn tts_local_cancel_synth(
+    state: State<'_, TtsLocalState>,
+    request_id: Option<String>,
+) -> Result<(), String> {
+    state.cancel_synth(request_id.as_deref());
+    Ok(())
 }
 
 #[tauri::command]
@@ -2273,5 +2565,25 @@ drwxr-xr-x 0 user group 0 Dec 25 10:00 kokoro-int8-multi-lang-v1_1/
         assert_eq!(std::mem::size_of::<SherpaOnnxGeneratedAudio>(), 16);
         assert!(std::mem::size_of::<SherpaOnnxOfflineTtsKokoroModelConfig>() >= 64);
         assert!(std::mem::size_of::<SherpaOnnxOfflineTtsConfig>() > std::mem::size_of::<SherpaOnnxOfflineTtsModelConfig>());
+    }
+
+    #[test]
+    fn tracks_cancelled_synth_ids_and_preemption() {
+        let state = TtsLocalState::default();
+        state.cancel_synth(Some("req_a"));
+        #[cfg(desktop)]
+        {
+            assert!(state.take_cancelled_id("req_a"));
+            assert!(!state.take_cancelled_id("req_a"));
+        }
+        // 超过上限时按 FIFO 淘汰旧记录，避免无界增长
+        for i in 0..(MAX_CANCELLED_SYNTH_IDS + 5) {
+            state.cancel_synth(Some(&format!("req_{i}")));
+        }
+        #[cfg(desktop)]
+        {
+            assert!(!state.take_cancelled_id("req_0"));
+            assert!(state.take_cancelled_id(&format!("req_{}", MAX_CANCELLED_SYNTH_IDS + 4)));
+        }
     }
 }

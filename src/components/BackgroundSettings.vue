@@ -31,7 +31,6 @@
               type="button"
               class="bg-quick-trigger"
               :disabled="theme.backgroundBusy"
-              :title="t('更换图片')"
               :aria-label="t('更换图片')"
               @click="picker?.click()"
             >
@@ -67,7 +66,6 @@
                 type="button"
                 class="bg-quick-icon-btn md-hit-target"
                 :disabled="theme.backgroundBusy"
-                :title="t('更换图片')"
                 :aria-label="t('更换图片')"
                 @click="picker?.click()"
               >
@@ -77,7 +75,7 @@
                 class="bg-quick-switch"
                 :model-value="prefs.enabled"
                 :disabled="theme.backgroundBusy"
-                :title="t('自定义背景')"
+                :aria-label="t('自定义背景')"
                 @update:model-value="update({ enabled: $event })"
               />
             </div>
@@ -86,21 +84,19 @@
           <div class="bg-quick-slider-collapse" :class="{ 'is-open': prefs.enabled }" :aria-hidden="!prefs.enabled">
             <div class="bg-quick-slider-inner">
               <div class="bg-quick-slider">
-                <div class="bg-slider-item">
-                  <div class="bg-slider-head">
-                    <span>{{ t('背景可见度') }}</span>
-                    <b>{{ prefs.opacity }}%</b>
-                  </div>
-                  <MdRange
-                    :model-value="prefs.opacity"
-                    show-value-indicator
-                    :value-label="prefs.opacity + '%'"
-                    :disabled="!prefs.enabled"
-                    :aria-label="t('背景可见度')"
-                    :aria-value-text="prefs.opacity + '%'"
-                    @update:model-value="update({ opacity: $event })"
-                  />
-                </div>
+                <MdSliderField
+                  :label="t('背景可见度')"
+                  :value-text="prefs.opacity + '%'"
+                  :model-value="prefs.opacity"
+                  :min="0"
+                  :max="100"
+                  :step="1"
+                  :button-step="5"
+                  :disabled="!prefs.enabled"
+                  :decrease-label="t('降低背景可见度')"
+                  :increase-label="t('提高背景可见度')"
+                  @update:model-value="update({ opacity: $event })"
+                />
               </div>
             </div>
           </div>
@@ -178,7 +174,7 @@
           <div class="bg-actions">
             <button type="button" class="md-tonal-button bg-pick-btn" :disabled="theme.backgroundBusy" @click="picker?.click()">
               <MdIcon name="file_open" :size="18" />
-              <span>{{ hasImage ? t('更换图片') : t('选择图片') }}</span>
+              <MdStableLabel :label="hasImage ? t('更换图片') : t('选择图片')" :candidates="[t('更换图片'), t('选择图片')]" />
             </button>
             <button
               v-if="hasImage"
@@ -192,37 +188,32 @@
           </div>
 
           <div v-if="hasImage" class="bg-sliders" :class="{ 'is-dimmed': !prefs.enabled }">
-            <div class="bg-slider-item">
-              <div class="bg-slider-head">
-                <span>{{ t('背景可见度') }}</span>
-                <b>{{ prefs.opacity }}%</b>
-              </div>
-              <MdRange
-                :model-value="prefs.opacity"
-                show-value-indicator
-                :value-label="prefs.opacity + '%'"
-                :aria-label="t('背景可见度')"
-                :aria-value-text="prefs.opacity + '%'"
-                :disabled="!prefs.enabled"
-                @update:model-value="update({ opacity: $event })"
-              />
-            </div>
-            <div class="bg-slider-item">
-              <div class="bg-slider-head">
-                <span>{{ t('模糊度') }}</span>
-                <b>{{ t('{0} px', { 0: prefs.blur }) }}</b>
-              </div>
-              <MdRange
-                :model-value="prefs.blur"
-                :max="20"
-                show-value-indicator
-                :value-label="t('{0} px', { 0: prefs.blur })"
-                :aria-label="t('模糊度')"
-                :aria-value-text="t('{0} px', { 0: prefs.blur })"
-                :disabled="!prefs.enabled"
-                @update:model-value="update({ blur: $event })"
-              />
-            </div>
+            <MdSliderField
+              :label="t('背景可见度')"
+              :value-text="prefs.opacity + '%'"
+              :model-value="prefs.opacity"
+              :min="0"
+              :max="100"
+              :step="1"
+              :button-step="5"
+              :disabled="!prefs.enabled"
+              :decrease-label="t('降低背景可见度')"
+              :increase-label="t('提高背景可见度')"
+              @update:model-value="update({ opacity: $event })"
+            />
+            <MdSliderField
+              :label="t('模糊度')"
+              :value-text="t('{0} px', { 0: prefs.blur })"
+              :model-value="prefs.blur"
+              :min="0"
+              :max="20"
+              :step="1"
+              :button-step="2"
+              :disabled="!prefs.enabled"
+              :decrease-label="t('降低模糊度')"
+              :increase-label="t('提高模糊度')"
+              @update:model-value="update({ blur: $event })"
+            />
           </div>
         </div>
       </div>
@@ -267,8 +258,9 @@ import { useThemeStore } from '../stores/theme.ts';
 import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdSegmentedRow from './MdSegmentedRow.vue';
 import MdSwitch from './MdSwitch.vue';
-import MdRange from './MdRange.vue';
+import MdSliderField from './MdSliderField.vue';
 import MdIcon from './MdIcon.vue';
+import MdStableLabel from './MdStableLabel.vue';
 
 const props = defineProps<{
   quick?: boolean;
@@ -630,31 +622,6 @@ async function replace(file: File | null) {
   flex-direction: column;
   gap: 12px;
   transition: opacity 200ms ease;
-}
-
-.bg-slider-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.bg-slider-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 12.5px;
-}
-
-.bg-slider-head span {
-  color: var(--md-on-surface-variant);
-}
-
-.bg-slider-head b {
-  color: var(--md-primary);
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 
 .bg-options {

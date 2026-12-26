@@ -45,7 +45,7 @@
           v-if="visible"
           :id="panelId || undefined"
           ref="sheetRef"
-          :class="reader && !compact ? ['md-drawer', 'md-reader-sheet', { 'is-side-left': side === 'left' }] : ['md-mobile-sheet', { 'md-reader-sheet': reader, 'is-auto-height': autoHeight, 'is-tall-detent': tall, 'is-resizing': isResizing }]"
+          :class="reader && !compact ? ['md-drawer', 'md-reader-sheet', 'is-side-sheet', { 'is-side-left': side === 'left' }] : ['md-mobile-sheet', { 'md-reader-sheet': reader, 'is-side-sheet': isSideSheet, 'is-auto-height': autoHeight, 'is-tall-detent': tall, 'is-resizing': isResizing }]"
           :role="reader ? 'dialog' : undefined"
           :aria-modal="reader ? 'true' : undefined"
           :aria-labelledby="reader ? titleId : undefined"
@@ -65,6 +65,7 @@
               :back-label="backLabel"
               :close-disabled="busy"
               :animate-title="animateTitle"
+              :title-direction="pageDirection"
               @close="requestClose"
               @back="emit('back')"
               @drag-start="onDragStart"
@@ -72,7 +73,14 @@
               @drag-end="onDragEnd"
               @drag-cancel="onDragCancel"
             >
-              <template #status><slot name="status" /></template>
+              <template #status>
+                <Transition v-if="hasPageTransition" name="md-sheet-status-fade" mode="out-in">
+                  <div :key="resizePage" class="md-sheet-status-stage">
+                    <slot name="status" />
+                  </div>
+                </Transition>
+                <slot v-else name="status" />
+              </template>
             </ReaderDrawerHeader>
           </div>
           <div class="md-mobile-sheet-body-shell">
@@ -80,14 +88,39 @@
               v-if="desktopSideMode"
               :target="scrollbarTarget"
               :inset-top="scrollbarInsetTop"
-              :inset-bottom="10"
+              :inset-bottom="scrollbarInsetBottom"
               :disabled="!open"
             />
-            <div :key="preserveBodyOnResize ? undefined : resizePage" ref="bodyRef" class="md-mobile-sheet-body" :class="[bodyClass, { 'md-drawer-tab-panel': resizePage && !preserveBodyOnResize }]">
-              <slot />
+            <div :key="preserveBodyOnResize || hasPageTransition ? undefined : resizePage" ref="bodyRef" class="md-mobile-sheet-body" :class="[bodyClass, { 'md-drawer-tab-panel': resizePage && !preserveBodyOnResize && !hasPageTransition }]">
+              <Transition
+                v-if="hasPageTransition"
+                :name="pageTransitionName"
+                mode="out-in"
+                @before-leave="onPageBeforeLeave"
+                @after-leave="onPageAfterLeave"
+                @enter="onPageEnter"
+                @after-enter="onPageAfterEnter"
+              >
+                <div :key="resizePage" class="md-sheet-page">
+                  <slot />
+                </div>
+              </Transition>
+              <slot v-else />
             </div>
           </div>
-          <footer v-if="$slots.footer" class="md-mobile-sheet-footer" :class="footerClass"><slot name="footer" /></footer>
+          <footer
+            v-if="$slots.footer || isSideSheet"
+            ref="footerRef"
+            class="md-mobile-sheet-footer"
+            :class="[footerClass, { 'is-fade-only': isSideSheet && !$slots.footer }]"
+          >
+            <Transition v-if="hasPageTransition" name="md-sheet-footer-fade" mode="out-in">
+              <div :key="resizePage" class="md-sheet-footer-stage">
+                <slot name="footer" />
+              </div>
+            </Transition>
+            <slot v-else name="footer" />
+          </footer>
         </section>
       </Transition>
     </component>
@@ -134,21 +167,28 @@ const props = defineProps({
   resizePage: { type: String, default: undefined },
   preserveBodyOnResize: { type: Boolean, default: false },
   animateTitle: { type: Boolean, default: false },
+  pageDirection: { type: String as PropType<'forward' | 'backward' | ''>, default: '' },
   scrollTarget: { type: Object as PropType<HTMLElement | null | undefined>, default: undefined }
 });
-const emit = defineEmits(['close', 'back', 'cancel', 'opened', 'closed', 'panel-keydown']);
+const emit = defineEmits(['close', 'back', 'cancel', 'opened', 'closed', 'panel-keydown', 'page-enter', 'page-entered']);
 const layerRef = shallowRef<HTMLElement | null>(null);
 const dialogRef = computed(() => props.reader ? null : layerRef.value as HTMLDialogElement | null);
 const scrimRef = shallowRef<HTMLElement | null>(null);
 const topbarRef = shallowRef<HTMLElement | null>(null);
+const footerRef = shallowRef<HTMLElement | null>(null);
 const bodyRef = shallowRef<HTMLElement | null>(null);
 const visible = ref(false);
 const keyboardOpen = ref(false);
 const topbarHeight = ref(0);
+const footerHeight = ref(0);
 const viewport = useViewport();
-const compact = computed(() => !(props.desktopSide || props.reader) || viewport.isCompact.value);
-const desktopSideMode = computed(() => !compact.value && (props.desktopSide || props.reader));
+const isSideSheet = computed(() => props.desktopSide || props.reader);
+const compact = computed(() => !isSideSheet.value || viewport.isCompact.value);
+const desktopSideMode = computed(() => !compact.value && isSideSheet.value);
+const hasPageTransition = computed(() => Boolean(props.resizePage && props.pageDirection));
+const pageTransitionName = computed(() => (props.pageDirection === 'backward' ? 'md-sheet-page-backward' : 'md-sheet-page-forward'));
 const scrollbarInsetTop = computed(() => (topbarHeight.value > 0 ? topbarHeight.value + 4 : 72));
+const scrollbarInsetBottom = computed(() => (isSideSheet.value && footerHeight.value > 0 ? footerHeight.value + 4 : 10));
 const scrollbarTarget = computed(() => props.scrollTarget === undefined ? bodyRef.value : props.scrollTarget);
 const dragEnabled = computed(() => props.draggable && !props.busy);
 const handleVisible = computed(() => compact.value && dragEnabled.value);
@@ -207,6 +247,33 @@ watch([topbarRef, sheetRef, visible, compact, () => props.title, () => props.inl
   observer.observe(topbar);
   onCleanup(() => observer.disconnect());
 }, { flush: 'post' });
+function syncFooterHeight() {
+  const footer = footerRef.value;
+  const sheet = sheetRef.value;
+  if (!sheet) return;
+  if (!footer || !isSideSheet.value) {
+    if (footerHeight.value !== 0) footerHeight.value = 0;
+    sheet.style.removeProperty('--md-sheet-footer-height');
+    return;
+  }
+  const height = Math.round(footer.getBoundingClientRect().height || footer.offsetHeight);
+  if (height <= 0) {
+    if (footerHeight.value !== 0) footerHeight.value = 0;
+    sheet.style.removeProperty('--md-sheet-footer-height');
+    return;
+  }
+  if (footerHeight.value !== height) footerHeight.value = height;
+  sheet.style.setProperty('--md-sheet-footer-height', `${height}px`);
+}
+watch([footerRef, sheetRef, visible, compact, isSideSheet, () => props.footerClass, () => props.resizePage], (_val, _prev, onCleanup) => {
+  if (!visible.value) return;
+  syncFooterHeight();
+  const footer = footerRef.value;
+  if (!footer || !isSideSheet.value || typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(syncFooterHeight);
+  observer.observe(footer);
+  onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
 watch([() => props.keyboardAnchored, () => props.resizePage, visible, compact], () => {
   if (!props.open || !visible.value) return;
   updateAnchoredHeight();
@@ -233,6 +300,39 @@ let anchoredViewportHeight = 0;
 let anchoredViewportWidth = 0;
 let anchoredViewportTop = 0;
 let backdropPointerDown = false;
+const pageScrollPositions = new Map<string, number>();
+let activePageKey = '';
+
+function onPageBeforeLeave() {
+  if (!activePageKey) return;
+  if (props.pageDirection === 'forward') {
+    if (props.scrollTarget === undefined && bodyRef.value) {
+      pageScrollPositions.set(activePageKey, bodyRef.value.scrollTop);
+    }
+  } else if (props.pageDirection === 'backward') {
+    pageScrollPositions.delete(activePageKey);
+  }
+}
+
+function onPageAfterLeave() {
+  if (bodyRef.value) bodyRef.value.scrollTop = 0;
+}
+
+// 单参数签名保持纯 CSS transitionend 监听；新页已挂载且未绘制首帧，可同步恢复滚动位置避免回跳。
+function onPageEnter(element: Element) {
+  const nextPage = props.resizePage || '';
+  activePageKey = nextPage;
+  if (props.pageDirection === 'backward' && props.scrollTarget === undefined && nextPage && pageScrollPositions.has(nextPage)) {
+    if (bodyRef.value) bodyRef.value.scrollTop = pageScrollPositions.get(nextPage) ?? 0;
+    pageScrollPositions.delete(nextPage);
+  }
+  emit('page-enter', element);
+}
+
+function onPageAfterEnter() {
+  if (props.open && visible.value) updateAnchoredHeight();
+  emit('page-entered');
+}
 
 function onBeforeEnter(element: Element) {
   entered = true;
@@ -431,11 +531,15 @@ watch([() => props.keyboardAnchored, compact], ([, isCompact], [, wasCompact]) =
 watch(isOpen, async open => {
   const current = ++revision;
   if (!open) {
+    pageScrollPositions.clear();
+    activePageKey = '';
     visible.value = false;
     // 打开后尚未插入面板就被下一项操作关闭时，没有 leave 钩子接管收尾。
     if (!entered) onAfterLeave();
     return;
   }
+  pageScrollPositions.clear();
+  activePageKey = props.resizePage || '';
   await nextTick();
   if (disposed || current !== revision || !props.open) return;
   const dialog = dialogRef.value;

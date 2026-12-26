@@ -70,11 +70,21 @@ test('标题标签独立成块且不被并入前后正文', () => {
   assert.equal(secondHeading.endSegmentIndex, 3);
 });
 
-test('google-translate 使用收紧的 190 字上限，enabled=false 回退单句直出', () => {
+test('google-translate 使用收紧的 190 字上限，local-qwen3 使用 35-65-95 均衡中短块，enabled=false 回退单句直出', () => {
   const gtLimits = getProviderChunkLimits('google-translate');
   assert.equal(gtLimits.max, 190);
+  const qwenLimits = getProviderChunkLimits('local-qwen3');
+  assert.deepEqual(qwenLimits, { softMin: 35, target: 65, max: 95 });
   const defaultLimits = getProviderChunkLimits('openai');
   assert.equal(defaultLimits.max, 220);
+
+  const qwenSegs = [
+    seg(0, '黑暗中，手机屏幕发着白光。'.repeat(3), 0),
+    seg(1, '斗真毫不犹豫地把话讲完。'.repeat(3), 0),
+    seg(2, '这听起来就像骑士宣誓。'.repeat(3), 0)
+  ];
+  const qwenChunk = buildPlaybackChunkFrom(qwenSegs, 0, 0, qwenLimits);
+  assert.equal(qwenChunk.endSegmentIndex, 1);
 
   const longSegs = [
     seg(0, '甲'.repeat(100), 0),

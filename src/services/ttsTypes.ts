@@ -206,7 +206,17 @@ export interface TtsProviderRequestContext {
 
 export interface TtsPrefetchItem {
   cacheKey: string;
+  cacheKeyHash?: string;
+  cacheOnly?: boolean;
+  builtRate?: number;
+  textHash?: string;
+  providerType?: string;
+  providerId?: string;
   text: string;
+  bookId?: string;
+  bookTitle?: string;
+  chapterIndex?: number;
+  chunkId?: string;
   previousText?: string;
   nextText?: string;
   speechMix?: TtsChunkSpeechMix;
@@ -220,6 +230,18 @@ export interface TtsSpeakOptions {
   preset?: TtsHttpPreset | null;
   provider?: TtsProvider | null;
   cacheKey?: string;
+  cacheKeyHash?: string;
+  cacheOnly?: boolean;
+  initialSeekRatio?: number;
+  builtRate?: number;
+  textHash?: string;
+  providerType?: string;
+  providerId?: string;
+  bookId?: string;
+  bookTitle?: string;
+  chapterIndex?: number;
+  chunkId?: string;
+  persistCache?: boolean;
   previousText?: string;
   nextText?: string;
   speechMix?: TtsChunkSpeechMix;
@@ -269,11 +291,28 @@ export interface TtsEngineAdapter {
   hasCached?(cacheKey: string): boolean;
   cancelPrefetches?(): void;
   seekTo?(seconds: number): void;
+  setPlaybackRate?(rate: number): void;
   setVolume?(volume: number): void;
   updateMetadata?(payload: TtsMetadataPayload): Promise<void>;
   setPlaybackState?(payload: TtsPlaybackStatePayload): Promise<void>;
   clearCache?(): void;
   getCacheStats?(): { entries: number; bytes: number };
+  synthesizeChunkForCache?(args: {
+    cacheKey: string;
+    text: string;
+    bookId: string;
+    bookTitle: string;
+    chapterIndex: number;
+    chunkId: string;
+    settings: TtsSettings;
+    preset?: TtsHttpPreset | null;
+    provider?: TtsProvider | null;
+    context?: TtsProviderRequestContext;
+    pinned?: boolean;
+    builtRate?: number;
+    textHash?: string;
+    signal?: AbortSignal;
+  }): Promise<{ sizeBytes: number; fromCache: boolean }>;
   dispose(): Promise<void>;
 }
 

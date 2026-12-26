@@ -11,7 +11,6 @@
       <button
         type="button"
         class="sidenav-brand"
-        :title="t('HOMURA · 返回主页')"
         :aria-label="t('HOMURA，返回主页')"
         @click="select('shelf')"
       >
@@ -138,7 +137,6 @@
           class="mobile-nav-item"
           :class="{ 'is-active': active === item.key }"
           :aria-label="t(item.label)"
-          :title="t(item.label)"
           :aria-current="active === item.key ? 'page' : undefined"
           @click="onMobileItemClick($event, item.key)"
         ></button>
@@ -150,7 +148,6 @@
           type="button"
           class="mobile-nav-item"
           :class="{ 'is-active': active === item.key }"
-          :title="t(item.label)"
           :aria-current="active === item.key ? 'page' : undefined"
           @click="onMobileItemClick($event, item.key)"
         >

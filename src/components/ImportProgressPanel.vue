@@ -42,7 +42,7 @@
               <MdIcon :name="retryItemIcon(item.status)" />
             </span>
             <span class="md-mobile-sheet-copy">
-              <b class="import-retry-name" :title="item.name">{{ item.name }}</b>
+              <b class="import-retry-name">{{ item.name }}</b>
               <small>{{ retryItemDetail(item) }}</small>
             </span>
             <span v-if="item.status === 'running'" class="import-phase-pill">{{ shownPhaseLabel }}</span>
@@ -54,7 +54,7 @@
         <div class="md-mobile-sheet-card" :class="{ 'is-retry-feedback': retryFeedback }">
           <div v-for="(failure, index) in display.failures" :key="`${failure.name}-${index}`" class="md-mobile-sheet-row">
             <span class="md-mobile-sheet-icon is-danger"><MdIcon name="warning" /></span>
-            <span class="md-mobile-sheet-copy"><b class="import-failure-name" :title="failure.name">{{ failure.name }}</b><small>{{ t(failure.reason) }}</small></span>
+            <span class="md-mobile-sheet-copy"><b class="import-failure-name">{{ failure.name }}</b><small>{{ t(failure.reason) }}</small></span>
           </div>
         </div>
       </div>
@@ -65,7 +65,7 @@
           <div class="md-mobile-sheet-row">
             <span class="md-mobile-sheet-icon is-accent"><MdIcon name="upload_file" /></span>
             <span class="md-mobile-sheet-copy">
-              <b class="import-current-name" :title="shownCurrentName || undefined">{{ formattedCurrentName || t('准备下一本…') }}</b>
+              <b class="import-current-name">{{ formattedCurrentName || t('准备下一本…') }}</b>
               <small>{{ t('当前文件') }}</small>
             </span>
             <span class="import-phase-pill">{{ shownPhaseLabel }}</span>

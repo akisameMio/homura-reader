@@ -24,12 +24,16 @@
         color var(--md-duration-short) var(--md-ease-emphasized),
         opacity var(--md-duration-short) var(--md-ease-emphasized);
     }
-    .md-icon-button.is-desktop-only {
+    .md-icon-button.is-desktop-only,
+    .md-tooltip-anchor.is-desktop-only {
       display: none;
     }
     @media (min-width: 900px) {
       .md-icon-button.is-desktop-only {
         display: grid;
+      }
+      .md-tooltip-anchor.is-desktop-only {
+        display: inline-flex;
       }
     }
     .md-icon-button .md3-icon {

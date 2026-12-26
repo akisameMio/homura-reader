@@ -46,7 +46,6 @@
             <button
               type="button"
               class="update-external-btn"
-              :title="t('在 GitHub 查看此版本')"
               :aria-label="t('在 GitHub 查看此版本')"
               @click="openReleasePage(release?.htmlUrl || RELEASES_PAGE_URL)"
             >
@@ -65,7 +64,6 @@
               v-if="release.htmlUrl"
               type="button"
               class="update-external-btn"
-              :title="t('在 GitHub 查看此版本')"
               :aria-label="t('在 GitHub 查看此版本')"
               @click="openDetails"
             >
@@ -93,7 +91,6 @@
               <span
                 class="update-highlight-icon"
                 :class="`is-${entry.tone}`"
-                :title="t(entry.group)"
                 aria-hidden="true"
               >
                 <MdIcon :name="entry.icon" :size="13" />

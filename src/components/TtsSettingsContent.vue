@@ -8,7 +8,7 @@
       @change="onVoicePackFileChange"
     />
 
-    <!-- 设置页：音频控制台布局（左高右叠主控台 + 角色音色包 + 语音提供商表面卡） -->
+    <!-- 设置页：音频控制台布局（左高右叠主控台 + 语音提供商 + 本地离线模型 + 角色音色包） -->
     <template v-if="settingsOnly">
       <div class="tts-studio">
         <!-- 顶部主控台：左·当前语音声波舞台 · 右·双层调音与偏好卡 -->
@@ -124,7 +124,10 @@
                     :min="0"
                     :max="100"
                     :step="5"
+                    show-value-indicator
+                    :value-label="`${volumePercent}%`"
                     :aria-label="t('朗读音量')"
+                    :aria-value-text="`${volumePercent}%`"
                     @update:model-value="val => setVolumePercent(Number(val))"
                   />
                   <button
@@ -150,314 +153,86 @@
                 </span>
               </MdSwitch>
 
+              <MdSwitch
+                class="tts-utility-switch"
+                :model-value="tts.diskCacheEnabled"
+                @update:model-value="val => tts.setDiskCacheEnabled(Boolean(val))"
+              >
+                <span class="tts-switch-copy">
+                  <b>{{ t('启用音频磁盘缓存') }}</b>
+                </span>
+              </MdSwitch>
+
               <div class="tts-utility-cache">
                 <div class="tts-utility-cache-meta">
                   <span class="tts-control-label">
                     <M3Shape name="arch" tone="inherit" icon="graphic_eq" :icon-size="15" class="tts-shape-badge is-tertiary" />
-                    <span>{{ t('已合成音频') }}</span>
+                    <span>{{ t('临时缓存') }}</span>
                   </span>
-                  <span class="tts-cache-size tts-tabular">{{ formattedCacheSize }}</span>
+                  <span class="tts-cache-size tts-tabular">{{ formattedTempCacheSize }}</span>
                 </div>
                 <button
                   type="button"
                   class="tts-cache-clear-btn"
-                  :disabled="tts.audioCacheBytes <= 0"
-                  @click="tts.clearAudioCache()"
+                  :disabled="tts.diskCacheStats.tempBytes <= 0"
+                  @click="tts.clearAudioCache('temp')"
                 >
                   <MdIcon name="delete" :size="15" />
-                  <span>{{ t('清除') }}</span>
+                  <span>{{ t('清临时') }}</span>
                 </button>
+              </div>
+
+              <div class="tts-cache-limit-row" role="radiogroup" :aria-label="t('临时缓存上限')">
+                <button
+                  v-for="limitMb in TTS_TEMP_CACHE_LIMIT_OPTIONS"
+                  :key="limitMb"
+                  type="button"
+                  class="tts-cache-limit-chip tts-tabular"
+                  :class="{ 'is-active': tts.tempCacheLimitMb === limitMb }"
+                  role="radio"
+                  :aria-checked="tts.tempCacheLimitMb === limitMb"
+                  @click="tts.setTempCacheLimitMb(limitMb)"
+                >
+                  {{ limitMb >= 1024 ? `${limitMb / 1024} GB` : `${limitMb} MB` }}
+                </button>
+              </div>
+
+              <div v-if="tts.diskCacheStats.books.length > 0" class="tts-cache-books">
+                <div class="tts-cache-books-head">
+                  <span class="tts-cache-books-label">
+                    {{ t('已合成音频') }} · {{ formattedTotalCacheSize }}
+                  </span>
+                  <button
+                    type="button"
+                    class="tts-cache-all-clear"
+                    @click="tts.clearAudioCache('all')"
+                  >
+                    {{ t('全部清除') }}
+                  </button>
+                </div>
+                <div
+                  v-for="book in tts.diskCacheStats.books"
+                  :key="book.bookId"
+                  class="tts-cache-book-row"
+                >
+                  <span class="tts-cache-book-title">{{ book.bookTitle || book.bookId }}</span>
+                  <span v-if="book.pinned" class="tts-cache-pinned-badge">{{ t('有声书') }}</span>
+                  <span class="tts-cache-book-size tts-tabular">{{ formatCacheBytes(book.sizeBytes) }}</span>
+                  <button
+                    type="button"
+                    class="tts-cache-book-del"
+                    :aria-label="`${t('清除')} ${book.bookTitle || book.bookId}`"
+                    @click="tts.clearAudioCache('book', book.bookId)"
+                  >
+                    <MdIcon name="delete" :size="15" />
+                  </button>
+                </div>
               </div>
             </section>
           </div>
         </section>
 
-        <!-- 本地离线模型：桌面端 Kokoro-82M INT8（sherpa-onnx 按需下载与校验） -->
-        <section
-          v-if="tts.localTtsStatus?.supported"
-          class="tts-surface-card tts-local-models-card"
-          :aria-label="t('本地离线模型')"
-        >
-          <div class="tts-surface-head">
-            <h2 class="tts-surface-title">
-              <M3Shape name="puffy-diamond" tone="primary" icon="download" :icon-size="16" class="tts-surface-badge" />
-              <span>{{ t('本地离线模型') }}</span>
-              <span class="tts-group-count tts-tabular">{{ localInstalledCount }} / {{ localModelItems.length }}</span>
-            </h2>
-            <div class="tts-surface-actions">
-              <button
-                type="button"
-                class="md-tonal-button tts-pack-action-btn"
-                :aria-expanded="localMirrorOpen"
-                @click="localMirrorOpen = !localMirrorOpen"
-              >
-                <MdIcon name="language" :size="16" />
-                <span>{{ t('下载镜像') }}</span>
-              </button>
-              <button
-                type="button"
-                class="md-tonal-button tts-pack-action-btn"
-                :disabled="Boolean(tts.localTtsInstallingId)"
-                @click="onImportLocalRuntimeOrModel"
-              >
-                <MdIcon name="upload_file" :size="16" />
-                <span>{{ t('导入离线包') }}</span>
-              </button>
-            </div>
-          </div>
-
-          <div v-if="localMirrorOpen" class="tts-local-mirror-panel">
-            <div class="tts-local-mirror-row">
-              <input
-                v-model="localMirrorDraft"
-                type="url"
-                class="tts-local-mirror-input"
-                :placeholder="t('GitHub 镜像前缀（可选 HTTPS，留空直连）')"
-                :aria-label="t('GitHub 镜像')"
-                autocomplete="off"
-                @keydown.enter.prevent="onSaveLocalMirror"
-              />
-            </div>
-            <div class="tts-local-mirror-row">
-              <input
-                v-model="localHfMirrorDraft"
-                type="url"
-                class="tts-local-mirror-input"
-                :placeholder="t('HF 镜像前缀（如 https://hf-mirror.com，留空直连）')"
-                :aria-label="t('Hugging Face 镜像')"
-                autocomplete="off"
-                @keydown.enter.prevent="onSaveLocalMirror"
-              />
-              <button
-                type="button"
-                class="md-tonal-button tts-local-action-btn"
-                @click="onSaveLocalMirror"
-              >
-                <span>{{ t('保存') }}</span>
-              </button>
-              <button
-                v-if="tts.localTtsMirrorUrl || tts.localTtsHfMirrorUrl"
-                type="button"
-                class="md-text-button tts-local-action-btn"
-                @click="onClearLocalMirror"
-              >
-                <span>{{ t('恢复官方') }}</span>
-              </button>
-            </div>
-          </div>
-
-          <p v-if="localMirrorError || tts.localTtsError" class="tts-stage-error tts-pack-error" role="alert">
-            {{ localMirrorError || tts.localTtsError }}
-          </p>
-
-          <div class="tts-local-model-list">
-            <article
-              v-for="item in localModelItems"
-              :key="item.id"
-              class="tts-local-model-card"
-              :class="{ 'is-selected': isLocalModelActive(item.id) }"
-            >
-              <div class="tts-local-model-head">
-                <TtsProviderBadge :type="item.providerType" size="sm" :selected="isLocalModelActive(item.id)" />
-                <div class="tts-provider-copy">
-                  <span class="tts-provider-title">{{ t(item.label) }}</span>
-                  <span class="tts-provider-sub">
-                    {{ t(item.sub) }} ·
-                    <span class="tts-tabular">{{ item.sizeLabel }}</span>
-                  </span>
-                </div>
-                <span v-if="item.installed" class="tts-mode-chip">{{ t('已安装') }}</span>
-                <span v-else class="tts-mode-chip">{{ t(item.tierLabel) }}</span>
-              </div>
-
-              <div v-if="tts.localTtsInstallingId === item.id && tts.localTtsProgress" class="tts-local-progress">
-                <div class="tts-local-progress-track">
-                  <span
-                    class="tts-local-progress-fill"
-                    :style="{ width: `${localProgressPercent}%` }"
-                  ></span>
-                </div>
-                <span class="tts-local-progress-text tts-tabular">{{ localProgressLabel }}</span>
-              </div>
-
-              <div class="tts-local-model-foot">
-                <div class="tts-local-model-tags">
-                  <span v-for="tag in item.tags" :key="tag" class="tts-mode-chip">{{ t(tag) }}</span>
-                  <span v-if="item.hardwareNote" class="tts-mode-chip">{{ t(item.hardwareNote) }}</span>
-                </div>
-                <div class="tts-local-model-actions">
-                  <template v-if="!item.supported">
-                    <span class="tts-mode-chip">{{ t('当前架构暂不支持') }}</span>
-                  </template>
-                  <template v-else-if="tts.localTtsInstallingId === item.id">
-                    <button
-                      type="button"
-                      class="md-tonal-button tts-local-action-btn"
-                      @click="tts.cancelLocalModelInstall(item.id)"
-                    >
-                      <span>{{ t('取消') }}</span>
-                    </button>
-                  </template>
-                  <template v-else-if="item.installed">
-                    <button
-                      type="button"
-                      class="md-tonal-button tts-local-action-btn"
-                      :disabled="isLocalModelActive(item.id)"
-                      @click="tts.activateLocalModel(item.id)"
-                    >
-                      <span>{{ isLocalModelActive(item.id) ? t('使用中') : t('设为当前') }}</span>
-                    </button>
-                    <MdIconButton
-                      type="button"
-                      class="tts-pack-icon-btn"
-                      :title="t('卸载模型')"
-                      :aria-label="t('卸载模型')"
-                      @click="tts.uninstallLocalModel(item.id)"
-                    >
-                      <MdIcon name="delete" :size="17" />
-                    </MdIconButton>
-                  </template>
-                  <template v-else>
-                    <button
-                      type="button"
-                      class="md-tonal-button tts-local-action-btn"
-                      :disabled="Boolean(tts.localTtsInstallingId)"
-                      @click="tts.installLocalModel(item.id)"
-                    >
-                      <MdIcon name="download" :size="16" />
-                      <span>{{ t('下载安装') }}</span>
-                    </button>
-                  </template>
-                </div>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <!-- 角色音色包：支持本地服务动态发现与 .hvpack/.zip 导入 -->
-        <section class="tts-surface-card tts-voice-packs-card" :aria-label="t('角色音色')">
-          <div class="tts-surface-head">
-            <h2 class="tts-surface-title">
-              <M3Shape name="clover-8" tone="primary" icon="record_voice_over" :icon-size="16" class="tts-surface-badge" />
-              <span>{{ t('角色音色') }}</span>
-              <span class="tts-group-count tts-tabular">{{ tts.voicePacks.length }}</span>
-            </h2>
-            <div class="tts-surface-actions">
-              <button
-                type="button"
-                class="md-tonal-button tts-pack-action-btn"
-                :disabled="tts.voicePacksLoading"
-                @click="onScanLocalVoicePacks"
-              >
-                <MdIcon name="sync" :size="16" />
-                <span>{{ tts.voicePacksLoading ? t('扫描中…') : t('扫描本地') }}</span>
-              </button>
-              <button
-                type="button"
-                class="md-tonal-button tts-pack-action-btn"
-                @click="triggerVoicePackImport"
-              >
-                <MdIcon name="upload_file" :size="16" />
-                <span>{{ t('导入音色包') }}</span>
-              </button>
-            </div>
-          </div>
-
-          <p v-if="packActionError" class="tts-stage-error tts-pack-error" role="alert">
-            {{ packActionError }}
-          </p>
-
-          <div v-if="tts.voicePacks.length > 0" class="tts-voice-pack-list" role="radiogroup" :aria-label="t('角色音色')">
-            <article
-              v-for="pack in tts.voicePacks"
-              :key="pack.id"
-              class="tts-voice-pack-card"
-              :class="{ 'is-selected': isVoicePackSelected(pack.id) }"
-            >
-              <div class="tts-voice-pack-head">
-                <button
-                  type="button"
-                  class="tts-voice-pack-select-hit"
-                  role="radio"
-                  :aria-checked="isVoicePackSelected(pack.id)"
-                  @click="onSelectVoicePack(pack.id)"
-                >
-                  <span class="tts-pack-avatar" :class="{ 'has-img': Boolean(pack.avatarDataUrl) }">
-                    <img v-if="pack.avatarDataUrl" :src="pack.avatarDataUrl" :alt="pack.character" draggable="false" />
-                    <span v-else>{{ pack.avatarText }}</span>
-                  </span>
-                  <span class="tts-provider-copy">
-                    <span class="tts-provider-title">{{ pack.character }}</span>
-                    <span class="tts-provider-sub">{{ voicePackSubtitle(pack) }}</span>
-                  </span>
-                  <span
-                    class="tts-selected-badge"
-                    :class="{ 'is-checked': isVoicePackSelected(pack.id) }"
-                    aria-hidden="true"
-                  >
-                    <M3Shape name="sunny" tone="inherit" icon="check" :icon-size="14" class="tts-selected-shape" />
-                  </span>
-                </button>
-
-                <div class="tts-pack-quick-btns">
-                  <MdIconButton
-                    type="button"
-                    class="tts-pack-icon-btn"
-                    :aria-busy="isVoicePackPreviewLoading(pack.id)"
-                    :title="voicePackPreviewLabel(pack.id)"
-                    :aria-label="voicePackPreviewLabel(pack.id)"
-                    @click="onPreviewVoicePack(pack)"
-                  >
-                    <svg
-                      v-if="isVoicePackPreviewLoading(pack.id)"
-                      class="tts-synth-spinner"
-                      viewBox="0 0 24 24"
-                      aria-hidden="true"
-                    >
-                      <circle class="tts-synth-spinner-track" cx="12" cy="12" r="9" />
-                      <circle class="tts-synth-spinner-arc" cx="12" cy="12" r="9" />
-                    </svg>
-                    <MdIcon v-else :name="isVoicePackPreviewPlaying(pack.id) ? 'stop' : 'volume_up'" :size="18" />
-                  </MdIconButton>
-                  <MdIconButton
-                    type="button"
-                    class="tts-pack-icon-btn"
-                    :title="t('移除角色音色')"
-                    :aria-label="t('移除角色音色')"
-                    @click="onDeleteVoicePack(pack.id)"
-                  >
-                    <MdIcon name="delete" :size="17" />
-                  </MdIconButton>
-                </div>
-              </div>
-
-              <div v-if="pack.styles.length > 0" class="tts-style-chips" role="group" :aria-label="t('情感风格')">
-                <button
-                  v-for="style in pack.styles"
-                  :key="style.id"
-                  type="button"
-                  class="tts-style-chip"
-                  :class="{ 'is-active': pack.activeStyleId === style.id && isVoicePackSelected(pack.id) }"
-                  @click="onSelectVoicePack(pack.id, style.id)"
-                >
-                  {{ style.label }}
-                </button>
-              </div>
-
-              <div class="tts-provider-foot">
-                <span class="tts-mode-chip">{{ pack.source === 'local-server' ? t('本地服务') : t('已导入') }}</span>
-                <span v-for="tag in pack.tags.slice(0, 2)" :key="tag" class="tts-mode-chip">{{ tag }}</span>
-              </div>
-            </article>
-          </div>
-
-          <div v-else class="tts-voice-pack-empty">
-            <MdIcon name="record_voice_over" :size="20" />
-            <span>{{ t('尚未发现角色音色，可扫描本地语音服务或导入 .hvpack 音色包。') }}</span>
-          </div>
-        </section>
-
-        <!-- 下方：语音提供商表面大卡容器 + Tonal 选中态子卡 -->
+        <!-- 语音提供商表面大卡容器 + Tonal 选中态子卡 -->
         <section class="tts-surface-card tts-providers-card" :aria-label="t('语音提供商')">
           <div class="tts-surface-head">
             <h2 class="tts-surface-title">
@@ -554,6 +329,310 @@
           </div>
         </section>
 
+        <!-- 本地离线模型：桌面端 Kokoro / Qwen3-TTS 按需下载与校验 -->
+        <section
+          v-if="tts.localTtsStatus?.supported"
+          class="tts-surface-card tts-local-models-card"
+          :aria-label="t('本地离线模型')"
+        >
+          <div class="tts-surface-head">
+            <h2 class="tts-surface-title">
+              <M3Shape name="puffy-diamond" tone="primary" icon="download" :icon-size="16" class="tts-surface-badge" />
+              <span>{{ t('本地离线模型') }}</span>
+              <span class="tts-group-count tts-tabular">{{ localInstalledCount }} / {{ localModelItems.length }}</span>
+            </h2>
+            <div class="tts-surface-actions">
+              <button
+                type="button"
+                class="md-tonal-button tts-pack-action-btn"
+                :aria-expanded="localMirrorOpen"
+                @click="localMirrorOpen = !localMirrorOpen"
+              >
+                <MdIcon name="language" :size="16" />
+                <span>{{ t('下载镜像') }}</span>
+              </button>
+              <button
+                type="button"
+                class="md-tonal-button tts-pack-action-btn"
+                :disabled="Boolean(tts.localTtsInstallingId)"
+                @click="onImportLocalRuntimeOrModel"
+              >
+                <MdIcon name="upload_file" :size="16" />
+                <span>{{ t('导入离线包') }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="localMirrorOpen" class="tts-local-mirror-panel">
+            <div class="tts-local-mirror-row">
+              <input
+                v-model="localMirrorDraft"
+                type="url"
+                class="tts-local-mirror-input"
+                :placeholder="t('GitHub 镜像前缀（可选 HTTPS，留空直连）')"
+                :aria-label="t('GitHub 镜像')"
+                autocomplete="off"
+                @keydown.enter.prevent="onSaveLocalMirror"
+              />
+            </div>
+            <div class="tts-local-mirror-row">
+              <input
+                v-model="localHfMirrorDraft"
+                type="url"
+                class="tts-local-mirror-input"
+                :placeholder="t('HF 镜像前缀（如 https://hf-mirror.com，留空直连）')"
+                :aria-label="t('Hugging Face 镜像')"
+                autocomplete="off"
+                @keydown.enter.prevent="onSaveLocalMirror"
+              />
+              <button
+                type="button"
+                class="md-tonal-button tts-local-action-btn"
+                @click="onSaveLocalMirror"
+              >
+                <span>{{ t('保存') }}</span>
+              </button>
+              <button
+                v-if="tts.localTtsMirrorUrl || tts.localTtsHfMirrorUrl"
+                type="button"
+                class="md-text-button tts-local-action-btn"
+                @click="onClearLocalMirror"
+              >
+                <span>{{ t('恢复官方') }}</span>
+              </button>
+            </div>
+          </div>
+
+          <p v-if="localMirrorError || tts.localTtsError" class="tts-stage-error tts-pack-error" role="alert">
+            {{ localMirrorError || tts.localTtsError }}
+          </p>
+
+          <div class="tts-local-model-list">
+            <article
+              v-for="item in localModelItems"
+              :key="item.id"
+              class="tts-local-model-card"
+              :class="{ 'is-selected': isLocalModelActive(item.id) }"
+            >
+              <div class="tts-local-model-row">
+                <div class="tts-local-model-main">
+                  <TtsProviderBadge
+                    :type="item.providerType"
+                    size="sm"
+                    class="tts-local-model-badge"
+                    :selected="isLocalModelActive(item.id)"
+                  />
+                  <div class="tts-local-model-info">
+                    <div class="tts-local-model-title-line">
+                      <span class="tts-provider-title">{{ t(item.label) }}</span>
+                      <span
+                        class="tts-mode-chip tts-local-status-chip"
+                        :class="{ 'is-installed': item.installed }"
+                      >
+                        {{ item.installed ? t('已安装') : t(item.tierLabel) }}
+                      </span>
+                    </div>
+                    <p class="tts-local-model-sub">
+                      <span>{{ t(item.sub) }}</span>
+                      <span class="tts-local-model-dot" aria-hidden="true">·</span>
+                      <span class="tts-tabular tts-local-model-size">{{ item.sizeLabel }}</span>
+                    </p>
+                    <div class="tts-local-model-tags">
+                      <span v-for="tag in item.tags" :key="tag" class="tts-mode-chip">{{ t(tag) }}</span>
+                      <span v-if="item.hardwareNote" class="tts-mode-chip">{{ t(item.hardwareNote) }}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="tts-local-model-actions">
+                  <template v-if="!item.supported">
+                    <span class="tts-mode-chip">{{ t('当前架构暂不支持') }}</span>
+                  </template>
+                  <template v-else-if="tts.localTtsInstallingId === item.id">
+                    <button
+                      type="button"
+                      class="md-tonal-button tts-local-action-btn"
+                      @click="tts.cancelLocalModelInstall(item.id)"
+                    >
+                      <span>{{ t('取消') }}</span>
+                    </button>
+                  </template>
+                  <template v-else-if="item.installed">
+                    <button
+                      type="button"
+                      class="md-tonal-button tts-local-action-btn"
+                      :disabled="isLocalModelActive(item.id)"
+                      @click="tts.activateLocalModel(item.id)"
+                    >
+                      <MdStableLabel
+                        :label="isLocalModelActive(item.id) ? t('使用中') : t('设为当前')"
+                        :candidates="[t('使用中'), t('设为当前')]"
+                      />
+                    </button>
+                    <MdIconButton
+                      type="button"
+                      class="tts-pack-icon-btn"
+                      :aria-label="t('卸载模型')"
+                      @click="tts.uninstallLocalModel(item.id)"
+                    >
+                      <MdIcon name="delete" :size="17" />
+                    </MdIconButton>
+                  </template>
+                  <template v-else>
+                    <button
+                      type="button"
+                      class="md-tonal-button tts-local-action-btn"
+                      :disabled="Boolean(tts.localTtsInstallingId)"
+                      @click="tts.installLocalModel(item.id)"
+                    >
+                      <MdIcon name="download" :size="16" />
+                      <span>{{ t('下载安装') }}</span>
+                    </button>
+                  </template>
+                </div>
+              </div>
+
+              <div v-if="tts.localTtsInstallingId === item.id && tts.localTtsProgress" class="tts-local-progress">
+                <div class="tts-local-progress-track">
+                  <span
+                    class="tts-local-progress-fill"
+                    :style="{ width: `${localProgressPercent}%` }"
+                  ></span>
+                </div>
+                <span class="tts-local-progress-text tts-tabular">{{ localProgressLabel }}</span>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 角色音色包：支持本地服务动态发现与 .hvpack/.zip 导入 -->
+        <section
+          class="tts-surface-card tts-voice-packs-card"
+          :class="{ 'is-empty': tts.voicePacks.length === 0 }"
+          :aria-label="t('角色音色')"
+        >
+          <div class="tts-surface-head">
+            <h2 class="tts-surface-title">
+              <M3Shape name="clover-8" tone="primary" icon="record_voice_over" :icon-size="16" class="tts-surface-badge" />
+              <span>{{ t('角色音色') }}</span>
+              <span class="tts-group-count tts-tabular">{{ tts.voicePacks.length }}</span>
+            </h2>
+            <div class="tts-surface-actions">
+              <button
+                type="button"
+                class="md-tonal-button tts-pack-action-btn"
+                :disabled="tts.voicePacksLoading"
+                @click="onScanLocalVoicePacks"
+              >
+                <MdIcon name="sync" :size="16" />
+                <MdStableLabel
+                  :label="tts.voicePacksLoading ? t('扫描中…') : t('扫描本地')"
+                  :candidates="[t('扫描中…'), t('扫描本地')]"
+                />
+              </button>
+              <button
+                type="button"
+                class="md-tonal-button tts-pack-action-btn"
+                @click="triggerVoicePackImport"
+              >
+                <MdIcon name="upload_file" :size="16" />
+                <span>{{ t('导入音色包') }}</span>
+              </button>
+            </div>
+          </div>
+
+          <p v-if="packActionError" class="tts-stage-error tts-pack-error" role="alert">
+            {{ packActionError }}
+          </p>
+
+          <div v-if="tts.voicePacks.length > 0" class="tts-voice-pack-list" role="radiogroup" :aria-label="t('角色音色')">
+            <article
+              v-for="pack in tts.voicePacks"
+              :key="pack.id"
+              class="tts-voice-pack-card"
+              :class="{ 'is-selected': isVoicePackSelected(pack.id) }"
+            >
+              <div class="tts-voice-pack-head">
+                <button
+                  type="button"
+                  class="tts-voice-pack-select-hit"
+                  role="radio"
+                  :aria-checked="isVoicePackSelected(pack.id)"
+                  @click="onSelectVoicePack(pack.id)"
+                >
+                  <span class="tts-pack-avatar" :class="{ 'has-img': Boolean(pack.avatarDataUrl) }">
+                    <img v-if="pack.avatarDataUrl" :src="pack.avatarDataUrl" :alt="pack.character" draggable="false" />
+                    <span v-else>{{ pack.avatarText }}</span>
+                  </span>
+                  <span class="tts-provider-copy">
+                    <span class="tts-provider-title">{{ pack.character }}</span>
+                    <span class="tts-provider-sub">{{ voicePackSubtitle(pack) }}</span>
+                  </span>
+                  <span
+                    class="tts-selected-badge"
+                    :class="{ 'is-checked': isVoicePackSelected(pack.id) }"
+                    aria-hidden="true"
+                  >
+                    <M3Shape name="sunny" tone="inherit" icon="check" :icon-size="14" class="tts-selected-shape" />
+                  </span>
+                </button>
+
+                <div class="tts-pack-quick-btns">
+                  <MdIconButton
+                    type="button"
+                    class="tts-pack-icon-btn"
+                    :aria-busy="isVoicePackPreviewLoading(pack.id)"
+                    :aria-label="voicePackPreviewLabel(pack.id)"
+                    @click="onPreviewVoicePack(pack)"
+                  >
+                    <svg
+                      v-if="isVoicePackPreviewLoading(pack.id)"
+                      class="tts-synth-spinner"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                    >
+                      <circle class="tts-synth-spinner-track" cx="12" cy="12" r="9" />
+                      <circle class="tts-synth-spinner-arc" cx="12" cy="12" r="9" />
+                    </svg>
+                    <MdIcon v-else :name="isVoicePackPreviewPlaying(pack.id) ? 'stop' : 'volume_up'" :size="18" />
+                  </MdIconButton>
+                  <MdIconButton
+                    type="button"
+                    class="tts-pack-icon-btn"
+                    :aria-label="t('移除角色音色')"
+                    @click="onDeleteVoicePack(pack.id)"
+                  >
+                    <MdIcon name="delete" :size="17" />
+                  </MdIconButton>
+                </div>
+              </div>
+
+              <div v-if="pack.styles.length > 0" class="tts-style-chips" role="group" :aria-label="t('情感风格')">
+                <button
+                  v-for="style in pack.styles"
+                  :key="style.id"
+                  type="button"
+                  class="tts-style-chip"
+                  :class="{ 'is-active': pack.activeStyleId === style.id && isVoicePackSelected(pack.id) }"
+                  @click="onSelectVoicePack(pack.id, style.id)"
+                >
+                  {{ style.label }}
+                </button>
+              </div>
+
+              <div class="tts-provider-foot">
+                <span class="tts-mode-chip">{{ pack.source === 'local-server' ? t('本地服务') : t('已导入') }}</span>
+                <span v-for="tag in pack.tags.slice(0, 2)" :key="tag" class="tts-mode-chip">{{ tag }}</span>
+              </div>
+            </article>
+          </div>
+
+          <div v-else class="tts-voice-pack-empty">
+            <MdIcon name="record_voice_over" :size="17" />
+            <span>{{ t('尚未发现角色音色，可扫描本地语音服务或导入 .hvpack 音色包。') }}</span>
+          </div>
+        </section>
+
       </div>
 
       <TtsProviderEditorSheet
@@ -587,7 +666,10 @@
           @click="onScanLocalVoicePacks"
         >
           <MdIcon name="sync" :size="16" />
-          <span>{{ tts.voicePacksLoading ? t('扫描中…') : t('扫描本地') }}</span>
+          <MdStableLabel
+            :label="tts.voicePacksLoading ? t('扫描中…') : t('扫描本地')"
+            :candidates="[t('扫描中…'), t('扫描本地')]"
+          />
         </button>
         <button
           type="button"
@@ -707,7 +789,6 @@
             <MdIconButton
               v-if="tts.isActive"
               class="tts-stop-btn"
-              :title="t('停止听书')"
               :aria-label="t('停止听书')"
               @click="tts.stop()"
             >
@@ -768,7 +849,6 @@
           <MdIconButton
             class="tts-transport-btn"
             :disabled="!isCurrentBookActive || !tts.hasPrevChapter"
-            :title="t('上一章')"
             :aria-label="t('上一章')"
             @click="tts.prevChapter()"
           >
@@ -777,7 +857,6 @@
           <MdIconButton
             class="tts-transport-btn"
             :disabled="!isCurrentBookActive || !tts.hasPrevSentence"
-            :title="t('上一句')"
             :aria-label="t('上一句')"
             @click="tts.prevSentence()"
           >
@@ -796,7 +875,6 @@
           <MdIconButton
             class="tts-transport-btn"
             :disabled="!isCurrentBookActive || !tts.hasNextSentence"
-            :title="t('下一句')"
             :aria-label="t('下一句')"
             @click="tts.nextSentence()"
           >
@@ -805,7 +883,6 @@
           <MdIconButton
             class="tts-transport-btn"
             :disabled="!isCurrentBookActive || !tts.hasNextChapter"
-            :title="t('下一章')"
             :aria-label="t('下一章')"
             @click="tts.nextChapter()"
           >
@@ -847,39 +924,17 @@
         </button>
         <div class="tts-drawer-divider"></div>
         <div class="tts-rate-block">
-          <div class="tts-rate-head">
-            <span>{{ t('语速') }}</span>
-            <span class="tts-rate-value tts-tabular">{{ formatFactor(tts.settings.rate) }}×</span>
-          </div>
-          <div class="tts-rate-control">
-            <button
-              type="button"
-              class="tts-rate-step"
-              :disabled="tts.settings.rate <= TTS_RATE_MIN"
-              :title="t('降低语速')"
-              :aria-label="t('降低语速')"
-              @click="stepRate(-0.05)"
-            >−</button>
-            <MdRange
-              class="tts-rate-range"
-              :model-value="tts.settings.rate"
-              :min="TTS_RATE_MIN"
-              :max="TTS_RATE_MAX"
-              :step="0.05"
-              show-value-indicator
-              :value-label="`${formatFactor(tts.settings.rate)}×`"
-              :aria-label="t('语速')"
-              @update:model-value="val => tts.updateSettings({ rate: Number(val) })"
-            />
-            <button
-              type="button"
-              class="tts-rate-step"
-              :disabled="tts.settings.rate >= TTS_RATE_MAX"
-              :title="t('提高语速')"
-              :aria-label="t('提高语速')"
-              @click="stepRate(0.05)"
-            >+</button>
-          </div>
+          <MdSliderField
+            :label="t('语速')"
+            :value-text="`${formatFactor(tts.settings.rate)}×`"
+            :model-value="tts.settings.rate"
+            :min="TTS_RATE_MIN"
+            :max="TTS_RATE_MAX"
+            :step="0.05"
+            :decrease-label="t('降低语速')"
+            :increase-label="t('提高语速')"
+            @update:model-value="val => tts.updateSettings({ rate: val })"
+          />
         </div>
       </section>
 
@@ -895,6 +950,21 @@
       </section>
 
       <section class="md-mobile-sheet-card tts-more-card">
+        <button
+          v-if="canStartCurrentBook"
+          type="button"
+          class="tts-drawer-entry-row"
+          @click="openAudiobookFromDrawer"
+        >
+          <span class="tts-drawer-entry-label">{{ t('制作有声书') }}</span>
+          <span class="tts-drawer-entry-value">
+            <span v-if="drawerAudiobookBadge" class="tts-cache-pinned-badge tts-tabular">
+              {{ drawerAudiobookBadge }}
+            </span>
+            <MdIcon name="chevron_right" :size="18" class="tts-entry-chevron" />
+          </span>
+        </button>
+        <div v-if="canStartCurrentBook" class="tts-drawer-divider"></div>
         <button
           type="button"
           class="tts-drawer-entry-row"
@@ -932,6 +1002,7 @@ import {
   TTS_RATE_MAX,
   TTS_RATE_MIN
 } from '../services/ttsSettings.ts';
+import { TTS_TEMP_CACHE_LIMIT_OPTIONS } from '../services/ttsAudioCache.ts';
 import {
   LOCAL_TTS_MODEL_CATALOG,
   type LocalTtsModelId
@@ -946,6 +1017,8 @@ import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdRange from './MdRange.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
+import MdSliderField from './MdSliderField.vue';
+import MdStableLabel from './MdStableLabel.vue';
 import MdSwitch from './MdSwitch.vue';
 import SystemDialog from './SystemDialog.vue';
 import TtsPlayPauseMorphIcon from './TtsPlayPauseMorphIcon.vue';
@@ -963,6 +1036,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   'open-providers': [];
   'open-voices': [];
+  'open-audiobook': [];
   'provider-picked': [];
   'voice-picked': [];
 }>();
@@ -1225,12 +1299,30 @@ function providerModeTag(item: TtsProvider): string {
   return isProviderRemoteOnline(item) ? t('在线服务') : t('本地离线');
 }
 
-const formattedCacheSize = computed(() => {
-  const bytes = Math.max(0, tts.audioCacheBytes || 0);
+function formatCacheBytes(rawBytes: number): string {
+  const bytes = Math.max(0, rawBytes || 0);
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+const formattedTempCacheSize = computed(() => formatCacheBytes(tts.diskCacheStats.tempBytes));
+const formattedTotalCacheSize = computed(() => formatCacheBytes(tts.diskCacheStats.totalBytes || tts.audioCacheBytes));
+
+const drawerAudiobookBadge = computed(() => {
+  const job = tts.audiobookJob;
+  if (!job || !reader.currentBook || job.bookId !== reader.currentBook.id) return '';
+  if (job.status === 'running' || job.status === 'paused') {
+    return `${job.completedChunks}/${job.totalChunks}`;
+  }
+  return '';
 });
+
+function openAudiobookFromDrawer() {
+  openMenuId.value = null;
+  emit('open-audiobook');
+}
 
 function formatFactor(value: number): string {
   return Number(value).toFixed(2).replace(/\.?0+$/, '');
@@ -1257,12 +1349,6 @@ async function onSelectProvider(id: string) {
 async function onPickDrawerProvider(id: string) {
   await onSelectProvider(id);
   emit('provider-picked');
-}
-
-function stepRate(delta: number) {
-  const next = Math.round((tts.settings.rate + delta) * 100) / 100;
-  const clamped = Math.max(TTS_RATE_MIN, Math.min(TTS_RATE_MAX, next));
-  tts.updateSettings({ rate: clamped });
 }
 
 function toggleProviderMenu(id: string) {
@@ -1992,6 +2078,130 @@ defineExpose({
   outline-offset: 2px;
 }
 
+.tts-cache-limit-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tts-cache-limit-chip {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--md-surface) 56%, transparent);
+  color: color-mix(in oklab, var(--md-on-tertiary-container) 82%, transparent);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.tts-cache-limit-chip.is-active {
+  background: var(--md-tertiary);
+  color: var(--md-on-tertiary);
+}
+
+.tts-cache-limit-chip:focus-visible {
+  outline: 2px solid var(--md-on-tertiary-container);
+  outline-offset: 2px;
+}
+
+.tts-cache-books {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in oklab, var(--md-on-tertiary-container) 12%, transparent);
+}
+
+.tts-cache-books-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tts-cache-books-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: color-mix(in oklab, var(--md-on-tertiary-container) 78%, transparent);
+}
+
+.tts-cache-all-clear {
+  border: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--md-on-tertiary-container);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tts-cache-all-clear:focus-visible {
+  outline: 2px solid var(--md-on-tertiary-container);
+  outline-offset: 2px;
+}
+
+.tts-cache-book-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--md-surface) 48%, transparent);
+}
+
+.tts-cache-book-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--md-on-tertiary-container);
+}
+
+.tts-cache-pinned-badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--md-tertiary) 20%, transparent);
+  color: var(--md-on-tertiary-container);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.tts-cache-book-size {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: color-mix(in oklab, var(--md-on-tertiary-container) 74%, transparent);
+}
+
+.tts-cache-book-del {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--md-on-tertiary-container);
+  cursor: pointer;
+}
+
+.tts-cache-book-del:focus-visible {
+  outline: 2px solid var(--md-on-tertiary-container);
+  outline-offset: 2px;
+}
+
 /* 下方: 语音提供商表面大卡 */
 .tts-providers-card {
   padding: 18px 20px 20px;
@@ -2484,66 +2694,7 @@ defineExpose({
 }
 
 .tts-rate-block {
-  padding: 12px 16px 14px;
-}
-
-.tts-rate-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.tts-rate-value {
-  color: var(--md-on-surface-variant);
-  font-size: 12px;
-}
-
-.tts-rate-control {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 6px;
-}
-
-.tts-rate-range {
-  min-width: 0;
-  flex: 1;
-}
-
-.tts-rate-step {
-  position: relative;
-  width: 34px;
-  height: 34px;
-  flex: 0 0 34px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--md-surface-low);
-  color: var(--md-on-surface);
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1;
-  cursor: pointer;
-  transition: background-color 150ms ease;
-}
-
-.tts-rate-step::after {
-  position: absolute;
-  inset: -5px;
-  content: '';
-}
-
-.tts-rate-step:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-.tts-rate-step:focus-visible {
-  outline: 2px solid var(--md-primary);
-  outline-offset: 3px;
+  padding: 12px 16px 10px;
 }
 
 .tts-sleep-card {
@@ -2646,19 +2797,25 @@ html[data-surface-material="frosted"] .tts-stage-edit-btn,
 html[data-surface-material="frosted"] .tts-value-pill,
 html[data-surface-material="frosted"] .tts-vol-step,
 html[data-surface-material="frosted"] .tts-provider-card:not(.is-selected),
+html[data-surface-material="frosted"] .tts-local-model-card:not(.is-selected),
+html[data-surface-material="frosted"] .tts-voice-pack-card:not(.is-selected),
+html[data-surface-material="frosted"] .tts-voice-pack-empty,
 html[data-surface-material="frosted"] .tts-mode-chip,
 html[data-surface-material="frosted"] .tts-speed-chip,
 html[data-surface-material="frosted"] .tts-status-icon:not(.is-playing),
-html[data-surface-material="frosted"] .tts-excerpt,
-html[data-surface-material="frosted"] .tts-rate-step {
+html[data-surface-material="frosted"] .tts-excerpt {
   background: var(--md-glass-control);
 }
 
-html[data-surface-material="frosted"] .tts-provider-card:not(.is-selected) {
+html[data-surface-material="frosted"] .tts-provider-card:not(.is-selected),
+html[data-surface-material="frosted"] .tts-local-model-card:not(.is-selected),
+html[data-surface-material="frosted"] .tts-voice-pack-card:not(.is-selected) {
   box-shadow: inset 0 0 0 1px var(--md-glass-border);
 }
 
-html[data-surface-material="frosted"] .tts-provider-card.is-selected {
+html[data-surface-material="frosted"] .tts-provider-card.is-selected,
+html[data-surface-material="frosted"] .tts-local-model-card.is-selected,
+html[data-surface-material="frosted"] .tts-voice-pack-card.is-selected {
   background: linear-gradient(
     180deg,
     color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 74%, var(--md-surface)) 78%, transparent) 0%,
@@ -2685,6 +2842,7 @@ html[data-mode="dark"][data-black="pure"] .tts-utility-card,
 html[data-mode="dark"][data-black="pure"] .tts-wave-stage,
 html[data-mode="dark"][data-black="pure"] .tts-tuner-volume,
 html[data-mode="dark"][data-black="pure"] .tts-utility-cache,
+html[data-mode="dark"][data-black="pure"] .tts-local-model-card,
 html[data-mode="dark"][data-black="pure"] .tts-voice-pack-card,
 html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
@@ -2869,57 +3027,127 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   outline-offset: 1px;
 }
 
+.tts-local-models-card {
+  padding: 18px 20px 20px;
+}
+
 .tts-local-model-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .tts-local-model-card {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px;
+  padding: 14px 16px;
   border-radius: 18px;
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
-  background: var(--md-surface);
+  background: var(--md-surface-low);
+  color: var(--md-on-surface);
   transition:
-    background-color 180ms var(--md-ease-emphasized),
-    border-color 180ms var(--md-ease-emphasized);
+    background-color 220ms var(--md-ease-emphasized, ease),
+    border-radius 260ms var(--md-ease-spring, ease),
+    color 200ms var(--md-ease-emphasized, ease);
 }
 
 .tts-local-model-card.is-selected {
-  border-color: color-mix(in oklab, var(--md-primary) 42%, transparent);
-  background: var(--md-primary-container);
+  border-radius: 22px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--md-primary-container) 74%, var(--md-surface)) 0%,
+    color-mix(in oklab, var(--md-primary-container) 88%, var(--md-surface)) 100%
+  );
   color: var(--md-on-primary-container);
 }
 
-.tts-local-model-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.tts-local-model-foot {
+.tts-local-model-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 16px;
+  min-width: 0;
 }
 
-.tts-local-model-tags,
-.tts-local-model-actions {
-  display: inline-flex;
+.tts-local-model-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.tts-local-model-badge {
+  flex: none;
+  margin-top: 1px;
+}
+
+.tts-local-model-info {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tts-local-model-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tts-local-model-sub {
+  margin: 0;
+  color: var(--md-on-surface-variant);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.tts-local-model-dot {
+  margin: 0 5px;
+  opacity: 0.65;
+}
+
+.tts-local-model-size {
+  font-weight: 600;
+}
+
+.tts-local-model-card.is-selected .tts-local-model-sub {
+  color: color-mix(in oklab, var(--md-on-primary-container) 78%, transparent);
+}
+
+.tts-local-status-chip.is-installed {
+  background: color-mix(in oklab, var(--md-primary-container) 56%, var(--md-surface));
+  color: var(--md-on-primary-container);
+}
+
+.tts-local-model-card.is-selected .tts-mode-chip {
+  background: color-mix(in oklab, var(--md-surface) 64%, transparent);
+  color: var(--md-on-primary-container);
+}
+
+.tts-local-model-tags {
+  display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
 }
 
+.tts-local-model-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
 .tts-local-action-btn {
-  min-height: 32px;
-  padding: 0 12px;
+  min-height: 34px;
+  padding: 0 13px;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .tts-local-mirror-panel {
@@ -2988,16 +3216,24 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   }
 }
 
+.tts-voice-packs-card.is-empty {
+  padding: 14px 20px 16px;
+}
+
+.tts-voice-packs-card.is-empty .tts-surface-head {
+  margin-bottom: 10px;
+}
+
 .tts-voice-pack-empty {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  border-radius: 16px;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 14px;
   background: var(--md-surface-low);
   color: var(--md-on-surface-variant);
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.4;
 }
 
 .tts-drawer-pack-actions {
@@ -3158,11 +3394,19 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
     background: color-mix(in oklab, var(--md-primary-container) 42%, var(--md-surface-high));
   }
 
+  html:not([data-surface-material="frosted"]) .tts-local-model-card:not(.is-selected):hover {
+    background: color-mix(in oklab, var(--md-primary-container) 30%, var(--md-surface-high));
+  }
+
   html[data-surface-material="frosted"] .tts-provider-card:not(.is-selected):hover {
     background: color-mix(in oklab, var(--md-primary-container) 34%, var(--md-glass-surface-strong));
     box-shadow:
       inset 0 0 0 1px var(--md-glass-border),
       0 8px 20px color-mix(in oklab, var(--md-shadow-color-soft) 14%, transparent);
+  }
+
+  html[data-surface-material="frosted"] .tts-local-model-card:not(.is-selected):hover {
+    background: color-mix(in oklab, var(--md-primary-container) 26%, var(--md-glass-surface-strong));
   }
 
   html[data-surface-material="frosted"] .tts-provider-card.is-selected:not(.is-menu-open):hover {
@@ -3184,10 +3428,6 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   .tts-drawer-entry-row:hover {
     background: var(--md-surface-low);
   }
-
-  .tts-rate-step:hover:not(:disabled) {
-    background: var(--md-surface-high);
-  }
 }
 
 @container tts-studio (max-width: 719px) {
@@ -3203,8 +3443,23 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   }
 
   .tts-providers-card,
+  .tts-local-models-card,
   .tts-voice-packs-card {
     padding: 16px;
+  }
+
+  .tts-voice-packs-card.is-empty {
+    padding: 14px 16px;
+  }
+
+  .tts-local-model-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .tts-local-model-actions {
+    justify-content: flex-end;
   }
 }
 
@@ -3255,8 +3510,7 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   .tts-provider-avatar,
   .tts-mode-chip,
   .tts-speed-chip,
-  .tts-selected-badge,
-  .tts-rate-step {
+  .tts-selected-badge {
     transition: none;
   }
 

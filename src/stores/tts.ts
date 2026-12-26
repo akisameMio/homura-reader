@@ -23,6 +23,29 @@ import {
   formatTtsError
 } from '../services/ttsEngines.ts';
 import {
+  applyBookEntriesToAudiobookPlans,
+  buildChapterAudiobookPlan,
+  buildStableTtsChunkCacheKey,
+  resolveChapterPlaybackPlanForSegment,
+  type AudiobookChapterPlan
+} from '../services/ttsAudiobookMaker.ts';
+import {
+  checkCachedTtsKeys,
+  clearTtsDiskCache,
+  exportTtsChapterAudio,
+  exportTtsChaptersBatch,
+  getTtsDiskCacheStats,
+  listCachedBookAudioEntries,
+  readTtsDiskCacheEnabled,
+  readTtsTempCacheLimitMb,
+  setTtsBookPinned,
+  writeTtsDiskCacheEnabled,
+  writeTtsTempCacheLimitMb,
+  type TtsCacheBookEntryInfo,
+  type TtsDiskCacheStats,
+  type TtsTempCacheLimitMb
+} from '../services/ttsAudioCache.ts';
+import {
   TTS_INTER_PARAGRAPH_PAUSE_MS,
   buildChunkSequenceFrom,
   buildPlaybackChunkFrom,
@@ -115,6 +138,7 @@ import type {
   TtsBreakpoint,
   TtsEngineAdapter,
   TtsEngineEvent,
+  TtsEngineKind,
   TtsHttpPreset,
   TtsPrefetchItem,
   TtsPreviewStatus,
@@ -129,10 +153,12 @@ import type {
 import type { Book, BookMetadata, ChapterItem, ReadingProgress } from '../types.ts';
 import { useReaderStore } from './reader.ts';
 import { useShelfStore } from './shelf.ts';
+import { useUiStore } from './ui.ts';
 
 const BACKGROUND_FLUSH_INTERVAL_MS = 15_000;
 const BREAKPOINT_SAVE_DEBOUNCE_MS = 800;
 const HTTP_PREFETCH_LOOKAHEAD = 4;
+const LOCAL_QWEN3_PREFETCH_LOOKAHEAD = 6;
 const LOCAL_TTS_MAX_SEGMENT_LENGTH = 68;
 const SLEEP_DURATIONS_MS: Readonly<Record<Exclude<TtsSleepTimerMode, 'off' | 'chapter'>, number>> = {
   '15m': 15 * 60 * 1000,
@@ -206,6 +232,42 @@ export const useTtsStore = defineStore('tts', () => {
   const voicesLoading = ref(false);
   const audioCacheBytes = ref(0);
   const audioCacheEntries = ref(0);
+  const diskCacheEnabled = ref(readTtsDiskCacheEnabled());
+  const tempCacheLimitMb = ref<TtsTempCacheLimitMb>(readTtsTempCacheLimitMb());
+  const diskCacheStats = shallowRef<TtsDiskCacheStats>({
+    totalBytes: 0,
+    tempBytes: 0,
+    pinnedBytes: 0,
+    totalEntries: 0,
+    tempEntries: 0,
+    pinnedEntries: 0,
+    books: []
+  });
+
+  /* 有声书制作浮层与后台任务状态 */
+  const audiobookSheetOpen = ref(false);
+  const audiobookTargetBook = shallowRef<BookMetadata | null>(null);
+  const audiobookInitialChapter = ref<number | null>(null);
+  const audiobookChapters = shallowRef<AudiobookChapterPlan[]>([]);
+  const audiobookLoading = ref(false);
+  const audiobookError = ref('');
+  const audiobookExportingChapter = ref<number | null>(null);
+  const audiobookJob = ref<{
+    bookId: string;
+    bookTitle: string;
+    status: 'running' | 'paused' | 'done' | 'error';
+    selectedChapters: number[];
+    currentChapterIndex: number;
+    currentChapterTitle: string;
+    totalChunks: number;
+    completedChunks: number;
+    errorMessage: string;
+  } | null>(null);
+  let audiobookAbort: AbortController | null = null;
+  let audiobookPaused = false;
+  let audiobookRunToken = 0;
+  let audiobookLoadToken = 0;
+
   const bufferedAheadCount = ref(0);
   const sentenceCurrentSec = ref(0);
   const sentenceDurationSec = ref(0);
@@ -339,8 +401,20 @@ export const useTtsStore = defineStore('tts', () => {
   let utteranceSeq = 0;
   let activeUtteranceId = '';
   let activeChunk: TtsPlaybackChunk | null = null;
+  let activeChunkFromAudiobook = false;
   let chunkPauseTimer: ReturnType<typeof setTimeout> | null = null;
   let pausedByTransientFocus = false;
+  const bookCachedEntriesMap = new Map<string, TtsCacheBookEntryInfo[]>();
+
+  async function ensureBookCachedEntries(targetBookId: string, forceRefresh = false): Promise<TtsCacheBookEntryInfo[]> {
+    if (!targetBookId) return [];
+    if (!forceRefresh && bookCachedEntriesMap.has(targetBookId)) {
+      return bookCachedEntriesMap.get(targetBookId)!;
+    }
+    const list = await listCachedBookAudioEntries(targetBookId).catch(() => [] as TtsCacheBookEntryInfo[]);
+    bookCachedEntriesMap.set(targetBookId, list);
+    return list;
+  }
 
   function clearChunkPauseTimer() {
     if (chunkPauseTimer !== null) {
@@ -741,8 +815,8 @@ export const useTtsStore = defineStore('tts', () => {
     }
   }
 
-  async function ensureEngine(): Promise<TtsEngineAdapter> {
-    const desired = settings.value.engine;
+  async function ensureEngine(kindOverride?: TtsEngineKind): Promise<TtsEngineAdapter> {
+    const desired = kindOverride ?? settings.value.engine;
     if (engine && engineKind === desired) return engine;
     if (engine) {
       const old = engine;
@@ -835,12 +909,23 @@ export const useTtsStore = defineStore('tts', () => {
     return getProviderChunkOptions(activeProvider.value?.type, isChunkingEnabled());
   }
 
-  function makeChunkCacheKey(chunk: TtsPlaybackChunk): string {
-    const prov = activeProvider.value;
-    const presetKey = settings.value.engine === 'http'
-      ? `${prov?.id || activePreset.value?.id || 'none'}:${prov?.type || 'openai'}:${prov?.voice || ''}:${prov?.model || ''}:${prov?.refAudioPath || ''}:${prov?.promptLang || ''}:${prov?.stylePrompt || ''}:${prov?.consistentProsody !== false ? 1 : 0}`
-      : settings.value.voiceId;
-    return `${bookId.value}|${chunk.id}|${presetKey}|${settings.value.rate}|${settings.value.preferRubyText ? 1 : 0}`;
+  function resolvePrefetchLookahead(): number {
+    return activeProvider.value?.type === 'local-qwen3'
+      ? LOCAL_QWEN3_PREFETCH_LOOKAHEAD
+      : HTTP_PREFETCH_LOOKAHEAD;
+  }
+
+  function makeChunkCacheKey(chunk: TtsPlaybackChunk, targetBookId?: string): string {
+    return buildStableTtsChunkCacheKey({
+      bookId: targetBookId ?? bookId.value,
+      chunk,
+      provider: activeProvider.value,
+      fallbackPresetId: activePreset.value?.id,
+      voiceId: settings.value.voiceId,
+      isHttpEngine: settings.value.engine === 'http',
+      preferRubyText: settings.value.preferRubyText,
+      rate: settings.value.rate
+    });
   }
 
   function refreshBufferedAheadCount() {
@@ -849,7 +934,7 @@ export const useTtsStore = defineStore('tts', () => {
       return;
     }
     const startIdx = activeChunk ? activeChunk.endSegmentIndex + 1 : segmentIndex.value + 1;
-    const futureChunks = buildChunkSequenceFrom(currentSegments, startIdx, chapterIndex.value, HTTP_PREFETCH_LOOKAHEAD, getChunkOptions());
+    const futureChunks = buildChunkSequenceFrom(currentSegments, startIdx, chapterIndex.value, resolvePrefetchLookahead(), getChunkOptions());
     let count = 0;
     for (const chunk of futureChunks) {
       const key = makeChunkCacheKey(chunk);
@@ -862,67 +947,149 @@ export const useTtsStore = defineStore('tts', () => {
   function refreshAudioCacheStats() {
     const stats = engine?.getCacheStats?.() ?? { entries: 0, bytes: 0 };
     audioCacheEntries.value = stats.entries;
-    audioCacheBytes.value = stats.bytes;
+    audioCacheBytes.value = diskCacheStats.value.totalBytes || stats.bytes;
     refreshBufferedAheadCount();
+    void getTtsDiskCacheStats().then(next => {
+      if (disposed) return;
+      diskCacheStats.value = next;
+      audioCacheBytes.value = next.totalBytes > 0 ? next.totalBytes : (engine?.getCacheStats?.().bytes ?? 0);
+    }).catch(() => {});
   }
 
-  function clearAudioCache() {
-    engine?.cancelPrefetches?.();
-    engine?.clearCache?.();
+  function setDiskCacheEnabled(enabled: boolean) {
+    diskCacheEnabled.value = writeTtsDiskCacheEnabled(enabled);
+  }
+
+  async function setTempCacheLimitMb(mb: TtsTempCacheLimitMb) {
+    tempCacheLimitMb.value = writeTtsTempCacheLimitMb(mb);
+    // 重新触发一次非 pinned 淘汰（用当前已有 pinned 书籍列表刷新状态）
+    const current = await getTtsDiskCacheStats();
+    diskCacheStats.value = current;
+    const firstPinned = current.books.find(b => !b.pinned);
+    if (firstPinned && current.tempBytes > tempCacheLimitMb.value * 1024 * 1024) {
+      diskCacheStats.value = await setTtsBookPinned(firstPinned.bookId, firstPinned.bookTitle, false);
+    }
+    audioCacheBytes.value = diskCacheStats.value.totalBytes;
+  }
+
+  async function clearAudioCache(mode: 'temp' | 'book' | 'all' = 'all', targetBookId?: string) {
+    if (mode === 'all' || (mode === 'book' && targetBookId && targetBookId === bookId.value)) {
+      engine?.cancelPrefetches?.();
+      engine?.clearCache?.();
+    }
+    if (mode === 'all' || (mode === 'book' && targetBookId && audiobookJob.value?.bookId === targetBookId)) {
+      cancelAudiobookBuild();
+    }
+    if (mode === 'all') {
+      bookCachedEntriesMap.clear();
+    } else if (mode === 'book' && targetBookId) {
+      bookCachedEntriesMap.delete(targetBookId);
+    } else if (mode === 'temp') {
+      bookCachedEntriesMap.clear();
+    }
+    const next = await clearTtsDiskCache(mode, targetBookId).catch(() => null);
+    if (next) {
+      diskCacheStats.value = next;
+      audioCacheBytes.value = next.totalBytes;
+    }
     refreshAudioCacheStats();
+    if (audiobookTargetBook.value && audiobookChapters.value.length > 0) {
+      await refreshAudiobookPlanCompletion();
+    }
   }
 
   async function fetchRemoteVoices(target: TtsProvider): Promise<TtsVoiceInfo[]> {
     return fetchProviderRemoteVoices(target);
   }
 
-  function buildLookaheadPrefetchItems(cIdx: number, afterSegmentIdx: number): TtsPrefetchItem[] {
+  function buildLookaheadPrefetchItems(
+    cIdx: number,
+    afterSegmentIdx: number,
+    options: { audiobookMode?: boolean } = {}
+  ): TtsPrefetchItem[] {
     const items: TtsPrefetchItem[] = [];
     const chunkOptions = getChunkOptions();
     const useContext = isChunkingEnabled();
-    const toPrefetchItem = (segs: TtsSegment[], chunk: TtsPlaybackChunk): TtsPrefetchItem => {
+    const bookEntries = bookCachedEntriesMap.get(bookId.value) || [];
+    const prov = activeProvider.value?.type !== 'system' ? activeProvider.value : null;
+    const audiobookMode = options.audiobookMode === true;
+
+    const toPrefetchItem = (
+      segs: TtsSegment[],
+      chunk: TtsPlaybackChunk,
+      meta: { cacheKey: string; cacheKeyHash?: string; builtRate?: number; cacheOnly?: boolean }
+    ): TtsPrefetchItem => {
       const ctx = useContext ? extractContextWindow(segs, chunk.startSegmentIndex, chunk.endSegmentIndex) : undefined;
       return {
-        cacheKey: makeChunkCacheKey(chunk),
+        cacheKey: meta.cacheKey,
+        ...(meta.cacheKeyHash ? { cacheKeyHash: meta.cacheKeyHash } : {}),
+        ...(meta.builtRate ? { builtRate: meta.builtRate } : {}),
+        ...(meta.cacheOnly ? { cacheOnly: true } : {}),
         text: chunk.text,
+        bookId: bookId.value,
+        bookTitle: bookTitle.value,
+        chapterIndex: chunk.chapterIndex,
+        chunkId: chunk.id,
         ...(ctx?.previousText ? { previousText: ctx.previousText } : {}),
         ...(ctx?.nextText ? { nextText: ctx.nextText } : {}),
         ...(useContext ? { speechMix: chunk.speechMix, roleSpans: chunk.roleSpans } : {})
       };
     };
 
-    const currentChapterChunks = buildChunkSequenceFrom(
-      currentSegments,
-      afterSegmentIdx + 1,
-      cIdx,
-      HTTP_PREFETCH_LOOKAHEAD,
-      chunkOptions
-    );
-    for (const chunk of currentChapterChunks) {
-      items.push(toPrefetchItem(currentSegments, chunk));
-    }
+    const lookahead = resolvePrefetchLookahead();
+    const pushFromChapter = (segs: TtsSegment[], targetChapIdx: number, startSeg: number): boolean => {
+      let cursor = startSeg;
+      while (items.length < lookahead && cursor < segs.length) {
+        const resolved = resolveChapterPlaybackPlanForSegment({
+          bookId: bookId.value,
+          chapterIndex: targetChapIdx,
+          segmentIndex: cursor,
+          segments: segs,
+          currentChunkOptions: chunkOptions,
+          currentProvider: prov,
+          currentRate: settings.value.rate,
+          fallbackPresetId: activePreset.value?.id,
+          voiceId: settings.value.voiceId,
+          preferRubyText: settings.value.preferRubyText,
+          isHttpEngine: settings.value.engine === 'http',
+          bookEntries
+        });
+        if (!resolved) break;
+        // 播放已制作有声书期间禁止预缓冲触发未制作章节或块的实时合成（Q2=A）
+        if (audiobookMode && !resolved.hitAudiobook) {
+          return false;
+        }
+        items.push(toPrefetchItem(segs, resolved.chunk, {
+          cacheKey: resolved.cacheKey,
+          cacheKeyHash: resolved.cacheKeyHash,
+          builtRate: resolved.builtRate,
+          cacheOnly: resolved.hitAudiobook
+        }));
+        cursor = resolved.chunk.endSegmentIndex + 1;
+      }
+      return true;
+    };
 
-    if (items.length < HTTP_PREFETCH_LOOKAHEAD && sleepTimerMode.value !== 'chapter') {
+    const canContinue = pushFromChapter(currentSegments, cIdx, afterSegmentIdx + 1);
+    if (canContinue && items.length < lookahead && sleepTimerMode.value !== 'chapter') {
       const nextChap = cIdx + 1;
       if (nextChap < cachedChapters.length && !cachedChapters[nextChap].chmLazy) {
         const nextSegs = extractSegmentsForChapter(nextChap);
-        const remain = HTTP_PREFETCH_LOOKAHEAD - items.length;
-        const nextChunks = buildChunkSequenceFrom(nextSegs, 0, nextChap, remain, chunkOptions);
-        for (const chunk of nextChunks) {
-          items.push(toPrefetchItem(nextSegs, chunk));
-        }
+        pushFromChapter(nextSegs, nextChap, 0);
       }
     }
     return items;
   }
 
-  function schedulePrefetchWindow(cIdx: number, sIdx: number) {
-    if (settings.value.engine !== 'http' || !engine) return;
+  function schedulePrefetchWindow(cIdx: number, sIdx: number, options: { audiobookMode?: boolean } = {}) {
+    if (!engine) return;
+    const audiobookMode = options.audiobookMode === true;
+    if (!audiobookMode && settings.value.engine !== 'http') return;
     const preset = activePreset.value;
     const prov = activeProvider.value?.type !== 'system' ? activeProvider.value : null;
-    if (!preset && !prov) return;
+    if (!audiobookMode && !preset && !prov) return;
 
-    const items = buildLookaheadPrefetchItems(cIdx, sIdx);
+    const items = buildLookaheadPrefetchItems(cIdx, sIdx, options);
     if (!items.length) return;
 
     if (engine.prefetchBatch) {
@@ -932,7 +1099,7 @@ export const useTtsStore = defineStore('tts', () => {
       return;
     }
 
-    if (engine.prefetch) {
+    if (!audiobookMode && engine.prefetch) {
       void engine.prefetch(items[0].cacheKey, items[0].text, settings.value, preset, prov).finally(() => {
         refreshAudioCacheStats();
       });
@@ -955,10 +1122,6 @@ export const useTtsStore = defineStore('tts', () => {
     const seg = currentSegments[segmentIndex.value];
     if (!seg || token !== playbackToken || disposed) return;
 
-    const chunk = buildPlaybackChunkFrom(currentSegments, segmentIndex.value, chapterIndex.value, getChunkOptions());
-    if (!chunk) return;
-    activeChunk = chunk;
-
     currentText.value = seg.text;
     sentenceCurrentSec.value = 0;
     sentenceDurationSec.value = 0;
@@ -975,26 +1138,61 @@ export const useTtsStore = defineStore('tts', () => {
         await credentialsReady;
         if (token !== playbackToken || disposed) return;
       }
-      const activeEngine = await ensureEngine();
+      const bookEntries = await ensureBookCachedEntries(bookId.value);
+      if (token !== playbackToken || disposed) return;
+
+      const prov = activeProvider.value?.type !== 'system' ? activeProvider.value : null;
+      const resolved = resolveChapterPlaybackPlanForSegment({
+        bookId: bookId.value,
+        chapterIndex: chapterIndex.value,
+        segmentIndex: segmentIndex.value,
+        segments: currentSegments,
+        currentChunkOptions: getChunkOptions(),
+        currentProvider: prov,
+        currentRate: settings.value.rate,
+        fallbackPresetId: activePreset.value?.id,
+        voiceId: settings.value.voiceId,
+        preferRubyText: settings.value.preferRubyText,
+        isHttpEngine: settings.value.engine === 'http',
+        bookEntries
+      });
+      if (!resolved) return;
+
+      const chunk = resolved.chunk;
+      activeChunk = chunk;
+      activeChunkFromAudiobook = resolved.hitAudiobook;
+
+      const targetEngineKind: TtsEngineKind = resolved.hitAudiobook ? 'http' : settings.value.engine;
+      const activeEngine = await ensureEngine(targetEngineKind);
       if (token !== playbackToken || disposed) return;
       syncMetadata();
-      const cacheKey = makeChunkCacheKey(chunk);
+
+      const cacheKey = resolved.hitAudiobook
+        ? resolved.cacheKey
+        : makeChunkCacheKey(chunk);
       const useContext = isChunkingEnabled();
       const context = useContext
         ? extractContextWindow(currentSegments, chunk.startSegmentIndex, chunk.endSegmentIndex)
         : undefined;
       const alreadyCached = Boolean(activeEngine.hasCached?.(cacheKey));
-      // 仅当当前块已命中预缓冲时提前续推前瞻窗口；未命中时先保证当前块第一时间合成播放
-      if (alreadyCached) {
-        schedulePrefetchWindow(chapterIndex.value, chunk.endSegmentIndex);
+      if (alreadyCached || resolved.hitAudiobook) {
+        schedulePrefetchWindow(chapterIndex.value, chunk.endSegmentIndex, { audiobookMode: resolved.hitAudiobook });
       }
       await activeEngine.speak({
         utteranceId: uttId,
         text: chunk.text,
         settings: settings.value,
         preset: activePreset.value,
-        provider: activeProvider.value?.type !== 'system' ? activeProvider.value : null,
+        provider: prov,
         cacheKey,
+        ...(resolved.cacheKeyHash ? { cacheKeyHash: resolved.cacheKeyHash } : {}),
+        ...(resolved.hitAudiobook ? { cacheOnly: true, builtRate: resolved.builtRate } : {}),
+        ...(resolved.initialSeekRatio > 0 ? { initialSeekRatio: resolved.initialSeekRatio } : {}),
+        bookId: bookId.value,
+        bookTitle: bookTitle.value,
+        chapterIndex: chapterIndex.value,
+        chunkId: chunk.id,
+        persistCache: diskCacheEnabled.value,
         ...(context?.previousText ? { previousText: context.previousText } : {}),
         ...(context?.nextText ? { nextText: context.nextText } : {}),
         ...(useContext ? { speechMix: chunk.speechMix, roleSpans: chunk.roleSpans } : {}),
@@ -1008,8 +1206,8 @@ export const useTtsStore = defineStore('tts', () => {
         effectiveVolume: currentEffectiveVolume()
       });
       if (token !== playbackToken || disposed) return;
-      if (!alreadyCached) {
-        schedulePrefetchWindow(chapterIndex.value, chunk.endSegmentIndex);
+      if (!alreadyCached && !resolved.hitAudiobook) {
+        schedulePrefetchWindow(chapterIndex.value, chunk.endSegmentIndex, { audiobookMode: false });
       }
       refreshAudioCacheStats();
       if (status.value === 'loading') {
@@ -1152,7 +1350,8 @@ export const useTtsStore = defineStore('tts', () => {
 
     if (!opts.forceStartHere && !opts.textPrefix) {
       const bp = getTtsBreakpoint(book.id);
-      if (bp && bp.chapterIndex >= 0 && bp.chapterIndex < cachedChapters.length) {
+      // 仅当旧断点与当前阅读页属于同一章时才恢复句内断点，切章后优先从当前章开头播（Q3=A）
+      if (bp && bp.chapterIndex === readerChapter && bp.chapterIndex < cachedChapters.length) {
         targetChapter = bp.chapterIndex;
         await ensureChapterLoaded(targetChapter);
         const segs = extractSegmentsForChapter(targetChapter);
@@ -1196,6 +1395,7 @@ export const useTtsStore = defineStore('tts', () => {
     playbackToken++;
     stopProgressTicker(true);
     persistBreakpointNow();
+    engine?.cancelPrefetches?.();
     if (status.value === 'idle') return;
     status.value = 'paused';
     await engine?.pause().catch(() => {});
@@ -1212,6 +1412,9 @@ export const useTtsStore = defineStore('tts', () => {
         startProgressTicker();
         syncAndroidPlaybackState('playing');
         await engine.resume();
+        schedulePrefetchWindow(chapterIndex.value, activeChunk ? activeChunk.endSegmentIndex : segmentIndex.value, {
+          audiobookMode: activeChunkFromAudiobook
+        });
         return;
       } catch {
         // 无缓存音频时重播当前句
@@ -1240,6 +1443,7 @@ export const useTtsStore = defineStore('tts', () => {
     playbackToken++;
     activeUtteranceId = '';
     activeChunk = null;
+    activeChunkFromAudiobook = false;
     resetPreviewState();
     pausedByTransientFocus = false;
     ducked = false;
@@ -1538,7 +1742,7 @@ export const useTtsStore = defineStore('tts', () => {
     const shouldActivate = options.activate === true || normalized.id === activeProviderId.value;
     if (shouldActivate) {
       if (prev && (prev.stylePrompt !== normalized.stylePrompt || prev.consistentProsody !== normalized.consistentProsody)) {
-        clearAudioCache();
+        clearAudioCache('temp');
       }
       await selectProvider(normalized.id);
     }
@@ -1642,6 +1846,18 @@ export const useTtsStore = defineStore('tts', () => {
       currentText.value = currentSegments[segmentIndex.value]?.text || '';
     }
 
+    const onlyRateChanged = prevRate !== settings.value.rate
+      && prevEngine === settings.value.engine
+      && prevRuby === settings.value.preferRubyText
+      && prevPitch === settings.value.pitch
+      && prevVoice === settings.value.voiceId
+      && prevPreset === settings.value.activePresetId
+      && prevProviderId === nextProviderId;
+    if (onlyRateChanged && (status.value === 'playing' || status.value === 'loading') && engine?.setPlaybackRate && (activeChunkFromAudiobook || activeProvider.value?.type === 'local-qwen3' || activeProvider.value?.type === 'google-translate')) {
+      engine.setPlaybackRate(settings.value.rate);
+      return;
+    }
+
     const needRespeak = (status.value === 'playing' || status.value === 'loading') && (
       prevEngine !== settings.value.engine
       || prevRuby !== settings.value.preferRubyText
@@ -1652,6 +1868,10 @@ export const useTtsStore = defineStore('tts', () => {
       || prevProviderId !== nextProviderId
     );
     if (needRespeak && bookId.value) {
+      if (activeChunkFromAudiobook && !onlyRateChanged) {
+        // 正在播已制作有声书时，仅切换提供商不打断且不触发重合成（Q1=A）
+        return;
+      }
       const token = ++playbackToken;
       await speakCurrentSegment(token);
     }
@@ -1916,20 +2136,409 @@ export const useTtsStore = defineStore('tts', () => {
 
   const stopLifecycleListener = onBookLifecycle(event => {
     if (event.type === 'shelf-cleared') {
+      bookCachedEntriesMap.clear();
       clearTtsBreakpoints();
+      cancelAudiobookBuild();
+      void clearTtsDiskCache('all').then(next => {
+        if (!disposed) {
+          diskCacheStats.value = next;
+          audioCacheBytes.value = next.totalBytes;
+        }
+      }).catch(() => {});
       void stop({ saveBreakpoint: false });
       return;
     }
     if ((event.type === 'book-deleted' || event.type === 'source-changed') && event.bookId) {
+      bookCachedEntriesMap.delete(event.bookId);
       if (event.type === 'book-deleted') deleteTtsBreakpoint(event.bookId);
+      if (audiobookJob.value?.bookId === event.bookId) cancelAudiobookBuild();
+      void clearTtsDiskCache('book', event.bookId).then(next => {
+        if (!disposed) {
+          diskCacheStats.value = next;
+          audioCacheBytes.value = next.totalBytes;
+        }
+      }).catch(() => {});
       if (event.bookId === bookId.value) {
         void stop({ saveBreakpoint: event.type !== 'book-deleted' });
       }
     }
   });
 
+  /* --------------------------------------------------------------------------
+     有声书制作（批量章节合成 · 断点续传 · 受保护落盘 · 章节导出）
+     ------------------------------------------------------------------------ */
+
+  async function refreshAudiobookPlanCompletion(expectedBookId?: string, loadToken?: number) {
+    const plans = audiobookChapters.value;
+    if (!plans.length) return;
+    const targetId = audiobookTargetBook.value?.id || '';
+    if (expectedBookId && targetId !== expectedBookId) return;
+    const allKeys: string[] = [];
+    for (const p of plans) {
+      for (const item of p.items) allKeys.push(item.cacheKey);
+    }
+    const [found, entries] = await Promise.all([
+      checkCachedTtsKeys(allKeys),
+      targetId ? ensureBookCachedEntries(targetId, true) : Promise.resolve([] as TtsCacheBookEntryInfo[])
+    ]);
+    if (disposed) return;
+    if (loadToken !== undefined && loadToken !== audiobookLoadToken) return;
+    if (audiobookTargetBook.value?.id !== targetId) return;
+    if (audiobookChapters.value !== plans) return;
+    const currentProvId = activeProvider.value?.type !== 'system' ? activeProvider.value?.id : null;
+    audiobookChapters.value = applyBookEntriesToAudiobookPlans(plans, found, entries, currentProvId);
+  }
+
+  async function loadAudiobookPlansForBook(meta: BookMetadata) {
+    const loadToken = ++audiobookLoadToken;
+    audiobookLoading.value = true;
+    audiobookError.value = '';
+    try {
+      const reader = useReaderStore();
+      let chapters: ChapterItem[] = [];
+      let tempBook: Book | null = null;
+      try {
+        if (reader.currentBook?.id === meta.id && Array.isArray(reader.currentBook.chapters) && reader.currentBook.chapters.length > 0) {
+          chapters = reader.currentBook.chapters;
+        } else {
+          tempBook = await readStoredBook(meta);
+          if (tempBook?.chapters) {
+            chapters = tempBook.chapters;
+          }
+        }
+        if (loadToken !== audiobookLoadToken || audiobookTargetBook.value?.id !== meta.id || disposed) return;
+        const chunkOptions = getChunkOptions();
+        const useContext = isChunkingEnabled();
+        const prov = activeProvider.value?.type !== 'system' ? activeProvider.value : null;
+        const plans: AudiobookChapterPlan[] = [];
+        for (let i = 0; i < chapters.length; i++) {
+          const ch = chapters[i];
+          const html = String(ch?.shadowHtml ?? ch?.htmlContent ?? ch?.html ?? '');
+          const segs = html
+            ? extractChapterSegments(html, i, {
+              preferRubyText: settings.value.preferRubyText,
+              maxSegmentLength: resolveMaxSegmentLength(prov)
+            })
+            : [];
+          if (segs.length === 0) continue;
+          plans.push(buildChapterAudiobookPlan({
+            bookId: meta.id,
+            chapterIndex: i,
+            chapterTitle: String(ch?.title || `第 ${i + 1} 章`),
+            segments: segs,
+            provider: prov,
+            fallbackPresetId: activePreset.value?.id,
+            preferRubyText: settings.value.preferRubyText,
+            rate: settings.value.rate,
+            chunkOptions,
+            useContext
+          }));
+        }
+        audiobookChapters.value = plans;
+        await refreshAudiobookPlanCompletion(meta.id, loadToken);
+      } finally {
+        if (tempBook) {
+          await releaseReadingResources(tempBook).catch(() => {});
+        }
+      }
+    } catch (err) {
+      if (loadToken === audiobookLoadToken && audiobookTargetBook.value?.id === meta.id) {
+        audiobookError.value = formatTtsError(err);
+      }
+    } finally {
+      if (loadToken === audiobookLoadToken) {
+        audiobookLoading.value = false;
+      }
+    }
+  }
+
+  async function openAudiobookMaker(
+    meta?: BookMetadata | null,
+    initialChapterIdx?: number | null,
+    options: { openSheet?: boolean } = {}
+  ) {
+    const target = meta ?? cachedBookMeta ?? (() => {
+      const reader = useReaderStore();
+      if (!reader.currentBook) return null;
+      return {
+        id: reader.currentBook.id,
+        title: reader.currentBook.title,
+        type: reader.currentBook.type,
+        format: reader.currentBook.format,
+        author: reader.currentBook.author
+      } as BookMetadata;
+    })();
+    if (!target || target.type === 'manga') return;
+    audiobookTargetBook.value = target;
+    audiobookInitialChapter.value = typeof initialChapterIdx === 'number' && initialChapterIdx >= 0
+      ? initialChapterIdx
+      : (bookId.value === target.id ? chapterIndex.value : resolveReaderStartChapter());
+    audiobookSheetOpen.value = options.openSheet !== false;
+    await loadAudiobookPlansForBook(target);
+  }
+
+  function closeAudiobookMaker() {
+    audiobookSheetOpen.value = false;
+  }
+
+  function pauseAudiobookBuild() {
+    if (!audiobookJob.value || audiobookJob.value.status !== 'running') return;
+    audiobookPaused = true;
+    audiobookAbort?.abort();
+    audiobookAbort = null;
+    audiobookJob.value = { ...audiobookJob.value, status: 'paused' };
+  }
+
+  function cancelAudiobookBuild() {
+    audiobookRunToken++;
+    audiobookPaused = false;
+    audiobookAbort?.abort();
+    audiobookAbort = null;
+    audiobookJob.value = null;
+  }
+
+  async function runAudiobookLoop(
+    runToken: number,
+    targetBook: BookMetadata,
+    chapterIndices: number[]
+  ) {
+    await credentialsReady;
+    if (runToken !== audiobookRunToken || disposed) return;
+
+    const buildSettings = { ...settings.value };
+    const prov = activeProvider.value?.type !== 'system' ? activeProvider.value : null;
+    const preset = activePreset.value;
+    if (!prov && !preset) {
+      if (audiobookTargetBook.value?.id === targetBook.id) {
+        audiobookError.value = '请先选择本地离线或云端语音提供商';
+      }
+      return;
+    }
+    const activeEngine = await ensureEngine();
+    if (runToken !== audiobookRunToken || disposed) return;
+    if (!activeEngine.synthesizeChunkForCache) {
+      if (audiobookTargetBook.value?.id === targetBook.id) {
+        audiobookError.value = '当前语音引擎不支持离线有声书合成';
+      }
+      return;
+    }
+
+    const plansMap = new Map(audiobookChapters.value.map(p => [p.chapterIndex, p]));
+    const selectedPlans = chapterIndices
+      .map(idx => plansMap.get(idx))
+      .filter((p): p is AudiobookChapterPlan => Boolean(p && p.totalChunks > 0));
+    if (!selectedPlans.length) {
+      if (audiobookTargetBook.value?.id === targetBook.id) {
+        audiobookError.value = '请先勾选至少一个包含正文的章节';
+      }
+      return;
+    }
+
+    const targetBookTitle = targetBook.title || targetBook.id;
+    await setTtsBookPinned(targetBook.id, targetBookTitle, true).catch(() => null);
+    if (runToken !== audiobookRunToken || disposed) return;
+    if (audiobookTargetBook.value?.id === targetBook.id) {
+      await refreshAudiobookPlanCompletion(targetBook.id);
+      if (runToken !== audiobookRunToken || disposed) return;
+    }
+    const totalChunks = selectedPlans.reduce((sum, p) => sum + p.totalChunks, 0);
+    const allSelectedKeys = selectedPlans.flatMap(p => p.items.map(it => it.cacheKey));
+    const initialExactFound = await checkCachedTtsKeys(allSelectedKeys);
+    if (runToken !== audiobookRunToken || disposed) return;
+    let completedChunks = allSelectedKeys.reduce((sum, k) => sum + (initialExactFound.has(k) ? 1 : 0), 0);
+
+    audiobookPaused = false;
+    if (audiobookTargetBook.value?.id === targetBook.id) {
+      audiobookError.value = '';
+    }
+    audiobookJob.value = {
+      bookId: targetBook.id,
+      bookTitle: targetBookTitle,
+      status: 'running',
+      selectedChapters: selectedPlans.map(p => p.chapterIndex),
+      currentChapterIndex: selectedPlans[0].chapterIndex,
+      currentChapterTitle: selectedPlans[0].title,
+      totalChunks,
+      completedChunks,
+      errorMessage: ''
+    };
+
+    try {
+      for (const plan of selectedPlans) {
+        if (runToken !== audiobookRunToken || audiobookPaused || disposed) return;
+        const existing = await checkCachedTtsKeys(plan.items.map(it => it.cacheKey));
+        audiobookJob.value = audiobookJob.value
+          ? { ...audiobookJob.value, currentChapterIndex: plan.chapterIndex, currentChapterTitle: plan.title }
+          : null;
+
+        for (const item of plan.items) {
+          if (runToken !== audiobookRunToken || audiobookPaused || disposed) return;
+          if (existing.has(item.cacheKey)) continue;
+
+          // 实时听书合成期间主动礼让，避免抢占本地 Qwen3-TTS 单槽位
+          while (status.value === 'loading' && runToken === audiobookRunToken && !audiobookPaused && !disposed) {
+            await new Promise(resolve => setTimeout(resolve, 400));
+          }
+          if (runToken !== audiobookRunToken || audiobookPaused || disposed) return;
+
+          const controller = new AbortController();
+          audiobookAbort = controller;
+          try {
+            await activeEngine.synthesizeChunkForCache({
+              cacheKey: item.cacheKey,
+              text: item.chunk.text,
+              bookId: targetBook.id,
+              bookTitle: targetBookTitle,
+              chapterIndex: plan.chapterIndex,
+              chunkId: item.chunk.id,
+              settings: buildSettings,
+              preset,
+              provider: prov,
+              context: (item.previousText || item.nextText || item.chunk.speechMix)
+                ? {
+                  previousText: item.previousText,
+                  nextText: item.nextText,
+                  speechMix: item.chunk.speechMix,
+                  roleSpans: item.chunk.roleSpans
+                }
+                : undefined,
+              pinned: true,
+              signal: controller.signal
+            });
+          } catch (err) {
+            if (audiobookPaused || runToken !== audiobookRunToken || (err instanceof DOMException && err.name === 'AbortError')) {
+              return;
+            }
+            throw err;
+          } finally {
+            if (audiobookAbort === controller) audiobookAbort = null;
+          }
+
+          existing.add(item.cacheKey);
+          completedChunks++;
+          if (audiobookTargetBook.value?.id === targetBook.id) {
+            audiobookChapters.value = audiobookChapters.value.map(p => (
+              p.chapterIndex === plan.chapterIndex
+                ? { ...p, cachedChunks: existing.size, completed: existing.size >= p.totalChunks }
+                : p
+            ));
+          }
+          if (audiobookJob.value) {
+            audiobookJob.value = { ...audiobookJob.value, completedChunks };
+          }
+        }
+        await ensureBookCachedEntries(targetBook.id, true);
+      }
+
+      if (runToken === audiobookRunToken && !audiobookPaused) {
+        if (audiobookJob.value) {
+          audiobookJob.value = { ...audiobookJob.value, status: 'done', completedChunks: totalChunks };
+        }
+        await ensureBookCachedEntries(targetBook.id, true);
+        if (audiobookTargetBook.value?.id === targetBook.id) {
+          await refreshAudiobookPlanCompletion(targetBook.id);
+        }
+        refreshAudioCacheStats();
+      }
+    } catch (err) {
+      if (runToken !== audiobookRunToken || audiobookPaused || disposed) return;
+      const msg = formatTtsError(err);
+      if (audiobookTargetBook.value?.id === targetBook.id) {
+        audiobookError.value = msg;
+      }
+      if (audiobookJob.value) {
+        audiobookJob.value = { ...audiobookJob.value, status: 'error', errorMessage: msg };
+      }
+    }
+  }
+
+  async function startAudiobookBuild(chapterIndices: number[]) {
+    const target = audiobookTargetBook.value;
+    if (!target) return;
+    if (audiobookJob.value?.status === 'running') {
+      cancelAudiobookBuild();
+    }
+    const token = ++audiobookRunToken;
+    await runAudiobookLoop(token, target, chapterIndices);
+  }
+
+  async function resumeAudiobookBuild() {
+    const job = audiobookJob.value;
+    const target = audiobookTargetBook.value;
+    if (!job || !target || job.bookId !== target.id) return;
+    const token = ++audiobookRunToken;
+    await runAudiobookLoop(token, target, job.selectedChapters);
+  }
+
+  async function playAudiobookChapter(meta: BookMetadata, targetChapterIndex: number) {
+    const reader = useReaderStore();
+    const ui = useUiStore();
+    audiobookSheetOpen.value = false;
+    ui.closeTts();
+    if (reader.currentBook?.id !== meta.id) {
+      await reader.openBook(meta.id);
+    }
+    if (reader.currentBook?.id === meta.id) {
+      await ensureBookCachedEntries(meta.id, true);
+      await reader.jumpToOutlineEntry(targetChapterIndex);
+      await startFromReader({ chapterIndex: targetChapterIndex, forceStartHere: true });
+    }
+  }
+
+  async function exportAudiobookChapter(targetChapterIndex: number) {
+    const target = audiobookTargetBook.value;
+    const plan = audiobookChapters.value.find(p => p.chapterIndex === targetChapterIndex);
+    if (!target || !plan || (!plan.completed && !plan.playableFromCache)) return null;
+    audiobookExportingChapter.value = targetChapterIndex;
+    audiobookError.value = '';
+    try {
+      const exportItems = plan.resolvedExportItems?.length
+        ? plan.resolvedExportItems
+        : plan.items.map(it => ({ cacheKey: it.cacheKey, pauseBefore: it.pauseBefore }));
+      return await exportTtsChapterAudio({
+        bookTitle: target.title || target.id,
+        chapterTitle: plan.title,
+        chapterIndex: plan.chapterIndex,
+        items: exportItems
+      });
+    } catch (err) {
+      audiobookError.value = formatTtsError(err);
+      return null;
+    } finally {
+      audiobookExportingChapter.value = null;
+    }
+  }
+
+  async function exportAudiobookChaptersBatch(chapterIndices: number[]) {
+    const target = audiobookTargetBook.value;
+    if (!target) return null;
+    const ready = audiobookChapters.value.filter(
+      p => chapterIndices.includes(p.chapterIndex) && (p.completed || p.playableFromCache)
+    );
+    if (!ready.length) return null;
+    audiobookError.value = '';
+    try {
+      const targetTitle = target.title || target.id;
+      return await exportTtsChaptersBatch({
+        bookTitle: targetTitle,
+        chapters: ready.map(plan => ({
+          bookTitle: targetTitle,
+          chapterTitle: plan.title,
+          chapterIndex: plan.chapterIndex,
+          items: plan.resolvedExportItems?.length
+            ? plan.resolvedExportItems
+            : plan.items.map(it => ({ cacheKey: it.cacheKey, pauseBefore: it.pauseBefore }))
+        }))
+      });
+    } catch (err) {
+      audiobookError.value = formatTtsError(err);
+      return null;
+    }
+  }
+
   onScopeDispose(() => {
     disposed = true;
+    cancelAudiobookBuild();
     if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
       window.removeEventListener('storage', handleStorageChange);
     }
@@ -1993,6 +2602,17 @@ export const useTtsStore = defineStore('tts', () => {
     voicesLoading,
     audioCacheBytes,
     audioCacheEntries,
+    diskCacheEnabled,
+    tempCacheLimitMb,
+    diskCacheStats,
+    audiobookSheetOpen,
+    audiobookTargetBook,
+    audiobookInitialChapter,
+    audiobookChapters,
+    audiobookLoading,
+    audiobookError,
+    audiobookExportingChapter,
+    audiobookJob,
     bufferedAheadCount,
     sentenceCurrentSec,
     sentenceDurationSec,
@@ -2037,7 +2657,19 @@ export const useTtsStore = defineStore('tts', () => {
     refreshVoices,
     fetchRemoteVoices,
     refreshAudioCacheStats,
+    setDiskCacheEnabled,
+    setTempCacheLimitMb,
     clearAudioCache,
+    openAudiobookMaker,
+    closeAudiobookMaker,
+    refreshAudiobookPlanCompletion,
+    startAudiobookBuild,
+    pauseAudiobookBuild,
+    resumeAudiobookBuild,
+    cancelAudiobookBuild,
+    playAudiobookChapter,
+    exportAudiobookChapter,
+    exportAudiobookChaptersBatch,
     previewProvider,
     previewVoice,
     stopPreview,

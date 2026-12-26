@@ -51,7 +51,7 @@
               tone="primary"
             />
             <div class="reader-toc-summary-copy">
-              <h3 :title="reader.currentBook?.title">{{ reader.currentBook?.title }}</h3>
+              <h3>{{ reader.currentBook?.title }}</h3>
               <p>{{ tocSubtitle }}</p>
             </div>
           </div>
@@ -93,7 +93,7 @@
             tone="primary"
           />
           <div class="reader-toc-summary-copy">
-            <h3 :title="reader.currentBook?.title">{{ reader.currentBook?.title }}</h3>
+            <h3>{{ reader.currentBook?.title }}</h3>
             <p>{{ tocSubtitle }}</p>
           </div>
         </div>
@@ -157,7 +157,7 @@
             >
               <span class="reader-bookmark-head">
                 <MdIcon name="bookmark" :filled="true" :size="16" class="reader-bookmark-icon" />
-                <span class="reader-bookmark-chapter-text" :title="item.chapterTitle">{{ item.chapterTitle }}</span>
+                <span class="reader-bookmark-chapter-text">{{ item.chapterTitle }}</span>
               </span>
               <span
                 v-if="item.excerpt"
@@ -180,7 +180,6 @@
             <button
               type="button"
               class="reader-bookmark-delete reader-bookmark-btn is-delete"
-              :title="t('删除')"
               :aria-label="t('删除')"
               @click.stop="removeBookmarkItem(item.id)"
             >
@@ -222,7 +221,7 @@
             tone="secondary"
           />
           <div class="reader-toc-summary-copy">
-            <h3 :title="reader.currentCollection.title">{{ reader.currentCollection.title }}</h3>
+            <h3>{{ reader.currentCollection.title }}</h3>
             <p>{{ t('{0} 本 · 按合集顺序阅读', { 0: reader.collectionBooks.length }) }}</p>
           </div>
         </div>
@@ -235,7 +234,6 @@
               :aria-current="book.id === reader.currentBook?.id ? 'true' : undefined"
               :aria-label="t('打开合集书本：{0}{1}', { 0: book.title, 1: book.id === reader.currentBook?.id ? t('，正在阅读') : '' })"
               :disabled="reader.openingBook"
-              :title="book.title"
               @click="openBook(book.id)"
             >
               <span class="md-drawer-item-index" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
@@ -879,7 +877,7 @@ function removeBookmarkItem(id: string) {
 }
 :global(.md-mobile-sheet-body.reader-toc-scroll:last-child) {
   padding-inline: 16px;
-  padding-bottom: max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  padding-bottom: max(calc(var(--md-sheet-footer-height, 28px) + 12px), var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 .reader-toc-root-wrap {
   position: relative;
@@ -1235,7 +1233,7 @@ html[data-surface-material="frosted"] .reader-bookmark-paper.is-paper-settings {
   }
   :global(.md-mobile-sheet-body.reader-toc-scroll:last-child) {
     padding-inline: 14px;
-    padding-bottom: max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+    padding-bottom: max(calc(var(--md-sheet-footer-height, 28px) + 12px), var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
   }
   .reader-toc-root-wrap { --toc-rail-step: 18px; }
   .reader-toc-summary { gap: 9px; padding: 9px 11px; border-radius: 14px; }

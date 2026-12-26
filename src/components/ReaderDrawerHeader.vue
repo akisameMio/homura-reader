@@ -15,17 +15,16 @@
   <header class="md-drawer-header" :class="{ 'is-prominent': prominent, 'has-inline-tabs': inlineTabs }">
     <div class="md-drawer-heading">
       <h2 :id="titleId" class="md-drawer-title">
-        <Transition v-if="animateTitle" name="md-drawer-title-swap" mode="out-in">
+        <Transition v-if="animateTitle" :name="titleTransitionName" mode="out-in">
           <span :key="title" class="md-drawer-title-text">{{ title }}</span>
         </Transition>
         <template v-else>{{ title }}</template>
       </h2>
-      <p v-if="subtitle" class="md-drawer-subtitle" :title="subtitle">{{ subtitle }}</p>
+      <p v-if="subtitle" class="md-drawer-subtitle">{{ subtitle }}</p>
     </div>
     <MdIconButton
       type="button"
       class="md-icon-button"
-      :title="t(backLabel || closeLabel)"
       :aria-label="t(backLabel || closeLabel)"
       :disabled="closeDisabled"
       @click="backLabel ? $emit('back') : $emit('close')"
@@ -37,13 +36,14 @@
 </template>
 
 <script setup lang="ts">
+import { computed, type PropType } from 'vue';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
 const { t } = useI18n();
 
-defineProps({
+const props = defineProps({
   isCompact: { type: Boolean, default: false },
   prominent: { type: Boolean, default: false },
   inlineTabs: { type: Boolean, default: false },
@@ -53,10 +53,17 @@ defineProps({
   closeLabel: { type: String, default: '关闭' },
   backLabel: { type: String, default: '' },
   closeDisabled: { type: Boolean, default: false },
-  animateTitle: { type: Boolean, default: false }
+  animateTitle: { type: Boolean, default: false },
+  titleDirection: { type: String as PropType<'forward' | 'backward' | ''>, default: '' }
 });
 
 defineEmits(['close', 'back', 'drag-start', 'drag-move', 'drag-end', 'drag-cancel']);
+
+const titleTransitionName = computed(() => {
+  if (props.titleDirection === 'forward') return 'md-drawer-title-forward';
+  if (props.titleDirection === 'backward') return 'md-drawer-title-backward';
+  return 'md-drawer-title-swap';
+});
 </script>
 
 <style scoped>
@@ -68,15 +75,19 @@ defineEmits(['close', 'back', 'drag-start', 'drag-move', 'drag-end', 'drag-cance
 }
 .is-prominent .md-drawer-title { font-size: 22px; }
 .md-drawer-title-text { display: inline-block; }
-.md-drawer-title-swap-enter-active {
+.md-drawer-title-swap-enter-active,
+.md-drawer-title-forward-enter-active,
+.md-drawer-title-backward-enter-active {
   transition:
-    opacity 180ms var(--md-ease-emphasized),
-    transform 180ms var(--md-ease-emphasized);
+    opacity 190ms var(--md-ease-emphasized),
+    transform 190ms var(--md-ease-emphasized);
 }
-.md-drawer-title-swap-leave-active {
+.md-drawer-title-swap-leave-active,
+.md-drawer-title-forward-leave-active,
+.md-drawer-title-backward-leave-active {
   transition:
-    opacity 110ms var(--md-ease-emphasized),
-    transform 110ms var(--md-ease-emphasized);
+    opacity 100ms var(--md-ease-emphasized),
+    transform 100ms var(--md-ease-emphasized);
 }
 .md-drawer-title-swap-enter-from {
   opacity: 0;
@@ -86,13 +97,37 @@ defineEmits(['close', 'back', 'drag-start', 'drag-move', 'drag-end', 'drag-cance
   opacity: 0;
   transform: translate3d(0, -3px, 0);
 }
+.md-drawer-title-forward-enter-from {
+  opacity: 0;
+  transform: translate3d(14px, 0, 0);
+}
+.md-drawer-title-forward-leave-to {
+  opacity: 0;
+  transform: translate3d(-10px, 0, 0);
+}
+.md-drawer-title-backward-enter-from {
+  opacity: 0;
+  transform: translate3d(-14px, 0, 0);
+}
+.md-drawer-title-backward-leave-to {
+  opacity: 0;
+  transform: translate3d(10px, 0, 0);
+}
 @media (prefers-reduced-motion: reduce) {
   .md-drawer-title-swap-enter-active,
-  .md-drawer-title-swap-leave-active {
+  .md-drawer-title-swap-leave-active,
+  .md-drawer-title-forward-enter-active,
+  .md-drawer-title-forward-leave-active,
+  .md-drawer-title-backward-enter-active,
+  .md-drawer-title-backward-leave-active {
     transition: none;
   }
   .md-drawer-title-swap-enter-from,
-  .md-drawer-title-swap-leave-to {
+  .md-drawer-title-swap-leave-to,
+  .md-drawer-title-forward-enter-from,
+  .md-drawer-title-forward-leave-to,
+  .md-drawer-title-backward-enter-from,
+  .md-drawer-title-backward-leave-to {
     transform: none;
   }
 }

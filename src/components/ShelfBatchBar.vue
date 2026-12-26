@@ -5,11 +5,10 @@
       <span ref="countText">{{ count }}</span>
       <span ref="previousText" class="batch-count-previous">{{ previousCount }}</span>
     </span>{{ countParts[1] }}</span>
-    <ShelfToolTooltip
+    <MdTooltip
       v-for="action in actions"
       :key="action.event"
       :label="action.label"
-      :align-end="action.event === 'cancel'"
       class="batch-action"
     >
       <MdIconButton
@@ -21,7 +20,7 @@
       >
         <MdIcon :name="action.icon" :size="20" />
       </MdIconButton>
-    </ShelfToolTooltip>
+    </MdTooltip>
   </div>
 </template>
 
@@ -30,7 +29,7 @@ import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import { prefersReducedMotion } from '../services/spring.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
-import ShelfToolTooltip from './ShelfToolTooltip.vue';
+import MdTooltip from './MdTooltip.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
 const { t } = useI18n();

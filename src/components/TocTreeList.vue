@@ -102,7 +102,6 @@
             }"
             :aria-current="row.isActive ? currentMarker : undefined"
             :disabled="disabled || (row.disabled && !row.hasChildren)"
-            :title="row.title"
             @click="onNodeClick(row)"
           >
             <span v-if="row.indexLabel" class="toc-node-index" aria-hidden="true">{{ row.indexLabel }}</span>

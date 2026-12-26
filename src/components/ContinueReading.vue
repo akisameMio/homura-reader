@@ -29,7 +29,6 @@
         <button
           type="button"
           class="continue-detail-btn"
-          :title="t('书籍详情')"
           :aria-label="t('书籍详情')"
           @click.stop="onDetail"
         >
@@ -73,7 +72,7 @@
           @click="onOpen"
         >
           <MdIcon name="play_arrow" filled :size="18" />
-          <span>{{ started ? t('继续阅读') : t('开始阅读') }}</span>
+          <MdStableLabel :label="started ? t('继续阅读') : t('开始阅读')" :candidates="[t('继续阅读'), t('开始阅读')]" />
         </button>
       </div>
     </div>
@@ -85,6 +84,7 @@ import { computed, ref, shallowRef, watch, type PropType } from 'vue';
 import { useShelfStore } from '../stores/shelf.ts';
 import { resolveBookFormat } from '../services/utils.ts';
 import MdIcon from './MdIcon.vue';
+import MdStableLabel from './MdStableLabel.vue';
 import type { BookMetadata } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import { useVisibleBookCover } from '../composables/useVisibleBookCover.ts';

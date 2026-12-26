@@ -1,12 +1,14 @@
 <template>
   <MobileBottomSheet :open="open" panel-id="mobile-shelf-dialog"
     :title="displayRequest?.title || t('添加内容')" title-id="mobile-shelf-dialog-title"
+    animate-title
     :keyboard-anchored="displayRequest?.kind === 'name'"
     :resize-page="addContentPage"
+    :page-direction="pageDirection"
     :back-label="displayRequest?.returnToImportMenu ? '返回添加内容' : ''"
     :backdrop-dismissible="displayRequest?.kind !== 'name'"
     @back="onCancel" @close="close" @cancel="onCancel" @panel-keydown="onPanelKeydown"
-    @opened="focusRequest" @closed="clearDisplay">
+    @opened="focusRequest" @page-entered="onPageEntered" @closed="clearDisplay">
     <ShelfDialogContent v-if="displayRequest" ref="contentRef" :request="displayRequest" @resolve="resolve" />
     <ImportMenuContent v-else ref="menuRef"
       @pick-files="emit('pick-files')"
@@ -27,7 +29,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { useShelfDialogs } from '../composables/useShelfDialogs.ts';
 import type { ShelfDialogOptions } from '../composables/useShelfDialogs.ts';
 import ShelfDialogContent from './ShelfDialogContent.vue';
@@ -48,12 +50,18 @@ const menuRef = shallowRef<InstanceType<typeof ImportMenuContent> | null>(null);
 const cancelButton = shallowRef<HTMLButtonElement | null>(null);
 const primaryAction = computed(() => contentRef.value?.primaryAction);
 const menuAction = computed(() => menuRef.value?.primaryAction);
+const pageDirection = ref<'forward' | 'backward'>('forward');
 const addContentPage = computed(() => {
   const request = displayRequest.value;
   if (!request) return 'menu';
   if (request.returnToImportMenu) return request.kind;
   return undefined;
 });
+
+watch(addContentPage, (next, previous) => {
+  if (!next || !previous || next === previous) return;
+  pageDirection.value = next === 'menu' ? 'backward' : 'forward';
+}, { flush: 'sync' });
 
 watch([pendingShelfDialog, menuOpen], ([request, open]) => {
   if (request || open) displayRequest.value = request;
@@ -68,6 +76,12 @@ watch(displayRequest, (request, previous) => {
 function focusRequest() {
   if (!displayRequest.value || displayRequest.value !== pendingShelfDialog.value) return;
   void contentRef.value?.focusInitial(displayRequest.value.kind === 'name' ? null : cancelButton.value);
+}
+
+function onPageEntered() {
+  if (!open.value) return;
+  if (displayRequest.value) focusRequest();
+  else menuRef.value?.focusInitial();
 }
 
 function clearDisplay() {

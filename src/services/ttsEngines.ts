@@ -14,11 +14,20 @@
 import { base64ToBytes, canUseNativeBridge } from './nativeRuntime.ts';
 import { isAndroid } from './platform.ts';
 import {
+  getCachedTtsAudio,
+  getCachedTtsAudioByEntry,
+  putCachedTtsAudio,
+  readTtsDiskCacheEnabled
+} from './ttsAudioCache.ts';
+import { hashTextFingerprint, isClientPlaybackRateProvider } from './ttsAudiobookMaker.ts';
+import {
   QWEN3_TTS_LANG_OPTIONS,
+  encodePcm16ChunksToWavBlob,
   getLocalKokoroVoices,
   resolveKokoroSpeakerId,
   resolveQwen3TtsLang,
-  synthesizeLocalTts
+  synthesizeLocalTts,
+  synthesizeLocalTtsStream
 } from './ttsLocalModels.ts';
 import {
   decodeProviderAudioResponse,
@@ -52,8 +61,8 @@ import type {
   TtsVoicePack
 } from './ttsTypes.ts';
 
-export const TTS_AUDIO_CACHE_MAX_ENTRIES = 16;
-export const TTS_AUDIO_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+export const TTS_AUDIO_CACHE_MAX_ENTRIES = 24;
+export const TTS_AUDIO_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 
 const WEB_SPEECH_VOICES_TIMEOUT_MS = 1_500;
 const DEFAULT_ANDROID_PLUGIN = 'android-tts';
@@ -748,7 +757,17 @@ function revokeBlobUrl(url: string) {
 
 interface QueuedPrefetchTask {
   cacheKey: string;
+  cacheKeyHash?: string;
+  cacheOnly?: boolean;
+  builtRate?: number;
+  textHash?: string;
+  providerType?: string;
+  providerId?: string;
   text: string;
+  bookId?: string;
+  bookTitle?: string;
+  chapterIndex?: number;
+  chunkId?: string;
   settings: TtsSettings;
   preset?: TtsHttpPreset | null;
   provider?: TtsProvider | null;
@@ -770,22 +789,218 @@ function isLocalTtsEndpoint(urlText: string): boolean {
   }
 }
 
+interface Pcm16StreamCallbacks {
+  onFirstStart: () => void;
+  onProgress: (currentSec: number, durationSec: number) => void;
+  onDone: () => void;
+}
+
+/** 轻量无响应式 Web Audio 流式 PCM16 播放器：边接收边排期无缝播放。 */
+class Pcm16StreamPlayer {
+  private ctx: AudioContext | null = null;
+  private gainNode: GainNode | null = null;
+  private activeSources = new Set<AudioBufferSourceNode>();
+  private progressTimer: ReturnType<typeof setInterval> | null = null;
+  private nextStartTime = 0;
+  private startedAtCtxTime = 0;
+  private totalScheduledSec = 0;
+  private volume = 1;
+  private hasStarted = false;
+  private streamEnded = false;
+  private stopped = true;
+  private doneEmitted = false;
+  private callbacks: Pcm16StreamCallbacks | null = null;
+
+  private ensureContext(): AudioContext {
+    if (!this.ctx || this.ctx.state === 'closed') {
+      const Ctor = (typeof AudioContext !== 'undefined'
+        ? AudioContext
+        : (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext);
+      if (!Ctor) throw new Error('当前环境不支持 Web Audio 流式播放');
+      this.ctx = new Ctor();
+      this.gainNode = this.ctx.createGain();
+      this.gainNode.gain.value = this.volume;
+      this.gainNode.connect(this.ctx.destination);
+    }
+    return this.ctx;
+  }
+
+  prepare(volume: number, callbacks: Pcm16StreamCallbacks): void {
+    this.stop();
+    this.callbacks = callbacks;
+    this.volume = clampNumber(volume, TTS_VOLUME_MIN, TTS_VOLUME_MAX, 1.0);
+    const ctx = this.ensureContext();
+    if (this.gainNode) this.gainNode.gain.value = this.volume;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    this.nextStartTime = ctx.currentTime + 0.03;
+    this.startedAtCtxTime = this.nextStartTime;
+    this.totalScheduledSec = 0;
+    this.hasStarted = false;
+    this.streamEnded = false;
+    this.stopped = false;
+    this.doneEmitted = false;
+  }
+
+  isActive(): boolean {
+    return !this.stopped;
+  }
+
+  hasStreamEnded(): boolean {
+    return this.streamEnded;
+  }
+
+  pushPcm16(bytes: Uint8Array, sampleRate: number): void {
+    if (this.stopped) return;
+    const sampleCount = Math.floor(bytes.byteLength / 2);
+    if (sampleCount <= 0) return;
+
+    const ctx = this.ensureContext();
+    const sr = Math.max(8_000, Math.min(96_000, Math.round(sampleRate || 24_000)));
+    const buffer = ctx.createBuffer(1, sampleCount, sr);
+    const channel = buffer.getChannelData(0);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, sampleCount * 2);
+    for (let i = 0; i < sampleCount; i++) {
+      channel[i] = view.getInt16(i * 2, true) / 32768;
+    }
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    if (this.gainNode) source.connect(this.gainNode);
+    else source.connect(ctx.destination);
+
+    const startAt = Math.max(ctx.currentTime + 0.02, this.nextStartTime);
+    this.nextStartTime = startAt + buffer.duration;
+    this.totalScheduledSec += buffer.duration;
+
+    this.activeSources.add(source);
+    source.onended = () => {
+      this.activeSources.delete(source);
+      source.disconnect();
+      if (this.streamEnded && this.activeSources.size === 0 && !this.stopped && !this.doneEmitted) {
+        this.doneEmitted = true;
+        this.clearProgressTimer();
+        this.stopped = true;
+        this.callbacks?.onDone();
+      }
+    };
+
+    source.start(startAt);
+    if (!this.hasStarted) {
+      this.hasStarted = true;
+      this.startedAtCtxTime = startAt;
+      this.startProgressTimer();
+      this.callbacks?.onFirstStart();
+    }
+  }
+
+  markStreamEnded(): void {
+    if (this.stopped) return;
+    this.streamEnded = true;
+    if (this.activeSources.size === 0 && !this.doneEmitted) {
+      this.doneEmitted = true;
+      this.clearProgressTimer();
+      this.stopped = true;
+      this.callbacks?.onDone();
+    }
+  }
+
+  setVolume(volume: number): void {
+    this.volume = clampNumber(volume, TTS_VOLUME_MIN, TTS_VOLUME_MAX, 1.0);
+    if (this.gainNode) this.gainNode.gain.value = this.volume;
+  }
+
+  async pause(): Promise<void> {
+    this.clearProgressTimer();
+    if (this.ctx && this.ctx.state === 'running') {
+      await this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  async resume(): Promise<void> {
+    if (this.stopped || !this.ctx) {
+      throw new Error('NO_ACTIVE_STREAM');
+    }
+    if (this.ctx.state === 'suspended') {
+      await this.ctx.resume();
+    }
+    if (this.hasStarted && !this.doneEmitted) {
+      this.startProgressTimer();
+    }
+  }
+
+  private startProgressTimer(): void {
+    this.clearProgressTimer();
+    this.progressTimer = setInterval(() => {
+      if (this.stopped || !this.ctx || !this.hasStarted) return;
+      const elapsed = Math.max(0, this.ctx.currentTime - this.startedAtCtxTime);
+      const estDuration = this.streamEnded
+        ? Math.max(this.totalScheduledSec, elapsed)
+        : Math.max(this.totalScheduledSec, elapsed + 0.5);
+      this.callbacks?.onProgress(Math.min(elapsed, estDuration), estDuration);
+    }, 200);
+  }
+
+  private clearProgressTimer(): void {
+    if (this.progressTimer) {
+      clearInterval(this.progressTimer);
+      this.progressTimer = null;
+    }
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.streamEnded = false;
+    this.hasStarted = false;
+    this.doneEmitted = false;
+    this.clearProgressTimer();
+    for (const source of this.activeSources) {
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {
+        // 忽略已停止节点
+      }
+      try {
+        source.disconnect();
+      } catch {
+        // 忽略断开异常
+      }
+    }
+    this.activeSources.clear();
+    this.callbacks = null;
+  }
+
+  async dispose(): Promise<void> {
+    this.stop();
+    const ctx = this.ctx;
+    this.ctx = null;
+    this.gainNode = null;
+    if (ctx && ctx.state !== 'closed') {
+      await ctx.close().catch(() => {});
+    }
+  }
+}
+
 class HttpTtsEngine implements TtsEngineAdapter {
   readonly kind: TtsEngineKind = 'http';
   private onEvent: (event: TtsEngineEvent) => void;
   private bridge: TtsAndroidMediaBridge;
   private audio: HTMLAudioElement | null = null;
+  private streamPlayer = new Pcm16StreamPlayer();
   private cache: AudioBlobCache<AudioCacheItem>;
   private inflightPrefetch = new Map<string, Promise<AudioCacheItem | null>>();
   private prefetchQueue: QueuedPrefetchTask[] = [];
   private activePrefetchKey: string | null = null;
   private activePrefetchAbort: AbortController | null = null;
   private prefetchRunning = false;
-  private speakingFetchActive = false;
+  private speakingFetchCount = 0;
   private activeAbort: AbortController | null = null;
   private activeUtteranceId = '';
   private activeObjectUrl: string | null = null;
-  private activeSpeedAppliedInRequest = true;
+  private activeBuiltRate = 1.0;
+  private activeTargetRate = 1.0;
   private mediaSessionBound = false;
   private lastProgressEmitAt = 0;
 
@@ -825,6 +1040,8 @@ class HttpTtsEngine implements TtsEngineAdapter {
     }
     const audio = new Audio();
     audio.preload = 'auto';
+    audio.preservesPitch = true;
+    (audio as HTMLAudioElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
     audio.addEventListener('playing', () => {
       if (!this.activeUtteranceId) return;
       this.syncMediaSessionPlayback('playing');
@@ -1069,7 +1286,9 @@ class HttpTtsEngine implements TtsEngineAdapter {
         refAudioId: provider.refAudioPath || undefined,
         refAudioText: provider.promptText || undefined,
         seed,
-        temperature
+        temperature,
+        priority,
+        signal
       });
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       const finalBytes = base64ToBytes(localRes.audioBase64);
@@ -1132,12 +1351,12 @@ class HttpTtsEngine implements TtsEngineAdapter {
   }
 
   private pumpPrefetchQueue(): void {
-    if (this.prefetchRunning || this.speakingFetchActive || this.prefetchQueue.length === 0) return;
+    if (this.prefetchRunning || this.speakingFetchCount > 0 || this.prefetchQueue.length === 0) return;
     this.prefetchRunning = true;
 
     const step = async () => {
       try {
-        while (this.prefetchQueue.length > 0 && !this.speakingFetchActive) {
+        while (this.prefetchQueue.length > 0 && this.speakingFetchCount === 0) {
           const nextTask = this.prefetchQueue.shift()!;
           if (!nextTask.cacheKey || !nextTask.text.trim()) continue;
           if (this.cache.has(nextTask.cacheKey) || this.inflightPrefetch.has(nextTask.cacheKey)) continue;
@@ -1146,20 +1365,53 @@ class HttpTtsEngine implements TtsEngineAdapter {
           this.activePrefetchKey = nextTask.cacheKey;
           this.activePrefetchAbort = controller;
 
-          const promise = this.synthesizeAudio(
-            nextTask.text,
-            nextTask.settings,
-            nextTask.preset,
-            nextTask.provider,
-            controller.signal,
-            'prefetch',
-            nextTask.context
-          )
-            .then(({ item }) => {
-              this.cache.set(nextTask.cacheKey, item);
+          const promise = (async (): Promise<AudioCacheItem | null> => {
+            const diskHit = await getCachedTtsAudioByEntry({
+              cacheKey: nextTask.cacheKey,
+              keyHash: nextTask.cacheKeyHash
+            });
+            if (diskHit && !controller.signal.aborted) {
+              const url = URL.createObjectURL(diskHit.blob);
+              const cachedItem: AudioCacheItem = { url, size: diskHit.sizeBytes, contentType: diskHit.contentType };
+              this.cache.set(nextTask.cacheKey, cachedItem);
               nextTask.onProgress?.();
-              return item;
-            })
+              return cachedItem;
+            }
+            if (nextTask.cacheOnly) {
+              return null;
+            }
+            if (controller.signal.aborted) return null;
+            const { item, blob, speedAppliedInRequest } = await this.synthesizeAudioWithBlob(
+              nextTask.text,
+              nextTask.settings,
+              nextTask.preset,
+              nextTask.provider,
+              controller.signal,
+              'prefetch',
+              nextTask.context
+            );
+            this.cache.set(nextTask.cacheKey, item);
+            if (nextTask.bookId && readTtsDiskCacheEnabled()) {
+              const builtRate = isClientPlaybackRateProvider(nextTask.provider?.type) || !speedAppliedInRequest
+                ? 1.0
+                : nextTask.settings.rate;
+              void putCachedTtsAudio({
+                cacheKey: nextTask.cacheKey,
+                bookId: nextTask.bookId,
+                bookTitle: nextTask.bookTitle || '',
+                chapterIndex: nextTask.chapterIndex ?? 0,
+                chunkId: nextTask.chunkId || nextTask.cacheKey,
+                blob,
+                contentType: item.contentType,
+                textHash: nextTask.textHash || hashTextFingerprint(nextTask.text),
+                builtRate,
+                providerType: nextTask.provider?.type,
+                providerId: nextTask.provider?.id
+              }).then(() => nextTask.onProgress?.()).catch(() => {});
+            }
+            nextTask.onProgress?.();
+            return item;
+          })()
             .catch(() => null)
             .finally(() => {
               this.inflightPrefetch.delete(nextTask.cacheKey);
@@ -1174,7 +1426,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
         }
       } finally {
         this.prefetchRunning = false;
-        if (!this.speakingFetchActive && this.prefetchQueue.length > 0) {
+        if (this.speakingFetchCount === 0 && this.prefetchQueue.length > 0) {
           this.pumpPrefetchQueue();
         }
       }
@@ -1190,7 +1442,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
     provider?: TtsProvider | null,
     onProgress?: () => void
   ): void {
-    if (!preset && !provider) return;
+    if (!preset && !provider && !items.some(item => item.cacheOnly)) return;
     const desiredKeys = new Set(items.map(item => item.cacheKey).filter(Boolean));
     // 当前正在预拉的句段不在最新前瞻窗口内时立即中止，避免无用算力堵住本地队列
     if (this.activePrefetchKey && !desiredKeys.has(this.activePrefetchKey)) {
@@ -1199,10 +1451,20 @@ class HttpTtsEngine implements TtsEngineAdapter {
       this.activePrefetchKey = null;
     }
     this.prefetchQueue = items
-      .filter(item => Boolean(item.cacheKey && item.text.trim()) && !this.cache.has(item.cacheKey) && item.cacheKey !== this.activePrefetchKey)
+      .filter(item => Boolean(item.cacheKey && (item.cacheOnly || item.text.trim())) && !this.cache.has(item.cacheKey) && item.cacheKey !== this.activePrefetchKey)
       .map(item => ({
         cacheKey: item.cacheKey,
+        cacheKeyHash: item.cacheKeyHash,
+        cacheOnly: item.cacheOnly,
+        builtRate: item.builtRate,
+        textHash: item.textHash,
+        providerType: item.providerType,
+        providerId: item.providerId,
         text: item.text,
+        bookId: item.bookId,
+        bookTitle: item.bookTitle,
+        chapterIndex: item.chapterIndex,
+        chunkId: item.chunkId,
         settings,
         preset,
         provider,
@@ -1241,12 +1503,80 @@ class HttpTtsEngine implements TtsEngineAdapter {
     await task;
   }
 
+  private async synthesizeAudioWithBlob(
+    text: string,
+    settings: TtsSettings,
+    preset?: TtsHttpPreset | null,
+    provider?: TtsProvider | null,
+    signal?: AbortSignal,
+    priority: 'high' | 'prefetch' = 'high',
+    context?: TtsProviderRequestContext
+  ): Promise<{ item: AudioCacheItem; blob: Blob; speedAppliedInRequest: boolean }> {
+    const res = await this.synthesizeAudio(text, settings, preset, provider, signal, priority, context);
+    try {
+      const fetched = await fetch(res.item.url);
+      const blob = await fetched.blob();
+      return { item: res.item, blob, speedAppliedInRequest: res.speedAppliedInRequest };
+    } catch (err) {
+      revokeBlobUrl(res.item.url);
+      throw err;
+    }
+  }
+
+  async synthesizeChunkForCache(args: {
+    cacheKey: string;
+    text: string;
+    bookId: string;
+    bookTitle: string;
+    chapterIndex: number;
+    chunkId: string;
+    settings: TtsSettings;
+    preset?: TtsHttpPreset | null;
+    provider?: TtsProvider | null;
+    context?: TtsProviderRequestContext;
+    pinned?: boolean;
+    builtRate?: number;
+    textHash?: string;
+    signal?: AbortSignal;
+  }): Promise<{ sizeBytes: number; fromCache: boolean }> {
+    const hit = await getCachedTtsAudio(args.cacheKey);
+    if (hit) {
+      return { sizeBytes: hit.sizeBytes, fromCache: true };
+    }
+    if (args.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const { item, blob, speedAppliedInRequest } = await this.synthesizeAudioWithBlob(
+      args.text,
+      args.settings,
+      args.preset,
+      args.provider,
+      args.signal,
+      'prefetch',
+      args.context
+    );
+    this.cache.set(args.cacheKey, item);
+    const builtRate = typeof args.builtRate === 'number'
+      ? args.builtRate
+      : (isClientPlaybackRateProvider(args.provider?.type) || !speedAppliedInRequest ? 1.0 : args.settings.rate);
+    await putCachedTtsAudio({
+      cacheKey: args.cacheKey,
+      bookId: args.bookId,
+      bookTitle: args.bookTitle,
+      chapterIndex: args.chapterIndex,
+      chunkId: args.chunkId,
+      blob,
+      contentType: item.contentType,
+      pinned: args.pinned ?? true,
+      textHash: args.textHash || hashTextFingerprint(args.text),
+      builtRate,
+      providerType: args.provider?.type,
+      providerId: args.provider?.id
+    });
+    return { sizeBytes: blob.size, fromCache: false };
+  }
+
   async speak(options: TtsSpeakOptions): Promise<void> {
     const preset = options.preset;
     const provider = options.provider;
-    if (!preset && (!provider || provider.type === 'system')) {
-      throw new Error('请先在听书设置中配置并选择一个语音提供商');
-    }
     this.bindMediaSession();
     if (isAndroid) {
       await this.bridge.ensureChannel(event => this.onEvent(event));
@@ -1264,6 +1594,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
     }
 
     const cacheKey = options.cacheKey || '';
+    const cacheKeyHash = options.cacheKeyHash || '';
     const context: TtsProviderRequestContext | undefined = (
       options.previousText || options.nextText || options.speechMix || options.roleSpans?.length
     )
@@ -1276,26 +1607,191 @@ class HttpTtsEngine implements TtsEngineAdapter {
       : undefined;
     let entry: AudioCacheItem | undefined;
     let speedAppliedInRequest = true;
+    let builtRate = typeof options.builtRate === 'number' && options.builtRate > 0 ? options.builtRate : 1.0;
 
-    if (cacheKey) {
-      entry = this.cache.get(cacheKey);
-      if (!entry && this.inflightPrefetch.has(cacheKey)) {
-        entry = (await this.inflightPrefetch.get(cacheKey)) ?? undefined;
+    if (cacheKey || cacheKeyHash) {
+      if (cacheKey) {
+        entry = this.cache.get(cacheKey);
+        if (!entry && this.inflightPrefetch.has(cacheKey)) {
+          entry = (await this.inflightPrefetch.get(cacheKey)) ?? undefined;
+        }
+      }
+      // 读取 L2 磁盘缓存不再受写入开关限制，确保已制作有声书始终可命中播放
+      if (!entry) {
+        const diskHit = await getCachedTtsAudioByEntry({ cacheKey, keyHash: cacheKeyHash });
+        if (diskHit && !controller.signal.aborted && this.activeUtteranceId === uttId) {
+          const url = URL.createObjectURL(diskHit.blob);
+          entry = { url, size: diskHit.sizeBytes, contentType: diskHit.contentType };
+          if (cacheKey) this.cache.set(cacheKey, entry);
+        }
       }
       if (entry) {
-        const rendered = this.renderRequest(options.text, options.settings, preset, provider, context);
-        speedAppliedInRequest = rendered.speedAppliedInRequest;
+        if (typeof options.builtRate === 'number' && options.builtRate > 0) {
+          builtRate = options.builtRate;
+          speedAppliedInRequest = Math.abs(builtRate - 1.0) > 0.01;
+        } else if (preset || (provider && provider.type !== 'system')) {
+          const rendered = this.renderRequest(options.text, options.settings, preset, provider, context);
+          speedAppliedInRequest = rendered.speedAppliedInRequest;
+          builtRate = isClientPlaybackRateProvider(provider?.type) || !speedAppliedInRequest
+            ? 1.0
+            : options.settings.rate;
+        } else {
+          builtRate = 1.0;
+          speedAppliedInRequest = false;
+        }
       }
     }
 
     if (!entry) {
+      if (options.cacheOnly) {
+        throw new Error('AUDIOBOOK_CACHE_MISS');
+      }
+      if (!preset && (!provider || provider.type === 'system')) {
+        throw new Error('请先在听书设置中配置并选择一个语音提供商');
+      }
       // 未命中预缓冲时取消陈旧预加载，确保当前播放句优先获得服务端推理资源
       if (this.activePrefetchKey !== cacheKey) {
         this.cancelPrefetches();
       }
-      this.speakingFetchActive = true;
+      this.streamPlayer.stop();
+      if (this.audio && !this.audio.paused) {
+        this.audio.pause();
+      }
+
+      // 智能双轨：local-qwen3 未命中且为 1.0x 原速时走原生 PCM16 流式播放，边算边播降首音延迟
+      const canStreamQwen3 = provider?.type === 'local-qwen3'
+        && Math.abs(options.settings.rate - 1.0) < 0.01
+        && canUseNativeBridge()
+        && (typeof AudioContext !== 'undefined' || typeof (globalThis as { webkitAudioContext?: unknown }).webkitAudioContext !== 'undefined');
+
+      if (canStreamQwen3) {
+        this.speakingFetchCount++;
+        let streamStarted = false;
+        try {
+          const { seed, temperature } = resolveQwen3SamplingParams(
+            provider.consistentProsody !== false,
+            context?.speechMix
+          );
+          const volume = clampNumber(options.effectiveVolume ?? options.settings.volume, TTS_VOLUME_MIN, TTS_VOLUME_MAX, 1.0);
+          let firstChunkResolved = false;
+          let resolveFirstChunk!: () => void;
+          let rejectFirstChunk!: (err: unknown) => void;
+          const firstChunkReady = new Promise<void>((resolve, reject) => {
+            resolveFirstChunk = resolve;
+            rejectFirstChunk = reject;
+          });
+
+          this.streamPlayer.prepare(volume, {
+            onFirstStart: () => {
+              if (!firstChunkResolved) {
+                firstChunkResolved = true;
+                resolveFirstChunk();
+              }
+              if (!controller.signal.aborted && this.activeUtteranceId === uttId) {
+                this.syncMediaSessionPlayback('playing');
+                this.onEvent({ type: 'start', utteranceId: uttId });
+              }
+            },
+            onProgress: (currentTime, duration) => {
+              if (this.activeUtteranceId === uttId) {
+                this.onEvent({ type: 'progress', utteranceId: uttId, currentTime, duration });
+              }
+            },
+            onDone: () => {
+              if (this.activeUtteranceId === uttId) {
+                this.syncMediaSessionPlayback('none');
+                this.onEvent({ type: 'done', utteranceId: uttId });
+              }
+            }
+          });
+
+          const streamTask = synthesizeLocalTtsStream(
+            {
+              modelId: provider.model || 'qwen3-tts-0_6b-base',
+              text: options.text,
+              lang: resolveQwen3TtsLang(provider.voice, options.text),
+              refAudioId: provider.refAudioPath || undefined,
+              refAudioText: provider.promptText || undefined,
+              seed,
+              temperature,
+              priority: 'high'
+            },
+            (pcmBytes, sampleRate) => {
+              if (controller.signal.aborted || this.activeUtteranceId !== uttId) return;
+              this.streamPlayer.pushPcm16(pcmBytes, sampleRate);
+            },
+            controller.signal
+          )
+            .then(({ sampleRate, pcmChunks }) => {
+              if (controller.signal.aborted || this.activeUtteranceId !== uttId) return;
+              if (!firstChunkResolved) {
+                firstChunkResolved = true;
+                resolveFirstChunk();
+              }
+              if (cacheKey && pcmChunks.length > 0) {
+                const wavBytes = encodePcm16ChunksToWavBlob(pcmChunks, sampleRate);
+                const wavBuffer = wavBytes.buffer.slice(wavBytes.byteOffset, wavBytes.byteOffset + wavBytes.byteLength) as ArrayBuffer;
+                const blob = new Blob([wavBuffer], { type: 'audio/wav' });
+                const url = URL.createObjectURL(blob);
+                this.cache.set(cacheKey, { url, size: blob.size, contentType: 'audio/wav' });
+                if (options.bookId && options.persistCache !== false && readTtsDiskCacheEnabled()) {
+                  void putCachedTtsAudio({
+                    cacheKey,
+                    bookId: options.bookId,
+                    bookTitle: options.bookTitle || '',
+                    chapterIndex: options.chapterIndex ?? 0,
+                    chunkId: options.chunkId || cacheKey,
+                    blob,
+                    contentType: 'audio/wav',
+                    textHash: options.textHash || hashTextFingerprint(options.text),
+                    builtRate: 1.0,
+                    providerType: provider.type,
+                    providerId: provider.id
+                  }).catch(() => {});
+                }
+              }
+              this.streamPlayer.markStreamEnded();
+            })
+            .catch(err => {
+              if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+                if (!firstChunkResolved) {
+                  firstChunkResolved = true;
+                  rejectFirstChunk(err);
+                }
+                return;
+              }
+              this.streamPlayer.stop();
+              if (!firstChunkResolved) {
+                firstChunkResolved = true;
+                rejectFirstChunk(err);
+              } else if (this.activeUtteranceId === uttId) {
+                this.onEvent({
+                  type: 'error',
+                  utteranceId: uttId,
+                  message: formatTtsError(err)
+                });
+              }
+            })
+            .finally(() => {
+              this.speakingFetchCount = Math.max(0, this.speakingFetchCount - 1);
+              this.pumpPrefetchQueue();
+            });
+
+          streamStarted = true;
+          void streamTask;
+          await firstChunkReady;
+          return;
+        } finally {
+          if (!streamStarted) {
+            this.speakingFetchCount = Math.max(0, this.speakingFetchCount - 1);
+            this.pumpPrefetchQueue();
+          }
+        }
+      }
+
+      this.speakingFetchCount++;
       try {
-        const synthesized = await this.synthesizeAudio(
+        const synthesized = await this.synthesizeAudioWithBlob(
           options.text,
           options.settings,
           preset,
@@ -1306,9 +1802,27 @@ class HttpTtsEngine implements TtsEngineAdapter {
         );
         entry = synthesized.item;
         speedAppliedInRequest = synthesized.speedAppliedInRequest;
+        builtRate = isClientPlaybackRateProvider(provider?.type) || !speedAppliedInRequest
+          ? 1.0
+          : options.settings.rate;
         if (cacheKey) this.cache.set(cacheKey, entry);
+        if (cacheKey && options.bookId && options.persistCache !== false && readTtsDiskCacheEnabled()) {
+          void putCachedTtsAudio({
+            cacheKey,
+            bookId: options.bookId,
+            bookTitle: options.bookTitle || '',
+            chapterIndex: options.chapterIndex ?? 0,
+            chunkId: options.chunkId || cacheKey,
+            blob: synthesized.blob,
+            contentType: entry.contentType,
+            textHash: options.textHash || hashTextFingerprint(options.text),
+            builtRate,
+            providerType: provider?.type,
+            providerId: provider?.id
+          }).catch(() => {});
+        }
       } finally {
-        this.speakingFetchActive = false;
+        this.speakingFetchCount = Math.max(0, this.speakingFetchCount - 1);
         this.pumpPrefetchQueue();
       }
     }
@@ -1318,6 +1832,8 @@ class HttpTtsEngine implements TtsEngineAdapter {
       return;
     }
 
+    this.streamPlayer.stop();
+
     const prevUrl = this.activeObjectUrl;
     this.activeObjectUrl = entry.url;
     if (prevUrl && prevUrl !== entry.url) {
@@ -1325,11 +1841,42 @@ class HttpTtsEngine implements TtsEngineAdapter {
       if (!this.cache.hasUrl(prevUrl)) revokeBlobUrl(prevUrl);
     }
 
-    this.activeSpeedAppliedInRequest = speedAppliedInRequest;
+    this.activeBuiltRate = builtRate > 0 ? builtRate : 1.0;
+    this.activeTargetRate = options.settings.rate;
     const audio = this.ensureAudioElement();
+    const sameSrc = audio.src === entry.url;
     audio.src = entry.url;
     audio.volume = clampNumber(options.effectiveVolume ?? options.settings.volume, TTS_VOLUME_MIN, TTS_VOLUME_MAX, 1.0);
-    audio.playbackRate = resolveAudioPlaybackRate(options.settings.rate, speedAppliedInRequest);
+    audio.playbackRate = clampNumber(this.activeTargetRate / this.activeBuiltRate, 0.5, 4.0, 1.0);
+    const seekRatio = typeof options.initialSeekRatio === 'number' && Number.isFinite(options.initialSeekRatio)
+      ? Math.min(0.99, Math.max(0, options.initialSeekRatio))
+      : 0;
+    if (seekRatio > 0.001) {
+      if (!(sameSrc && audio.readyState >= 1 && Number.isFinite(audio.duration) && audio.duration > 0)) {
+        await new Promise<void>(resolve => {
+          const onReady = () => {
+            cleanup();
+            resolve();
+          };
+          const cleanup = () => {
+            audio.removeEventListener('loadedmetadata', onReady);
+            audio.removeEventListener('error', onReady);
+            controller.signal.removeEventListener('abort', onReady);
+          };
+          audio.addEventListener('loadedmetadata', onReady, { once: true });
+          audio.addEventListener('error', onReady, { once: true });
+          controller.signal.addEventListener('abort', onReady, { once: true });
+        });
+      }
+      if (controller.signal.aborted || this.activeUtteranceId !== uttId) return;
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        try {
+          audio.currentTime = Math.min(Math.max(0, audio.duration - 0.05), audio.duration * seekRatio + 0.01);
+        } catch {
+          // 忽略浏览器瞬时不可 seek 的状态
+        }
+      }
+    }
     if (isAndroid) {
       void this.bridge.setPlaybackState({
         state: 'playing',
@@ -1343,6 +1890,14 @@ class HttpTtsEngine implements TtsEngineAdapter {
   async pause(): Promise<void> {
     this.activeAbort?.abort();
     this.activeAbort = null;
+    if (this.streamPlayer.isActive()) {
+      if (!this.streamPlayer.hasStreamEnded()) {
+        // 请求已中止但流尚未结束，停止播放器以免 resume 时永久卡在 waiting-for-end
+        this.streamPlayer.stop();
+      } else {
+        await this.streamPlayer.pause();
+      }
+    }
     if (this.audio && !this.audio.paused) {
       this.audio.pause();
     }
@@ -1350,12 +1905,24 @@ class HttpTtsEngine implements TtsEngineAdapter {
   }
 
   async resume(): Promise<void> {
+    if (this.streamPlayer.isActive()) {
+      await this.streamPlayer.resume();
+      this.syncMediaSessionPlayback('playing');
+      return;
+    }
     if (!this.audio || !this.audio.src) {
       throw new Error('NO_ACTIVE_AUDIO');
     }
-    this.audio.playbackRate = resolveAudioPlaybackRate(this.audio.playbackRate, this.activeSpeedAppliedInRequest);
+    this.audio.playbackRate = clampNumber(this.activeTargetRate / this.activeBuiltRate, 0.5, 4.0, 1.0);
     await this.audio.play();
     this.syncMediaSessionPlayback('playing');
+  }
+
+  setPlaybackRate(rate: number): void {
+    this.activeTargetRate = clampNumber(rate, TTS_RATE_MIN, TTS_RATE_MAX, 1.0);
+    if (this.audio) {
+      this.audio.playbackRate = clampNumber(this.activeTargetRate / this.activeBuiltRate, 0.5, 4.0, 1.0);
+    }
   }
 
   async stop(): Promise<void> {
@@ -1363,6 +1930,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
     this.activeAbort?.abort();
     this.activeAbort = null;
     this.cancelPrefetches();
+    this.streamPlayer.stop();
     if (this.audio) {
       try {
         this.audio.pause();
@@ -1394,6 +1962,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
   }
 
   setVolume(volume: number): void {
+    this.streamPlayer.setVolume(volume);
     if (this.audio) {
       this.audio.volume = clampNumber(volume, TTS_VOLUME_MIN, TTS_VOLUME_MAX, 1.0);
     }
@@ -1422,6 +1991,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
 
   async dispose(): Promise<void> {
     await this.stop();
+    await this.streamPlayer.dispose();
     this.audio = null;
   }
 }

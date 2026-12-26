@@ -35,7 +35,7 @@
         <li v-for="folder in previewFolders" :key="folder.path" class="folder-preview-row"
           :style="{ paddingInlineStart: Math.min(folder.depth, 6) * 12 + 12 + 'px' }">
           <MdIcon name="folder" :size="18" />
-          <span class="folder-preview-name" :title="folder.path">{{ folder.depth > 6 ? folder.path : folder.title }}</span>
+          <span class="folder-preview-name">{{ folder.depth > 6 ? folder.path : folder.title }}</span>
           <small v-if="folder.bookCount">{{ t('{0} 册', { 0: folder.bookCount }) }}</small>
         </li>
         <li v-if="previewLimit < request.folders.length" class="px-3">
@@ -58,11 +58,11 @@
           </span>
         </div>
         <div class="move-context-copy">
-          <b class="move-context-title" :title="moveContextTitle">{{ moveContextTitle }}</b>
+          <b class="move-context-title">{{ moveContextTitle }}</b>
           <small class="move-context-sub">{{ moveContextSubtitle }}</small>
         </div>
       </div>
-      <p v-else class="md-mobile-sheet-label shelf-dialog-move-label" :title="request.message || undefined">{{ request.message || t('选择目标合集') }}</p>
+      <p v-else class="md-mobile-sheet-label shelf-dialog-move-label">{{ request.message || t('选择目标合集') }}</p>
 
       <!-- 目标书库富信息列表 -->
       <div v-if="request.options?.length" class="md-mobile-sheet-card move-target-list">
@@ -145,7 +145,7 @@
               :disabled="creatingBusy || !inlineName.trim() || !!liveInlineError"
               @click="submitInlineCreate"
             >
-              <MdIcon name="check" :size="18" />{{ creatingBusy ? t('正在创建…') : t('创建并移入') }}
+              <MdIcon name="check" :size="18" /><MdStableLabel :label="creatingBusy ? t('正在创建…') : t('创建并移入')" :candidates="[t('正在创建…'), t('创建并移入')]" />
             </button>
           </div>
         </div>
@@ -180,6 +180,7 @@
 import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import type { PropType } from 'vue';
 import MdIcon from './MdIcon.vue';
+import MdStableLabel from './MdStableLabel.vue';
 import MdTextField from './MdTextField.vue';
 import { useShelfStore } from '../stores/shelf.ts';
 import { hasStoredBookCover, requestBookCover } from '../services/bookCover.ts';

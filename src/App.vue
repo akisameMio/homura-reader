@@ -6,6 +6,7 @@
   <div id="homura-mobile-nav-root"
     :inert="readerOpening || !!reader.currentBook || settingsDetailOpen || bookDetailOpen || collectionDetailOpen"></div>
   <TtsFloatingBar :visible="ttsFloatingBarVisible" :in-current-book="ttsFloatingBarInCurrentBook" />
+  <TtsAudiobookSheet />
 
   <div
     class="library-back-layer flex min-h-0"
@@ -352,6 +353,7 @@ import ShelfDialogSheet from './components/ShelfDialogSheet.vue';
 import ShelfDialogContent from './components/ShelfDialogContent.vue';
 import SystemDialog from './components/SystemDialog.vue';
 import ToastViewport from './components/ToastViewport.vue';
+import TtsAudiobookSheet from './components/TtsAudiobookSheet.vue';
 import TtsFloatingBar from './components/TtsFloatingBar.vue';
 import { toast } from './services/toast.ts';
 import { useI18n } from './composables/useI18n.ts';

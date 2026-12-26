@@ -130,7 +130,7 @@ test('章节与书库共用同一个抽屉，键盘切换更新面板并聚焦�
     assert.equal(document.querySelectorAll('.md-scrim').length, 1);
     assert.equal(document.activeElement.getAttribute('aria-label'), '关闭目录');
     assert.equal(document.querySelectorAll('#reader-toc-panel-book button').length, 2);
-    assert.equal(document.querySelector('#reader-toc-panel-book [aria-current]').title, '第一章');
+    assert.equal(document.querySelector('#reader-toc-panel-book [aria-current] .toc-node-label')?.textContent?.trim(), '第一章');
     tab('book').focus();
     tab('book').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     await nextTick();

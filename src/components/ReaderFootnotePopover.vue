@@ -40,7 +40,7 @@
           v-html="displayPreview.html"
         ></div>
         <div class="reader-footnote-footer">
-          <span class="reader-footnote-label" :title="displayPreview.chapterTitle || undefined">
+          <span class="reader-footnote-label">
             {{ displayPreview.label ? t('注 {0}', { 0: displayPreview.label }) : t('注释') }}
           </span>
           <button

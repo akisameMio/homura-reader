@@ -16,7 +16,6 @@
       type="button"
       class="window-control-btn"
       data-sheet-no-drag
-      :title="t('最小化')"
       :aria-label="t('最小化')"
       @click="minimizeWindow"
     >
@@ -29,7 +28,6 @@
       type="button"
       class="window-control-btn"
       data-sheet-no-drag
-      :title="isMaximized ? t('向下还原') : t('最大化')"
       :aria-label="isMaximized ? t('向下还原') : t('最大化')"
       @click="toggleMaximizeWindow"
     >
@@ -46,7 +44,6 @@
       type="button"
       class="window-control-btn is-close"
       data-sheet-no-drag
-      :title="t('关闭')"
       :aria-label="t('关闭')"
       @click="closeWindow"
     >

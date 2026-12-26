@@ -12,23 +12,28 @@
   >
     <div class="md-reader-footer-row" :class="{ 'is-scrubbing': scrubbing || hoveredTick !== null, 'is-yielded': barActive }">
       <div class="md-reader-footer-side is-start">
-        <button
+        <MdTooltip
           v-if="displayPreviousPageNumber"
-          type="button"
-          class="md-reader-footer-history"
-          :class="{ 'is-quiet': !ui.readerChromeVisible && !scrubbing, 'is-hidden': !previousPageNumber }"
-          :disabled="!previousPageNumber"
-          :tabindex="previousPageNumber ? undefined : -1"
-          :aria-hidden="!previousPageNumber || undefined"
-          :title="previousPageNumber ? t('回到上次位置（第 {0} 页）', { 0: displayPreviousPageNumber }) : undefined"
-          :aria-label="t('回到上次位置，第 {0} 页', { 0: displayPreviousPageNumber })"
-          @click="previousPageNumber && reader.returnToPreviousLocation()"
+          :label="t('回到上次位置，第 {0} 页', { 0: displayPreviousPageNumber })"
+          placement="top"
+          :disabled="!previousPageNumber || barActive"
         >
-          <span class="md-reader-footer-history-icon" aria-hidden="true">
-            <MdIcon name="history" :size="16" />
-          </span>
-          <span>{{ displayPreviousPageNumber }}</span>
-        </button>
+          <button
+            type="button"
+            class="md-reader-footer-history"
+            :class="{ 'is-quiet': !ui.readerChromeVisible && !scrubbing, 'is-hidden': !previousPageNumber }"
+            :disabled="!previousPageNumber"
+            :tabindex="previousPageNumber ? undefined : -1"
+            :aria-hidden="!previousPageNumber || undefined"
+            :aria-label="t('回到上次位置，第 {0} 页', { 0: displayPreviousPageNumber })"
+            @click="previousPageNumber && reader.returnToPreviousLocation()"
+          >
+            <span class="md-reader-footer-history-icon" aria-hidden="true">
+              <MdIcon name="history" :size="16" />
+            </span>
+            <span>{{ displayPreviousPageNumber }}</span>
+          </button>
+        </MdTooltip>
       </div>
 
       <div class="md-reader-footer-pages" :data-page-count-visible="pageCountVisible">
@@ -60,23 +65,28 @@
         :class="{ 'is-open': Boolean(previousPageNumber) }"
       >
         <div class="md-reader-footer-slot-inner">
-          <button
+          <MdTooltip
             v-if="displayPreviousPageNumber"
-            type="button"
-            class="md-reader-footer-history is-bar-history"
-            :class="{ 'is-hidden': !previousPageNumber }"
-            :disabled="!previousPageNumber"
-            :tabindex="previousPageNumber ? undefined : -1"
-            :aria-hidden="!previousPageNumber || undefined"
-            :title="previousPageNumber ? t('回到上次位置（第 {0} 页）', { 0: displayPreviousPageNumber }) : undefined"
-            :aria-label="t('回到上次位置，第 {0} 页', { 0: displayPreviousPageNumber })"
-            @click="previousPageNumber && reader.returnToPreviousLocation()"
+            :label="t('回到上次位置，第 {0} 页', { 0: displayPreviousPageNumber })"
+            placement="top"
+            :disabled="!previousPageNumber || !barActive"
           >
-            <span class="md-reader-footer-history-icon" aria-hidden="true">
-              <MdIcon name="history" :size="16" />
-            </span>
-            <span>{{ displayPreviousPageNumber }}</span>
-          </button>
+            <button
+              type="button"
+              class="md-reader-footer-history is-bar-history"
+              :class="{ 'is-hidden': !previousPageNumber }"
+              :disabled="!previousPageNumber"
+              :tabindex="previousPageNumber ? undefined : -1"
+              :aria-hidden="!previousPageNumber || undefined"
+              :aria-label="t('回到上次位置，第 {0} 页', { 0: displayPreviousPageNumber })"
+              @click="previousPageNumber && reader.returnToPreviousLocation()"
+            >
+              <span class="md-reader-footer-history-icon" aria-hidden="true">
+                <MdIcon name="history" :size="16" />
+              </span>
+              <span>{{ displayPreviousPageNumber }}</span>
+            </button>
+          </MdTooltip>
         </div>
       </div>
 
@@ -185,6 +195,7 @@ import {
   type ReaderOutlineTickCandidate
 } from '../services/readerLayout.ts';
 import MdIcon from './MdIcon.vue';
+import MdTooltip from './MdTooltip.vue';
 import type { ReaderPage } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
 

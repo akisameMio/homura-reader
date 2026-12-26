@@ -29,7 +29,6 @@
         :aria-controls="tabIdPrefix ? `${tabIdPrefix}-panel-${option.value}` : undefined"
         :tabindex="tabIdPrefix ? (index === activeIndex ? 0 : -1) : undefined"
         :aria-label="iconOnly ? labels[index] : undefined"
-        :title="option.title ? t(option.title) : (iconOnly ? labels[index] : undefined)"
         :disabled="disabled"
         @click="onClick(index, $event)"
         @keydown="onKeydown(index, $event)"

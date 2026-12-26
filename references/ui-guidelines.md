@@ -4,7 +4,7 @@
 
 ## 1. 组件复用与字体 / 图标约定
 
-- 优先复用既有组件与共享类：`MdIconButton`、`MdSegmentedControl`、`MdSwitch`、`MdRange`、`SettingsSelectRow`、`MobileBottomSheet`、`DesktopIsland`、`.md-menu`、`.md-shelf-grid` / `.md-featured-cell`、`.md-filled-button` / `.md-tonal-button` / `.md-text-button`。
+- 优先复用既有组件与共享类：`MdIconButton`、`MdStableLabel`、`MdSegmentedControl`、`MdSwitch`、`MdRange`、`SettingsSelectRow`、`MobileBottomSheet`、`DesktopIsland`、`.md-menu`、`.md-shelf-grid` / `.md-featured-cell`、`.md-filled-button` / `.md-tonal-button` / `.md-text-button`。
 - 字号沿用现有档位（正文/输入 13、次要 12、标签 11、元信息 10–10.5、页面/prominent 标题 20–22）；**不要随手插入 `14/15/16px` 中间档**（手机 sheet 输入框 `.md-mobile-sheet-field` 用 `16px` 防 iOS 聚焦缩放除外）。
 - 新增图标统一从 `material-symbols@0.50.0` Rounded 选取，在 `MdIcon.vue` 的 `ICON_CODEPOINTS` 登记私用区码点，并用 FontTools 重建 `src/assets/fonts/homura-symbols-rounded.woff2`（保留可变字体轴）；选中态用 `:filled="true"`，不另画第二套几何。
 - 数字类动态信息（页码、计数、百分比、版本、日期）使用 `font-mono` + `font-variant-numeric: tabular-nums`。
@@ -34,4 +34,5 @@
 ## 5. 文案与交互细节
 
 - 省略号用中文 `…`，数字与单位间加空格（如 `12 页`、`18 px`）；同一层级警示与状态信息合并为单一区块，禁止双卡同义复读。
+- **多状态胶囊按钮防宽度抖动**：按内容撑宽的 `.md-filled-button` / `.md-tonal-button` / `.md-text-button` 在切换文案（如「暂停 / 继续」「下载中… / 下载安装」）时，统一使用 `<MdStableLabel :label="..." :candidates="[...]" />` 以 `inline-grid` 幽灵文案自动锁死各语种最大宽度，**不要手写硬编码像素 `min-width`**，也不要用相邻 `v-if` / `v-else` 替换整颗按钮（满宽 `#footer` 与 `.md-mobile-sheet-actions` 等宽布局除外；由 `check:arch` 规则 15 静态兜底）。
 - 手机底部悬浮胶囊与标准底栏均需为内容区保留 `.md-bottom-nav-space`；`SettingsView` 的卡片列数断点与 `ThemeSwatchGrid` 530px 断点仅用于局部密度，不替代 `900px` 全局断点。

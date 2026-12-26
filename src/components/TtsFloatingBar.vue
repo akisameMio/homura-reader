@@ -35,7 +35,6 @@
             <MdIconButton
               class="tts-pill-btn is-primary"
               :aria-busy="showSpinner"
-              :title="primaryButtonTitle"
               :aria-label="primaryButtonAriaLabel"
               @click="onTogglePlayPause"
             >
@@ -72,7 +71,6 @@
                 <MdIconButton
                   class="tts-pill-btn"
                   :class="{ 'is-return': showReturnButton }"
-                  :title="secondaryButtonLabel"
                   :aria-label="secondaryButtonLabel"
                   @click="onSecondaryAction"
                 >
@@ -89,7 +87,6 @@
                       type="button"
                       class="tts-pill-rate"
                       :class="{ 'is-active': rateFeedbackActive }"
-                      :title="t('切换语速')"
                       :aria-label="t('语速 {0} 倍', { 0: rateLabel })"
                       @click="cycleRate"
                     >
@@ -99,7 +96,6 @@
                     <MdIconButton
                       class="tts-pill-btn"
                       :disabled="!tts.hasNextSentence"
-                      :title="t('下一句 (])')"
                       :aria-label="t('下一句')"
                       @click="onNextSentence"
                     >
@@ -110,7 +106,6 @@
                       v-if="inCurrentBook"
                       class="tts-pill-btn is-context"
                       :class="{ 'is-active': ui.ttsOpen }"
-                      :title="settingsButtonLabel"
                       :aria-label="settingsButtonLabel"
                       aria-haspopup="dialog"
                       aria-controls="reader-tts-drawer"
@@ -124,7 +119,6 @@
                     <MdIconButton
                       v-else
                       class="tts-pill-btn is-context"
-                      :title="returnBookLabel"
                       :aria-label="returnBookLabel"
                       @click="tts.openListeningBookInReader()"
                     >
@@ -136,7 +130,6 @@
                 <MdIconButton
                   class="tts-pill-btn is-toggle"
                   :class="{ 'is-expanded': expanded }"
-                  :title="toggleButtonLabel"
                   :aria-label="toggleButtonLabel"
                   :aria-expanded="expanded"
                   @click="toggleExpanded"
@@ -277,11 +270,6 @@ const showReturnButton = computed(() => props.inCurrentBook && tts.followPaused 
 const secondaryButtonLabel = computed(() => (
   showReturnButton.value ? t('回到朗读位置') : t('停止听书')
 ));
-
-const primaryButtonTitle = computed(() => {
-  if (showSpinner.value) return t('合成中');
-  return tts.isPlaying ? t('暂停 (R)') : t('播放 (R)');
-});
 
 const primaryButtonAriaLabel = computed(() => {
   if (showSpinner.value) return t('合成中');

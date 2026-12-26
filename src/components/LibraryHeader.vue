@@ -13,7 +13,6 @@
             :key="title"
             type="button"
             class="md-topbar-title library-title-text group flex items-center gap-1.5 text-left"
-            :title="t('重命名合集')"
             :aria-label="t('重命名合集：{0}', { 0: title })"
             @click="$emit('rename')"
           >
@@ -28,14 +27,11 @@
         ref="pillTrackRef"
         class="library-pill-track"
         :class="{ 'is-morphing': pillMorphing }"
-        @pointermove="onToolPointerMove"
-        @pointerleave="hideToolTooltip"
-        @pointerdown="onToolPointerDown"
       >
         <div class="library-pill-surface"></div>
         <div class="library-pill-content">
           <div class="library-pill-buttons" :inert="pillExpanded">
-            <ShelfToolTooltip v-if="showFullscreen" :label="fullscreenLabel">
+            <MdTooltip v-if="showFullscreen" :label="fullscreenLabel" :disabled="pillMorphing">
               <MdIconButton
                 preserve-user-activation
                 hover-layer
@@ -47,11 +43,11 @@
               >
                 <MdIcon :name="ui.fullscreen ? 'fullscreen_exit' : 'fullscreen'" :size="20" />
               </MdIconButton>
-            </ShelfToolTooltip>
+            </MdTooltip>
             <div v-if="$slots.actions">
               <slot name="actions" />
             </div>
-            <ShelfToolTooltip :label="t('筛选与排序')">
+            <MdTooltip :label="t('筛选与排序')" :disabled="pillMorphing">
               <MdIconButton
                 hover-layer
                 class="library-tool"
@@ -64,8 +60,8 @@
               >
                 <MdIcon name="tune" :size="20" />
               </MdIconButton>
-            </ShelfToolTooltip>
-            <ShelfToolTooltip v-if="selectionVisible" :label="t('选择')">
+            </MdTooltip>
+            <MdTooltip v-if="selectionVisible" :label="t('选择')" :disabled="pillMorphing">
               <MdIconButton
                 ref="selectionButtonRef"
                 hover-layer
@@ -78,8 +74,8 @@
               >
                 <MdIcon name="check_circle" :size="20" />
               </MdIconButton>
-            </ShelfToolTooltip>
-            <ShelfToolTooltip :label="t('搜索书名、作者')" align-end>
+            </MdTooltip>
+            <MdTooltip :label="t('搜索书名、作者')" :disabled="pillMorphing">
               <MdIconButton
                 ref="searchButtonRef"
                 preserve-user-activation
@@ -93,7 +89,7 @@
               >
                 <MdIcon name="search" :size="20" :class="{ 'is-search-morph-hidden': searchMorphActive }" />
               </MdIconButton>
-            </ShelfToolTooltip>
+            </MdTooltip>
           </div>
           <div
             ref="searchFieldRef"
@@ -122,7 +118,7 @@
               :placeholder="t('搜索书名、作者')"
               class="library-search-input"
             />
-            <ShelfToolTooltip v-if="draftQuery || query" :label="t('清空搜索')" align-end>
+            <MdTooltip v-if="draftQuery || query" :label="t('清空搜索')" :disabled="pillMorphing">
               <MdIconButton
                 preserve-user-activation
                 hover-layer
@@ -133,7 +129,7 @@
               >
                 <MdIcon name="close" :size="18" />
               </MdIconButton>
-            </ShelfToolTooltip>
+            </MdTooltip>
           </div>
           <div
             id="library-toolbar-selection"
@@ -245,16 +241,18 @@
       </div>
     </div>
 
-    <div class="md-mobile-sheet-card is-reset-card">
-      <button
-        type="button"
-        class="md-text-button md-sheet-reset-btn"
-        :disabled="!hasCustomFilterOrSort"
-        @click="resetFilterAndSort"
-      >
-        {{ t('恢复默认') }}
-      </button>
-    </div>
+    <template #footer>
+      <div class="md-sheet-icon-actions">
+        <button
+          type="button"
+          class="md-filled-button md-sheet-pill-primary"
+          :disabled="!hasCustomFilterOrSort"
+          @click="resetFilterAndSort"
+        >
+          {{ t('恢复默认') }}
+        </button>
+      </div>
+    </template>
   </MobileBottomSheet>
 </template>
 
@@ -267,7 +265,7 @@ import { shelfCategoryFilters as categories, shelfFormatFilters, shelfSortOption
 import { makeAxis, prefersReducedMotion, runSpring, snapAxes } from '../services/spring.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
-import ShelfToolTooltip from './ShelfToolTooltip.vue';
+import MdTooltip from './MdTooltip.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
@@ -312,9 +310,6 @@ const selectionFieldRef = shallowRef<HTMLElement | null>(null);
 const selectionButtonRef = shallowRef<InstanceType<typeof MdIconButton> | null>(null);
 const pillSpring = makeAxis(0, 740);
 let cancelPillSpring: (() => void) | null = null;
-let hoveredTooltip: HTMLElement | null = null;
-let pointerX: number | undefined;
-let pointerY: number | undefined;
 
 defineExpose({ selectionFieldRef, openSearch });
 
@@ -326,7 +321,6 @@ watch(() => props.query, value => {
 });
 
 watch(pillMode, mode => {
-  hideToolTooltip();
   if (mode !== 'tools') expandedField.value = mode;
   const toolbar = toolbarRef.value;
   if (!toolbar) return;
@@ -353,31 +347,6 @@ watch(pillMode, mode => {
     pillMorphing.value = false;
   }, { damping: 0.94 });
 });
-
-function hideToolTooltip() {
-  hoveredTooltip?.classList.remove('is-tooltip-hovered');
-  hoveredTooltip = null;
-}
-
-function onToolPointerDown(event: PointerEvent) {
-  if (event.pointerType !== 'mouse') return;
-  pointerX = event.clientX;
-  pointerY = event.clientY;
-  hideToolTooltip();
-}
-
-function onToolPointerMove(event: PointerEvent) {
-  if (!event.isTrusted || event.pointerType !== 'mouse'
-    || (event.clientX === pointerX && event.clientY === pointerY)) return;
-  pointerX = event.clientX;
-  pointerY = event.clientY;
-  if (pillMorphing.value) return;
-  const tooltip = (event.target as Element).closest<HTMLElement>('.shelf-tool-tooltip');
-  if (tooltip === hoveredTooltip) return;
-  hideToolTooltip();
-  hoveredTooltip = tooltip;
-  hoveredTooltip?.classList.add('is-tooltip-hovered');
-}
 
 watch(searchOpen, (open, _, onCleanup) => {
   if (!open) return;
@@ -469,7 +438,6 @@ function onSearchKeydown(event: KeyboardEvent) {
 }
 
 function clearSearch() {
-  hideToolTooltip();
   isComposing.value = false;
   draftQuery.value = '';
   emit('update:query', '');
@@ -623,10 +591,6 @@ html:not([data-surface-material="frosted"]) .library-toolbar.is-pill-expanded .l
   width: var(--library-pill-rest);
   padding-inline: 4px;
 }
-.library-pill-buttons > :first-child :deep(.shelf-tool-tooltip-label) {
-  left: 0;
-  --tooltip-x: 0;
-}
 .library-toolbar-title:not([inert]) > button,
 .library-pill-buttons:not([inert]),
 .library-search-field:not([inert]),
@@ -638,10 +602,6 @@ html:not([data-surface-material="frosted"]) .library-toolbar.is-pill-expanded .l
 }
 .library-pill-track.is-morphing .library-pill-buttons {
   filter: blur(calc((1 - var(--library-tools-opacity)) * 5px));
-}
-.library-pill-track.is-morphing :deep(.shelf-tool-tooltip-label) {
-  visibility: hidden;
-  transition: none;
 }
 .library-search-field,
 .library-selection-field {

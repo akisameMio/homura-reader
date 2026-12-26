@@ -254,12 +254,69 @@ pub struct LlamaTtsRequest {
     pub repeat_penalty: f32,
     pub n_predict: i32,
     pub response_format: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stream: bool,
     pub seed: i64,
     pub temperature: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker_ref_b64: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker_ref_text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "event", rename_all = "camelCase")]
+pub enum LocalTtsStreamEvent {
+    Chunk {
+        #[serde(rename = "pcm16Base64")]
+        pcm16_base64: String,
+        #[serde(rename = "sampleRate")]
+        sample_rate: i32,
+    },
+    Done {
+        #[serde(rename = "sampleRate")]
+        sample_rate: i32,
+    },
+}
+
+/// 根据文本等效字数动态估算 Qwen3-TTS 最大音频帧数（12Hz 帧率），避免异常句拖满 512 帧。
+pub fn estimate_qwen3_max_frames(text: &str) -> i32 {
+    let mut effective = 0.0f32;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        if matches!(
+            ch,
+            '，' | '。' | '！' | '？' | '；' | '：' | '、' | ',' | '.' | '!' | '?' | ';' | ':' | '—' | '…'
+        ) {
+            effective += 0.6;
+        } else if ('\u{3040}'..='\u{30ff}').contains(&ch)
+            || ('\u{4e00}'..='\u{9fff}').contains(&ch)
+            || ('\u{ac00}'..='\u{d7af}').contains(&ch)
+        {
+            effective += 1.0;
+        } else {
+            effective += 0.35;
+        }
+    }
+    ((effective * 3.5).ceil() as i32 + 80).clamp(144, 420)
+}
+
+/// 从 `audio/pcm;rate=24000;...` 响应头提取采样率，异常时回退 24000 Hz。
+pub fn parse_pcm_sample_rate(content_type: Option<&str>) -> i32 {
+    let Some(header) = content_type else {
+        return 24_000;
+    };
+    for part in header.split(';') {
+        let trimmed = part.trim();
+        if let Some(rest) = trimmed.strip_prefix("rate=") {
+            if let Ok(rate) = rest.trim().parse::<i32>() {
+                return rate.clamp(8_000, 96_000);
+            }
+        }
+    }
+    24_000
 }
 
 #[cfg(desktop)]
@@ -326,6 +383,10 @@ impl LoadedLlamaServer {
             .arg("--no-webui")
             .arg("--sleep-idle-seconds")
             .arg("300")
+            .arg("-fa")
+            .arg("on")
+            .arg("-c")
+            .arg("2048")
             .arg("-np")
             .arg("1")
             .env("LLAMA_API_KEY", &api_key)
@@ -525,6 +586,88 @@ pub async fn synthesize_wav(
     Ok(bytes.to_vec())
 }
 
+#[cfg(desktop)]
+pub async fn synthesize_pcm16_stream(
+    port: u16,
+    api_key: &str,
+    req: &LlamaTtsRequest,
+    mut on_chunk: impl FnMut(&[u8], i32) -> Result<(), String>,
+) -> Result<i32, String> {
+    let client = Client::builder()
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(SERVER_SYNTH_TIMEOUT)
+        .build()
+        .map_err(|_| "初始化本地流式合成客户端失败".to_string())?;
+
+    let body = serde_json::to_vec(req)
+        .map_err(|err| format!("序列化 Qwen3-TTS 流式请求失败：{err}"))?;
+    let url = format!("http://127.0.0.1:{port}/tts");
+    let mut res = client
+        .post(url)
+        .bearer_auth(api_key)
+        .header("Content-Type", "application/json")
+        .body(body)
+        .send()
+        .await
+        .map_err(|err| format!("调用 Qwen3-TTS 流式服务失败：{err}"))?;
+
+    if !res.status().is_success() {
+        let code = res.status().as_u16();
+        let detail = res.text().await.unwrap_or_default();
+        let trimmed = detail.trim();
+        let short = if trimmed.chars().count() > 240 {
+            trimmed.chars().take(240).collect::<String>()
+        } else {
+            trimmed.to_string()
+        };
+        if short.is_empty() {
+            return Err(format!("Qwen3-TTS 流式合成失败（HTTP {code}）"));
+        }
+        return Err(format!("Qwen3-TTS 流式合成失败（HTTP {code}）：{short}"));
+    }
+
+    let sample_rate = parse_pcm_sample_rate(
+        res.headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+    );
+    let mut total_bytes = 0usize;
+    let mut residual_byte: Option<u8> = None;
+
+    while let Some(chunk) = res
+        .chunk()
+        .await
+        .map_err(|err| format!("读取 Qwen3-TTS 流式音频失败：{err}"))?
+    {
+        if chunk.is_empty() {
+            continue;
+        }
+        total_bytes = total_bytes.saturating_add(chunk.len());
+        if total_bytes > MAX_LLAMA_RESPONSE_BYTES {
+            return Err("Qwen3-TTS 流式音频体积超出 25 MiB 安全上限".into());
+        }
+
+        // 网络分块可能切在 16-bit 采样点中间，用 1 字节残留缓冲保证每次回调严格 2 字节对齐
+        let mut combined = Vec::with_capacity(chunk.len() + usize::from(residual_byte.is_some()));
+        if let Some(prev) = residual_byte.take() {
+            combined.push(prev);
+        }
+        combined.extend_from_slice(&chunk);
+        if combined.len() % 2 == 1 {
+            residual_byte = combined.pop();
+        }
+        if !combined.is_empty() {
+            on_chunk(&combined, sample_rate)?;
+        }
+    }
+
+    if total_bytes < 2 {
+        return Err("Qwen3-TTS 未返回有效流式音频".into());
+    }
+    Ok(sample_rate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -580,8 +723,9 @@ mod tests {
             input: "你好世界".to_string(),
             lang: "zh".to_string(),
             repeat_penalty: 1.05,
-            n_predict: 512,
+            n_predict: 144,
             response_format: "wav",
+            stream: false,
             seed: 42,
             temperature: 0.62,
             speaker_ref_b64: None,
@@ -589,8 +733,34 @@ mod tests {
         };
         let value = serde_json::to_value(&req).unwrap();
         assert!(value.get("speed").is_none());
+        assert!(value.get("stream").is_none());
         assert!(value.get("speaker_ref_b64").is_none());
         assert_eq!(value["lang"], "zh");
         assert_eq!(value["seed"], 42);
+
+        let stream_req = LlamaTtsRequest { stream: true, response_format: "pcm16", ..req };
+        let stream_val = serde_json::to_value(&stream_req).unwrap();
+        assert_eq!(stream_val["stream"], true);
+        assert_eq!(stream_val["response_format"], "pcm16");
+    }
+
+    #[test]
+    fn estimates_qwen3_max_frames_with_safe_bounds() {
+        assert_eq!(estimate_qwen3_max_frames("你好"), 144);
+        let mid = estimate_qwen3_max_frames("黑暗中，手机屏幕发着白光。斗真毫不犹豫地把话讲完。");
+        assert!((144..=240).contains(&mid));
+        let long = estimate_qwen3_max_frames(&"这是一段很长的轻小说正文内容。".repeat(20));
+        assert_eq!(long, 420);
+    }
+
+    #[test]
+    fn parses_pcm_sample_rate_header() {
+        assert_eq!(
+            parse_pcm_sample_rate(Some("audio/pcm;rate=24000;encoding=signed-int;bits=16")),
+            24_000
+        );
+        assert_eq!(parse_pcm_sample_rate(Some("audio/pcm; rate=16000")), 16_000);
+        assert_eq!(parse_pcm_sample_rate(Some("audio/wav")), 24_000);
+        assert_eq!(parse_pcm_sample_rate(None), 24_000);
     }
 }

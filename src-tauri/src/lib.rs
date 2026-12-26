@@ -22,6 +22,7 @@ mod storage_stats;
 mod sync_webdav;
 mod system_fonts;
 mod text_decoder;
+mod tts_audio_cache;
 mod tts_http;
 mod tts_local;
 mod tts_local_llama;
@@ -121,6 +122,7 @@ pub fn run() {
         .manage(native_reference::NativeReferenceState::default())
         .manage(metadata_store::MetadataState::default())
         .manage(dev_storybook::StorybookDevState::default())
+        .manage(tts_audio_cache::TtsAudioCacheState::default())
         .manage(tts_local::TtsLocalState::default())
         .manage(tts_native::TtsNativeState::default())
         .plugin(tauri_plugin_fs::init())
@@ -209,7 +211,19 @@ pub fn run() {
             tts_local::tts_local_import_archive,
             tts_local::tts_local_pick_ref_audio,
             tts_local::tts_local_synthesize,
+            tts_local::tts_local_synthesize_stream,
+            tts_local::tts_local_cancel_synth,
             tts_local::tts_local_unload,
+            tts_audio_cache::tts_cache_get,
+            tts_audio_cache::tts_cache_get_by_hash,
+            tts_audio_cache::tts_cache_list_book_entries,
+            tts_audio_cache::tts_cache_put,
+            tts_audio_cache::tts_cache_has_batch,
+            tts_audio_cache::tts_cache_stats,
+            tts_audio_cache::tts_cache_set_book_pinned,
+            tts_audio_cache::tts_cache_clear,
+            tts_audio_cache::tts_cache_export_chapter,
+            tts_audio_cache::tts_cache_export_chapters_dir,
         ])
         .setup(|app| {
             #[cfg(desktop)]

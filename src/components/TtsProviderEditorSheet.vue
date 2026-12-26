@@ -7,6 +7,7 @@
     animate-title
     :open="open"
     :resize-page="page"
+    :page-direction="pageDirection"
     panel-id="tts-provider-editor"
     title-id="tts-provider-editor-title"
     :title="sheetTitle"
@@ -24,7 +25,6 @@
         type="button"
         class="tts-header-action"
         :disabled="voiceRefreshBusy"
-        :title="t('刷新音色')"
         :aria-label="t('刷新音色')"
         @click="refreshActiveVoices"
       >
@@ -36,7 +36,7 @@
     <template v-if="page === 'providers'">
       <template v-for="group in providerGroups" :key="group.id">
         <h3 class="md-mobile-sheet-label">{{ t(group.label) }}</h3>
-        <div class="md-mobile-sheet-card" role="listbox" :aria-label="t(group.label)">
+        <div class="md-mobile-sheet-card md-sheet-card-stack" role="listbox" :aria-label="t(group.label)">
           <button
             v-for="item in group.items"
             :key="item.type"
@@ -74,7 +74,7 @@
       </template>
     </template>
 
-    <!-- 子页二：模型选择 -->
+    <!-- 子页二：模型选择（在线厂商支持底部直接填写自定义模型 ID） -->
     <template v-else-if="page === 'models'">
       <div v-if="modelOptions.length > 0" class="md-mobile-sheet-card" role="listbox" :aria-label="sheetTitle">
         <button
@@ -96,9 +96,37 @@
       <div v-else class="md-mobile-sheet-card tts-voice-empty" role="status">
         {{ t('暂无预设模型') }}
       </div>
+
+      <template v-if="canUseCustomModelId">
+        <h3 class="md-mobile-sheet-label">{{ t('自定义模型') }}</h3>
+        <div class="md-mobile-sheet-card">
+          <SheetFieldRow
+            id="tts-custom-model-input"
+            v-model="customModelInput"
+            label="Model ID"
+            autocomplete="off"
+            autocapitalize="off"
+            :spellcheck="false"
+            monospace
+            :placeholder="currentMeta.defaultModel || 'tts-1'"
+            @keydown.enter.prevent="applyCustomModelId"
+          >
+            <template #trailing>
+              <button
+                type="button"
+                class="md-tonal-button tts-custom-apply-btn"
+                :disabled="!customModelInput.trim()"
+                @click="applyCustomModelId"
+              >
+                {{ t('使用') }}
+              </button>
+            </template>
+          </SheetFieldRow>
+        </div>
+      </template>
     </template>
 
-    <!-- 子页三：音色 / 语种选择（对齐字体选择侧边栏，支持搜索、内置预设与远程拉取） -->
+    <!-- 子页三：音色 / 语种选择（在线厂商支持搜索框直接应用自定义 ID） -->
     <template v-else-if="page === 'voices'">
       <div
         v-if="showVoiceLangFilter"
@@ -127,12 +155,30 @@
         <span>{{ remoteVoicesError }}</span>
       </div>
 
-      <div v-if="voiceRefreshBusy && activeVoiceOptions.length === 0" class="md-mobile-sheet-card tts-voice-empty" role="status">
+      <div v-if="canApplyVoiceQueryAsCustom" class="md-mobile-sheet-card">
+        <button
+          type="button"
+          class="tts-voice-option"
+          @click="pickVoiceOption(voiceQuery.trim())"
+        >
+          <span class="tts-voice-option-copy">
+            <span class="tts-voice-option-name">{{ t('使用自定义音色 ID') }}</span>
+            <small class="tts-voice-option-sub tts-mono">{{ voiceQuery.trim() }}</small>
+          </span>
+          <MdIcon
+            :name="draft.voice === voiceQuery.trim() ? 'check' : 'chevron_right'"
+            :size="18"
+            :class="draft.voice === voiceQuery.trim() ? 'tts-row-check' : 'tts-row-chevron'"
+          />
+        </button>
+      </div>
+
+      <div v-if="voiceRefreshBusy && activeVoiceOptions.length === 0 && !canApplyVoiceQueryAsCustom" class="md-mobile-sheet-card tts-voice-empty" role="status">
         {{ t('正在加载音色…') }}
       </div>
-      <div v-else-if="filteredVoiceOptions.length > 0" class="md-mobile-sheet-card" role="listbox" :aria-label="sheetTitle">
+      <div v-else-if="displayedVoiceOptions.length > 0" class="md-mobile-sheet-card" role="listbox" :aria-label="sheetTitle">
         <button
-          v-for="opt in filteredVoiceOptions"
+          v-for="opt in displayedVoiceOptions"
           :key="opt.value || '__default__'"
           type="button"
           role="option"
@@ -147,15 +193,25 @@
           <MdIcon v-if="isVoiceSelected(opt.value)" name="check" :size="18" class="tts-row-check" />
         </button>
       </div>
-      <div v-else class="md-mobile-sheet-card tts-voice-empty" role="status">
+      <div v-else-if="!canApplyVoiceQueryAsCustom" class="md-mobile-sheet-card tts-voice-empty" role="status">
         {{ voiceEmptyText }}
       </div>
     </template>
 
     <!-- 主表单页：提供商配置 -->
     <form v-else id="tts-provider-editor-form" class="tts-editor-form" @submit.prevent="onSubmit">
-      <!-- 提供商类型切换行 -->
-      <div class="md-mobile-sheet-card">
+      <!-- 隐藏的文件选择框放在卡片外，避免干扰自动分割线 -->
+      <input
+        v-if="isMimoVoiceClone"
+        ref="mimoAudioInput"
+        type="file"
+        accept="audio/mpeg,audio/wav,.mp3,.wav"
+        class="tts-hidden-file-input"
+        @change="onMimoCloneFileChange"
+      />
+
+      <!-- 顶部身份卡：提供商类型 + 名称合入同一张白卡 -->
+      <div class="md-mobile-sheet-card md-sheet-card-stack">
         <button
           type="button"
           class="md-mobile-sheet-row tts-picker-row"
@@ -168,6 +224,13 @@
           </span>
           <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
         </button>
+        <SheetFieldRow
+          id="tts-provider-name"
+          v-model="draft.name"
+          :label="t('名称')"
+          :placeholder="t(currentMeta.defaultName)"
+          autocomplete="off"
+        />
       </div>
 
       <!-- 仅非官方接口保留轻提示卡片 -->
@@ -179,21 +242,10 @@
         </div>
       </div>
 
-      <!-- 名称 -->
-      <div class="md-mobile-sheet-card tts-fields-card">
-        <MdTextField
-          id="tts-provider-name"
-          v-model="draft.name"
-          :label="t('名称')"
-          :placeholder="t(currentMeta.defaultName)"
-          autocomplete="off"
-        />
-      </div>
-
       <!-- 系统 TTS -->
       <template v-if="draft.type === 'system'">
         <h3 class="md-mobile-sheet-label">{{ t('音色与语调') }}</h3>
-        <div class="md-mobile-sheet-card">
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
           <button
             type="button"
             class="md-mobile-sheet-row tts-select-row"
@@ -205,40 +257,29 @@
             </span>
             <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
           </button>
-          <div class="tts-card-divider"></div>
           <div class="tts-sliders-block">
-            <div class="tts-slider-item">
-              <div class="tts-slider-head">
-                <span>{{ t('语音速度') }}</span>
-                <b class="tts-tabular">{{ formatFactor(draft.rate) }}×</b>
-              </div>
-              <MdRange
-                :model-value="draft.rate"
-                :min="TTS_RATE_MIN"
-                :max="TTS_RATE_MAX"
-                :step="0.05"
-                show-value-indicator
-                :value-label="`${formatFactor(draft.rate)}×`"
-                :aria-label="t('语音速度')"
-                @update:model-value="v => draft.rate = Number(v)"
-              />
-            </div>
-            <div class="tts-slider-item">
-              <div class="tts-slider-head">
-                <span>{{ t('音调') }}</span>
-                <b class="tts-tabular">{{ formatFactor(draft.pitch) }}×</b>
-              </div>
-              <MdRange
-                :model-value="draft.pitch"
-                :min="TTS_PITCH_MIN"
-                :max="TTS_PITCH_MAX"
-                :step="0.05"
-                show-value-indicator
-                :value-label="`${formatFactor(draft.pitch)}×`"
-                :aria-label="t('音调')"
-                @update:model-value="v => draft.pitch = Number(v)"
-              />
-            </div>
+            <MdSliderField
+              :label="t('语音速度')"
+              :value-text="`${formatFactor(draft.rate)}×`"
+              :model-value="draft.rate"
+              :min="TTS_RATE_MIN"
+              :max="TTS_RATE_MAX"
+              :step="0.05"
+              :decrease-label="t('降低语速')"
+              :increase-label="t('提高语速')"
+              @update:model-value="v => draft.rate = v"
+            />
+            <MdSliderField
+              :label="t('音调')"
+              :value-text="`${formatFactor(draft.pitch)}×`"
+              :model-value="draft.pitch"
+              :min="TTS_PITCH_MIN"
+              :max="TTS_PITCH_MAX"
+              :step="0.05"
+              :decrease-label="t('降低音调')"
+              :increase-label="t('提高音调')"
+              @update:model-value="v => draft.pitch = v"
+            />
           </div>
         </div>
       </template>
@@ -246,7 +287,7 @@
       <!-- 谷歌翻译免 Key 公开接口 -->
       <template v-else-if="draft.type === 'google-translate'">
         <h3 class="md-mobile-sheet-label">{{ t('语种与语速') }}</h3>
-        <div class="md-mobile-sheet-card">
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
           <button
             type="button"
             class="md-mobile-sheet-row tts-select-row"
@@ -258,24 +299,18 @@
             </span>
             <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
           </button>
-          <div class="tts-card-divider"></div>
           <div class="tts-sliders-block">
-            <div class="tts-slider-item">
-              <div class="tts-slider-head">
-                <span>{{ t('语音速度') }}</span>
-                <b class="tts-tabular">{{ formatFactor(draft.rate) }}×</b>
-              </div>
-              <MdRange
-                :model-value="draft.rate"
-                :min="TTS_RATE_MIN"
-                :max="TTS_RATE_MAX"
-                :step="0.05"
-                show-value-indicator
-                :value-label="`${formatFactor(draft.rate)}×`"
-                :aria-label="t('语音速度')"
-                @update:model-value="v => draft.rate = Number(v)"
-              />
-            </div>
+            <MdSliderField
+              :label="t('语音速度')"
+              :value-text="`${formatFactor(draft.rate)}×`"
+              :model-value="draft.rate"
+              :min="TTS_RATE_MIN"
+              :max="TTS_RATE_MAX"
+              :step="0.05"
+              :decrease-label="t('降低语速')"
+              :increase-label="t('提高语速')"
+              @update:model-value="v => draft.rate = v"
+            />
           </div>
         </div>
       </template>
@@ -283,7 +318,7 @@
       <!-- Kokoro 本地离线模型（桌面端 sherpa-onnx） -->
       <template v-else-if="draft.type === 'local-kokoro'">
         <h3 class="md-mobile-sheet-label">{{ t('模型与音色') }}</h3>
-        <div class="md-mobile-sheet-card">
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
           <button
             type="button"
             class="md-mobile-sheet-row tts-select-row"
@@ -295,7 +330,6 @@
             </span>
             <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
           </button>
-          <div class="tts-card-divider"></div>
           <button
             type="button"
             class="md-mobile-sheet-row tts-select-row"
@@ -324,42 +358,44 @@
             :disabled="Boolean(tts.localTtsInstallingId)"
             @click="installSelectedLocalModel"
           >
-            <span>{{ tts.localTtsInstallingId === draft.model ? t('下载中…') : t('下载安装') }}</span>
+            <MdStableLabel
+              :label="tts.localTtsInstallingId === draft.model ? t('下载中…') : t('下载安装')"
+              :candidates="[t('下载中…'), t('下载安装')]"
+            />
           </button>
         </div>
 
         <h3 class="md-mobile-sheet-label">{{ t('语音参数') }}</h3>
-        <div class="md-mobile-sheet-card tts-sliders-block">
-          <div class="tts-slider-item">
-            <div class="tts-slider-head">
-              <span>{{ t('语音速度') }}</span>
-              <b class="tts-tabular">{{ formatFactor(draft.rate) }}×</b>
-            </div>
-            <MdRange
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
+          <div class="tts-sliders-block">
+            <MdSliderField
+              :label="t('语音速度')"
+              :value-text="`${formatFactor(draft.rate)}×`"
               :model-value="draft.rate"
               :min="TTS_RATE_MIN"
               :max="TTS_RATE_MAX"
               :step="0.05"
-              show-value-indicator
-              :value-label="`${formatFactor(draft.rate)}×`"
-              :aria-label="t('语音速度')"
-              @update:model-value="v => draft.rate = Number(v)"
+              :decrease-label="t('降低语速')"
+              :increase-label="t('提高语速')"
+              @update:model-value="v => draft.rate = v"
             />
           </div>
-          <MdSwitch
-            class="tts-prosody-switch"
-            :model-value="draft.consistentProsody"
-            @update:model-value="v => draft.consistentProsody = Boolean(v)"
-          >
-            <span class="tts-prosody-switch-label">{{ t('保持跨段语气连贯') }}</span>
-          </MdSwitch>
+          <div class="tts-switch-row">
+            <MdSwitch
+              class="tts-prosody-switch"
+              :model-value="draft.consistentProsody"
+              @update:model-value="v => draft.consistentProsody = Boolean(v)"
+            >
+              <span class="tts-prosody-switch-label">{{ t('保持跨段语气连贯') }}</span>
+            </MdSwitch>
+          </div>
         </div>
       </template>
 
       <!-- Qwen3-TTS 本地旗舰模型（桌面端 llama.cpp Sidecar） -->
       <template v-else-if="draft.type === 'local-qwen3'">
         <h3 class="md-mobile-sheet-label">{{ t('模型与音色') }}</h3>
-        <div class="md-mobile-sheet-card">
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
           <button
             type="button"
             class="md-mobile-sheet-row tts-select-row"
@@ -371,7 +407,6 @@
             </span>
             <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
           </button>
-          <div class="tts-card-divider"></div>
           <button
             type="button"
             class="md-mobile-sheet-row tts-select-row"
@@ -410,12 +445,15 @@
             :disabled="Boolean(tts.localTtsInstallingId)"
             @click="installSelectedLocalModel"
           >
-            <span>{{ tts.localTtsInstallingId === draft.model ? t('下载中…') : t('下载安装') }}</span>
+            <MdStableLabel
+              :label="tts.localTtsInstallingId === draft.model ? t('下载中…') : t('下载安装')"
+              :candidates="[t('下载中…'), t('下载安装')]"
+            />
           </button>
         </div>
 
         <h3 class="md-mobile-sheet-label">{{ t('参考音克隆') }}</h3>
-        <div class="md-mobile-sheet-card tts-fields-card">
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
           <div class="tts-local-ref-row">
             <button
               type="button"
@@ -432,58 +470,56 @@
               v-if="draft.refAudioPath"
               type="button"
               class="tts-local-ref-clear"
-              :title="t('清除参考音频')"
               :aria-label="t('清除参考音频')"
               @click="clearLocalQwenRefAudio"
             >
               <MdIcon name="close" :size="17" />
             </MdIconButton>
           </div>
-          <MdTextField
+          <SheetFieldRow
             id="tts-qwen3-ref-text"
             v-model="draft.promptText"
             :label="t('参考音频原文')"
             :placeholder="t('可选 · 填写后启用 ICL 高保真克隆')"
             autocomplete="off"
           />
-          <p v-if="!draft.refAudioPath" class="tts-local-ref-hint">
+          <p v-if="!draft.refAudioPath" class="tts-card-footnote">
             {{ t('未提供参考音频时音色可能随段落波动，建议选取 3–15 秒清晰人声。') }}
           </p>
         </div>
 
         <h3 class="md-mobile-sheet-label">{{ t('语音参数') }}</h3>
-        <div class="md-mobile-sheet-card tts-sliders-block">
-          <div class="tts-slider-item">
-            <div class="tts-slider-head">
-              <span>{{ t('语音速度') }}</span>
-              <b class="tts-tabular">{{ formatFactor(draft.rate) }}×</b>
-            </div>
-            <MdRange
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
+          <div class="tts-sliders-block">
+            <MdSliderField
+              :label="t('语音速度')"
+              :value-text="`${formatFactor(draft.rate)}×`"
               :model-value="draft.rate"
               :min="TTS_RATE_MIN"
               :max="TTS_RATE_MAX"
               :step="0.05"
-              show-value-indicator
-              :value-label="`${formatFactor(draft.rate)}×`"
-              :aria-label="t('语音速度')"
-              @update:model-value="v => draft.rate = Number(v)"
+              :decrease-label="t('降低语速')"
+              :increase-label="t('提高语速')"
+              @update:model-value="v => draft.rate = v"
             />
           </div>
-          <MdSwitch
-            class="tts-prosody-switch"
-            :model-value="draft.consistentProsody"
-            @update:model-value="v => draft.consistentProsody = Boolean(v)"
-          >
-            <span class="tts-prosody-switch-label">{{ t('保持跨段语气连贯') }}</span>
-          </MdSwitch>
+          <div class="tts-switch-row">
+            <MdSwitch
+              class="tts-prosody-switch"
+              :model-value="draft.consistentProsody"
+              @update:model-value="v => draft.consistentProsody = Boolean(v)"
+            >
+              <span class="tts-prosody-switch-label">{{ t('保持跨段语气连贯') }}</span>
+            </MdSwitch>
+          </div>
         </div>
       </template>
 
       <!-- GPT-SoVITS 本地自托管 -->
       <template v-else-if="draft.type === 'gpt-sovits'">
         <h3 class="md-mobile-sheet-label">{{ t('本地服务配置') }}</h3>
-        <div class="md-mobile-sheet-card tts-fields-card">
-          <MdTextField
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
+          <SheetFieldRow
             id="tts-sovits-url"
             v-model="draft.baseUrl"
             label="URL"
@@ -495,7 +531,7 @@
             monospace
             placeholder="http://127.0.0.1:9880/tts"
           />
-          <MdTextField
+          <SheetFieldRow
             id="tts-sovits-ref-audio"
             v-model="draft.refAudioPath"
             :label="t('参考音频路径')"
@@ -505,7 +541,7 @@
             monospace
             placeholder="/path/to/reference.wav"
           />
-          <MdTextField
+          <SheetFieldRow
             id="tts-sovits-prompt-text"
             v-model="draft.promptText"
             :label="t('参考提示文本')"
@@ -524,9 +560,8 @@
             </span>
             <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
           </button>
-          <div v-if="hasSuggestedVoices" class="tts-card-divider"></div>
-          <div class="tts-field-grid">
-            <MdTextField
+          <div class="tts-split-row">
+            <SheetFieldRow
               id="tts-sovits-voice"
               v-model="draft.voice"
               :label="t('正文语种')"
@@ -535,7 +570,7 @@
               :spellcheck="false"
               placeholder="zh"
             />
-            <MdTextField
+            <SheetFieldRow
               id="tts-sovits-prompt-lang"
               v-model="draft.promptLang"
               :label="t('提示语种')"
@@ -545,7 +580,7 @@
               placeholder="zh"
             />
           </div>
-          <MdTextField
+          <SheetFieldRow
             id="tts-sovits-format"
             v-model="draft.responseFormat"
             :label="t('输出格式')"
@@ -557,65 +592,31 @@
         </div>
 
         <h3 class="md-mobile-sheet-label">{{ t('语音参数') }}</h3>
-        <div class="md-mobile-sheet-card tts-sliders-block">
-          <div class="tts-slider-item">
-            <div class="tts-slider-head">
-              <span>{{ t('语音速度') }}</span>
-              <b class="tts-tabular">{{ formatFactor(draft.rate) }}×</b>
-            </div>
-            <MdRange
+        <div class="md-mobile-sheet-card">
+          <div class="tts-sliders-block">
+            <MdSliderField
+              :label="t('语音速度')"
+              :value-text="`${formatFactor(draft.rate)}×`"
               :model-value="draft.rate"
               :min="TTS_RATE_MIN"
               :max="TTS_RATE_MAX"
               :step="0.05"
-              show-value-indicator
-              :value-label="`${formatFactor(draft.rate)}×`"
-              :aria-label="t('语音速度')"
-              @update:model-value="v => draft.rate = Number(v)"
+              :decrease-label="t('降低语速')"
+              :increase-label="t('提高语速')"
+              @update:model-value="v => draft.rate = v"
             />
           </div>
         </div>
       </template>
 
-      <!-- 其他在线厂商与自定义 HTTP -->
-      <template v-else>
-        <h3 class="md-mobile-sheet-label">
-          {{ t('连接与鉴权') }}
-          <MdInfoHint v-if="showOnlineNotice" :label="t('连接与鉴权')">
-            {{ t('在线服务：朗读的正文会发送给服务提供方。') }}
-          </MdInfoHint>
-        </h3>
-        <div class="md-mobile-sheet-card tts-fields-card">
-          <template v-if="draft.type === 'azure'">
-            <div class="tts-field-grid">
-              <MdTextField
-                id="tts-azure-region"
-                v-model="draft.region"
-                label="Region"
-                autocomplete="off"
-                autocapitalize="off"
-                :spellcheck="false"
-                placeholder="eastasia"
-              />
-              <MdTextField
-                id="tts-azure-url"
-                v-model="draft.baseUrl"
-                :label="t('自定义地址')"
-                type="url"
-                inputmode="url"
-                autocomplete="off"
-                autocapitalize="off"
-                :spellcheck="false"
-                monospace
-                :placeholder="t('可选')"
-              />
-            </div>
-          </template>
-          <MdTextField
-            v-else
+      <!-- 自定义 HTTP -->
+      <template v-else-if="draft.type === 'custom'">
+        <h3 class="md-mobile-sheet-label">{{ t('连接与鉴权') }}</h3>
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
+          <SheetFieldRow
             id="tts-provider-url"
             v-model="draft.baseUrl"
-            :label="urlFieldLabel"
+            label="URL"
             type="url"
             inputmode="url"
             autocomplete="off"
@@ -624,8 +625,7 @@
             monospace
             :placeholder="urlPlaceholder"
           />
-
-          <MdTextField
+          <SheetFieldRow
             id="tts-provider-apikey"
             v-model="draft.apiKey"
             :label="apiKeyLabel"
@@ -647,10 +647,165 @@
                 <MdIcon :name="showApiKey ? 'visibility_off' : 'visibility'" :size="19" />
               </MdIconButton>
             </template>
-          </MdTextField>
+          </SheetFieldRow>
+        </div>
 
-          <div v-if="draft.type === 'volcengine'" class="tts-field-grid">
-            <MdTextField
+        <h3 class="md-mobile-sheet-label">{{ t('请求参数') }}</h3>
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
+          <div class="tts-method-row">
+            <span class="tts-method-label">{{ t('请求方法') }}</span>
+            <MdSegmentedControl
+              class="tts-method-segmented"
+              :model-value="draft.method"
+              :options="httpMethodOptions"
+              :aria-label="t('请求方法')"
+              @update:model-value="v => draft.method = v as TtsHttpMethod"
+            />
+          </div>
+          <div class="tts-split-row">
+            <SheetFieldRow
+              id="tts-custom-timeout"
+              :model-value="draft.timeoutMs"
+              :label="t('超时')"
+              type="number"
+              inputmode="numeric"
+              suffix="ms"
+              tabular-nums
+              :min="1000"
+              :max="120000"
+              :step="1000"
+              @update:model-value="onTimeoutInput"
+            />
+            <SheetFieldRow
+              id="tts-provider-format"
+              v-model="draft.responseFormat"
+              :label="t('输出格式')"
+              autocomplete="off"
+              autocapitalize="off"
+              :spellcheck="false"
+              :placeholder="currentMeta.defaultFormat || 'mp3'"
+            />
+          </div>
+          <div class="tts-split-row">
+            <SheetFieldRow
+              id="tts-provider-model"
+              v-model="draft.model"
+              label="Model"
+              autocomplete="off"
+              autocapitalize="off"
+              :spellcheck="false"
+              :placeholder="currentMeta.defaultModel"
+            />
+            <SheetFieldRow
+              id="tts-provider-voice"
+              v-model="draft.voice"
+              label="Voice"
+              autocomplete="off"
+              autocapitalize="off"
+              :spellcheck="false"
+              :placeholder="voicePlaceholder"
+            />
+          </div>
+        </div>
+
+        <h3 class="md-mobile-sheet-label">{{ t('请求模板') }}</h3>
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
+          <SheetFieldRow
+            id="tts-custom-headers"
+            v-model="draft.headersJson"
+            label="Headers JSON"
+            multiline
+            :rows="3"
+            monospace
+            :spellcheck="false"
+            placeholder='{"Authorization": "Bearer {{apiKey}}"}'
+          />
+          <SheetFieldRow
+            id="tts-custom-body"
+            v-model="draft.bodyTemplate"
+            label="Body JSON Template"
+            multiline
+            :rows="4"
+            monospace
+            :spellcheck="false"
+            placeholder='{"input": "{{text}}", "voice": "{{voice}}", "speed": {{speed}}, "model": "{{model}}", "format": "{{format}}"}'
+            :hint="customTemplateHint"
+          />
+        </div>
+
+        <h3 class="md-mobile-sheet-label">{{ t('语音参数') }}</h3>
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
+          <div class="tts-sliders-block">
+            <MdSliderField
+              :label="t('语音速度')"
+              :value-text="`${formatFactor(draft.rate)}×`"
+              :model-value="draft.rate"
+              :min="TTS_RATE_MIN"
+              :max="TTS_RATE_MAX"
+              :step="0.05"
+              :decrease-label="t('降低语速')"
+              :increase-label="t('提高语速')"
+              @update:model-value="v => draft.rate = v"
+            />
+          </div>
+          <div class="tts-switch-row">
+            <MdSwitch
+              class="tts-prosody-switch"
+              :model-value="draft.consistentProsody"
+              @update:model-value="v => draft.consistentProsody = Boolean(v)"
+            >
+              <span class="tts-prosody-switch-label">{{ t('保持跨段语气连贯') }}</span>
+            </MdSwitch>
+          </div>
+        </div>
+      </template>
+
+      <!-- 在线云服务 -->
+      <template v-else>
+        <h3 class="md-mobile-sheet-label">
+          {{ t('连接与鉴权') }}
+          <MdInfoHint v-if="showOnlineNotice" :label="t('连接与鉴权')">
+            {{ t('在线服务：朗读的正文会发送给服务提供方。') }}
+          </MdInfoHint>
+        </h3>
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
+          <SheetFieldRow
+            v-if="draft.type === 'azure'"
+            id="tts-azure-region"
+            v-model="draft.region"
+            label="Region"
+            autocomplete="off"
+            autocapitalize="off"
+            :spellcheck="false"
+            placeholder="eastasia"
+          />
+
+          <SheetFieldRow
+            id="tts-provider-apikey"
+            v-model="draft.apiKey"
+            :label="apiKeyLabel"
+            :type="showApiKey ? 'text' : 'password'"
+            autocomplete="off"
+            autocapitalize="off"
+            :spellcheck="false"
+            monospace
+            :placeholder="apiKeyPlaceholder"
+          >
+            <template #trailing>
+              <MdIconButton
+                type="button"
+                class="tts-secret-toggle"
+                :aria-label="showApiKey ? t('隐藏密钥') : t('显示密钥')"
+                :aria-pressed="showApiKey"
+                @click="showApiKey = !showApiKey"
+              >
+                <MdIcon :name="showApiKey ? 'visibility_off' : 'visibility'" :size="19" />
+              </MdIconButton>
+            </template>
+          </SheetFieldRow>
+
+          <div v-if="draft.type === 'volcengine'" class="tts-split-row">
+            <SheetFieldRow
               id="tts-volc-appid"
               v-model="draft.appId"
               label="App ID"
@@ -660,7 +815,7 @@
               monospace
               placeholder="1234567890"
             />
-            <MdTextField
+            <SheetFieldRow
               id="tts-volc-cluster"
               v-model="draft.cluster"
               label="Cluster"
@@ -671,63 +826,62 @@
               placeholder="volcano_tts"
             />
           </div>
+        </div>
 
-          <MdTextField
-            v-if="draft.type === 'minimax'"
-            id="tts-minimax-groupid"
-            v-model="draft.groupId"
-            label="Group ID"
+        <h3 class="md-mobile-sheet-label">{{ t('模型与音色') }}</h3>
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
+          <button
+            v-if="showModelField && hasSuggestedModels"
+            type="button"
+            class="md-mobile-sheet-row tts-select-row"
+            @click="openModelPicker"
+          >
+            <span class="md-mobile-sheet-copy">
+              <b>{{ t('模型') }}</b>
+              <small>{{ selectedModelSummary }}</small>
+            </span>
+            <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
+          </button>
+          <SheetFieldRow
+            v-else-if="showModelField"
+            id="tts-provider-model"
+            v-model="draft.model"
+            :label="modelFieldLabel"
             autocomplete="off"
             autocapitalize="off"
             :spellcheck="false"
             monospace
-            :placeholder="t('可选')"
+            :placeholder="currentMeta.defaultModel"
           />
-        </div>
 
-        <h3 class="md-mobile-sheet-label">{{ t('模型与音色') }}</h3>
-        <div class="md-mobile-sheet-card">
-          <template v-if="showModelField && hasSuggestedModels">
+          <button
+            v-if="canPickVoice"
+            type="button"
+            class="md-mobile-sheet-row tts-select-row"
+            @click="openVoicePicker"
+          >
+            <span class="md-mobile-sheet-copy">
+              <b>{{ t('音色') }}</b>
+              <small>{{ selectedVoiceSummary }}</small>
+            </span>
+            <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
+          </button>
+          <SheetFieldRow
+            v-else-if="showVoiceField"
+            id="tts-provider-voice"
+            v-model="draft.voice"
+            :label="voiceFieldLabel"
+            autocomplete="off"
+            autocapitalize="off"
+            :spellcheck="false"
+            monospace
+            :placeholder="voicePlaceholder"
+          />
+
+          <div v-if="isMimoVoiceClone" class="tts-local-ref-row">
             <button
               type="button"
-              class="md-mobile-sheet-row tts-select-row"
-              @click="openModelPicker"
-            >
-              <span class="md-mobile-sheet-copy">
-                <b>{{ t('选择模型') }}</b>
-                <small>{{ selectedModelSummary }}</small>
-              </span>
-              <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
-            </button>
-            <div class="tts-card-divider"></div>
-          </template>
-
-          <template v-if="canPickVoice">
-            <button
-              type="button"
-              class="md-mobile-sheet-row tts-select-row"
-              @click="openVoicePicker"
-            >
-              <span class="md-mobile-sheet-copy">
-                <b>{{ t('选择音色') }}</b>
-                <small>{{ selectedVoiceSummary }}</small>
-              </span>
-              <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
-            </button>
-            <div class="tts-card-divider"></div>
-          </template>
-
-          <template v-if="isMimoVoiceClone">
-            <input
-              ref="mimoAudioInput"
-              type="file"
-              accept="audio/mpeg,audio/wav,.mp3,.wav"
-              class="tts-hidden-file-input"
-              @change="onMimoCloneFileChange"
-            />
-            <button
-              type="button"
-              class="md-mobile-sheet-row tts-select-row"
+              class="md-mobile-sheet-row tts-select-row tts-local-ref-pick"
               @click="mimoAudioInput?.click()"
             >
               <span class="md-mobile-sheet-copy">
@@ -738,61 +892,93 @@
                     : t('点击选择 5–15 秒 MP3 / WAV 片段（≤ 1.2 MB）') }}
                 </small>
               </span>
-              <MdIcon name="chevron_right" :size="18" class="tts-row-chevron" />
+              <MdIcon name="upload_file" :size="18" class="tts-row-chevron" />
             </button>
-            <template v-if="hasMimoCloneAudio">
-              <div class="tts-card-divider"></div>
-              <button
-                type="button"
-                class="md-mobile-sheet-row tts-select-row"
-                @click="clearMimoCloneAudio"
-              >
-                <span class="md-mobile-sheet-copy">
-                  <b>{{ t('移除参考音频') }}</b>
-                </span>
-                <MdIcon name="close" :size="18" class="tts-row-chevron" />
-              </button>
-            </template>
-            <div class="tts-card-divider"></div>
-          </template>
+            <MdIconButton
+              v-if="hasMimoCloneAudio"
+              type="button"
+              class="tts-local-ref-clear"
+              :aria-label="t('移除参考音频')"
+              @click="clearMimoCloneAudio"
+            >
+              <MdIcon name="close" :size="17" />
+            </MdIconButton>
+          </div>
 
-          <div class="tts-fields-card">
-            <MdTextField
-              v-if="showModelField"
-              id="tts-provider-model"
-              v-model="draft.model"
-              :label="modelFieldLabel"
+          <SheetFieldRow
+            v-if="draft.type === 'mimo' || draft.type === 'gemini' || draft.type === 'openai'"
+            id="tts-style-prompt"
+            v-model="draft.stylePrompt"
+            :multiline="isMimoVoiceDesign"
+            :rows="isMimoVoiceDesign ? 3 : undefined"
+            :label="isMimoVoiceDesign ? t('音色描述（必填）') : t('语气 / 风格提示')"
+            autocomplete="off"
+            :placeholder="isMimoVoiceDesign
+              ? t('例如：清亮微甜的中高音少女声，语速轻快自然')
+              : t('留空默认平稳连贯旁白（可选）')"
+          />
+        </div>
+
+        <div v-if="hasAdvancedOnlineFields" class="md-mobile-sheet-card md-sheet-card-stack">
+          <button
+            type="button"
+            class="md-mobile-sheet-row tts-select-row tts-advanced-toggle"
+            :aria-expanded="advancedOpen"
+            @click="advancedOpen = !advancedOpen"
+          >
+            <span class="md-mobile-sheet-copy">
+              <b>{{ t('高级选项') }}</b>
+              <small v-if="advancedOnlineSummary">{{ advancedOnlineSummary }}</small>
+            </span>
+            <MdIcon
+              name="expand_more"
+              :size="20"
+              class="tts-row-chevron tts-advanced-chevron"
+              :class="{ 'is-open': advancedOpen }"
+            />
+          </button>
+
+          <template v-if="advancedOpen">
+            <SheetFieldRow
+              v-if="draft.type === 'azure'"
+              id="tts-azure-url"
+              v-model="draft.baseUrl"
+              :label="t('自定义地址')"
+              type="url"
+              inputmode="url"
               autocomplete="off"
               autocapitalize="off"
               :spellcheck="false"
-              :placeholder="currentMeta.defaultModel"
+              monospace
+              :placeholder="t('可选')"
             />
-
-            <MdTextField
-              v-if="showVoiceField"
-              id="tts-provider-voice"
-              v-model="draft.voice"
-              :label="voiceFieldLabel"
+            <SheetFieldRow
+              v-else
+              id="tts-provider-url"
+              v-model="draft.baseUrl"
+              label="Base URL"
+              type="url"
+              inputmode="url"
               autocomplete="off"
               autocapitalize="off"
               :spellcheck="false"
-              :placeholder="voicePlaceholder"
+              monospace
+              :placeholder="urlPlaceholder"
             />
 
-            <MdTextField
-              v-if="draft.type === 'mimo' || draft.type === 'gemini' || draft.type === 'openai'"
-              id="tts-style-prompt"
-              v-model="draft.stylePrompt"
-              :multiline="isMimoVoiceDesign"
-              :rows="isMimoVoiceDesign ? 3 : undefined"
-              :label="isMimoVoiceDesign ? t('音色描述（必填）') : t('语气 / 风格提示')"
+            <SheetFieldRow
+              v-if="draft.type === 'minimax'"
+              id="tts-minimax-groupid"
+              v-model="draft.groupId"
+              label="Group ID"
               autocomplete="off"
-              :placeholder="isMimoVoiceDesign
-                ? t('例如：清亮微甜的中高音少女声，语速轻快自然')
-                : t('留空默认平稳连贯旁白（可选）')"
+              autocapitalize="off"
+              :spellcheck="false"
+              monospace
+              :placeholder="t('可选')"
             />
 
-            <MdTextField
+            <SheetFieldRow
               v-if="showFormatField"
               id="tts-provider-format"
               v-model="draft.responseFormat"
@@ -802,102 +988,47 @@
               :spellcheck="false"
               :placeholder="currentMeta.defaultFormat || 'mp3'"
             />
-
-            <template v-if="draft.type === 'custom'">
-              <div class="tts-inline-segment-block">
-                <span class="tts-inline-label">{{ t('请求方法') }}</span>
-                <MdSegmentedControl
-                  :model-value="draft.method"
-                  :options="httpMethodOptions"
-                  :aria-label="t('请求方法')"
-                  @update:model-value="v => draft.method = v as TtsHttpMethod"
-                />
-              </div>
-
-              <MdTextField
-                id="tts-custom-timeout"
-                :model-value="draft.timeoutMs"
-                :label="t('超时')"
-                type="number"
-                inputmode="numeric"
-                suffix="ms"
-                tabular-nums
-                :min="1000"
-                :max="120000"
-                :step="1000"
-                @update:model-value="onTimeoutInput"
-              />
-
-              <MdTextField
-                id="tts-custom-headers"
-                v-model="draft.headersJson"
-                label="Headers JSON"
-                multiline
-                :rows="3"
-                monospace
-                :spellcheck="false"
-                placeholder='{"Authorization": "Bearer {{apiKey}}"}'
-              />
-
-              <MdTextField
-                id="tts-custom-body"
-                v-model="draft.bodyTemplate"
-                label="Body JSON Template"
-                multiline
-                :rows="4"
-                monospace
-                :spellcheck="false"
-                placeholder='{"input": "{{text}}", "voice": "{{voice}}", "speed": {{speed}}, "model": "{{model}}", "format": "{{format}}"}'
-                :supporting-text="customTemplateHint"
-              />
-            </template>
-          </div>
+          </template>
         </div>
 
         <h3 class="md-mobile-sheet-label">{{ t('语音参数') }}</h3>
-        <div class="md-mobile-sheet-card tts-sliders-block">
-          <div class="tts-slider-item">
-            <div class="tts-slider-head">
-              <span>{{ t('语音速度') }}</span>
-              <b class="tts-tabular">{{ formatFactor(draft.rate) }}×</b>
-            </div>
-            <MdRange
+        <div class="md-mobile-sheet-card md-sheet-card-stack">
+          <div class="tts-sliders-block">
+            <MdSliderField
+              :label="t('语音速度')"
+              :value-text="`${formatFactor(draft.rate)}×`"
               :model-value="draft.rate"
               :min="TTS_RATE_MIN"
               :max="TTS_RATE_MAX"
               :step="0.05"
-              show-value-indicator
-              :value-label="`${formatFactor(draft.rate)}×`"
-              :aria-label="t('语音速度')"
-              @update:model-value="v => draft.rate = Number(v)"
+              :decrease-label="t('降低语速')"
+              :increase-label="t('提高语速')"
+              @update:model-value="v => draft.rate = v"
             />
-          </div>
 
-          <div v-if="currentMeta.supportsPitch" class="tts-slider-item">
-            <div class="tts-slider-head">
-              <span>{{ t('音调') }}</span>
-              <b class="tts-tabular">{{ formatFactor(draft.pitch) }}×</b>
-            </div>
-            <MdRange
+            <MdSliderField
+              v-if="currentMeta.supportsPitch"
+              :label="t('音调')"
+              :value-text="`${formatFactor(draft.pitch)}×`"
               :model-value="draft.pitch"
               :min="TTS_PITCH_MIN"
               :max="TTS_PITCH_MAX"
               :step="0.05"
-              show-value-indicator
-              :value-label="`${formatFactor(draft.pitch)}×`"
-              :aria-label="t('音调')"
-              @update:model-value="v => draft.pitch = Number(v)"
+              :decrease-label="t('降低音调')"
+              :increase-label="t('提高音调')"
+              @update:model-value="v => draft.pitch = v"
             />
           </div>
 
-          <MdSwitch
-            v-if="draft.type !== 'system'"
-            class="tts-prosody-switch"
-            :model-value="draft.consistentProsody"
-            @update:model-value="v => draft.consistentProsody = Boolean(v)"
-          >
-            <span class="tts-prosody-switch-label">{{ t('保持跨段语气连贯') }}</span>
-          </MdSwitch>
+          <div class="tts-switch-row">
+            <MdSwitch
+              class="tts-prosody-switch"
+              :model-value="draft.consistentProsody"
+              @update:model-value="v => draft.consistentProsody = Boolean(v)"
+            >
+              <span class="tts-prosody-switch-label">{{ t('保持跨段语气连贯') }}</span>
+            </MdSwitch>
+          </div>
         </div>
       </template>
 
@@ -908,24 +1039,28 @@
     </form>
 
     <template #footer>
-      <div v-if="page === 'form'" class="md-mobile-sheet-actions">
-        <button
-          type="button"
-          class="md-tonal-button"
-          :disabled="previewBusy"
-          @click="runTest"
-        >
-          <MdIcon name="volume_up" :size="18" />
-          <span>{{ previewBusy ? t('试听中…') : t('测试语音') }}</span>
-        </button>
-        <button
-          type="submit"
-          form="tts-provider-editor-form"
-          class="md-filled-button"
-        >
-          <MdIcon name="check" :size="18" />
-          <span>{{ isEditing ? t('保存') : t('添加') }}</span>
-        </button>
+      <div v-if="page === 'form'" class="md-sheet-icon-actions">
+        <MdTooltip :label="previewBusy ? t('试听中…') : t('测试语音')" placement="top">
+          <MdIconButton
+            type="button"
+            class="md-sheet-icon-action is-surface"
+            :disabled="previewBusy"
+            :aria-label="previewBusy ? t('试听中…') : t('测试语音')"
+            @click="runTest"
+          >
+            <MdIcon name="volume_up" :size="19" />
+          </MdIconButton>
+        </MdTooltip>
+        <MdTooltip :label="isEditing ? t('保存') : t('添加')" placement="top">
+          <MdIconButton
+            type="submit"
+            form="tts-provider-editor-form"
+            class="md-sheet-icon-action is-primary"
+            :aria-label="isEditing ? t('保存') : t('添加')"
+          >
+            <MdIcon name="check" :size="20" />
+          </MdIconButton>
+        </MdTooltip>
       </div>
 
       <div v-else-if="page === 'voices'" class="tts-voice-search">
@@ -937,6 +1072,7 @@
           :placeholder="draft.type === 'google-translate' ? t('搜索语种') : t('搜索音色')"
           :aria-label="draft.type === 'google-translate' ? t('搜索朗读语种') : t('搜索可用音色')"
           autocomplete="off"
+          @keydown.enter.prevent="onVoiceSearchEnter"
         />
         <MdIconButton
           v-if="voiceQuery"
@@ -957,11 +1093,11 @@
 /* ============================================================================
    HOMURA · 添加 / 编辑 TTS 提供商双端浮层
    ----------------------------------------------------------------------------
-   对齐 WebDAV / 字体 / 筛选与排序侧边栏规范：
-   - 统一采用外置 .md-mobile-sheet-label + .md-mobile-sheet-card + MdTextField，
-     自动适配标准表面与磨砂玻璃材质主题。
-   - 复用 MobileBottomSheet 二级子页导航实现「提供商选择」与「音色/语种选择」，
-     消除嵌套滚动与原生 <select>。
+   路线 A「分组白卡内嵌一体行」规范：
+   - 统一采用外置 .md-mobile-sheet-label + .md-mobile-sheet-card + SheetFieldRow，
+     卡片内以 CSS 自动内缩分割线衔接输入行、选择行与开关，消除盒中盒嵌套。
+   - 复用 MobileBottomSheet 二级子页导航实现提供商、模型与音色/语种选择，
+     在线厂商可在二级页直接输入自定义 Model ID / Voice ID。
    ========================================================================== */
 
 import { computed, nextTick, ref, shallowRef, watch } from 'vue';
@@ -997,11 +1133,13 @@ import { useTtsStore } from '../stores/tts.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
-import MdRange from './MdRange.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
+import MdSliderField from './MdSliderField.vue';
+import MdStableLabel from './MdStableLabel.vue';
 import MdSwitch from './MdSwitch.vue';
-import MdTextField from './MdTextField.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
+import SheetFieldRow from './SheetFieldRow.vue';
+import MdTooltip from './MdTooltip.vue';
 import TtsProviderBadge from './TtsProviderBadge.vue';
 
 type EditorPage = 'providers' | 'form' | 'models' | 'voices';
@@ -1034,8 +1172,11 @@ const voiceSearchInput = shallowRef<HTMLInputElement | null>(null);
 const mimoAudioInput = shallowRef<HTMLInputElement | null>(null);
 
 const page = ref<EditorPage>('form');
+const pageDirection = ref<'forward' | 'backward'>('forward');
 const providerPickerReturnToForm = ref(false);
 const showApiKey = ref(false);
+const advancedOpen = ref(false);
+const customModelInput = ref('');
 const previewBusy = ref(false);
 const editorError = ref('');
 const remoteVoices = shallowRef<TtsVoiceInfo[]>([]);
@@ -1074,13 +1215,55 @@ const mimoCloneAudioSizeKb = computed(() => {
 
 const hasSuggestedModels = computed(() => Boolean(currentMeta.value.suggestedModels?.length));
 const hasSuggestedVoices = computed(() => Boolean(currentMeta.value.suggestedVoices?.length));
+const showModelField = computed(() => (
+  draft.value.type !== 'volcengine' && draft.value.type !== 'azure' && draft.value.type !== 'google-cloud' && draft.value.type !== 'deepseek'
+));
 const showVoiceField = computed(() => !isMimoVoiceDesign.value && !isMimoVoiceClone.value);
+const showFormatField = computed(() => draft.value.type !== 'gemini' && draft.value.type !== 'qwen');
 const canPickVoice = computed(() => (
   !isMimoVoiceDesign.value
   && !isMimoVoiceClone.value
   && (hasSuggestedVoices.value || Boolean(currentMeta.value.supportsRemoteVoiceList))
 ));
+const canUseCustomModelId = computed(() => (
+  showModelField.value && draft.value.type !== 'local-kokoro' && draft.value.type !== 'local-qwen3'
+));
+const canUseCustomVoiceId = computed(() => (
+  showVoiceField.value
+  && draft.value.type !== 'system'
+  && draft.value.type !== 'google-translate'
+  && draft.value.type !== 'local-kokoro'
+  && draft.value.type !== 'local-qwen3'
+));
 const modelOptions = computed(() => currentMeta.value.suggestedModels ?? []);
+
+const hasAdvancedOnlineFields = computed(() => (
+  draft.value.type !== 'system'
+  && draft.value.type !== 'google-translate'
+  && draft.value.type !== 'local-kokoro'
+  && draft.value.type !== 'local-qwen3'
+  && draft.value.type !== 'gpt-sovits'
+  && draft.value.type !== 'custom'
+));
+
+const advancedOnlineSummary = computed(() => {
+  if (!hasAdvancedOnlineFields.value) return '';
+  const parts: string[] = [];
+  const trimmedUrl = draft.value.baseUrl.trim();
+  if (draft.value.type === 'azure') {
+    if (trimmedUrl) parts.push(t('自定义地址'));
+  } else {
+    const isCustomUrl = Boolean(trimmedUrl) && trimmedUrl !== currentMeta.value.defaultBaseUrl;
+    parts.push(isCustomUrl ? t('自定义地址') : t('默认地址'));
+  }
+  if (showFormatField.value) {
+    parts.push((draft.value.responseFormat || currentMeta.value.defaultFormat || 'mp3').trim());
+  }
+  if (draft.value.type === 'minimax' && draft.value.groupId.trim()) {
+    parts.push('Group ID');
+  }
+  return parts.join(' · ');
+});
 
 const providerGroups = computed(() => {
   const byType = new Map<TtsProviderType, TtsProviderCatalogItem>(
@@ -1121,9 +1304,9 @@ const sheetBodyClass = computed(() => (
 ));
 
 const sheetFooterClass = computed(() => {
-  if (page.value === 'providers' || page.value === 'models') return 'tts-editor-footer-hidden';
+  if (page.value === 'form') return 'tts-editor-actions-footer';
   if (page.value === 'voices') return 'tts-editor-search-footer';
-  return '';
+  return 'is-fade-only';
 });
 
 const isRemoteVoiceMode = computed(() => (
@@ -1146,11 +1329,14 @@ function scrollSheetTop() {
 
 function loadDraft(source: TtsProvider | null) {
   showApiKey.value = false;
+  advancedOpen.value = false;
+  customModelInput.value = '';
   editorError.value = '';
   remoteVoices.value = [];
   remoteVoicesError.value = '';
   remoteVoiceLang.value = 'all';
   voiceQuery.value = '';
+  pageDirection.value = 'forward';
   const next = source
     ? normalizeProvider(source)
     : createDefaultProvider('system', { name: t('系统 TTS') });
@@ -1181,13 +1367,21 @@ watch(
 
 function openProviderPicker() {
   providerPickerReturnToForm.value = true;
+  pageDirection.value = 'forward';
   page.value = 'providers';
-  scrollSheetTop();
 }
 
 function openModelPicker() {
+  const isCustom = draft.value.model && !modelOptions.value.some(opt => opt.value === draft.value.model);
+  customModelInput.value = isCustom ? draft.value.model : '';
+  pageDirection.value = 'forward';
   page.value = 'models';
-  scrollSheetTop();
+}
+
+function applyCustomModelId() {
+  const value = customModelInput.value.trim();
+  if (!value) return;
+  pickModelOption(value);
 }
 
 function pickModelOption(value: string) {
@@ -1208,8 +1402,8 @@ function pickModelOption(value: string) {
       draft.value.voice = currentMeta.value.defaultVoice;
     }
   }
+  pageDirection.value = 'backward';
   page.value = 'form';
-  scrollSheetTop();
 }
 
 function bytesToBase64Chunked(bytes: Uint8Array): string {
@@ -1259,8 +1453,8 @@ function clearMimoCloneAudio() {
 function openVoicePicker() {
   voiceQuery.value = '';
   remoteVoiceLang.value = 'all';
+  pageDirection.value = 'forward';
   page.value = 'voices';
-  scrollSheetTop();
   if (draft.value.type === 'system' && tts.voices.length === 0) {
     void refreshSystemVoices();
   } else if (
@@ -1275,13 +1469,13 @@ function openVoicePicker() {
 
 function handleBack() {
   if (page.value === 'models' || page.value === 'voices') {
+    pageDirection.value = 'backward';
     page.value = 'form';
-    scrollSheetTop();
     return;
   }
   if (page.value === 'providers' && providerPickerReturnToForm.value) {
+    pageDirection.value = 'backward';
     page.value = 'form';
-    scrollSheetTop();
     return;
   }
   emit('close');
@@ -1301,6 +1495,8 @@ function handleCancel() {
 
 function selectProviderType(nextType: TtsProviderType) {
   editorError.value = '';
+  advancedOpen.value = false;
+  customModelInput.value = '';
   remoteVoices.value = [];
   remoteVoicesError.value = '';
   remoteVoiceLang.value = 'all';
@@ -1323,9 +1519,9 @@ function selectProviderType(nextType: TtsProviderType) {
   } else if ((nextType === 'local-kokoro' || nextType === 'local-qwen3') && !tts.localTtsStatus) {
     void tts.refreshLocalTtsStatus();
   }
+  pageDirection.value = providerPickerReturnToForm.value ? 'backward' : 'forward';
   providerPickerReturnToForm.value = true;
   page.value = 'form';
-  scrollSheetTop();
 }
 
 const systemVoiceOptions = computed<VoiceListItem[]>(() => {
@@ -1425,12 +1621,40 @@ const activeVoiceOptions = computed<VoiceListItem[]>(() => {
   return presetVoiceOptions.value;
 });
 
+const isCurrentVoiceCustom = computed(() => (
+  canUseCustomVoiceId.value
+  && Boolean(draft.value.voice.trim())
+  && !activeVoiceOptions.value.some(opt => opt.value === draft.value.voice)
+));
+
 const normalizedVoiceQuery = computed(() => voiceQuery.value.trim().toLocaleLowerCase());
+
+const canApplyVoiceQueryAsCustom = computed(() => {
+  const q = voiceQuery.value.trim();
+  return canUseCustomVoiceId.value
+    && Boolean(q)
+    && !activeVoiceOptions.value.some(opt => opt.value === q);
+});
 
 const filteredVoiceOptions = computed<VoiceListItem[]>(() => {
   const q = normalizedVoiceQuery.value;
   if (!q) return activeVoiceOptions.value;
   return activeVoiceOptions.value.filter(item => item.searchKey.includes(q));
+});
+
+const displayedVoiceOptions = computed<VoiceListItem[]>(() => {
+  if (isCurrentVoiceCustom.value && !normalizedVoiceQuery.value) {
+    return [
+      {
+        value: draft.value.voice,
+        label: draft.value.voice,
+        sub: t('自定义音色 ID'),
+        searchKey: draft.value.voice.toLocaleLowerCase()
+      },
+      ...filteredVoiceOptions.value
+    ];
+  }
+  return filteredVoiceOptions.value;
 });
 
 const voiceEmptyText = computed(() => {
@@ -1558,8 +1782,14 @@ function isVoiceSelected(value: string): boolean {
 function pickVoiceOption(value: string) {
   if (draft.value.type === 'system') draft.value.voiceId = value;
   else draft.value.voice = value;
+  pageDirection.value = 'backward';
   page.value = 'form';
-  scrollSheetTop();
+}
+
+function onVoiceSearchEnter() {
+  if (canApplyVoiceQueryAsCustom.value) {
+    pickVoiceOption(voiceQuery.value.trim());
+  }
 }
 
 function clearVoiceSearch() {
@@ -1567,7 +1797,6 @@ function clearVoiceSearch() {
   voiceSearchInput.value?.focus();
 }
 
-const urlFieldLabel = computed(() => (draft.value.type === 'custom' ? 'URL' : 'Base URL'));
 const urlPlaceholder = computed(() => (
   draft.value.type === 'custom'
     ? 'https://example.com/tts?text={{text}}'
@@ -1575,9 +1804,6 @@ const urlPlaceholder = computed(() => (
 ));
 const apiKeyLabel = computed(() => (draft.value.type === 'volcengine' ? 'Access Token' : 'API Key'));
 const apiKeyPlaceholder = computed(() => (draft.value.type === 'volcengine' ? t('输入 Access Token') : 'sk-...'));
-const showModelField = computed(() => (
-  draft.value.type !== 'volcengine' && draft.value.type !== 'azure' && draft.value.type !== 'google-cloud' && draft.value.type !== 'deepseek'
-));
 const modelFieldLabel = computed(() => (draft.value.type === 'elevenlabs' ? 'Model ID' : 'Model'));
 const voiceFieldLabel = computed(() => {
   if (draft.value.type === 'fish-audio') return 'Reference ID';
@@ -1589,7 +1815,6 @@ const voicePlaceholder = computed(() => {
   if (draft.value.type === 'fish-audio') return t('音色 ID（可选）');
   return currentMeta.value.defaultVoice || t('默认音色');
 });
-const showFormatField = computed(() => draft.value.type !== 'gemini' && draft.value.type !== 'qwen');
 const formatFieldLabel = computed(() => (
   draft.value.type === 'volcengine' ? t('编码格式') : t('输出格式')
 ));
@@ -1670,13 +1895,23 @@ async function onSubmit() {
   display: none;
 }
 
+.tts-mono {
+  font-family: var(--font-mono, ui-monospace), SFMono-Regular, Menlo, monospace;
+}
+
 .tts-header-action {
   --icon-button-background: var(--md-surface);
   width: 36px;
   height: 36px;
   flex: none;
   margin-inline-start: auto;
+  border-radius: 50%;
   color: var(--md-on-surface-variant);
+}
+
+.tts-header-action:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: -2px;
 }
 
 html[data-surface-material="frosted"] .tts-header-action {
@@ -1685,15 +1920,9 @@ html[data-surface-material="frosted"] .tts-header-action {
 
 .tts-picker-row,
 .tts-select-row {
-  min-height: 56px;
-  padding: 12px 16px;
+  min-height: 54px;
+  padding: 11px 16px;
   cursor: pointer;
-}
-
-.tts-picker-row + .tts-picker-row::before {
-  right: 0;
-  left: 0;
-  background: color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
 }
 
 .tts-picker-row.is-selected {
@@ -1720,31 +1949,68 @@ html[data-surface-material="frosted"] .tts-header-action {
   color: var(--md-primary);
 }
 
-.tts-card-divider {
-  height: 1px;
-  margin: 0;
-  background: color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
+.tts-advanced-chevron {
+  transition: transform 200ms var(--md-ease-emphasized, cubic-bezier(0.2, 0, 0, 1));
 }
 
-.tts-fields-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px;
+.tts-advanced-chevron.is-open {
+  transform: rotate(180deg);
 }
 
-.tts-field-grid {
+/* 双列竖向分隔行（桌面并排、窄屏自动改为上下堆叠并切回水平分割线） */
+.tts-split-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+}
+
+.tts-split-row > :not(:first-child) {
+  position: relative;
+}
+
+.tts-split-row > :not(:first-child)::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 1;
+  width: 1px;
+  background: color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
+  content: '';
+  pointer-events: none;
+}
+
+.tts-method-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 54px;
+  padding: 9px 16px;
+}
+
+.tts-method-label {
+  flex: none;
+  color: var(--md-on-surface-variant);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.tts-method-segmented {
+  --md-segmented-bg: var(--md-surface-low);
+  flex: 1;
+  max-width: 224px;
+}
+
+.tts-method-segmented :deep(.md-segmented-option) {
+  min-height: 34px;
+  padding: 4px 6px;
+  font-size: 11px;
 }
 
 .tts-secret-toggle {
   display: grid;
   place-items: center;
   flex: none;
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -1758,6 +2024,13 @@ html[data-surface-material="frosted"] .tts-header-action {
   outline-offset: 1px;
 }
 
+.tts-custom-apply-btn {
+  flex: none;
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
 .tts-sliders-block {
   display: flex;
   flex-direction: column;
@@ -1765,12 +2038,14 @@ html[data-surface-material="frosted"] .tts-header-action {
   padding: 14px 16px;
 }
 
+.tts-switch-row {
+  padding: 12px 16px;
+}
+
 .tts-prosody-switch {
   display: flex;
   width: 100%;
   justify-content: space-between;
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 50%, transparent);
 }
 
 .tts-prosody-switch-label {
@@ -1804,55 +2079,34 @@ html[data-surface-material="frosted"] .tts-header-action {
 }
 
 .tts-local-ref-clear {
+  display: grid;
+  width: 36px;
+  height: 36px;
   flex: none;
+  margin-inline-end: 8px;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--md-on-surface-variant);
 }
 
-.tts-local-ref-hint {
+.tts-local-ref-clear:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tts-local-ref-clear:not(:disabled):hover {
+    background: color-mix(in oklab, var(--md-on-surface) 8%, transparent);
+    color: var(--md-on-surface);
+  }
+}
+
+.tts-card-footnote {
   margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
+  padding: 10px 16px 12px;
+  font-size: 11px;
+  line-height: 1.5;
   color: var(--md-on-surface-variant);
-}
-
-.tts-slider-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.tts-slider-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.tts-slider-head span {
-  color: var(--md-on-surface);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.tts-slider-head b {
-  color: var(--md-on-surface-variant);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.tts-tabular {
-  font-variant-numeric: tabular-nums;
-}
-
-.tts-inline-segment-block {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.tts-inline-label {
-  color: var(--md-on-surface);
-  font-size: 13px;
-  font-weight: 500;
 }
 
 .tts-editor-error {
@@ -1879,7 +2133,7 @@ html[data-surface-material="frosted"] .tts-editor-error {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-error) 22%, transparent);
 }
 
-/* 音色 / 语种二级子页样式（对齐 SettingsFontPickerSheet 与 LibraryHeader 筛选） */
+/* 音色 / 语种二级子页样式 */
 .tts-voice-filter-card {
   padding: 10px 14px;
 }
@@ -2013,15 +2267,11 @@ html[data-surface-material="frosted"] .tts-voice-search {
   border-radius: 12px;
 }
 
-:global(.md-mobile-sheet-body.tts-editor-voices-body) {
-  padding-bottom: 4px;
+:global(#tts-provider-editor .md-mobile-sheet-footer.tts-editor-actions-footer) {
+  padding: 12px 16px max(16px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
-:global(.md-mobile-sheet-footer.tts-editor-footer-hidden) {
-  display: none;
-}
-
-:global(.md-mobile-sheet-footer.tts-editor-search-footer) {
+:global(#tts-provider-editor .md-mobile-sheet-footer.tts-editor-search-footer) {
   padding: 10px 16px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
@@ -2032,14 +2282,25 @@ html[data-surface-material="frosted"] .tts-voice-search {
 }
 
 @media (max-width: 899px) {
-  .tts-fields-card,
+  .tts-picker-row,
+  .tts-select-row {
+    padding: 10px 14px;
+  }
+
+  .tts-method-row {
+    padding: 9px 14px;
+  }
+
   .tts-sliders-block {
     padding: 12px 14px;
   }
 
-  .tts-picker-row,
-  .tts-select-row {
-    padding: 10px 14px;
+  .tts-switch-row {
+    padding: 11px 14px;
+  }
+
+  .tts-card-footnote {
+    padding: 10px 14px 12px;
   }
 
   .tts-editor-error {
@@ -2066,14 +2327,40 @@ html[data-surface-material="frosted"] .tts-voice-search {
     height: 36px;
   }
 
-  :global(.md-mobile-sheet-footer.tts-editor-search-footer) {
+  :global(#tts-provider-editor .md-mobile-sheet-footer.tts-editor-actions-footer) {
+    padding: 10px 14px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+
+  :global(#tts-provider-editor .md-mobile-sheet-footer.tts-editor-search-footer) {
     padding: 10px 14px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
   }
 }
 
 @media (max-width: 480px) {
-  .tts-field-grid {
+  .tts-split-row {
     grid-template-columns: 1fr;
+  }
+
+  .tts-split-row > :not(:first-child)::before {
+    inset: 0 0 auto;
+    width: auto;
+    height: 1px;
+  }
+
+  .tts-method-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .tts-method-segmented {
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tts-advanced-chevron {
+    transition: none;
   }
 }
 </style>

@@ -185,6 +185,27 @@ test('规则 14：closeLabel / backLabel / cancelLabel 写死未翻译中文会�
   assert.equal(lintArchitectureSource(good, 'src/components/DemoSheet.vue').length, 0);
 });
 
+test('规则 15：胶囊按钮动态文案须使用 MdStableLabel，满宽 #footer 与等宽按钮栏不误报', () => {
+  const badTernary = '<template><button type="button" class="md-tonal-button"><span>{{ running ? t(\'暂停\') : t(\'继续\') }}</span></button></template>';
+  const ternaryIssues = lintArchitectureSource(badTernary, 'src/components/DemoBar.vue');
+  assert.equal(ternaryIssues.length, 1);
+  assert.match(ternaryIssues[0].rule, /MdStableLabel/);
+
+  const badSwap = '<template><button v-if="running" type="button" class="md-tonal-button">暂停</button><button v-else type="button" class="md-tonal-button">继续</button></template>';
+  const swapIssues = lintArchitectureSource(badSwap, 'src/components/DemoBar.vue');
+  assert.equal(swapIssues.length, 1);
+  assert.match(swapIssues[0].rule, /v-if \/ v-else/);
+
+  const goodStable = '<template><button type="button" class="md-tonal-button"><MdStableLabel :label="running ? t(\'暂停\') : t(\'继续\')" :candidates="[t(\'暂停\'), t(\'继续\')]" /></button></template>';
+  assert.equal(lintArchitectureSource(goodStable, 'src/components/DemoBar.vue').length, 0);
+
+  const goodFooter = '<template><MobileBottomSheet :open="open" title="x" title-id="t"><template #footer><button type="button" class="md-filled-button">{{ busy ? t(\'保存中…\') : t(\'保存\') }}</button></template></MobileBottomSheet></template>';
+  assert.equal(lintArchitectureSource(goodFooter, 'src/components/DemoSheet.vue').length, 0);
+
+  const goodEqualActions = '<template><div class="md-mobile-sheet-actions"><button type="button" class="md-tonal-button">{{ busy ? t(\'试听中…\') : t(\'测试语音\') }}</button></div></template>';
+  assert.equal(lintArchitectureSource(goodEqualActions, 'src/components/DemoSheet.vue').length, 0);
+});
+
 test('仓库现有源码与测试通过全部架构与样式守卫检查', async () => {
   assert.deepEqual(await checkArchitecture(), []);
 });

@@ -72,7 +72,6 @@
             class="logs-filter-pill is-diagnostic-toggle"
             :class="{ 'is-selected': hideOperations }"
             :aria-pressed="hideOperations"
-            :title="t('隐藏用户操作记录，仅查看系统与应用诊断')"
             @click="hideOperations = !hideOperations"
           >
             <span class="logs-filter-label">{{ t('仅看诊断') }}</span>
@@ -100,7 +99,6 @@
               type="button"
               class="logs-search-clear"
               :aria-label="t('清空搜索')"
-              :title="t('清空搜索')"
               @click="clearSearch"
             >
               <MdIcon name="close" :size="15" />
@@ -113,7 +111,6 @@
               class="logs-tool-icon-btn"
               :class="{ 'is-copied': reportCopied }"
               :aria-label="t('复制诊断报告')"
-              :title="t('复制诊断报告')"
               @click="copyDiagnosticReport"
             >
               <MdIcon :name="reportCopied ? 'check' : 'article'" :size="18" />
@@ -122,7 +119,6 @@
               type="button"
               class="logs-tool-icon-btn"
               :aria-label="t('导出日志')"
-              :title="t('导出日志')"
               :disabled="!filteredLogs.length || logExporting"
               @click="exportLogs"
             >
@@ -133,7 +129,6 @@
               class="logs-clear-btn"
               :class="{ 'is-armed': logsClearArmed }"
               :aria-label="logsClearArmed ? t('确认清空日志') : t('清空全部日志')"
-              :title="logsClearArmed ? t('确认清空日志') : t('清空全部日志')"
               :disabled="runtimeLogs.entries.length === 0"
               @click="requestLogClear"
             >
@@ -162,7 +157,6 @@
                   <time
                     class="logs-row-time"
                     :datetime="toIsoString(item.entry.at)"
-                    :title="formatRuntimeLogTimestamp(item.entry.at)"
                   >
                     {{ formatTimeOnly(item.entry.at) }}
                   </time>
@@ -182,11 +176,6 @@
                       <span
                         v-if="item.count > 1"
                         class="logs-repeat-badge"
-                        :title="t('连续重复 {0} 次（{1} – {2}）', {
-                          0: item.count,
-                          1: formatTimeOnly(item.oldestAt),
-                          2: formatTimeOnly(item.entry.at)
-                        })"
                       >
                         ×{{ item.count }}
                       </span>
@@ -214,7 +203,6 @@
                     class="logs-row-copy"
                     :class="{ 'is-copied': copiedId === item.entry.id }"
                     :aria-label="copiedId === item.entry.id ? t('已复制') : t('复制此条日志')"
-                    :title="copiedId === item.entry.id ? t('已复制') : t('复制此条日志')"
                     @click="copyEntry(item.entry)"
                   >
                     <MdIcon :name="copiedId === item.entry.id ? 'check' : 'content_copy'" :size="15" />

@@ -2,7 +2,7 @@
   <section class="dav-browser" aria-labelledby="dav-browser-title" :aria-busy="busy">
     <div class="dav-heading">
       <h2 id="dav-browser-title">{{ t('远程书籍') }}</h2>
-      <button type="button" class="md-tonal-button" :disabled="disabled || busy || !url" @click="browse(directory || url)">{{ t(loaded ? '刷新目录' : '浏览远程书籍') }}</button>
+      <button type="button" class="md-tonal-button" :disabled="disabled || busy || !url" @click="browse(directory || url)"><MdStableLabel :label="t(loaded ? '刷新目录' : '浏览远程书籍')" :candidates="[t('刷新目录'), t('浏览远程书籍')]" /></button>
     </div>
     <p class="dav-note">{{ t('直接浏览服务器上的书籍。EPUB、CBZ、ZIP 和 PDF 按需读取，不保存原文件；TXT、Markdown 仅将正文载入内存。') }}</p>
     <p class="dav-note">{{ t('添加到书架只保存云端引用和封面，阅读时仍从服务器按需读取。') }}</p>
@@ -27,8 +27,8 @@
             <span>{{ entry.directory ? t('文件夹') : entry.size === null ? t('大小未知') : formatBytes(entry.size) }}</span>
           </div>
           <div class="dav-entry-actions">
-            <button v-if="!entry.directory && canReadRemote(entry)" type="button" class="md-text-button" :disabled="busy || disabled || isShelved(entry)" :aria-label="t(isShelved(entry) ? '已在书架：{0}' : '添加到书架：{0}', { 0: entry.name })" @click="add(entry)">{{ addingHref === entry.href ? t('添加中…') : t(isShelved(entry) ? '已在书架' : '添加到书架') }}</button>
-            <button type="button" class="md-text-button" :disabled="busy || disabled || (!entry.directory && !canReadRemote(entry))" :aria-label="t(entry.directory ? '打开文件夹：{0}' : '在线阅读：{0}', { 0: entry.name })" @click="entry.directory ? browse(entry.href) : read(entry)">{{ t(entry.directory ? '打开' : '在线阅读') }}</button>
+            <button v-if="!entry.directory && canReadRemote(entry)" type="button" class="md-text-button" :disabled="busy || disabled || isShelved(entry)" :aria-label="t(isShelved(entry) ? '已在书架：{0}' : '添加到书架：{0}', { 0: entry.name })" @click="add(entry)"><MdStableLabel :label="addingHref === entry.href ? t('添加中…') : t(isShelved(entry) ? '已在书架' : '添加到书架')" :candidates="[t('添加中…'), t('已在书架'), t('添加到书架')]" /></button>
+            <button type="button" class="md-text-button" :disabled="busy || disabled || (!entry.directory && !canReadRemote(entry))" :aria-label="t(entry.directory ? '打开文件夹：{0}' : '在线阅读：{0}', { 0: entry.name })" @click="entry.directory ? browse(entry.href) : read(entry)"><MdStableLabel :label="t(entry.directory ? '打开' : '在线阅读')" :candidates="[t('打开'), t('在线阅读')]" /></button>
           </div>
         </li>
       </ul>
@@ -53,6 +53,7 @@ import { useShelfStore } from '../stores/shelf.ts';
 import { useReaderStore } from '../stores/reader.ts';
 import { formatBytes } from '../services/platform.ts';
 import MdIcon from './MdIcon.vue';
+import MdStableLabel from './MdStableLabel.vue';
 import { toast } from '../services/toast.ts';
 
 export interface WebDavBrowserPreview {

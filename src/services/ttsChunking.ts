@@ -167,6 +167,9 @@ export function isDialogueLeadIn(text: string): boolean {
 
 /** 按提供商单次请求限制返回分块长度预算。 */
 export function getProviderChunkLimits(providerType?: TtsProviderType): TtsChunkLimits {
+  if (providerType === 'local-qwen3') {
+    return { softMin: 35, target: 65, max: 95 };
+  }
   if (providerType === 'google-translate') {
     return { softMin: 70, target: 150, max: 190 };
   }
@@ -473,6 +476,58 @@ export function resolveSegmentIndexAtRatio(chunk: TtsPlaybackChunk, progressRati
 export function getSegmentStartRatio(chunk: TtsPlaybackChunk, segmentIndex: number): number | null {
   const span = chunk.spans.find(item => item.segmentIndex === segmentIndex);
   return span ? span.startRatio : null;
+}
+
+/** 按指定句索引闭区间 [startIdx, endIdx] 重建完整播放块（用于对齐已落盘有声书块与句内 Seek）。 */
+export function buildPlaybackChunkForRange(
+  segments: readonly TtsSegment[],
+  startIdx: number,
+  endIdx: number,
+  chapterIndex: number
+): TtsPlaybackChunk | null {
+  if (!segments.length) return null;
+  const clampedStart = Math.max(0, Math.floor(startIdx));
+  const clampedEnd = Math.min(segments.length - 1, Math.floor(endIdx));
+  if (clampedStart > clampedEnd) return null;
+
+  const allRoles = resolveSegmentRoles(segments);
+  const grouped: TtsSegment[] = [];
+  const groupedRoles: TtsSpeechRole[] = [];
+  let currentText = '';
+  let lastBlock = segments[clampedStart].blockIndex;
+
+  for (let i = clampedStart; i <= clampedEnd; i++) {
+    const candidate = segments[i];
+    const candidateText = candidate.text.trim();
+    if (!candidateText) continue;
+    if (!grouped.length) {
+      currentText = candidateText;
+      lastBlock = candidate.blockIndex;
+    } else {
+      const crossesParagraph = candidate.blockIndex !== lastBlock;
+      const separator = crossesParagraph
+        ? '\n'
+        : (ASCII_WORD_TAIL_RE.test(currentText) && ASCII_WORD_HEAD_RE.test(candidateText) ? ' ' : '');
+      currentText += separator + candidateText;
+      lastBlock = candidate.blockIndex;
+    }
+    grouped.push(candidate);
+    groupedRoles.push(allRoles[i]);
+  }
+
+  if (!grouped.length) return null;
+  return {
+    id: makeChunkId(chapterIndex, clampedStart, clampedEnd),
+    chapterIndex,
+    startSegmentIndex: clampedStart,
+    endSegmentIndex: clampedEnd,
+    text: currentText,
+    firstBlockIndex: grouped[0].blockIndex,
+    lastBlockIndex: grouped[grouped.length - 1].blockIndex,
+    speechMix: summarizeSpeechMix(groupedRoles),
+    roleSpans: buildRoleSpans(grouped, groupedRoles),
+    spans: buildSpans(grouped, groupedRoles)
+  };
 }
 
 /** 判定两块衔接处是否属于同章跨自然段（需要插入轻柔呼吸停顿）。 */

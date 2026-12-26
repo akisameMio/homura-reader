@@ -43,7 +43,6 @@
       :class="{ 'is-entering': !closeReady && !closeLeaving, 'is-leaving': closeLeaving, 'is-hidden': !chromeVisible && !closeLeaving }"
       :inert="!chromeVisible || closeLeaving"
       :aria-label="t('关闭图片预览')"
-      :title="t('关闭 (Esc)')"
       @pointerdown.stop
       @click.stop="closeWithSpring(0, 0, { revealTopBar: true })"
     >
@@ -62,7 +61,6 @@
         class="reader-image-preview-tool"
         :disabled="scalePercent <= 100"
         :aria-label="t('缩小')"
-        :title="t('缩小 (-)')"
         @click="zoomByStep(-1)"
       >
         <MdIcon name="remove" :size="18" />
@@ -72,7 +70,6 @@
         class="reader-image-preview-zoom-readout"
         :disabled="scalePercent === 100 && !isPanned"
         :aria-label="t('重置缩放')"
-        :title="t('重置缩放 (0)')"
         @click="resetZoom()"
       >
         {{ scalePercent }}%
@@ -82,7 +79,6 @@
         class="reader-image-preview-tool"
         :disabled="scalePercent >= 400"
         :aria-label="t('放大')"
-        :title="t('放大 (+)')"
         @click="zoomByStep(1)"
       >
         <MdIcon name="add" :size="18" />
@@ -92,7 +88,6 @@
         type="button"
         class="reader-image-preview-tool"
         :aria-label="t('顺时针旋转 90°')"
-        :title="t('顺时针旋转 90° (R)')"
         @click="rotateClockwise()"
       >
         <svg class="reader-image-preview-rotate-icon" viewBox="0 0 24 24" aria-hidden="true">

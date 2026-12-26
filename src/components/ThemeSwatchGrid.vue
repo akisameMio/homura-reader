@@ -12,7 +12,6 @@
       type="button"
       class="theme-swatch-tile"
       :class="{ 'is-selected': theme.themeColor === option.name }"
-      :title="t(option.title)"
       :aria-label="t(option.title)"
       :aria-pressed="theme.themeColor === option.name"
       @click="theme.setThemeColor(option.name)"

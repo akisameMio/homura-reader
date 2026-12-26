@@ -7,7 +7,7 @@
         <div class="connection-copy">
           <strong>{{ sync.config.url ? (sync.config.username || 'WebDAV') : t('暂无信息') }}</strong>
           <div v-if="sync.config.url">
-            <button type="button" class="connection-status-btn" :disabled="checkingConnection || editorBusy" :title="t('点击重新检测')"
+            <button type="button" class="connection-status-btn" :disabled="checkingConnection || editorBusy"
               :aria-describedby="connectionErrorLabel ? 'webdav-connection-error' : undefined" @click="recheckConnection">
               {{ t('连通性') }}：<span class="connection-dot" :class="{ 'is-connected': connectionResult === true, 'is-failed': !!connectionErrorLabel }"></span>{{ t(checkingConnection ? '正在检测…' : connectionResult === true ? '已连接' : connectionErrorLabel ? '连接失败' : '未检测') }}
             </button>
@@ -16,7 +16,7 @@
           <span v-else>{{ t('请绑定 WebDAV') }}</span>
         </div>
         <button type="button" class="md-tonal-button" aria-haspopup="dialog" aria-controls="webdav-config-sheet"
-          :aria-expanded="editorOpen" :disabled="editorBusy" @click="openEditor">{{ t(sync.config.url ? '编辑' : '绑定') }}</button>
+          :aria-expanded="editorOpen" :disabled="editorBusy" @click="openEditor"><MdStableLabel :label="t(sync.config.url ? '编辑' : '绑定')" :candidates="[t('编辑'), t('绑定')]" /></button>
       </div>
     </section>
     <MobileBottomSheet :open="editorOpen" desktop-side tall :title="t('WebDAV 配置')"
@@ -25,8 +25,8 @@
       <form id="webdav-connection-form" class="sync-form" @submit.prevent="save">
         <section class="sync-group" aria-labelledby="sync-connection-title">
           <h2 id="sync-connection-title">{{ t('WebDAV 连接') }}</h2>
-          <div class="sync-fields">
-            <MdTextField
+          <div class="md-mobile-sheet-card md-sheet-card-stack">
+            <SheetFieldRow
               id="sync-url"
               v-model="draft.url"
               :label="t('地址')"
@@ -40,10 +40,10 @@
               required
               monospace
               :disabled="editorBusy"
-              @input="edit"
+              @update:model-value="edit"
               @focus="revealField"
             />
-            <MdTextField
+            <SheetFieldRow
               id="sync-username"
               v-model="draft.username"
               :label="t('账号')"
@@ -54,10 +54,10 @@
               :placeholder="t('可选')"
               maxlength="512"
               :disabled="editorBusy"
-              @input="edit"
+              @update:model-value="edit"
               @focus="revealField"
             />
-            <MdTextField
+            <SheetFieldRow
               id="sync-password"
               v-model="draft.password"
               :label="t('密码')"
@@ -66,7 +66,7 @@
               :placeholder="t('可选')"
               maxlength="4096"
               :disabled="editorBusy"
-              @input="edit"
+              @update:model-value="edit"
               @focus="revealField"
             >
               <template #trailing>
@@ -79,7 +79,7 @@
                   @click="passwordVisible = !passwordVisible"
                 ><MdIcon :name="passwordVisible ? 'visibility_off' : 'visibility'"/></MdIconButton>
               </template>
-            </MdTextField>
+            </SheetFieldRow>
           </div>
           <div v-if="showHttpApproval" class="sync-card sync-trust">
             <MdSwitch v-model="allowHttp" :disabled="editorBusy" aria-describedby="webdav-http-summary" @update:model-value="edit">
@@ -94,10 +94,12 @@
             </div>
             <input ref="certificateInput" type="file" hidden @change="selectCertificate" />
             <button type="button" class="md-tonal-button" :disabled="editorBusy" @click="certificateInput?.click()">
-              {{ t(certificate || hasSavedCertificate ? '更换证书' : '导入证书') }}
+              <MdStableLabel
+                :label="t(certificate || hasSavedCertificate ? '更换证书' : '导入证书')"
+                :candidates="[t('更换证书'), t('导入证书')]"
+              />
             </button>
-            <MdIconButton v-if="certificate || hasSavedCertificate" :disabled="editorBusy"
-              :title="t('移除证书')" :aria-label="t('移除证书')" @click="removeCertificate">
+            <MdIconButton v-if="certificate || hasSavedCertificate" :disabled="editorBusy" :aria-label="t('移除证书')" @click="removeCertificate">
               <MdIcon name="close" />
             </MdIconButton>
           </div>
@@ -108,12 +110,30 @@
         <span>{{ t(displayError) }}</span>
       </div>
       <template #footer>
-        <button type="submit" form="webdav-connection-form" class="md-filled-button" :disabled="editorBusy || !draft.url.trim()">
-          <MdIcon name="check" />{{ t('保存设置') }}
-        </button>
-        <button v-if="editingExistingConnection" type="button" class="connection-delete md-text-button" :disabled="editorBusy" @click="disconnect">
-          {{ t('删除连接') }}
-        </button>
+        <div class="md-sheet-icon-actions">
+          <MdTooltip v-if="editingExistingConnection" :label="t('删除连接')" placement="top">
+            <MdIconButton
+              type="button"
+              class="md-sheet-icon-action is-danger"
+              :disabled="editorBusy"
+              :aria-label="t('删除连接')"
+              @click="disconnect"
+            >
+              <MdIcon name="delete" :size="19" />
+            </MdIconButton>
+          </MdTooltip>
+          <MdTooltip :label="t('保存设置')" placement="top">
+            <MdIconButton
+              type="submit"
+              form="webdav-connection-form"
+              class="md-sheet-icon-action is-primary"
+              :disabled="editorBusy || !draft.url.trim()"
+              :aria-label="t('保存设置')"
+            >
+              <MdIcon name="check" :size="20" />
+            </MdIconButton>
+          </MdTooltip>
+        </div>
       </template>
     </MobileBottomSheet>
     <section class="sync-group" aria-labelledby="sync-options-title">
@@ -151,7 +171,10 @@
               {{ t('恢复已隐藏 ({0})', { 0: shelf.hiddenRemoteCount }) }}
             </button>
             <button type="button" class="md-tonal-button" :class="{ 'is-loading-action': remoteBusy }" :disabled="editorBusy || remoteBusy || dirty" @click="refreshRemoteLibrary">
-              {{ t(remoteBusy ? '正在刷新…' : '刷新远程书目') }}
+              <MdStableLabel
+                :label="t(remoteBusy ? '正在刷新…' : '刷新远程书目')"
+                :candidates="[t('正在刷新…'), t('刷新远程书目')]"
+              />
             </button>
           </div>
         </div>
@@ -203,7 +226,10 @@
         <p v-if="displayError && !editorOpen" class="sync-feedback is-error" role="alert">{{ t(displayError) }}</p>
         <div class="sync-actions">
           <button type="button" class="md-filled-button" :class="{ 'is-loading-action': syncBusy }" :disabled="editorBusy || syncBusy || dirty" @click="synchronize">
-            {{ syncBusy ? t('正在同步…') : t('立即同步') }}
+            <MdStableLabel
+              :label="syncBusy ? t('正在同步…') : t('立即同步')"
+              :candidates="[t('正在同步…'), t('立即同步')]"
+            />
           </button>
         </div>
       </div>
@@ -221,9 +247,11 @@ import { toast } from '../services/toast.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
+import MdStableLabel from './MdStableLabel.vue';
 import MdSwitch from './MdSwitch.vue';
-import MdTextField from './MdTextField.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
+import SheetFieldRow from './SheetFieldRow.vue';
+import MdTooltip from './MdTooltip.vue';
 import SettingsSliderCard from './SettingsSliderCard.vue';
 import WebDavBrowser from './WebDavBrowser.vue';
 import { needsWebDavHttpApproval, normalizeWebDavUrl, WebDavError } from '../services/webdav.ts';
@@ -490,7 +518,7 @@ function revealField(event: FocusEvent) {
   if (!input || !window.matchMedia('(max-width: 899px)').matches) return;
   const body = input.closest<HTMLElement>('.md-mobile-sheet-body');
   if (!body || body.scrollHeight <= body.clientHeight) return;
-  const field = input.closest<HTMLElement>('.md-tf') || input;
+  const field = input.closest<HTMLElement>('.sheet-field-row, .md-tf') || input;
   const bodyRect = body.getBoundingClientRect();
   const fieldRect = field.getBoundingClientRect();
   const topInset = parseFloat(getComputedStyle(body).paddingTop) || 0;
@@ -591,8 +619,6 @@ async function disconnect() {
 .connection-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--md-outline); margin-right: 6px; }
 .connection-dot.is-connected { background: var(--md-primary); }
 .connection-dot.is-failed { background: var(--md-error); }
-.connection-delete { color: var(--md-error); }
-.connection-delete.md-text-button { min-height: 40px; }
 .remote-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
 .remote-library-card { overflow: hidden; }
 .remote-cache-usage {
@@ -614,7 +640,6 @@ async function disconnect() {
 .sync-group > h2 { display: flex; align-items: center; gap: 3px; margin: 0 16px 10px; color: var(--md-on-surface-variant); font-size: var(--settings-detail-section-title-size, 13.5px); font-weight: 600; }
 .sync-group-icon { margin-inline-end: 3px; color: var(--md-on-surface-variant); }
 .sync-card { min-width: 0; border-radius: var(--settings-detail-card-radius, 20px); background: var(--md-surface); color: var(--md-on-surface); }
-.sync-fields { display: flex; flex-direction: column; gap: 14px; }
 .sync-trust { margin-top: 16px; border-radius: 20px; }
 .sync-trust-warning { margin: 0; padding: 0 16px 12px; color: var(--md-on-surface-variant); font-size: 12px; }
 .sync-trust > :deep(.md-switch-row) { min-height: 48px; padding: 4px 16px; font-size: 13px; font-weight: 500; }

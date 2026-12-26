@@ -84,7 +84,6 @@
                 type="button"
                 class="reader-font-pin"
                 :class="{ 'is-active': isPinned(option.value) }"
-                :title="isPinned(option.value) ? t('取消置顶字体') : t('置顶字体')"
                 :aria-label="isPinned(option.value) ? t('取消置顶字体：{0}', { 0: option.displayName }) : t('置顶字体：{0}', { 0: option.displayName })"
                 :aria-pressed="isPinned(option.value)"
                 @click.stop="togglePinned(option.value)"
@@ -126,7 +125,6 @@
                 type="button"
                 class="reader-font-pin"
                 :class="{ 'is-active': isPinned(option.value) }"
-                :title="isPinned(option.value) ? t('取消置顶字体') : t('置顶字体')"
                 :aria-label="isPinned(option.value) ? t('取消置顶字体：{0}', { 0: option.displayName }) : t('置顶字体：{0}', { 0: option.displayName })"
                 :aria-pressed="isPinned(option.value)"
                 @click.stop="togglePinned(option.value)"
@@ -405,7 +403,6 @@ function onFontMenuKeydown(event: KeyboardEvent) {
 }
 :global(.md-mobile-sheet-body.reader-font-body) {
   padding-inline: 16px;
-  padding-bottom: 4px;
 }
 .reader-font-default, .reader-font-list { overflow: hidden; border-radius: 20px; background: var(--md-surface); }
 .reader-font-item {
@@ -512,7 +509,6 @@ function onFontMenuKeydown(event: KeyboardEvent) {
   }
   :global(.md-mobile-sheet-body.reader-font-body) {
     padding-inline: 14px;
-    padding-bottom: 4px;
   }
   :global(.md-mobile-sheet-footer.reader-font-search-wrap) {
     padding: 10px 14px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));

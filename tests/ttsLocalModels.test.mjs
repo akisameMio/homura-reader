@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LOCAL_TTS_MODEL_CATALOG,
+  encodePcm16ChunksToWavBlob,
   getLocalKokoroVoices,
   getLocalTtsModelMeta,
   resolveKokoroSpeakerId,
@@ -84,4 +85,20 @@ test('local-qwen3 提供商、语种自动识别与采样参数分层正确', ()
   assert.deepEqual(resolveQwen3SamplingParams(true, 'mixed'), { seed: 42, temperature: 0.74 });
   assert.deepEqual(resolveQwen3SamplingParams(true, 'dialogue'), { seed: 42, temperature: 0.8 });
   assert.deepEqual(resolveQwen3SamplingParams(false, 'narration'), { seed: -1, temperature: 0.8 });
+});
+
+test('encodePcm16ChunksToWavBlob 生成合法 44 字节 WAV 头并完整拼接 PCM 负载', () => {
+  const c1 = new Uint8Array([0x00, 0x00, 0xff, 0x7f]);
+  const c2 = new Uint8Array([0x00, 0x80]);
+  const wav = encodePcm16ChunksToWavBlob([c1, c2], 24_000);
+  assert.equal(wav.byteLength, 44 + 6);
+  assert.equal(String.fromCharCode(...wav.slice(0, 4)), 'RIFF');
+  assert.equal(String.fromCharCode(...wav.slice(8, 12)), 'WAVE');
+  assert.equal(String.fromCharCode(...wav.slice(36, 40)), 'data');
+  const view = new DataView(wav.buffer);
+  assert.equal(view.getUint32(4, true), 36 + 6);
+  assert.equal(view.getUint32(24, true), 24_000);
+  assert.equal(view.getUint16(34, true), 16);
+  assert.equal(view.getUint32(40, true), 6);
+  assert.deepEqual(Array.from(wav.slice(44)), [0x00, 0x00, 0xff, 0x7f, 0x00, 0x80]);
 });

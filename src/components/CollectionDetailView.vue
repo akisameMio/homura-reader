@@ -119,7 +119,7 @@
                   >
                     <span class="collection-detail-read-label">
                       <MdIcon name="play_arrow" :filled="true" :size="20" />
-                      <span>{{ t(hasAnyReadingProgress ? '继续阅读' : '从第一卷开始') }}</span>
+                      <MdStableLabel :label="t(hasAnyReadingProgress ? '继续阅读' : '从第一卷开始')" :candidates="[t('继续阅读'), t('从第一卷开始')]" />
                     </span>
                     <span v-if="resumeHint" class="collection-detail-position">{{ resumeHint }}</span>
                   </button>
@@ -129,7 +129,6 @@
                       class="collection-detail-tonal-btn"
                       type="button"
                       :disabled="busy || importing"
-                      :title="t('导入到此合集')"
                       @click="importIntoCollection"
                     >
                       <MdIcon name="upload_file" :size="18" />
@@ -141,7 +140,6 @@
                       type="button"
                       :disabled="busy"
                       :aria-label="t('新建子合集')"
-                      :title="t('新建子合集')"
                       @click="createSubCollection"
                     >
                       <MdIcon name="create_new_folder" :size="20" />
@@ -155,7 +153,6 @@
                         type="button"
                         :disabled="busy"
                         :aria-label="t('更多操作')"
-                        :title="t('更多操作')"
                         aria-haspopup="menu"
                         :aria-expanded="moreMenuOpen"
                         @click="moreMenuOpen = !moreMenuOpen"
@@ -316,14 +313,11 @@
                     ref="pillTrackEl"
                     class="collection-detail-pill-track"
                     :class="{ 'is-morphing': pillMorphing }"
-                    @pointermove="onToolPointerMove"
-                    @pointerleave="hideToolTooltip"
-                    @pointerdown="onToolPointerDown"
                   >
                     <div class="collection-detail-pill-surface"></div>
                     <div class="collection-detail-pill-content">
                       <div class="collection-detail-pill-buttons" :inert="pillExpanded">
-                        <ShelfToolTooltip :label="sortButtonTitle">
+                        <MdTooltip :label="sortButtonTitle" :disabled="pillMorphing">
                           <MdIconButton
                             ref="sortButtonRef"
                             class="collection-detail-pill-tool"
@@ -336,8 +330,8 @@
                           >
                             <MdIcon name="tune" :size="18" />
                           </MdIconButton>
-                        </ShelfToolTooltip>
-                        <ShelfToolTooltip :label="t('选择')">
+                        </MdTooltip>
+                        <MdTooltip :label="t('选择')" :disabled="pillMorphing">
                           <MdIconButton
                             ref="selectionButtonRef"
                             class="collection-detail-pill-tool"
@@ -350,8 +344,8 @@
                           >
                             <MdIcon name="check_circle" :size="18" />
                           </MdIconButton>
-                        </ShelfToolTooltip>
-                        <ShelfToolTooltip :label="t('搜索')" align-end>
+                        </MdTooltip>
+                        <MdTooltip :label="t('搜索')" :disabled="pillMorphing">
                           <MdIconButton
                             ref="searchButtonRef"
                             preserve-user-activation
@@ -364,7 +358,7 @@
                           >
                             <MdIcon name="search" :size="18" :class="{ 'is-search-morph-hidden': searchMorphActive }" />
                           </MdIconButton>
-                        </ShelfToolTooltip>
+                        </MdTooltip>
                       </div>
 
                       <div
@@ -394,7 +388,7 @@
                           :placeholder="t('搜索本合集…')"
                           class="collection-detail-search-input"
                         />
-                        <ShelfToolTooltip v-if="draftQuery || query" :label="t('清空搜索')" align-end>
+                        <MdTooltip v-if="draftQuery || query" :label="t('清空搜索')" :disabled="pillMorphing">
                           <MdIconButton
                             preserve-user-activation
                             hover-layer
@@ -405,7 +399,7 @@
                           >
                             <MdIcon name="close" :size="18" />
                           </MdIconButton>
-                        </ShelfToolTooltip>
+                        </MdTooltip>
                       </div>
 
                       <span
@@ -451,16 +445,13 @@
                     :inert="pillExpanded && isCompact"
                     role="group"
                     :aria-label="t('切换视图')"
-                    @pointermove="onToolPointerMove"
-                    @pointerleave="hideToolTooltip"
-                    @pointerdown="onToolPointerDown"
                   >
                   <span
                     class="collection-detail-view-thumb"
                     :class="{ 'is-list': viewMode === 'list' }"
                     aria-hidden="true"
                   ></span>
-                  <ShelfToolTooltip :label="t('网格视图')">
+                  <MdTooltip :label="t('网格视图')">
                     <button
                       type="button"
                       class="collection-detail-view-btn"
@@ -471,8 +462,8 @@
                     >
                       <MdIcon name="grid_view" :size="18" />
                     </button>
-                  </ShelfToolTooltip>
-                  <ShelfToolTooltip :label="t('清单视图')" align-end>
+                  </MdTooltip>
+                  <MdTooltip :label="t('清单视图')">
                     <button
                       type="button"
                       class="collection-detail-view-btn"
@@ -483,7 +474,7 @@
                     >
                       <MdIcon name="view_list" :size="18" />
                     </button>
-                  </ShelfToolTooltip>
+                  </MdTooltip>
                   </div>
                 </div>
               </div>
@@ -562,7 +553,6 @@
                         type="button"
                         class="collection-detail-list-detail-btn"
                         :aria-label="t('书本详情')"
-                        :title="t('书本详情')"
                         @click="onListDetailClick(item.id, $event)"
                       >
                         <MdIcon name="chevron_right" :size="20" class="collection-detail-list-detail-arrow" />
@@ -606,11 +596,8 @@
               class="collection-detail-batch-actions"
               role="group"
               :aria-label="t('书本批量操作')"
-              @pointermove="onToolPointerMove"
-              @pointerleave="hideToolTooltip"
-              @pointerdown="onToolPointerDown"
             >
-              <ShelfToolTooltip :label="t(allSelected ? '取消全选' : '全选')">
+              <MdTooltip :label="t(allSelected ? '取消全选' : '全选')" placement="top">
                 <MdIconButton
                   hover-layer
                   class="collection-detail-batch-btn"
@@ -622,9 +609,9 @@
                 >
                   <MdIcon :name="allSelected ? 'check_circle' : 'radio_button_unchecked'" :filled="allSelected" :size="20" />
                 </MdIconButton>
-              </ShelfToolTooltip>
+              </MdTooltip>
 
-              <ShelfToolTooltip :label="t('移动到合集')">
+              <MdTooltip :label="t('移动到合集')" placement="top">
                 <MdIconButton
                   hover-layer
                   class="collection-detail-batch-btn"
@@ -634,9 +621,9 @@
                 >
                   <MdIcon name="folder_open" :size="20" />
                 </MdIconButton>
-              </ShelfToolTooltip>
+              </MdTooltip>
 
-              <ShelfToolTooltip :label="t('移出合集')">
+              <MdTooltip :label="t('移出合集')" placement="top">
                 <MdIconButton
                   hover-layer
                   class="collection-detail-batch-btn"
@@ -646,9 +633,9 @@
                 >
                   <MdIcon name="remove" :size="20" />
                 </MdIconButton>
-              </ShelfToolTooltip>
+              </MdTooltip>
 
-              <ShelfToolTooltip :label="t('删除')" align-end>
+              <MdTooltip :label="t('删除')" placement="top">
                 <MdIconButton
                   hover-layer
                   class="collection-detail-batch-btn is-danger"
@@ -658,7 +645,7 @@
                 >
                   <MdIcon name="delete" :size="20" />
                 </MdIconButton>
-              </ShelfToolTooltip>
+              </MdTooltip>
             </div>
           </div>
         </Transition>
@@ -759,9 +746,10 @@ import CollectionCard from './CollectionCard.vue';
 import DesktopScrollbar from './DesktopScrollbar.vue';
 import M3Shape from './M3Shape.vue';
 import MdIcon from './MdIcon.vue';
+import MdStableLabel from './MdStableLabel.vue';
 import MdIconButton from './MdIconButton.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
-import ShelfToolTooltip from './ShelfToolTooltip.vue';
+import MdTooltip from './MdTooltip.vue';
 
 const props = defineProps({
   blocked: Boolean,
@@ -906,9 +894,6 @@ const loadMoreSentinel = shallowRef<HTMLElement | null>(null);
 
 const pillSpring = makeAxis(0, 740);
 let cancelPillSpring: (() => void) | null = null;
-let hoveredTooltip: HTMLElement | null = null;
-let pointerX: number | undefined;
-let pointerY: number | undefined;
 
 const TOUCH_HOLD_DELAY = 420;
 const TOUCH_HOLD_CANCEL_DISTANCE = 10;
@@ -1136,7 +1121,6 @@ const sortButtonTitle = computed(() => {
 });
 
 function toggleSortMenu() {
-  hideToolTooltip();
   moreMenuOpen.value = false;
   sortMenuOpen.value = !sortMenuOpen.value;
 }
@@ -1389,31 +1373,6 @@ function resetSearchState() {
   searchOpen.value = false;
 }
 
-function hideToolTooltip() {
-  hoveredTooltip?.classList.remove('is-tooltip-hovered');
-  hoveredTooltip = null;
-}
-
-function onToolPointerDown(event: PointerEvent) {
-  if (event.pointerType !== 'mouse') return;
-  pointerX = event.clientX;
-  pointerY = event.clientY;
-  hideToolTooltip();
-}
-
-function onToolPointerMove(event: PointerEvent) {
-  if (!event.isTrusted || event.pointerType !== 'mouse'
-    || (event.clientX === pointerX && event.clientY === pointerY)) return;
-  pointerX = event.clientX;
-  pointerY = event.clientY;
-  if (pillMorphing.value) return;
-  const tooltip = (event.target as Element).closest<HTMLElement>('.shelf-tool-tooltip');
-  if (tooltip === hoveredTooltip) return;
-  hideToolTooltip();
-  hoveredTooltip = tooltip;
-  hoveredTooltip?.classList.add('is-tooltip-hovered');
-}
-
 function openSearch() {
   const field = searchFieldEl.value;
   if (!field) return;
@@ -1434,7 +1393,6 @@ async function closeSearch(restoreFocus = false) {
 }
 
 function clearSearch() {
-  hideToolTooltip();
   isComposing.value = false;
   draftQuery.value = '';
   query.value = '';
@@ -2047,7 +2005,6 @@ function observeLoadMore() {
 }
 
 watch(pillMode, mode => {
-  hideToolTooltip();
   if (mode !== 'tools') expandedField.value = mode;
   const toolbar = headerToolbarEl.value;
   if (!toolbar) return;
@@ -2536,11 +2493,6 @@ html:not([data-surface-material="frosted"]) .collection-detail-books-head.is-pil
   opacity: var(--collection-tools-opacity);
 }
 
-.collection-detail-pill-buttons > :first-child :deep(.shelf-tool-tooltip-label) {
-  left: 0;
-  --tooltip-x: 0;
-}
-
 .collection-detail-pill-buttons:not([inert]),
 .collection-detail-search-field:not([inert]),
 .collection-detail-selection-field:not([inert]) {
@@ -2549,11 +2501,6 @@ html:not([data-surface-material="frosted"]) .collection-detail-books-head.is-pil
 
 .collection-detail-pill-track.is-morphing .collection-detail-pill-buttons {
   filter: blur(calc((1 - var(--collection-tools-opacity)) * 5px));
-}
-
-.collection-detail-pill-track.is-morphing :deep(.shelf-tool-tooltip-label) {
-  visibility: hidden;
-  transition: none;
 }
 
 .collection-detail-search-field,
@@ -3152,11 +3099,6 @@ html[data-platform="android"] .collection-detail-cover {
   box-shadow: 0 2px 10px -2px color-mix(in oklab, var(--md-shadow-color-soft) 10%, transparent);
 }
 
-.collection-detail-batch-actions :deep(.shelf-tool-tooltip-label) {
-  top: auto;
-  bottom: calc(100% + 10px);
-}
-
 .collection-detail-batch-btn {
   display: grid;
   place-items: center;
@@ -3390,7 +3332,7 @@ html[data-platform="android"] .collection-detail-cover {
   background: var(--md-surface-container);
 }
 
-.collection-detail-view-switch :deep(.shelf-tool-tooltip) {
+.collection-detail-view-switch :deep(.md-tooltip-anchor) {
   z-index: 1;
 }
 

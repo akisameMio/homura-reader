@@ -9,7 +9,6 @@
         <button
           type="button"
           class="surface-mode-follow-trigger"
-          :title="t(option.title)"
           :aria-label="`${t(option.label)}: ${optionDescription(option)}`"
           :aria-pressed="selectedValue === option.value"
           @click="selectMode(option.value, $event)"
@@ -65,7 +64,6 @@
         type="button"
         class="surface-mode-option"
         :class="{ 'is-selected': selectedValue === option.value, 'is-follow': option.value === 'settings' }"
-        :title="t(option.title)"
         :aria-label="`${t(option.label)}: ${optionDescription(option)}`"
         :aria-pressed="selectedValue === option.value"
         @click="selectMode(option.value, $event)"

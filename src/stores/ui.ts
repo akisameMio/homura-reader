@@ -94,6 +94,8 @@ export const useUiStore = defineStore('ui', () => {
 
   function closeSettings() {
     settingsOpen.value = false;
+    fontMenuOpen.value = false;
+    fontMenuFromSettings.value = false;
     showChrome();
   }
 
@@ -149,12 +151,21 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   function openFontMenuFromSettings() {
-    openFontMenu();
+    footnotePreview.value = null;
     fontMenuFromSettings.value = true;
+    fontMenuOpen.value = true;
+    settingsOpen.value = true;
+    tocOpen.value = false;
+    ttsOpen.value = false;
+    clearHideTimer();
+    readerChromeVisible.value = true;
   }
 
   function returnToSettingsFromFontMenu() {
-    if (fontMenuOpen.value && fontMenuFromSettings.value) openSettings(true);
+    if (fontMenuOpen.value && fontMenuFromSettings.value) {
+      fontMenuOpen.value = false;
+      settingsOpen.value = true;
+    }
   }
 
   function closeFontMenu() {

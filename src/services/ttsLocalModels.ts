@@ -7,7 +7,7 @@
    严禁导入 vue / pinia / @tauri-apps/api。
    ========================================================================== */
 
-import { canUseNativeBridge } from './nativeRuntime.ts';
+import { base64ToBytes, canUseNativeBridge } from './nativeRuntime.ts';
 import { isAndroid } from './platform.ts';
 
 export type LocalTtsModelId =
@@ -275,9 +275,14 @@ export function writeLocalTtsHfMirrorUrl(raw: string): string {
   return writeMirrorToStorage(LOCAL_TTS_HF_MIRROR_STORAGE_KEY, raw);
 }
 
+interface TauriCoreWithChannel {
+  invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+  Channel?: new (onmessage: (message: unknown) => void) => unknown;
+}
+
 function getTauriBridge() {
   if (typeof window === 'undefined' || isAndroid || !canUseNativeBridge()) return null;
-  const core = window.__TAURI__?.core;
+  const core = window.__TAURI__?.core as TauriCoreWithChannel | undefined;
   if (!core || typeof core.invoke !== 'function') return null;
   return {
     core,
@@ -380,7 +385,58 @@ export async function pickLocalTtsRefAudio(): Promise<LocalTtsRefAudioInfo | nul
   return bridge.core.invoke('tts_local_pick_ref_audio') as Promise<LocalTtsRefAudioInfo | null>;
 }
 
-export async function synthesizeLocalTts(args: {
+let localSynthReqSeq = 0;
+
+function makeLocalSynthRequestId(): string {
+  return `lsynth_${Date.now()}_${++localSynthReqSeq}`;
+}
+
+/** 将若干 16-bit LE 单声道 PCM 分片封装为标准 RIFF/WAVE 字节数组。 */
+export function encodePcm16ChunksToWavBlob(
+  chunks: readonly Uint8Array[],
+  sampleRate: number
+): Uint8Array {
+  const sr = Math.max(8_000, Math.min(96_000, Math.round(sampleRate || 24_000)));
+  let dataBytes = 0;
+  for (const chunk of chunks) {
+    dataBytes += chunk.byteLength;
+  }
+  const wav = new Uint8Array(44 + dataBytes);
+  const view = new DataView(wav.buffer);
+  const writeAscii = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) wav[offset + i] = str.charCodeAt(i);
+  };
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sr, true);
+  view.setUint32(28, sr * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeAscii(36, 'data');
+  view.setUint32(40, dataBytes, true);
+
+  let cursor = 44;
+  for (const chunk of chunks) {
+    wav.set(chunk, cursor);
+    cursor += chunk.byteLength;
+  }
+  return wav;
+}
+
+export async function cancelLocalTtsSynth(requestId?: string): Promise<void> {
+  const bridge = getTauriBridge();
+  if (!bridge) return;
+  await bridge.core.invoke('tts_local_cancel_synth', {
+    requestId: requestId?.trim() || null
+  }).catch(() => {});
+}
+
+export interface LocalTtsSynthesizeOptions {
   modelId: string;
   text: string;
   speakerId?: number;
@@ -390,24 +446,136 @@ export async function synthesizeLocalTts(args: {
   refAudioText?: string;
   seed?: number;
   temperature?: number;
-}): Promise<{ audioBase64: string; contentType: string; sampleRate: number }> {
+  requestId?: string;
+  priority?: 'high' | 'prefetch';
+  maxFrames?: number;
+  signal?: AbortSignal;
+}
+
+export async function synthesizeLocalTts(
+  args: LocalTtsSynthesizeOptions
+): Promise<{ audioBase64: string; contentType: string; sampleRate: number }> {
   const bridge = getTauriBridge();
   if (!bridge) {
     throw new Error('本地离线语音模型仅支持在桌面端 HOMURA 中运行');
   }
-  return bridge.core.invoke('tts_local_synthesize', {
-    args: {
-      modelId: args.modelId,
-      text: args.text,
-      speakerId: args.speakerId,
-      speed: args.speed,
-      lang: args.lang,
-      refAudioId: args.refAudioId,
-      refAudioText: args.refAudioText,
-      seed: args.seed,
-      temperature: args.temperature
+  if (args.signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+  const requestId = args.requestId || makeLocalSynthRequestId();
+  const onAbort = () => {
+    void cancelLocalTtsSynth(requestId);
+  };
+  args.signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const res = await bridge.core.invoke('tts_local_synthesize', {
+      args: {
+        modelId: args.modelId,
+        text: args.text,
+        speakerId: args.speakerId,
+        speed: args.speed,
+        lang: args.lang,
+        refAudioId: args.refAudioId,
+        refAudioText: args.refAudioText,
+        seed: args.seed,
+        temperature: args.temperature,
+        requestId,
+        priority: args.priority,
+        maxFrames: args.maxFrames
+      }
+    }) as { audioBase64: string; contentType: string; sampleRate: number };
+    if (args.signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
     }
-  }) as Promise<{ audioBase64: string; contentType: string; sampleRate: number }>;
+    return res;
+  } catch (err) {
+    if (args.signal?.aborted || (err instanceof Error && err.message === 'CANCELLED') || err === 'CANCELLED') {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    throw err;
+  } finally {
+    args.signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+interface LocalTtsStreamPayload {
+  event?: 'chunk' | 'done';
+  pcm16Base64?: string;
+  sampleRate?: number;
+}
+
+export async function synthesizeLocalTtsStream(
+  args: Omit<LocalTtsSynthesizeOptions, 'signal'>,
+  onChunk: (pcm16Bytes: Uint8Array, sampleRate: number) => void,
+  signal?: AbortSignal
+): Promise<{ sampleRate: number; pcmChunks: Uint8Array[] }> {
+  const bridge = getTauriBridge();
+  if (!bridge) {
+    throw new Error('本地离线流式语音仅支持在桌面端 HOMURA 中运行');
+  }
+  if (typeof bridge.core.Channel !== 'function') {
+    throw new Error('当前桌面端桥接不支持流式通道');
+  }
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+  const requestId = args.requestId || makeLocalSynthRequestId();
+  const pcmChunks: Uint8Array[] = [];
+  let sampleRate = 24_000;
+  let aborted = false;
+
+  const channel = new bridge.core.Channel((raw: unknown) => {
+    if (aborted || signal?.aborted) return;
+    const payload = raw as LocalTtsStreamPayload | null;
+    if (!payload) return;
+    if (typeof payload.sampleRate === 'number' && payload.sampleRate >= 8_000) {
+      sampleRate = payload.sampleRate;
+    }
+    if (payload.event === 'chunk' && typeof payload.pcm16Base64 === 'string' && payload.pcm16Base64) {
+      const bytes = base64ToBytes(payload.pcm16Base64);
+      if (bytes.byteLength >= 2) {
+        pcmChunks.push(bytes);
+        onChunk(bytes, sampleRate);
+      }
+    }
+  });
+
+  const onAbort = () => {
+    aborted = true;
+    void cancelLocalTtsSynth(requestId);
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  try {
+    await bridge.core.invoke('tts_local_synthesize_stream', {
+      args: {
+        modelId: args.modelId,
+        text: args.text,
+        speakerId: args.speakerId,
+        speed: args.speed,
+        lang: args.lang,
+        refAudioId: args.refAudioId,
+        refAudioText: args.refAudioText,
+        seed: args.seed,
+        temperature: args.temperature,
+        requestId,
+        priority: args.priority ?? 'high',
+        maxFrames: args.maxFrames
+      },
+      onEvent: channel
+    });
+    if (aborted || signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    return { sampleRate, pcmChunks };
+  } catch (err) {
+    if (aborted || signal?.aborted || (err instanceof Error && err.message === 'CANCELLED') || err === 'CANCELLED') {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    throw err;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
 }
 
 export async function unloadLocalTts(): Promise<void> {

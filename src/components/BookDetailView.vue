@@ -63,7 +63,6 @@
                   type="button"
                   :disabled="busy"
                   :aria-label="t('更换封面')"
-                  :title="t('更换封面')"
                   @click="openCoverEditor"
                 >
                   <MdIcon name="edit" :size="16" />
@@ -91,7 +90,7 @@
                   <button class="md-filled-button book-detail-read" type="button" :disabled="busy" @click="readBook">
                     <span class="book-detail-read-label">
                       <MdIcon name="play_arrow" :filled="true" :size="20" />
-                      <span>{{ t(hasReadingPosition ? '继续阅读' : '开始阅读') }}</span>
+                      <MdStableLabel :label="t(hasReadingPosition ? '继续阅读' : '开始阅读')" :candidates="[t('继续阅读'), t('开始阅读')]" />
                     </span>
                     <span v-if="readingLocation" class="book-detail-position">{{ readingLocation }}</span>
                   </button>
@@ -102,7 +101,6 @@
                       :class="{ 'is-active': !!book.favorite }"
                       type="button"
                       :aria-label="t(book.favorite ? '取消收藏' : '收藏本书')"
-                      :title="t(book.favorite ? '取消收藏' : '收藏本书')"
                       :aria-pressed="!!book.favorite"
                       @click="toggleFavorite"
                     >
@@ -110,10 +108,20 @@
                     </button>
 
                     <button
+                      v-if="book.type !== 'manga'"
                       class="book-detail-tonal-btn"
                       type="button"
                       :disabled="busy"
-                      :title="t('移动到合集')"
+                      @click="openBookAudiobook"
+                    >
+                      <MdIcon name="headphones" :size="18" />
+                      <span>{{ t('制作有声书') }}</span>
+                    </button>
+
+                    <button
+                      class="book-detail-tonal-btn"
+                      type="button"
+                      :disabled="busy"
                       @click="moveBook"
                     >
                       <MdIcon name="folder_open" :size="18" />
@@ -128,7 +136,6 @@
                         type="button"
                         :disabled="busy"
                         :aria-label="t('更多操作')"
-                        :title="t('更多操作')"
                         aria-haspopup="menu"
                         :aria-expanded="moreMenuOpen"
                         @click="moreMenuOpen = !moreMenuOpen"
@@ -588,7 +595,7 @@
           </div>
         </div>
       </button>
-      <p class="book-detail-cover-book-title" :title="book?.title">{{ book?.title }}</p>
+      <p class="book-detail-cover-book-title">{{ book?.title }}</p>
       <p class="book-detail-cover-note">{{ t('仅保存在本机') }} · {{ t('更换封面不会修改原书文件。') }}</p>
       <p v-if="book?.id.startsWith('demo_')" class="book-detail-cover-note">{{ t('示例书封面仅在本次打开期间保留。') }}</p>
     </div>
@@ -655,6 +662,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onScopeDispose, ref, shallowRef, watch, type PropType } from 'vue';
 import { useSettingsStore } from '../stores/settings.ts';
+import { useTtsStore } from '../stores/tts.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import { useShelfDialogs, type ShelfMoveOption } from '../composables/useShelfDialogs.ts';
@@ -685,6 +693,7 @@ import {
 } from '../services/tocTree.ts';
 import M3Shape from './M3Shape.vue';
 import MdIcon from './MdIcon.vue';
+import MdStableLabel from './MdStableLabel.vue';
 import MdTextField from './MdTextField.vue';
 import DesktopScrollbar from './DesktopScrollbar.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
@@ -707,6 +716,11 @@ const emit = defineEmits<{
 const { t, locale } = useI18n();
 const shelf = useShelfStore();
 const settings = useSettingsStore();
+const tts = useTtsStore();
+function openBookAudiobook() {
+  if (!book.value || book.value.type === 'manga') return;
+  void tts.openAudiobookMaker(book.value);
+}
 const { pendingShelfDialog, askShelfDialog } = useShelfDialogs();
 
 function coverFontStyleFor(bookId: string | undefined) {

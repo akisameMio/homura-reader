@@ -87,7 +87,6 @@
               type="button"
               class="settings-font-pin"
               :class="{ 'is-active': isPinned(option.value) }"
-              :title="isPinned(option.value) ? t('取消置顶字体') : t('置顶字体')"
               :aria-label="isPinned(option.value) ? t('取消置顶字体：{0}', { 0: option.displayName }) : t('置顶字体：{0}', { 0: option.displayName })"
               :aria-pressed="isPinned(option.value)"
               @click.stop="togglePinned(option.value)"
@@ -135,7 +134,6 @@
               type="button"
               class="settings-font-pin"
               :class="{ 'is-active': isPinned(option.value) }"
-              :title="isPinned(option.value) ? t('取消置顶字体') : t('置顶字体')"
               :aria-label="isPinned(option.value) ? t('取消置顶字体：{0}', { 0: option.displayName }) : t('置顶字体：{0}', { 0: option.displayName })"
               :aria-pressed="isPinned(option.value)"
               @click.stop="togglePinned(option.value)"
@@ -435,7 +433,6 @@ function onMenuKeydown(event: KeyboardEvent) {
 }
 :global(.md-mobile-sheet-body.settings-font-body) {
   padding-inline: 16px;
-  padding-bottom: 4px;
 }
 .settings-font-default,
 .settings-font-list {
@@ -452,10 +449,10 @@ function onMenuKeydown(event: KeyboardEvent) {
 .settings-font-item + .settings-font-item::before {
   position: absolute;
   top: 0;
-  right: 16px;
-  left: 16px;
+  right: 0;
+  left: 0;
   height: 1px;
-  background: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+  background: color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
   content: '';
   pointer-events: none;
 }
@@ -551,6 +548,10 @@ function onMenuKeydown(event: KeyboardEvent) {
   background: var(--md-surface);
   color: var(--md-on-surface-variant);
 }
+html[data-surface-material="frosted"] .settings-font-search {
+  background: var(--md-glass-sheet-card);
+  box-shadow: inset 0 0 0 1px var(--md-glass-outline);
+}
 .settings-font-search > .md3-icon {
   width: 18px;
   height: 18px;
@@ -640,7 +641,6 @@ function onMenuKeydown(event: KeyboardEvent) {
   }
   :global(.md-mobile-sheet-body.settings-font-body) {
     padding-inline: 14px;
-    padding-bottom: 4px;
   }
   :global(.md-mobile-sheet-footer.settings-font-search-wrap) {
     padding: 10px 14px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));

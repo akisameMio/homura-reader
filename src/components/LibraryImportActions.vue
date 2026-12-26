@@ -1,6 +1,6 @@
 <template>
   <component
-    :is="compact ? ShelfToolTooltip : 'div'"
+    :is="compact ? MdTooltip : 'div'"
     :label="compact ? buttonTitle : undefined"
     :class="compact ? undefined : 'md-fab-pos flex flex-col items-end'"
   >
@@ -14,7 +14,6 @@
         'is-failed': !isIdle && store.hasFailures,
         'is-open': isIdle ? open : store.expanded
       }"
-      :title="compact ? undefined : buttonTitle"
       :aria-label="buttonLabel"
       aria-haspopup="dialog"
       :aria-controls="compact ? (isIdle ? 'mobile-shelf-dialog' : 'mobile-import-progress') : undefined"
@@ -59,7 +58,7 @@ import { computed } from 'vue';
 import { useImportProgressStore } from '../stores/importProgress.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
-import ShelfToolTooltip from './ShelfToolTooltip.vue';
+import MdTooltip from './MdTooltip.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
 const { t } = useI18n();

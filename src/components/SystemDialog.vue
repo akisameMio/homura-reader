@@ -27,7 +27,6 @@
           type="button"
           class="system-dialog-back"
           :aria-label="backLabel"
-          :title="backLabel"
           :disabled="closeDisabled"
           @click="$emit('back')"
         >

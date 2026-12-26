@@ -12,7 +12,6 @@
       <MdIconButton
         type="button"
         class="settings-slider-step"
-        :title="decreaseLabel"
         :aria-label="decreaseLabel"
         :disabled="decreaseDisabled"
         @click="$emit('step', -1)"
@@ -35,7 +34,6 @@
       <MdIconButton
         type="button"
         class="settings-slider-step"
-        :title="increaseLabel"
         :aria-label="increaseLabel"
         :disabled="increaseDisabled"
         @click="$emit('step', 1)"

@@ -74,7 +74,6 @@
               <MdIconButton
                 type="button"
                 class="settings-icon-button"
-                :title="t('刷新存储用量')"
                 :aria-label="t('刷新存储用量')"
                 :disabled="storageLoading"
                 @click="refreshStorage"
@@ -281,7 +280,6 @@
           <div class="settings-tile-foot">
             <MdSwitch
               :model-value="settings.importCollectionPrompt"
-              :title="t('导入多本作品时询问是否创建合集')"
               @update:model-value="settings.setImportCollectionPrompt"
             >
               <span class="settings-value-copy">
@@ -329,7 +327,6 @@
           <div class="settings-tile-foot">
             <MdSwitch
               :model-value="settings.runtimeLogCapture"
-              :title="t('记录应用运行期间的日志')"
               @update:model-value="settings.setRuntimeLogCapture"
             >
               <span class="settings-value-copy">
@@ -542,7 +539,6 @@
                       v-if="option.value === 'frosted' && theme.surfaceMaterial === 'frosted'"
                       type="button"
                       class="settings-material-tune"
-                      :title="t('调整磨砂玻璃参数')"
                       :aria-label="t('调整磨砂玻璃参数')"
                       aria-haspopup="dialog"
                       :aria-expanded="glassDialogOpen"
@@ -608,7 +604,6 @@
                   <MdIconButton
                     type="button"
                     class="settings-icon-button"
-                    :title="t('刷新存储用量')"
                     :aria-label="t('刷新存储用量')"
                     :disabled="storageLoading"
                     @click="refreshStorage"
@@ -681,7 +676,6 @@
                   <MdSwitch
                     class="settings-list-row"
                     :model-value="settings.smartStorageEnabled"
-                    :title="t('按阅读频率自动转存')"
                     @update:model-value="settings.setSmartStorageEnabled"
                   >
                     <span class="settings-value-copy">
@@ -908,7 +902,6 @@
                   <MdSwitch
                     class="settings-list-row"
                     :model-value="settings.importCollectionPrompt"
-                    :title="t('导入多本作品时询问是否创建合集')"
                     @update:model-value="settings.setImportCollectionPrompt"
                   >
                     <span class="settings-value-copy">
@@ -1063,54 +1056,42 @@
   >
     <div class="md-mobile-sheet-card settings-glass-dialog-card">
       <div class="settings-glass-sliders">
-        <div class="settings-glass-slider-item">
-          <div class="settings-glass-slider-head">
-            <span>{{ t('磨砂通透度') }}</span>
-            <b>{{ theme.glassConfig.translucency }}%</b>
-          </div>
-          <MdRange
-            :model-value="theme.glassConfig.translucency"
-            :min="0"
-            :max="100"
-            show-value-indicator
-            :value-label="theme.glassConfig.translucency + '%'"
-            :aria-label="t('磨砂通透度')"
-            :aria-value-text="theme.glassConfig.translucency + '%'"
-            @update:model-value="theme.updateGlassConfig({ translucency: $event })"
-          />
-        </div>
-        <div class="settings-glass-slider-item">
-          <div class="settings-glass-slider-head">
-            <span>{{ t('磨砂模糊度') }}</span>
-            <b>{{ t('{0} px', { 0: theme.glassConfig.blur }) }}</b>
-          </div>
-          <MdRange
-            :model-value="theme.glassConfig.blur"
-            :min="0"
-            :max="36"
-            show-value-indicator
-            :value-label="t('{0} px', { 0: theme.glassConfig.blur })"
-            :aria-label="t('磨砂模糊度')"
-            :aria-value-text="t('{0} px', { 0: theme.glassConfig.blur })"
-            @update:model-value="theme.updateGlassConfig({ blur: $event })"
-          />
-        </div>
-        <div class="settings-glass-slider-item">
-          <div class="settings-glass-slider-head">
-            <span>{{ t('透色饱和度') }}</span>
-            <b>{{ theme.glassConfig.saturation }}%</b>
-          </div>
-          <MdRange
-            :model-value="theme.glassConfig.saturation"
-            :min="100"
-            :max="220"
-            show-value-indicator
-            :value-label="theme.glassConfig.saturation + '%'"
-            :aria-label="t('透色饱和度')"
-            :aria-value-text="theme.glassConfig.saturation + '%'"
-            @update:model-value="theme.updateGlassConfig({ saturation: $event })"
-          />
-        </div>
+        <MdSliderField
+          :label="t('磨砂通透度')"
+          :value-text="theme.glassConfig.translucency + '%'"
+          :model-value="theme.glassConfig.translucency"
+          :min="0"
+          :max="100"
+          :step="1"
+          :button-step="5"
+          :decrease-label="t('降低磨砂通透度')"
+          :increase-label="t('提高磨砂通透度')"
+          @update:model-value="theme.updateGlassConfig({ translucency: $event })"
+        />
+        <MdSliderField
+          :label="t('磨砂模糊度')"
+          :value-text="t('{0} px', { 0: theme.glassConfig.blur })"
+          :model-value="theme.glassConfig.blur"
+          :min="0"
+          :max="36"
+          :step="1"
+          :button-step="2"
+          :decrease-label="t('降低磨砂模糊度')"
+          :increase-label="t('提高磨砂模糊度')"
+          @update:model-value="theme.updateGlassConfig({ blur: $event })"
+        />
+        <MdSliderField
+          :label="t('透色饱和度')"
+          :value-text="theme.glassConfig.saturation + '%'"
+          :model-value="theme.glassConfig.saturation"
+          :min="100"
+          :max="220"
+          :step="1"
+          :button-step="5"
+          :decrease-label="t('降低透色饱和度')"
+          :increase-label="t('提高透色饱和度')"
+          @update:model-value="theme.updateGlassConfig({ saturation: $event })"
+        />
       </div>
       <div class="settings-glass-tint-row">
         <MdSegmentedRow
@@ -1122,16 +1103,18 @@
         />
       </div>
     </div>
-    <div class="md-mobile-sheet-card is-reset-card">
-      <button
-        type="button"
-        class="md-text-button md-sheet-reset-btn"
-        :disabled="isDefaultGlassConfig"
-        @click="theme.resetGlassConfig()"
-      >
-        {{ t('恢复默认') }}
-      </button>
-    </div>
+    <template #footer>
+      <div class="md-sheet-icon-actions">
+        <button
+          type="button"
+          class="md-filled-button md-sheet-pill-primary"
+          :disabled="isDefaultGlassConfig"
+          @click="theme.resetGlassConfig()"
+        >
+          {{ t('恢复默认') }}
+        </button>
+      </div>
+    </template>
   </MobileBottomSheet>
   <SettingsFontPickerSheet
     :open="fontPickerOpen"
@@ -1183,7 +1166,7 @@ import type { NativeBackEvent } from '../composables/useAndroidBackExit.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
-import MdRange from './MdRange.vue';
+import MdSliderField from './MdSliderField.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import SystemDialog from './SystemDialog.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
@@ -3467,34 +3450,6 @@ button.settings-list-row {
   padding: 14px 16px;
 }
 
-.settings-glass-slider-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.settings-glass-slider-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.settings-glass-slider-head span {
-  color: var(--md-on-surface);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.settings-glass-slider-head b {
-  color: var(--md-on-surface-variant);
-  font-size: 12px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
 .settings-glass-tint-row {
   position: relative;
   display: flex;
@@ -3506,10 +3461,10 @@ button.settings-list-row {
 .settings-glass-tint-row::before {
   position: absolute;
   top: 0;
-  right: 16px;
-  left: 16px;
+  right: 0;
+  left: 0;
   height: 1px;
-  background: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+  background: color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
   content: '';
 }
 
@@ -3543,11 +3498,6 @@ button.settings-list-row {
 
   .settings-glass-tint-row {
     padding: 7px 14px;
-  }
-
-  .settings-glass-tint-row::before {
-    right: 14px;
-    left: 14px;
   }
 
   .glass-tint-control :deep(.md-segmented-row-control) {

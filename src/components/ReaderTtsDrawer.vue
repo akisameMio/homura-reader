@@ -8,60 +8,87 @@
     animate-title
     :open="ui.ttsOpen"
     :resize-page="page"
+    :page-direction="pageDirection"
     panel-id="reader-tts-drawer"
     title-id="reader-tts-title"
     :title="sheetTitle"
     :close-label="t('关闭听书面板')"
     :back-label="sheetBackLabel"
-    :footer-class="page === 'main' ? 'reader-tts-footer-hidden' : ''"
+    :footer-class="page === 'main' ? 'is-fade-only' : ''"
     @close="ui.closeTts()"
     @back="returnToMain"
     @cancel="handleCancel"
     @opened="onOpened"
   >
+    <TtsAudiobookContent
+      v-if="page === 'audiobook'"
+      :controller="audiobook"
+    />
     <TtsSettingsContent
+      v-else
       ref="contentRef"
       :drawer-page="page"
       @open-providers="openProviders"
       @open-voices="openVoices"
+      @open-audiobook="openAudiobook"
       @provider-picked="returnToMain"
       @voice-picked="returnToMain"
     />
 
     <template #footer>
-      <button
-        v-if="page === 'providers' || page === 'voices'"
-        type="button"
-        class="md-tonal-button"
-        @click="openMoreSettings"
-      >
-        <MdIcon name="tune" :size="18" />
-        <span>{{ page === 'voices' ? t('管理角色音色') : t('管理语音提供商') }}</span>
-      </button>
+      <TtsAudiobookFooterActions
+        v-if="page === 'audiobook'"
+        :controller="audiobook"
+      />
+      <div v-else-if="page === 'providers' || page === 'voices'" class="md-sheet-icon-actions">
+        <MdTooltip :label="page === 'voices' ? t('管理角色音色') : t('管理语音提供商')" placement="top">
+          <MdIconButton
+            type="button"
+            class="md-sheet-icon-action is-surface"
+            :aria-label="page === 'voices' ? t('管理角色音色') : t('管理语音提供商')"
+            @click="openMoreSettings"
+          >
+            <MdIcon name="tune" :size="19" />
+          </MdIconButton>
+        </MdTooltip>
+      </div>
     </template>
   </MobileBottomSheet>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+import { useAudiobookMaker } from '../composables/useAudiobookMaker.ts';
 import { useI18n } from '../composables/useI18n.ts';
+import { useReaderStore } from '../stores/reader.ts';
+import { useTtsStore } from '../stores/tts.ts';
 import { useUiStore } from '../stores/ui.ts';
 import MdIcon from './MdIcon.vue';
+import MdIconButton from './MdIconButton.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
+import MdTooltip from './MdTooltip.vue';
+import TtsAudiobookContent from './TtsAudiobookContent.vue';
+import TtsAudiobookFooterActions from './TtsAudiobookFooterActions.vue';
 import TtsSettingsContent from './TtsSettingsContent.vue';
 
-type TtsDrawerPage = 'main' | 'providers' | 'voices';
+type TtsDrawerPage = 'main' | 'providers' | 'voices' | 'audiobook';
 
+const reader = useReaderStore();
+const tts = useTtsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
 const sheetRef = shallowRef<InstanceType<typeof MobileBottomSheet> | null>(null);
 const contentRef = shallowRef<InstanceType<typeof TtsSettingsContent> | null>(null);
 const page = ref<TtsDrawerPage>('main');
+const pageDirection = ref<'forward' | 'backward'>('forward');
+
+const audiobook = useAudiobookMaker(computed(() => ui.ttsOpen && page.value === 'audiobook'));
 
 const sheetTitle = computed(() => {
   if (page.value === 'providers') return t('选择语音提供商');
   if (page.value === 'voices') return t('角色音色');
+  if (page.value === 'audiobook') return t('制作有声书');
   return t('听书');
 });
 
@@ -77,29 +104,48 @@ function scrollSheetTop() {
 
 watch(() => ui.ttsOpen, open => {
   if (!open) return;
+  pageDirection.value = 'forward';
   page.value = ui.ttsDrawerPage || 'main';
   scrollSheetTop();
 });
 
 watch(() => ui.ttsDrawerPage, nextPage => {
   if (!ui.ttsOpen) return;
-  page.value = nextPage || 'main';
-  scrollSheetTop();
+  const target = nextPage || 'main';
+  pageDirection.value = target === 'main' ? 'backward' : 'forward';
+  page.value = target;
 });
 
 function openProviders() {
+  pageDirection.value = 'forward';
   page.value = 'providers';
-  scrollSheetTop();
 }
 
 function openVoices() {
+  pageDirection.value = 'forward';
   page.value = 'voices';
-  scrollSheetTop();
+}
+
+function openAudiobook() {
+  const current = reader.currentBook;
+  const meta = current
+    ? {
+      id: current.id,
+      title: current.title,
+      type: current.type,
+      format: current.format,
+      author: current.author
+    }
+    : null;
+  const initialChapter = current && tts.bookId === current.id ? tts.chapterIndex : null;
+  pageDirection.value = 'forward';
+  page.value = 'audiobook';
+  void tts.openAudiobookMaker(meta, initialChapter, { openSheet: false });
 }
 
 function returnToMain() {
+  pageDirection.value = 'backward';
   page.value = 'main';
-  scrollSheetTop();
 }
 
 function handleCancel() {
@@ -156,10 +202,6 @@ function onOpened() {
   width: 18px;
   height: 18px;
   font-size: 18px;
-}
-
-:global(#reader-tts-drawer .md-mobile-sheet-footer.reader-tts-footer-hidden) {
-  display: none;
 }
 
 @media (max-width: 899px) {

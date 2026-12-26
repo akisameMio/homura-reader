@@ -4,19 +4,30 @@
     reader
     tall
     inline-tabs
-    :open="settingsOpen"
+    animate-title
+    preserve-body-on-resize
+    :open="drawerOpen"
+    :resize-page="page"
+    :page-direction="pageDirection"
     panel-id="reader-settings-drawer"
     title-id="reader-settings-title"
-    :title="t('阅读设置')"
-    :close-label="t('关闭阅读设置')"
+    :title="page === 'font' ? t('字体') : t('阅读设置')"
+    :close-label="page === 'font' ? t('关闭字体卡片') : t('关闭阅读设置')"
+    :back-label="page === 'font' && ui.fontMenuFromSettings ? t('返回设置') : ''"
     body-class="reader-settings-panels"
+    :footer-class="page === 'font' ? 'reader-font-search-wrap' : 'is-fade-only'"
     :scroll-target="activeScrollPanel"
-    @close="ui.closeSettings()"
-    @cancel="ui.closeSettings()"
-    @opened="restoreFontEntry"
+    @back="handleBack"
+    @close="handleClose"
+    @cancel="handleCancel"
+    @opened="onOpened"
+    @page-enter="onPageEnter"
+    @page-entered="onPageEntered"
+    @panel-keydown="onPanelKeydown"
   >
     <template #status>
       <MdSegmentedControl
+        v-if="page === 'settings'"
         class="reader-drawer-tabs"
         data-sheet-no-drag
         :model-value="activeTab"
@@ -25,8 +36,19 @@
         aria-label="阅读设置分类"
         @update:model-value="selectTab"
       />
+      <MdSegmentedControl
+        v-else
+        class="reader-drawer-tabs"
+        data-sheet-no-drag
+        :model-value="fontTab"
+        :options="fontTabs"
+        tab-id-prefix="reader-font"
+        :aria-label="t('字体分类')"
+        @update:model-value="selectFontTab"
+      />
     </template>
 
+    <template v-if="page === 'settings'">
     <div
       id="reader-settings-panel-layout"
       ref="layoutPanel"
@@ -55,7 +77,7 @@
             <span>{{ config.fontSize }} px</span>
           </div>
           <div class="reader-font-control">
-            <button type="button" class="reader-font-step" :disabled="config.fontSize <= NOVEL_FONT_MIN" :title="t('减小字号')" :aria-label="t('减小字号')" @click="reader.changeFontSize(-NOVEL_FONT_STEP)">A−</button>
+            <button type="button" class="reader-font-step" :disabled="config.fontSize <= NOVEL_FONT_MIN" :aria-label="t('减小字号')" @click="reader.changeFontSize(-NOVEL_FONT_STEP)">A−</button>
             <MdRange
               class="reader-font-range"
               :model-value="config.fontSize"
@@ -69,14 +91,14 @@
               :aria-value-text="`${config.fontSize} px`"
               @update:model-value="reader.setFontSize"
             />
-            <button type="button" class="reader-font-step" :disabled="config.fontSize >= NOVEL_FONT_MAX" :title="t('增大字号')" :aria-label="t('增大字号')" @click="reader.changeFontSize(NOVEL_FONT_STEP)">A+</button>
+            <button type="button" class="reader-font-step" :disabled="config.fontSize >= NOVEL_FONT_MAX" :aria-label="t('增大字号')" @click="reader.changeFontSize(NOVEL_FONT_STEP)">A+</button>
           </div>
         </section>
 
         <section class="reader-settings-card reader-settings-selects" :aria-label="t('文字排版')">
-          <button ref="fontEntry" type="button" class="reader-settings-font-row" aria-haspopup="dialog" aria-controls="reader-font-menu" @click="openFontSettings">
+          <button ref="fontEntry" type="button" class="reader-settings-font-row" @click="openFontSettings">
             <span class="reader-settings-font-label">{{ t('字体') }}</span>
-            <span class="reader-settings-font-value" :title="fontSummary">
+            <span class="reader-settings-font-value">
               <span class="reader-settings-font-name">{{ fontDisplayName }}</span>
               <template v-if="latinFontDisplayName">
                 <span aria-hidden="true">·</span>
@@ -130,14 +152,14 @@
           <MdSegmentedControl class="reader-settings-segment" :model-value="config.webtoonFit" :options="webtoonFits" :aria-label="t('滚动尺寸')" @update:model-value="reader.setWebtoonFit" />
         </div>
         <div class="reader-settings-row reader-settings-switch reader-settings-availability" :class="{ 'is-unavailable': !canOffsetCover }">
-          <MdSwitch :model-value="config.coverOffset" :disabled="!canOffsetCover" :title="t('双页模式下首页单独显示，确保后续跨页大图对齐')" @update:model-value="reader.toggleCoverOffset()">{{ t('首页单排') }}</MdSwitch>
+          <MdSwitch :model-value="config.coverOffset" :disabled="!canOffsetCover" @update:model-value="reader.toggleCoverOffset()">{{ t('首页单排') }}</MdSwitch>
         </div>
       </section>
 
       <template v-if="isAndroid">
         <h3 class="reader-settings-group-label">{{ t('翻页控制') }}<MdInfoHint :label="t('翻页控制')">{{ t('音量加键上一页、音量减键下一页；该设置全局生效。') }}</MdInfoHint></h3>
         <section class="reader-settings-card reader-settings-row reader-settings-switch">
-          <MdSwitch :model-value="settings.volumeKeysTurnPage" :title="t('音量加键上一页、音量减键下一页')" @update:model-value="settings.setVolumeKeysTurnPage">{{ t('音量键翻页') }}</MdSwitch>
+          <MdSwitch :model-value="settings.volumeKeysTurnPage" @update:model-value="settings.setVolumeKeysTurnPage">{{ t('音量键翻页') }}</MdSwitch>
         </section>
       </template>
 
@@ -188,12 +210,34 @@
         </section>
       </template>
     </div>
+    </template>
+
+    <div
+      v-else
+      ref="fontPanel"
+      class="md-drawer-body reader-settings-scroll is-active reader-font-scroll"
+    >
+      <ReaderFontContent
+        ref="fontContent"
+        :active-tab="fontTab"
+        :query="fontQuery"
+        :active="drawerOpen && page === 'font'"
+      />
+    </div>
+
+    <template #footer>
+      <div v-if="page === 'font'" class="reader-font-search">
+        <MdIcon name="search" :size="20" />
+        <input ref="fontSearchInput" v-model="fontQuery" type="search" :placeholder="t('搜索字体')" :aria-label="t('搜索已安装字体')" autocomplete="off" />
+        <MdIconButton v-if="fontQuery" type="button" preserve-user-activation class="reader-font-clear" :aria-label="t('清除字体搜索')" @click="clearFontSearch"><MdIcon name="close" :size="18" /></MdIconButton>
+      </div>
+    </template>
 
   </MobileBottomSheet>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, useTemplateRef, onBeforeUnmount } from 'vue';
+import { computed, nextTick, ref, shallowRef, watch, useTemplateRef, onBeforeUnmount } from 'vue';
 import { useReaderStore, WEBTOON_FIT_LABELS, NOVEL_FONT_MIN, NOVEL_FONT_MAX, NOVEL_FONT_STEP } from '../stores/reader.ts';
 import {
   LATIN_FONT_FOLLOW,
@@ -218,13 +262,18 @@ import SurfaceModePreview from './SurfaceModePreview.vue';
 import TransitionModePreview from './TransitionModePreview.vue';
 import TypographyPreviewCard from './TypographyPreviewCard.vue';
 import SettingsSelectRow from './SettingsSelectRow.vue';
+import ReaderFontContent from './ReaderFontContent.vue';
 import MdIcon from './MdIcon.vue';
+import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
 import { useI18n } from '../composables/useI18n.ts';
 import { extractBookmarkExcerpt } from '../services/bookmarks.ts';
 import { hasEpubShadowContent } from '../services/epubColumns.ts';
 import type { ImageEnhanceMode } from '../services/anime4kShaders.ts';
 import { IMAGE_ENHANCE_ENABLED, probeImageEnhanceSupport } from '../services/imageUpscaler.ts';
+
+type SettingsDrawerPage = 'settings' | 'font';
+type FontTab = 'cjk' | 'latin';
 
 const { t } = useI18n();
 
@@ -245,15 +294,29 @@ const fontSummary = computed(() =>
     ? `${fontDisplayName.value} · ${latinFontDisplayName.value}`
     : fontDisplayName.value
 );
-const settingsOpen = computed(() => ui.settingsOpen);
+const drawerOpen = computed(() => ui.settingsOpen || ui.fontMenuOpen);
+const page = computed<SettingsDrawerPage>(() => (ui.fontMenuOpen ? 'font' : 'settings'));
+const pageDirection = ref<'forward' | 'backward'>('forward');
+const fontTab = computed<FontTab>(() => ui.fontMenuTab);
+const fontTabs: { value: FontTab; label: string }[] = [
+  { value: 'cjk', label: '中文' },
+  { value: 'latin', label: '英文' }
+];
+const fontQuery = ref('');
+const fontSearchInput = shallowRef<HTMLInputElement | null>(null);
 const sheet = useTemplateRef<InstanceType<typeof MobileBottomSheet>>('sheet');
 const layoutPanel = useTemplateRef<HTMLElement>('layoutPanel');
 const appearancePanel = useTemplateRef<HTMLElement>('appearancePanel');
+const fontPanel = useTemplateRef<HTMLElement>('fontPanel');
+const fontContent = useTemplateRef<InstanceType<typeof ReaderFontContent>>('fontContent');
 const activeScrollPanel = computed(() => (
-  activeTab.value === 'layout' ? layoutPanel.value : appearancePanel.value
+  page.value === 'font'
+    ? fontPanel.value
+    : activeTab.value === 'layout' ? layoutPanel.value : appearancePanel.value
 ));
 const fontEntry = useTemplateRef<HTMLButtonElement>('fontEntry');
 let layoutScrollBeforeFont = 0;
+let pendingRestoreFontEntry = false;
 const expand = useSpringExpand();
 // 条件行共用同一套物理弹簧：进出场直接写 DOM 高度，不引入外层包裹节点。
 const expandMotion = {
@@ -373,29 +436,102 @@ const tabs: { value: SettingsTab; label: string }[] = [
 ];
 
 const previewBookExcerpt = computed(() => {
-  if (!settingsOpen.value || isManga.value) return '';
-  const page = reader.activePages[reader.currentIndex];
-  const chapterIndex = typeof page?.chapterIndex === 'number' ? page.chapterIndex : -1;
+  if (!drawerOpen.value || page.value !== 'settings' || isManga.value) return '';
+  const currentPage = reader.activePages[reader.currentIndex];
+  const chapterIndex = typeof currentPage?.chapterIndex === 'number' ? currentPage.chapterIndex : -1;
   const chapter = chapterIndex >= 0 ? reader.currentBook?.chapters?.[chapterIndex] : null;
-  return extractBookmarkExcerpt(page, {
+  return extractBookmarkExcerpt(currentPage, {
     chapter,
-    chapterTitle: String(page?.chapterTitle || page?.title || '')
+    chapterTitle: String(currentPage?.chapterTitle || currentPage?.title || '')
   });
 });
-watch(settingsOpen, open => {
-  if (open) activeTab.value = ui.fontMenuFromSettings ? 'layout' : 'appearance';
+
+watch(page, (next, previous) => {
+  if (!drawerOpen.value || !previous || next === previous) return;
+  pageDirection.value = next === 'font' ? 'forward' : 'backward';
+  if (next === 'font') {
+    fontQuery.value = '';
+  } else if (previous === 'font') {
+    pendingRestoreFontEntry = true;
+  }
+}, { flush: 'sync' });
+
+watch(drawerOpen, open => {
+  if (!open) {
+    pendingRestoreFontEntry = false;
+    fontQuery.value = '';
+    return;
+  }
+  pageDirection.value = 'forward';
+  if (page.value === 'settings') {
+    activeTab.value = ui.fontMenuFromSettings ? 'layout' : 'appearance';
+  } else {
+    fontQuery.value = '';
+  }
 });
 
 function openFontSettings() {
   layoutScrollBeforeFont = layoutPanel.value?.scrollTop ?? 0;
+  pageDirection.value = 'forward';
   ui.openFontMenuFromSettings();
 }
 
-function restoreFontEntry() {
+function handleBack() {
+  if (page.value === 'font' && ui.fontMenuFromSettings) {
+    pageDirection.value = 'backward';
+    ui.returnToSettingsFromFontMenu();
+    return;
+  }
+  handleClose();
+}
+
+function handleClose() {
+  if (page.value === 'font' && !ui.settingsOpen) {
+    ui.closeFontMenu();
+    return;
+  }
+  ui.closeSettings();
+}
+
+function handleCancel() {
+  if (page.value === 'font' && ui.fontMenuFromSettings) {
+    handleBack();
+    return;
+  }
+  handleClose();
+}
+
+function onOpened() {
+  if (page.value === 'font') {
+    fontContent.value?.focusSelectedFont(fontPanel.value);
+    return;
+  }
+  restoreFontEntry(true);
+}
+
+function onPageEnter(element?: Element) {
+  if (page.value === 'settings' && pendingRestoreFontEntry) {
+    const panel = layoutPanel.value ?? element?.querySelector<HTMLElement>('#reader-settings-panel-layout') ?? null;
+    if (panel) panel.scrollTop = layoutScrollBeforeFont;
+  }
+}
+
+function onPageEntered() {
+  if (page.value === 'font') {
+    fontContent.value?.focusSelectedFont(fontPanel.value);
+    return;
+  }
+  if (pendingRestoreFontEntry) {
+    pendingRestoreFontEntry = false;
+    restoreFontEntry(true);
+  }
+}
+
+function restoreFontEntry(focus = false) {
   const panel = layoutPanel.value;
   if (!ui.fontMenuFromSettings || !panel) return;
   panel.scrollTop = layoutScrollBeforeFont;
-  fontEntry.value?.focus({ preventScroll: true });
+  if (focus) fontEntry.value?.focus({ preventScroll: true });
 }
 
 function selectTab(tab: SettingsTab) {
@@ -403,6 +539,24 @@ function selectTab(tab: SettingsTab) {
   const panel = sheet.value?.body?.querySelector<HTMLElement>(`#reader-settings-panel-${tab}`);
   if (panel) panel.scrollTop = 0;
   activeTab.value = tab;
+}
+
+function selectFontTab(tab: FontTab) {
+  if (tab === ui.fontMenuTab) return;
+  ui.fontMenuTab = tab;
+  fontQuery.value = '';
+  void nextTick(() => {
+    if (fontPanel.value) fontPanel.value.scrollTop = 0;
+  });
+}
+
+function clearFontSearch() {
+  fontQuery.value = '';
+  fontSearchInput.value?.focus();
+}
+
+function onPanelKeydown(event: KeyboardEvent) {
+  if (page.value === 'font') fontContent.value?.onKeydown(event);
 }
 </script>
 
@@ -440,16 +594,21 @@ function selectTab(tab: SettingsTab) {
   font-size: 12px;
 }
 .reader-font-step:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 3px; }
-:global(.md-mobile-sheet-body.reader-settings-panels:last-child) {
+:global(#reader-settings-drawer .md-mobile-sheet-body.reader-settings-panels) {
   position: relative;
   overflow: hidden;
   padding: 0;
 }
+:global(#reader-settings-drawer .md-sheet-page) {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
 .reader-settings-scroll {
   position: absolute;
   inset: 0;
-  padding: var(--md-sheet-topbar-height, 68px) 16px max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
-  scroll-padding-block: calc(var(--md-sheet-topbar-height, 68px) + 12px) 20px;
+  padding: var(--md-sheet-topbar-height, 68px) 16px max(calc(var(--md-sheet-footer-height, 28px) + 12px), var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  scroll-padding-block: calc(var(--md-sheet-topbar-height, 68px) + 12px) calc(var(--md-sheet-footer-height, 28px) + 16px);
   overflow-anchor: none;
   scrollbar-width: none;
   -ms-overflow-style: none;
@@ -546,10 +705,10 @@ html[data-surface-material="frosted"] .reader-font-range {
 .reader-settings-row + .reader-settings-row::before {
   position: absolute;
   top: 0;
-  right: 16px;
-  left: 16px;
+  right: 0;
+  left: 0;
   height: 1px;
-  background: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+  background: color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
   content: '';
 }
 .reader-settings-group-label { display: flex; align-items: center; gap: 3px; margin: 18px 12px 8px; color: var(--md-on-surface-variant); font-size: 12px; font-weight: 600; }
@@ -595,6 +754,17 @@ html[data-surface-material="frosted"] .reader-font-range {
 
 .reader-settings-reset-card { padding: 4px; border-radius: 16px; }
 .reader-settings-reset { width: 100%; min-height: 40px; border-radius: 12px; color: var(--md-on-surface-variant); font-size: 13px; }
+:global(.md-mobile-sheet-footer.reader-font-search-wrap) {
+  padding: 10px 16px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+}
+.reader-font-search { display: flex; min-height: 42px; align-items: center; gap: 8px; padding-left: 14px; overflow: hidden; border-radius: 999px; background: var(--md-surface); color: var(--md-on-surface-variant); }
+.reader-font-search > .md3-icon { width: 18px; height: 18px; font-size: 18px; flex: none; }
+.reader-font-search input { width: 0; min-width: 0; min-height: 42px; flex: 1; padding-right: 12px; border: 0; outline: none; background: transparent; color: var(--md-on-surface); font-size: 13px; }
+.reader-font-search input::placeholder { color: var(--md-on-surface-variant); opacity: 1; }
+.reader-font-search input::-webkit-search-cancel-button { appearance: none; }
+.reader-font-clear { display: grid; width: 40px; height: 40px; flex: none; place-items: center; color: var(--md-on-surface-variant); }
+.reader-font-search:focus-within { outline: 2px solid var(--md-primary); outline-offset: -2px; }
+.reader-font-clear:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -3px; }
 @media (hover: hover) and (pointer: fine) {
   .reader-font-step:hover:not(:disabled) { background: var(--md-surface-high); }
 }
@@ -616,9 +786,15 @@ html[data-surface-material="frosted"] .reader-font-range {
     padding: 4px 8px;
   }
   .reader-settings-scroll {
-    padding: var(--md-sheet-topbar-height, 70px) 14px max(20px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
-    scroll-padding-block: calc(var(--md-sheet-topbar-height, 70px) + 12px) 20px;
+    padding: var(--md-sheet-topbar-height, 70px) 14px max(calc(var(--md-sheet-footer-height, 28px) + 12px), var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+    scroll-padding-block: calc(var(--md-sheet-topbar-height, 70px) + 12px) calc(var(--md-sheet-footer-height, 28px) + 16px);
   }
+  :global(.md-mobile-sheet-footer.reader-font-search-wrap) {
+    padding: 10px 14px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+  .reader-font-search { min-height: 38px; padding-left: 12px; }
+  .reader-font-search input { min-height: 38px; font-size: 12.5px; }
+  .reader-font-clear { width: 36px; height: 36px; }
   .reader-settings-card {
     margin-bottom: 12px;
     border-radius: 18px;

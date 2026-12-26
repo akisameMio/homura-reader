@@ -4,7 +4,6 @@
       class="shelf-back-button w-11 h-11 shrink-0 rounded-full grid place-items-center text-[var(--md-on-secondary-container)]"
       :class="{ 'is-drop-target': touchDrag.home }"
       data-shelf-home
-      :title="backLabel"
       :aria-label="backLabel"
       @click="navigateUp"
       @dragover="onRootDragOver"

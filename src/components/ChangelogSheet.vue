@@ -53,7 +53,6 @@
             v-if="latestRelease.htmlUrl"
             type="button"
             class="changelog-external-btn"
-            :title="t('在 GitHub 查看此版本')"
             :aria-label="t('在 GitHub 查看此版本')"
             @click="openReleaseUrl(latestRelease.htmlUrl)"
           >
@@ -103,7 +102,6 @@
         <button
           type="button"
           class="md-text-button changelog-releases"
-          :title="t('在 GitHub 查看全部发布')"
           @click="openReleasesPage"
         >
           {{ t('全部发布') }}

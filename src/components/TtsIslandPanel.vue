@@ -6,8 +6,8 @@
         <MdIcon v-else :name="tts.isPlaying ? 'graphic_eq' : 'headphones'" :size="20" />
       </div>
       <div class="tts-island-meta">
-        <p class="tts-island-book" :title="tts.bookTitle">{{ tts.bookTitle || t('未知书籍') }}</p>
-        <p class="tts-island-chapter" :title="tts.chapterTitle">{{ tts.chapterTitle || t('正在听书') }}</p>
+        <p class="tts-island-book">{{ tts.bookTitle || t('未知书籍') }}</p>
+        <p class="tts-island-chapter">{{ tts.chapterTitle || t('正在听书') }}</p>
       </div>
       <span v-if="sleepLabel" class="tts-island-sleep">
         <MdIcon name="bedtime" :size="13" />
@@ -49,7 +49,6 @@
             ref="prevBtnRef"
             class="tts-island-step-btn"
             :disabled="!tts.hasPrevSentence"
-            :title="t('上一句')"
             :aria-label="t('上一句')"
             @click="tts.prevSentence()"
           >
@@ -58,7 +57,6 @@
           <MdIconButton
             class="tts-island-step-btn"
             :disabled="!tts.hasNextSentence"
-            :title="t('下一句')"
             :aria-label="t('下一句')"
             @click="tts.nextSentence()"
           >

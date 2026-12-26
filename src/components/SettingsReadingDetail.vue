@@ -46,7 +46,7 @@
               <span class="settings-value-copy">
                 <b>{{ t('字体') }}</b>
               </span>
-              <span class="settings-font-entry-value" :title="fontSummary">
+              <span class="settings-font-entry-value">
                 <span class="settings-font-entry-name">{{ fontDisplayName }}</span>
                 <template v-if="latinFontDisplayName">
                   <span aria-hidden="true">·</span>
@@ -95,7 +95,6 @@
               v-if="readerDefaults.spread === 2 && !isScrollDefault"
               class="settings-list-row"
               :model-value="readerDefaults.coverOffset"
-              :title="t('让后续跨页大图保持对齐')"
               @update:model-value="value => settings.setReaderDefault('coverOffset', value)"
             >
               <span class="settings-value-copy">
@@ -105,7 +104,6 @@
             <MdSwitch
               class="settings-list-row"
               :model-value="readerDefaults.verticalText"
-              :title="t('文字从上往下，各列从右往左排列，仅作用于小说分页阅读')"
               @update:model-value="value => settings.setReaderDefault('verticalText', value)"
             >
               <span class="settings-value-copy">
@@ -115,7 +113,6 @@
             <MdSwitch
               class="settings-list-row"
               :model-value="readerDefaults.verticalAutoRtl"
-              :title="t('切换为竖排时自动设为从右到左，切回横排时还原为从左到右')"
               @update:model-value="value => settings.setReaderDefault('verticalAutoRtl', value)"
             >
               <span class="settings-value-copy">
@@ -151,7 +148,6 @@
               v-if="isAndroid"
               class="settings-list-row"
               :model-value="settings.volumeKeysTurnPage"
-              :title="t('音量加键上一页、音量减键下一页')"
               @update:model-value="settings.setVolumeKeysTurnPage"
             >
               <span class="settings-value-copy">

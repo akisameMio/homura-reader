@@ -28,7 +28,7 @@
 
 - 2 空格缩进、单引号、分号；注释用中文且只写不直观处，保留复杂模块顶部 banner。
 - 颜色只用 `--md-*` token 与 `color-mix(in oklab, ...)`（容器与 `on-*` 成对）；一屏仅一个 `primary` 实心主行动；布局主断点唯一为 `900px`（`isCompact` / `min-[900px]:`）；触屏不依赖 `:hover`。
-- 图标统一使用 `MdIcon.vue` 本地子集，不引入第三方图标库或组件库。
+- 图标统一使用 `MdIcon.vue` 本地子集，不引入第三方图标库或组件库；按内容撑宽的多状态胶囊按钮统一用 `MdStableLabel.vue` 锁宽（由 `check:arch` 兜底，不手写硬编码 `min-width`）。
 - 界面文案走 `useI18n()` `t()`（中文原文作 key），不手拼语言分支。**不要在控件旁添加显而易见的冗余解释说明**（如"开启后将……"），仅对不可预期副作用或破坏性操作补充说明；不要在代码中用注释重复类型与命名。
 - 新增或修改弹窗、抽屉、灵动胶囊与 MD3 组件前，按需阅读 [references/ui-guidelines.md](references/ui-guidelines.md)；修改 WebDAV 同步或远程阅读先看 [references/sync-protocol.md](references/sync-protocol.md)。
 

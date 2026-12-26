@@ -72,7 +72,6 @@
               :class="{ 'is-dim': leftArrowDim }"
               :inert="!readerChromeVisible"
               :aria-disabled="leftArrowDim"
-              :title="leftArrowInverted ? t('下一页 (←)') : t('上一页 (←)')"
               :aria-label="leftArrowInverted ? t('下一页') : t('上一页')"
               @click="!leftArrowDim && reader.onLeftButtonClick()"
             >
@@ -85,7 +84,6 @@
               :class="{ 'is-dim': rightArrowDim }"
               :inert="!readerChromeVisible"
               :aria-disabled="rightArrowDim"
-              :title="leftArrowInverted ? t('上一页 (→)') : t('下一页 (→)')"
               :aria-label="leftArrowInverted ? t('上一页') : t('下一页')"
               @click="!rightArrowDim && reader.onRightButtonClick()"
             >
@@ -116,7 +114,6 @@
       <ReaderTocDrawer />
       <ReaderSettingsDrawer />
       <ReaderTtsDrawer />
-      <ReaderFontDrawer />
       <ReaderFootnotePopover />
       <ReaderImagePreview />
         </div>
@@ -155,7 +152,6 @@ import { isAndroid } from '../services/platform.ts';
 import { readerImageAtPoint, shouldOpenPreviewOnTap } from '../services/readerImagePreview.ts';
 import ReaderSettingsDrawer from './ReaderSettingsDrawer.vue';
 import ReaderTtsDrawer from './ReaderTtsDrawer.vue';
-import ReaderFontDrawer from './ReaderFontDrawer.vue';
 import ReaderFootnotePopover from './ReaderFootnotePopover.vue';
 import ReaderImagePreview from './ReaderImagePreview.vue';
 import PaginatedView from './PaginatedView.vue';

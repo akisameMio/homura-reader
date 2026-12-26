@@ -16,6 +16,7 @@
    12. 允许列表之外组件模板不得使用 <div @click> / <span @click> 冒充交互按钮。
    13. ChangelogSheet.vue 之外不得用 <component :is="...MobileBottomSheet...SystemDialog"> 跨断点卸载重挂外壳。
    14. 组件内 closeLabel / backLabel / cancelLabel 不得直接写死未经过 t(...) 的中文字符串字面量。
+   15. 胶囊按钮（.md-filled-button / .md-tonal-button / .md-text-button）内不得直接写三元切换文案或相邻 v-if/v-else 切按钮，须改用 <MdStableLabel> 锁定宽度。
    由 npm run build:vite 自动执行，也可单独运行 npm run check:arch。
    ========================================================================== */
 
@@ -52,9 +53,7 @@ const Z_INDEX_EXEMPT_FILES = new Set([
   'src/assets/styles/canvas.css'
 ]);
 
-const REDUCED_MOTION_ALLOWLIST = new Set([
-  'src/components/ShelfToolTooltip.vue'
-]);
+const REDUCED_MOTION_ALLOWLIST = new Set([]);
 
 const PSEUDO_BUTTON_ALLOWLIST = new Set([
   'src/components/MobileBottomSheet.vue',
@@ -577,6 +576,76 @@ export function lintArchitectureSource(source, file = '<inline>', options = {}) 
             '弹窗 / 抽屉的 closeLabel / backLabel / cancelLabel 必须经由 t(...) 翻译，不要直接写死中文字符串字面量。',
             match[0]
           );
+        }
+
+        // 15. 胶囊按钮内不得直接写三元切换文案或相邻 v-if/v-else 切按钮，须使用 <MdStableLabel> 锁宽
+        // MobileBottomSheet 的 #footer 插槽按钮默认满宽堆叠或 flex: 1 等分，不会随文案变宽而抖动，予以豁免
+        const footerRanges = [];
+        const cleanTplLower = cleanTpl.toLowerCase();
+        for (const tplMatch of cleanTpl.matchAll(/<template\b[^>]*#footer\b[^>]*>/g)) {
+          const openEnd = findTagOpenEnd(cleanTpl, tplMatch.index);
+          if (openEnd < 0 || cleanTpl[openEnd - 1] === '/') continue;
+          const close = findMatchingCloseTag(cleanTpl, cleanTplLower, 'template', openEnd + 1);
+          if (close) {
+            footerRanges.push([tplMatch.index, close.end]);
+          }
+        }
+        const isInsideFooter = pos => footerRanges.some(([from, to]) => pos >= from && pos < to);
+
+        const equalActionRanges = [];
+        for (const divMatch of cleanTpl.matchAll(/<div\b[^>]*\bmd-mobile-sheet-actions\b[^>]*>/g)) {
+          const openEnd = findTagOpenEnd(cleanTpl, divMatch.index);
+          if (openEnd < 0 || cleanTpl[openEnd - 1] === '/') continue;
+          const close = findMatchingCloseTag(cleanTpl, cleanTplLower, 'div', openEnd + 1);
+          if (close) {
+            equalActionRanges.push([divMatch.index, close.end]);
+          }
+        }
+        const isInsideEqualActions = pos => equalActionRanges.some(([from, to]) => pos >= from && pos < to);
+
+        const pillBtnRe = /<button\b[^>]*\bmd-(?:filled|tonal|text)-button\b[^>]*>[\s\S]*?<\/button>/g;
+        const pillButtons = [];
+        for (const match of cleanTpl.matchAll(pillBtnRe)) {
+          const start = match.index;
+          if (isInsideFooter(start)) continue;
+          const full = match[0];
+          const openEnd = findTagOpenEnd(full, 0);
+          const openTag = openEnd >= 0 ? full.slice(0, openEnd + 1) : full;
+          const body = openEnd >= 0 ? full.slice(openEnd + 1, full.length - '</button>'.length) : '';
+          const end = start + full.length;
+          pillButtons.push({ full, openTag, body, start, end });
+
+          const hasStableLabel = /<MdStableLabel\b/.test(body);
+          const hasDynamicTernary = /\{\{[\s\S]*?\?[\s\S]*?:[\s\S]*?\}\}/.test(body);
+          if (hasDynamicTernary && !hasStableLabel) {
+            // 等宽布局容器（如 .md-mobile-sheet-actions）已由 flex: 1 锁定按钮宽度，不误报
+            if (!isInsideEqualActions(start)) {
+              addIssue(
+                issues,
+                source,
+                file,
+                tpl.offset + start,
+                '胶囊按钮内不得直接用三元表达式切换文案（会导致宽度抖动），请改用 <MdStableLabel :label="..." :candidates="[...]" /> 锁定全状态最大宽度。',
+                full
+              );
+            }
+          }
+        }
+
+        for (let i = 1; i < pillButtons.length; i++) {
+          const prev = pillButtons[i - 1];
+          const curr = pillButtons[i];
+          const between = cleanTpl.slice(prev.end, curr.start);
+          if (/^\s*$/.test(between) && /\bv-if\s*=/.test(prev.openTag) && /\bv-else(?:-if)?\b/.test(curr.openTag)) {
+            addIssue(
+              issues,
+              source,
+              file,
+              tpl.offset + prev.start,
+              '禁止用相邻 v-if / v-else 切换同一位置的胶囊按钮（会导致宽度跳动与焦点丢失），请合并为单个按钮并用 <MdStableLabel> 锁定宽度。',
+              `${prev.openTag} ... ${curr.openTag}`
+            );
+          }
         }
       }
       for (const region of vueSections.scripts) {
