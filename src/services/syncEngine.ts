@@ -295,12 +295,27 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
     const observation: SyncObservation = { onPhase, references: new Map() };
     await capture(observation);
     let rejectedEtag: string | null | undefined;
+    let triedQuotedFallbackFor: string | null = null;
     for (let attempt = 0; attempt < 5; attempt++) {
       checkCurrent();
       onPhase?.({ phase: 'reading' });
       const remote = await transport.read();
+      let writeEtag = remote.etag;
       if (rejectedEtag !== undefined && rejectedEtag === remote.etag) {
-        throw new Error('WebDAV 服务器拒绝条件写入，请检查目录与服务器兼容性');
+        // 部分服务端 GET 返回未加引号的 ETag，但 PUT 的 If-Match 要求按 RFC 9110 加双引号；
+        // 仅在版本未变化时改用加引号格式做一次有条件的 If-Match 重试，绝不降级为无条件覆盖。
+        const canRetryQuoted = remote.etag !== null
+          && remote.etag.length <= 1022
+          && !remote.etag.startsWith('"')
+          && !remote.etag.includes('"')
+          && triedQuotedFallbackFor !== remote.etag;
+        if (!canRetryQuoted) {
+          throw new Error('WebDAV 服务器拒绝条件写入，请检查目录与服务器兼容性');
+        }
+        triedQuotedFallbackFor = remote.etag;
+        writeEtag = `"${remote.etag}"`;
+      } else if (remote.etag !== triedQuotedFallbackFor) {
+        triedQuotedFallbackFor = null;
       }
       rejectedEtag = undefined;
       const remoteDocument = remote.document === null ? emptyDocument() : validateSyncDocument(remote.document);
@@ -330,7 +345,7 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
         }
         checkCurrent();
         onPhase?.({ phase: 'uploading' });
-        await transport.write(state.document, remote.etag);
+        await transport.write(state.document, writeEtag);
         state.uploaded = JSON.stringify(state.document);
         state.lastSyncAt = (deps.now || Date.now)();
         await save(state);

@@ -45,8 +45,23 @@ const TIMEOUT_MS = 30_000;
 
 interface DavResponse { status: number; etag: string | null; body: string; }
 
-function strongEtag(value: string | null): value is string {
+function quotedStrongEtag(value: string | null): value is string {
   return value !== null && value.length <= 1024 && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(value);
+}
+
+// 兼容坚果云等返回未加引号 ETag 的 WebDAV 服务：仅接受安全可见 ASCII 令牌，排除弱 ETag 前缀与通配符。
+function unquotedEtag(value: string | null): value is string {
+  return value !== null
+    && value.length >= 1
+    && value.length <= 1024
+    && value !== '*'
+    && !value.startsWith('W/')
+    && !value.startsWith('w/')
+    && /^[A-Za-z0-9._:=+\/-]+$/.test(value);
+}
+
+function strongEtag(value: string | null): value is string {
+  return quotedStrongEtag(value) || unquotedEtag(value);
 }
 
 function needsHttpApproval(url: URL) {
@@ -71,9 +86,11 @@ export function normalizeWebDavUrl(value: string, allowLocalHttp = false): strin
 }
 
 function warnResponse(method: 'GET' | 'PUT', { status, etag }: DavResponse, condition?: string) {
-  const etagKind = etag == null ? 'missing'
-    : etag.startsWith('W/') && strongEtag(etag.slice(2)) ? 'weak'
-    : strongEtag(etag) ? 'strong' : 'invalid';
+  const normalized = etag === null ? null : etag.trim() || null;
+  const etagKind = normalized == null ? 'missing'
+    : (normalized.startsWith('W/') || normalized.startsWith('w/')) && strongEtag(normalized.slice(2)) ? 'weak'
+    : quotedStrongEtag(normalized) ? 'strong'
+    : unquotedEtag(normalized) ? 'unquoted' : 'invalid';
   console.warn(`[HOMURA] WebDAV ${method} HTTP ${status}, ETag=${etagKind}${condition ? `, ${condition}` : ''}`);
 }
 
@@ -83,6 +100,8 @@ function checkStatus(method: 'GET' | 'PUT', response: DavResponse, condition?: s
   warnResponse(method, response, condition);
   if (status === 401 || status === 403) throw new WebDavError('AUTH', 'WebDAV 认证失败或没有访问权限', status);
   if (status === 409 || status === 412) throw new WebDavError('CONFLICT', '远端数据已变化，请重新合并后同步', status);
+  if (status === 429) throw new WebDavError('RATE_LIMITED', '服务器请求过于频繁，请稍后再试', status);
+  if (status === 503) throw new WebDavError('RATE_LIMITED', 'WebDAV 服务暂不可用，请稍后重试', status);
   if (status >= 300 && status < 400) throw new WebDavError('REDIRECT', 'WebDAV 地址发生重定向，请填写最终文件夹地址', status);
   throw new WebDavError('HTTP', `WebDAV 请求失败（HTTP ${status}）`, status);
 }
@@ -159,7 +178,8 @@ export class WebDavClient {
           method, headers, body, signal: controller.signal,
           redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer'
         });
-        const responseEtag = response.headers.get('etag');
+        const rawEtag = response.headers.get('etag');
+        const responseEtag = rawEtag === null ? null : rawEtag.trim() || null;
         const readDocument = method === 'GET' && response.ok && strongEtag(responseEtag);
         if (!readDocument) void response.body?.cancel().catch(() => {});
         return { status: response.status, etag: responseEtag, body: readDocument ? await boundedResponseText(response) : '' };
@@ -179,7 +199,8 @@ export class WebDavClient {
     const response = await this.request('GET');
     if (response.status === 404) return { document: null, etag: null };
     checkStatus('GET', response);
-    if (!strongEtag(response.etag)) {
+    const normalizedEtag = response.etag === null ? null : response.etag.trim() || null;
+    if (!strongEtag(normalizedEtag)) {
       warnResponse('GET', response);
       throw new WebDavError('UNSUPPORTED', 'WebDAV 未提供强 ETag，无法安全同步；浏览器端请检查 ETag 跨域暴露配置', response.status);
     }
@@ -187,7 +208,7 @@ export class WebDavClient {
       const document: unknown = JSON.parse(response.body);
       // null 只表示 HTTP 404，不能把已存在的损坏文档当成首次同步。
       if (document === null) throw new Error();
-      return { document, etag: response.etag };
+      return { document, etag: normalizedEtag };
     } catch {
       throw new WebDavError('INVALID_DATA', '远端同步文档不是有效的 JSON，已停止同步');
     }

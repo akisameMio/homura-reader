@@ -201,6 +201,38 @@ test('条件写入被拒且重新读取版本未变时立即结束，不重复 P
   }
 });
 
+test('未加引号 ETag 条件写入被拒且版本未变时，仅重试一次带双引号的 If-Match，绝不无条件覆盖', async () => {
+  // 场景 1：服务端 GET 返回未加引号 ETag，但 PUT 的 If-Match 要求按 RFC 9110 加双引号
+  const adapted = client('device-adapted');
+  const sentEtags = [];
+  await adapted.engine.sync({
+    async read() {
+      return { etag: 'bare-v1', document: { schemaVersion: 1, records: [] } };
+    },
+    async write(_doc, etag) {
+      sentEtags.push(etag);
+      if (etag !== '"bare-v1"') throw Object.assign(new Error('quote required'), { code: 'CONFLICT' });
+    }
+  });
+  assert.deepEqual(sentEtags, ['bare-v1', '"bare-v1"']);
+  assert.equal(adapted.state.lastSyncAt, 12345);
+
+  // 场景 2：服务端同时拒绝未加引号和带双引号的 If-Match 时立即中止，不继续循环也不退回无条件写入
+  const rejected = client('device-rejected');
+  const attempts = [];
+  await assert.rejects(rejected.engine.sync({
+    async read() {
+      return { etag: 'bare-stuck', document: { schemaVersion: 1, records: [] } };
+    },
+    async write(_doc, etag) {
+      attempts.push(etag);
+      throw Object.assign(new Error('always rejected'), { code: 'CONFLICT' });
+    }
+  }), /WebDAV 服务器拒绝条件写入/);
+  assert.deepEqual(attempts, ['bare-stuck', '"bare-stuck"']);
+  assert.equal(rejected.state.lastSyncAt, null);
+});
+
 test('提交前发生本地编辑时重试，防止同步覆盖网络等待期间的修改', async () => {
   const a = client('device-a');
   const remote = server();
