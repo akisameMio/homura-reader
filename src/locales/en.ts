@@ -962,6 +962,7 @@ export default {
   'WebDAV 认证失败，请检查账号和密码': 'WebDAV authentication failed. Check your username and password.',
   'WebDAV 服务器拒绝访问此目录': 'The WebDAV server denied access to this folder.',
   'WebDAV 目录不存在，请检查地址': 'The WebDAV folder was not found. Check the URL.',
+  'WebDAV 同步目录不存在或不可写入，请填写具体的子文件夹地址': 'The WebDAV sync folder was not found or is not writable. Enter a specific subfolder URL.',
   '服务器不支持 PROPFIND，请检查 WebDAV 服务地址': 'The server does not support PROPFIND. Check the WebDAV URL.',
   '服务器未返回 WebDAV 目录响应': 'The server did not return a WebDAV folder listing.',
   'WebDAV 连接或响应超时': 'The WebDAV connection or response timed out.',

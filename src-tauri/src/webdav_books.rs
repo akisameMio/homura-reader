@@ -24,24 +24,28 @@ pub struct ReadResponse {
     retry_after: Option<String>,
 }
 
-fn scoped_url(root: &str, raw: &str) -> Result<(Url, Url), String> {
-    let root = crate::sync_webdav::parse_webdav_url(root)?;
-    let url = crate::sync_webdav::parse_webdav_url(raw)?;
-    if !root.path().ends_with('/')
-        || url.origin() != root.origin()
-        || !url.path().starts_with(root.path())
-    {
-        return Err("NATIVE_SECURITY_LIMIT: WebDAV 路径超出配置目录".into());
+fn decode_safe_segments(path: &str) -> Result<Vec<Vec<u8>>, String> {
+    let trimmed = path
+        .strip_prefix('/')
+        .ok_or("NATIVE_SECURITY_LIMIT: WebDAV 路径无效")?;
+    let trimmed = trimmed.strip_suffix('/').unwrap_or(trimmed);
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
     }
+    let mut segments = Vec::new();
     // 禁止编码后的分隔符和双重编码，避免代理与源站解码层数不一致。
-    for part in url.path().split('/') {
+    for part in trimmed.split('/') {
+        if part.is_empty() {
+            return Err("NATIVE_SECURITY_LIMIT: WebDAV 路径无效".into());
+        }
         let bytes = part.as_bytes();
-        let mut decoded = Vec::new();
+        let mut decoded = Vec::with_capacity(bytes.len());
         let mut index = 0;
         while index < bytes.len() {
             let byte = if bytes[index] == b'%' {
                 let hex = part
                     .get(index + 1..index + 3)
+                    .filter(|slice| slice.bytes().all(|b| b.is_ascii_hexdigit()))
                     .ok_or("WebDAV 路径编码无效")?;
                 index += 2;
                 u8::from_str_radix(hex, 16).map_err(|_| "WebDAV 路径编码无效")?
@@ -57,6 +61,23 @@ fn scoped_url(root: &str, raw: &str) -> Result<(Url, Url), String> {
         if decoded == b"." || decoded == b".." {
             return Err("NATIVE_SECURITY_LIMIT: WebDAV 路径无效".into());
         }
+        segments.push(decoded);
+    }
+    Ok(segments)
+}
+
+fn scoped_url(root: &str, raw: &str) -> Result<(Url, Url), String> {
+    let root = crate::sync_webdav::parse_webdav_url(root)?;
+    let url = crate::sync_webdav::parse_webdav_url(raw)?;
+    if !root.path().ends_with('/') || url.origin() != root.origin() {
+        return Err("NATIVE_SECURITY_LIMIT: WebDAV 路径超出配置目录".into());
+    }
+    let root_segments = decode_safe_segments(root.path())?;
+    let url_segments = decode_safe_segments(url.path())?;
+    if url_segments.len() < root_segments.len()
+        || url_segments[..root_segments.len()] != root_segments[..]
+    {
+        return Err("NATIVE_SECURITY_LIMIT: WebDAV 路径超出配置目录".into());
     }
     Ok((root, url))
 }
@@ -71,14 +92,24 @@ fn range_size(value: &str) -> Option<usize> {
 
 fn valid_etag_header(value: &str) -> bool {
     let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.len() > 1024 {
+        return false;
+    }
     let core = trimmed.strip_prefix("W/").unwrap_or(trimmed);
-    trimmed.len() <= 1024
-        && core.len() >= 2
+    let quoted = core.len() >= 2
         && core.starts_with('"')
         && core.ends_with('"')
         && core.as_bytes()[1..core.len() - 1]
             .iter()
-            .all(|byte| *byte == 0x21 || (0x23..=0x7e).contains(byte) || *byte >= 0x80)
+            .all(|byte| *byte == 0x21 || (0x23..=0x7e).contains(byte) || *byte >= 0x80);
+    let unquoted = trimmed != "*"
+        && !trimmed.starts_with("W/")
+        && !trimmed.starts_with("w/")
+        && trimmed.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(byte, b'.' | b'_' | b':' | b'=' | b'+' | b'/' | b'-')
+        });
+    quoted || unquoted
 }
 
 fn valid_http_date_header(value: &str) -> bool {
@@ -285,6 +316,24 @@ mod tests {
     fn scope_and_range_are_bounded() {
         let root = "https://dav.example/books/";
         assert!(scoped_url(root, "https://dav.example/books/%E4%B9%A6.epub").is_ok());
+        // 兼容坚果云等返回小写百分号或不同转义形式（如 [ 与 %5b）的目录与文件路径。
+        let chinese_root = "https://dav.jianguoyun.com/dav/%E6%88%91%E7%9A%84%E5%9D%9A%E6%9E%9C%E4%BA%91/";
+        assert!(scoped_url(
+            chinese_root,
+            "https://dav.jianguoyun.com/dav/%e6%88%91%e7%9a%84%e5%9d%9a%e6%9e%9c%e4%ba%91/%5bKmoe%5d%e5%8d%b701.epub"
+        ).is_ok());
+        assert!(scoped_url(
+            "https://dav.jianguoyun.com/dav/%E6%88%91%E7%9A%84%E5%9D%9A%E6%9E%9C%E4%BA%91/[%E6%BC%AB%E7%94%BB]/",
+            "https://dav.jianguoyun.com/dav/%e6%88%91%e7%9a%84%e5%9d%9a%e6%9e%9c%e4%ba%91/%5b%e6%bc%ab%e7%94%bb%5d/01.epub"
+        ).is_ok());
+        assert!(scoped_url(
+            chinese_root,
+            "https://dav.jianguoyun.com/dav/%e6%88%91%e7%9a%84%e5%9d%9a%e6%9e%9c%e4%ba%912/a.epub"
+        ).is_err());
+        assert!(valid_etag_header("\"v1\""));
+        assert!(valid_etag_header("75iwpZc4vlE99aDunXxBsQ"));
+        assert!(!valid_etag_header("*"));
+        assert!(!valid_etag_header("W/bare"));
         for url in [
             "https://evil.example/books/a",
             "https://dav.example/books2/a",

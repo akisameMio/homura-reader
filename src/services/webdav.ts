@@ -99,6 +99,7 @@ function checkStatus(method: 'GET' | 'PUT', response: DavResponse, condition?: s
   if (status >= 200 && status < 300) return;
   warnResponse(method, response, condition);
   if (status === 401 || status === 403) throw new WebDavError('AUTH', 'WebDAV 认证失败或没有访问权限', status);
+  if (method === 'PUT' && status === 404) throw new WebDavError('HTTP', 'WebDAV 同步目录不存在或不可写入，请填写具体的子文件夹地址', status);
   if (status === 409 || status === 412) throw new WebDavError('CONFLICT', '远端数据已变化，请重新合并后同步', status);
   if (status === 429) throw new WebDavError('RATE_LIMITED', '服务器请求过于频繁，请稍后再试', status);
   if (status === 503) throw new WebDavError('RATE_LIMITED', 'WebDAV 服务暂不可用，请稍后重试', status);
