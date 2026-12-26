@@ -44,7 +44,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch, type PropType } from 'vue';
 import { useI18n } from '../composables/useI18n.ts';
-import { WebDavBooksClient, type DavEntry } from '../services/webdavBooks.ts';
+import { sameDavPath, WebDavBooksClient, type DavEntry } from '../services/webdavBooks.ts';
 import { normalizeWebDavUrl } from '../services/webdav.ts';
 import { openRemoteBook, canReadRemote, prepareRemoteShelfBook } from '../services/remoteBooks.ts';
 import { releaseReadingResources } from '../services/readingSession.ts';
@@ -100,7 +100,7 @@ let client: WebDavBooksClient | null = null;
 let generation = 0;
 let unmounted = false;
 const root = computed(() => { try { return normalizeWebDavUrl(props.url, true); } catch { return ''; } });
-const atRoot = computed(() => directory.value === root.value);
+const atRoot = computed(() => !directory.value || sameDavPath(directory.value, root.value));
 const pathLabel = computed(() => {
   try { return decodeURIComponent(new URL(directory.value).pathname); } catch { return ''; }
 });
