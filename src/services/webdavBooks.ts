@@ -47,19 +47,52 @@ function parseContentRange(raw: string | null | undefined) {
   return { start, end, total };
 }
 
-// 对解码后的段逐一验证，防止编码分隔符、反斜杠和目录穿越绕过根目录限制。
+function decodeSafePathSegments(pathname: string): string[] {
+  if (!pathname.startsWith('/')) throw invalid();
+  const trimmed = pathname.endsWith('/') ? pathname.slice(1, -1) : pathname.slice(1);
+  if (!trimmed) return [];
+  const segments: string[] = [];
+  for (const part of trimmed.split('/')) {
+    if (!part) throw invalid();
+    let decoded: string;
+    try { decoded = decodeURIComponent(part); } catch { throw invalid(); }
+    if (decoded === '.' || decoded === '..' || /[\\/\u0000-\u001f\u007f]/.test(decoded) || /%[0-9a-f]{2}/i.test(decoded)) throw invalid();
+    segments.push(decoded);
+  }
+  return segments;
+}
+
+function normalizePercentHex(pathname: string): string {
+  return pathname.replace(/%[0-9a-f]{2}/gi, match => match.toUpperCase());
+}
+
+export function sameDavPath(left: string, right: string): boolean {
+  try {
+    const a = new URL(left);
+    const b = new URL(right);
+    if (a.origin !== b.origin) return false;
+    const aSegments = decodeSafePathSegments(a.pathname);
+    const bSegments = decodeSafePathSegments(b.pathname);
+    return aSegments.length === bSegments.length && aSegments.every((part, i) => part === bSegments[i]);
+  } catch {
+    return false;
+  }
+}
+
+// 对解码后的段逐一验证，防止编码分隔符、反斜杠和目录穿越绕过根目录限制；
+// 按解码后段比对归属，兼容坚果云等 PROPFIND 返回小写百分号或不同转义形式的路径。
 export function scopedDavUrl(root: string, href: string, base = root): string {
   const normalizedRoot = normalizeWebDavUrl(root, true);
   let url: URL;
   try { url = new URL(href, base); } catch { throw invalid(); }
   const rootUrl = new URL(normalizedRoot);
   if (url.origin !== rootUrl.origin || url.username || url.password || url.search || url.hash
-    || !url.pathname.startsWith(rootUrl.pathname) || url.href.length > 4096) throw invalid();
-  for (const part of url.pathname.split('/')) {
-    let decoded: string;
-    try { decoded = decodeURIComponent(part); } catch { throw invalid(); }
-    if (decoded === '.' || decoded === '..' || /[\\/\u0000-\u001f\u007f]/.test(decoded) || /%[0-9a-f]{2}/i.test(decoded)) throw invalid();
-  }
+    || url.href.length > 4096) throw invalid();
+  const rootSegments = decodeSafePathSegments(rootUrl.pathname);
+  const urlSegments = decodeSafePathSegments(url.pathname);
+  if (urlSegments.length < rootSegments.length
+    || !rootSegments.every((part, i) => urlSegments[i] === part)) throw invalid();
+  url.pathname = normalizePercentHex(url.pathname);
   return url.href;
 }
 
@@ -71,6 +104,7 @@ export function parseDavDirectory(xml: string, root: string, directory: string):
   const text = (el: Element, name: string) => children(el, name)[0]?.textContent?.trim() || '';
   const current = scopedDavUrl(root, directory);
   const currentUrl = new URL(current);
+  const currentSegments = decodeSafePathSegments(currentUrl.pathname);
   const responses = children(doc.documentElement, 'response');
   if (responses.length > 20_001) throw new WebDavError('LIMIT_EXCEEDED', '远端目录条目过多');
   const entries = new Map<string, DavEntry>();
@@ -80,19 +114,20 @@ export function parseDavDirectory(xml: string, root: string, directory: string):
     let href: string;
     try { href = scopedDavUrl(root, raw, current); } catch { continue; }
     const url = new URL(href);
-    if (url.pathname.replace(/\/$/, '') === currentUrl.pathname.replace(/\/$/, '')) {
+    const urlSegments = decodeSafePathSegments(url.pathname);
+    if (urlSegments.length === currentSegments.length && currentSegments.every((part, i) => urlSegments[i] === part)) {
       const denied = /^HTTP\/\S+ ([45]\d\d)(?:\s|$)/.exec(text(response, 'status'));
       if (denied) throw directoryStatusError(Number(denied[1]));
       continue;
     }
-    const suffix = url.pathname.slice(currentUrl.pathname.length).replace(/\/$/, '');
-    if (!url.pathname.startsWith(currentUrl.pathname) || !suffix || suffix.includes('/')) continue;
+    if (urlSegments.length !== currentSegments.length + 1
+      || !currentSegments.every((part, i) => urlSegments[i] === part)) continue;
     const props = children(response, 'propstat').filter(stat => /^HTTP\/\S+ 2\d\d(?:\s|$)/.test(text(stat, 'status'))).flatMap(stat => children(stat, 'prop'));
     const resource = props.flatMap(prop => children(prop, 'resourcetype'));
     if (!resource.length) continue;
     const directory = resource.some(type => children(type, 'collection').length > 0);
     if (directory && !href.endsWith('/')) href += '/';
-    const name = decodeURIComponent(suffix);
+    const name = urlSegments[currentSegments.length];
     if (name.startsWith('.') || name === '__MACOSX') continue;
     if (!directory && !/\.(epub|cbz|zip|pdf|txt|md|mobi|prc|azw|azw3|kf8)$/i.test(name)) continue;
     const rawSize = props.map(prop => text(prop, 'getcontentlength')).find(Boolean) || '';
@@ -388,11 +423,14 @@ export class WebDavBooksClient {
         entrySize: entry.size
       });
     }
-    const etag = probe.etag && /^"[^"\r\n]*"$/.test(probe.etag) ? probe.etag : null;
+    const probeEtag = probe.etag ? probe.etag.trim() : null;
+    const etag = probeEtag && /^"[^"\r\n]*"$/.test(probeEtag) ? probeEtag : null;
     const modified = probe.lastModified && Number.isFinite(Date.parse(probe.lastModified)) ? probe.lastModified : null;
-    // 部分服务器返回未加引号的版本标识，不能用于 If-Match，须在每次下载分块时核对原值。
-    const bareEtag = !etag && options.cacheBookId && probe.etag && /^[A-Za-z0-9_-]{1,1024}$/.test(probe.etag)
-      ? probe.etag : null;
+    // 部分服务器（如坚果云）返回未加引号的版本标识，在每次下载分块时核对原值以防文件变化。
+    const bareEtag = !etag && probeEtag && probeEtag.length <= 1024 && probeEtag !== '*'
+      && !probeEtag.startsWith('W/') && !probeEtag.startsWith('w/')
+      && /^[A-Za-z0-9._:=+\/-]+$/.test(probeEtag)
+      ? probeEtag : null;
     const cacheTag = etag ?? bareEtag;
     const cacheBookId = cacheTag ? options.cacheBookId : undefined;
     const cacheVersion = `${size}:${cacheTag}`;
@@ -413,7 +451,8 @@ export class WebDavBooksClient {
         const parsed = parseContentRange(response.contentRange);
         const rangeOk = parsed?.start === start && parsed.end === end - 1
           && (parsed.total === null || parsed.total === size);
-        const versionChanged = etag ? response.etag && response.etag !== etag : bareEtag && response.etag !== bareEtag;
+        const responseEtag = response.etag ? response.etag.trim() : null;
+        const versionChanged = etag ? responseEtag && responseEtag !== etag : bareEtag && responseEtag !== bareEtag;
         if (response.status !== 206 || !rangeOk || response.body.length !== end - start || versionChanged) {
           console.warn('[HOMURA][webdav-books] 分块响应校验失败', {
             status: response.status,

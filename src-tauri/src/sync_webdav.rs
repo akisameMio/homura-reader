@@ -313,6 +313,9 @@ async fn request(
         .request(method.clone(), url)
         .header(header::ACCEPT, "application/json")
         .header(header::ACCEPT_ENCODING, "identity");
+    if method == Method::GET {
+        request = request.header(header::CACHE_CONTROL, "no-cache");
+    }
     if !username.is_empty() || !password.is_empty() {
         request = request.basic_auth(username, Some(password));
     }

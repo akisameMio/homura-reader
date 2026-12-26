@@ -225,4 +225,7 @@ test('未加引号弱 ETag、通配符与非法字符仍被拒绝，429/503 映�
   await assert.rejects(client.read(), error => error.code === 'RATE_LIMITED' && error.status === 429);
   globalThis.fetch = async () => new Response('', { status: 503 });
   await assert.rejects(client.read(), error => error.code === 'RATE_LIMITED' && error.status === 503);
+  globalThis.fetch = async () => new Response('', { status: 404 });
+  await assert.rejects(client.write({ schemaVersion: 1, records: [] }, null), error =>
+    error.code === 'HTTP' && error.status === 404 && error.message.includes('子文件夹'));
 });

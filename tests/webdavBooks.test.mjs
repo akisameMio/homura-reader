@@ -1,7 +1,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { WebDavBooksClient, parseDavDirectory, parseRetryAfterMs, resetWebDavRateLimiter, scopedDavUrl } from '../src/services/webdavBooks.ts';
+import { WebDavBooksClient, parseDavDirectory, parseRetryAfterMs, resetWebDavRateLimiter, sameDavPath, scopedDavUrl } from '../src/services/webdavBooks.ts';
 
 const originalFetch = globalThis.fetch;
 const dom = new JSDOM();
@@ -180,4 +180,51 @@ test('Retry-After 解析、429/503 退避重试以及同源并发限制生效', 
   await Promise.all(Array.from({ length: 5 }, () => new WebDavBooksClient(config).list()));
   assert.ok(maxInFlight <= 3, `并发峰值应不超过 3，实际为 ${maxInFlight}`);
   assert.ok(dispatches.slice(1).every((time, index) => time - dispatches[index] >= 70));
+});
+
+test('兼容坚果云中文与方括号目录在 PROPFIND 中返回小写百分号及无尾斜杠自条目', () => {
+  const cnRoot = 'https://dav.jianguoyun.com/dav/我的坚果云/';
+  const bracketRoot = 'https://dav.jianguoyun.com/dav/我的坚果云/[漫画]/';
+  const xml = listing([
+    ['/dav/%e6%88%91%e7%9a%84%e5%9d%9a%e6%9e%9c%e4%ba%91', '<collection/>'],
+    ['/dav/%e6%88%91%e7%9a%84%e5%9d%9a%e6%9e%9c%e4%ba%91/%5bKmoe%5d%5bmono%5d%e5%8d%b701.epub'],
+    ['/dav/%e6%88%91%e7%9a%84%e5%9d%9a%e6%9e%9c%e4%ba%91/%e6%b5%8b%e8%af%95%e7%9b%ae%e5%bd%95', '<collection/>'],
+    ['/dav/%e6%88%91%e7%9a%84%e5%9d%9a%e6%9e%9c%e4%ba%912/escape.epub']
+  ]);
+  const entries = parseDavDirectory(xml, cnRoot, cnRoot);
+  assert.deepEqual(entries.map(e => [e.name, e.directory]), [
+    ['测试目录', true],
+    ['[Kmoe][mono]卷01.epub', false]
+  ]);
+  assert.equal(entries[0].href, 'https://dav.jianguoyun.com/dav/%E6%88%91%E7%9A%84%E5%9D%9A%E6%9E%9C%E4%BA%91/%E6%B5%8B%E8%AF%95%E7%9B%AE%E5%BD%95/');
+  assert.equal(entries[1].href, 'https://dav.jianguoyun.com/dav/%E6%88%91%E7%9A%84%E5%9D%9A%E6%9E%9C%E4%BA%91/%5BKmoe%5D%5Bmono%5D%E5%8D%B701.epub');
+
+  const bracketXml = listing([
+    ['/dav/%e6%88%91%e7%9a%84%e5%9d%9a%e6%9e%9c%e4%ba%91/%5b%e6%bc%ab%e7%94%bb%5d', '<collection/>'],
+    ['/dav/%e6%88%91%e7%9a%84%e5%9d%9a%e6%9e%9c%e4%ba%91/%5b%e6%bc%ab%e7%94%bb%5d/01.epub']
+  ]);
+  const bracketEntries = parseDavDirectory(bracketXml, bracketRoot, bracketRoot);
+  assert.deepEqual(bracketEntries.map(e => e.name), ['01.epub']);
+  assert.equal(sameDavPath(
+    'https://dav.jianguoyun.com/dav/%E6%88%91%E7%9A%84%E5%9D%9A%E6%9E%9C%E4%BA%91/[%E6%BC%AB%E7%94%BB]/',
+    'https://dav.jianguoyun.com/dav/%e6%88%91%e7%9a%84%e5%9d%9a%e6%9e%9c%e4%ba%91/%5b%e6%bc%ab%e7%94%bb%5d/'
+  ), true);
+  assert.throws(() => scopedDavUrl(cnRoot, '/dav/%e6%88%91%e7%9a%84%e5%9d%9a%e6%9e%9c%e4%ba%912/a.epub'));
+  assert.throws(() => scopedDavUrl(cnRoot, '/dav/%e6%88%91%e7%9a%84%e5%9d%9a%e6%9e%9c%e4%ba%91//a.epub'));
+});
+
+test('未加引号 ETag 在远程分块读取期间发生变化时能被检测并中止', async () => {
+  let currentEtag = '75iwpZc4vlE99aDunXxBsQ';
+  globalThis.fetch = async (_url, options) => {
+    const match = options.headers.Range.match(/bytes=(\d+)-(\d+)/);
+    const start = Number(match[1]), end = Number(match[2]);
+    return new Response(new Uint8Array(end - start + 1).fill(9), {
+      status: 206,
+      headers: { 'Content-Range': `bytes ${start}-${end}/100`, ETag: currentEtag }
+    });
+  };
+  const source = await new WebDavBooksClient(config).open({ href: root + 'book.epub', name: 'book.epub', directory: false, size: 100, etag: null });
+  assert.deepEqual([...await source.read(0, 4)], [9, 9, 9, 9]);
+  currentEtag = 'changed_etag_rev2';
+  await assert.rejects(source.read(4, 8), error => error.code === 'CHANGED');
 });
