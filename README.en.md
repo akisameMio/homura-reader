@@ -51,15 +51,12 @@ Get the right installer from [GitHub Releases](https://github.com/Leon-Ning-san/
 >
 > **Android**: you must allow "Install unknown apps". Debug and release signatures cannot upgrade over each other — uninstall the old version before switching.
 
-<details>
-<summary><strong>Android startup issues and WebView updates</strong></summary>
+### Android startup issues and WebView updates
 
 If the app fails to open or the launch icon gets stuck in the top-left corner on a device running older software such as Android 10 or EMUI 10, try updating the WebView your device currently uses. On devices that offer this setting, check **Developer options → WebView implementation**. See the [Chromium WebView documentation](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider).
 
 - If your device uses Google's Android System WebView (`com.google.android.webview`), update it through Google Play when available. If you cannot use Google Play, choose a stable APKMirror release that matches your Android version and CPU architecture. [https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
 - If your device uses an AOSP or vendor WebView, or you are unsure which WebView it uses, check for updates through your device manufacturer's system updater or official app store.
-
-</details>
 
 ## App Preview
 

@@ -51,15 +51,12 @@ Descarga el instalador correspondiente desde [GitHub Releases](https://github.co
 >
 > **Android**: debes permitir «Instalar aplicaciones de orígenes desconocidos». Las firmas debug y release no pueden actualizarse entre sí; desinstala la versión anterior antes de cambiar.
 
-<details>
-<summary><strong>Problemas al iniciar en Android y actualización de WebView</strong></summary>
+### Problemas al iniciar en Android y actualización de WebView
 
 Si la aplicación no abre o el icono de inicio se queda atascado en la esquina superior izquierda en dispositivos con sistemas antiguos como Android 10 o EMUI 10, intenta actualizar el WebView que utiliza tu dispositivo. En los dispositivos que incluyen esta opción, puedes comprobarlo en **Opciones para desarrolladores → Implementación de WebView**. Consulta la [documentación de WebView de Chromium](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider).
 
 - Si tu dispositivo utiliza Android System WebView de Google (`com.google.android.webview`), actualízalo preferiblemente desde Google Play. Si no puedes usar Google Play, elige una versión estable en APKMirror compatible con tu versión de Android y arquitectura de CPU: [https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
 - Si tu dispositivo usa un WebView de AOSP o del fabricante, o no sabes cuál utiliza, busca actualizaciones mediante el actualizador del sistema o la tienda oficial de tu fabricante.
-
-</details>
 
 ## Vista previa
 

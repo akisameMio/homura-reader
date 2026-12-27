@@ -51,15 +51,12 @@ HOMURA — это читалка с подходом **local-first**: импор
 >
 > **Android**: необходимо разрешить «Установку из неизвестных источников». Сборки с подписями debug и release не обновляются поверх друг друга — удалите старую версию перед переключением.
 
-<details>
-<summary><strong>Проблемы при запуске на Android и обновление WebView</strong></summary>
+### Проблемы при запуске на Android и обновление WebView
 
 Если приложение не открывается или значок запуска зависает в левом верхнем углу на устройствах со старыми системами (например, Android 10 или EMUI 10), попробуйте обновить системный WebView. На устройствах с такой настройкой проверьте **Для разработчиков → Реализация WebView**. Подробнее см. в [документации Chromium WebView](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider).
 
 - Если на устройстве используется Google Android System WebView (`com.google.android.webview`), по возможности обновите его через Google Play. Если Google Play недоступен, выберите стабильную сборку на APKMirror, соответствующую вашей версии Android и архитектуре CPU: [https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
 - Если используется AOSP или фирменный WebView производителя (или вы не уверены, какой именно активен), проверьте обновления через системный апдейтер или официальный магазин приложений производителя.
-
-</details>
 
 ## Обзор интерфейса
 

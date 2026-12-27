@@ -51,15 +51,12 @@ Téléchargez l'installateur correspondant sur [GitHub Releases](https://github.
 >
 > **Android** : l'option « Installer des applications inconnues » doit être autorisée. Les signatures debug et release ne peuvent pas se mettre à jour l'une sur l'autre — désinstallez l'ancienne version avant de changer.
 
-<details>
-<summary><strong>Problèmes de démarrage sur Android et mise à jour de WebView</strong></summary>
+### Problèmes de démarrage sur Android et mise à jour de WebView
 
 Si l'application ne s'ouvre pas ou si l'icône de démarrage reste figée dans le coin supérieur gauche sur un système ancien (comme Android 10 ou EMUI 10), essayez de mettre à jour le WebView utilisé par votre appareil. Lorsque ce réglage est disponible, vérifiez dans **Options pour les développeurs → Implémentation WebView**. Voir la [documentation Chromium WebView](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider).
 
 - Si l'appareil utilise Android System WebView de Google (`com.google.android.webview`), mettez-le à jour via Google Play en priorité. Sans accès à Google Play, choisissez une version stable sur APKMirror correspondant à votre version d'Android et à votre architecture CPU : [https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
 - Si l'appareil utilise un WebView AOSP ou constructeur (ou en cas de doute), vérifiez les mises à jour via le gestionnaire de mise à jour système ou la boutique officielle du fabricant.
-
-</details>
 
 ## Aperçu de l'interface
 

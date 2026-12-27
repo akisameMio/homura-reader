@@ -51,15 +51,12 @@ HOMURA 是一个**本地优先**的阅读器：漫画、轻小说、PDF、CHM �
 >
 > **Android**：需允许「安装未知来源应用」。debug 与 release 签名不能互相覆盖升级，切换前请先卸载旧版。
 
-<details>
-<summary><strong>Android 启动异常与 WebView 更新</strong></summary>
+### Android 启动异常与 WebView 更新
 
 如果应用在 Android 10、EMUI 10 等旧版系统上无法打开，或启动图标卡在左上角，请尝试更新系统当前使用的 WebView。若设备提供「开发者选项 → WebView 实现」，可在那里确认。参见 [Chromium 的 WebView 说明](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider)。
 
 - 当前使用 Google 版 Android System WebView（`com.google.android.webview`）时，优先通过 Google Play 更新。无法使用 Google Play 时，可在 APKMirror 选择与设备 Android 版本和 CPU 架构匹配的稳定版。[https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
 - 当前使用 AOSP 或厂商版 WebView，或无法确认系统使用哪一种 WebView 时，请通过设备厂商的系统更新或官方应用商店获取更新。
-
-</details>
 
 ## 界面展示
 

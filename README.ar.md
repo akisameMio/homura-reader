@@ -51,15 +51,12 @@ HOMURA هو قارئ يعمل بمبدأ **المحلي أولاً (Local-first)
 >
 > **Android**: يجب السماح بخيار «تثبيت التطبيقات غير المعروفة». لا يمكن الترقية المتبادلة بين توقيع debug وتوقيع release — أزل النسخة القديمة أولاً قبل التبديل.
 
-<details>
-<summary><strong>مشاكل التشغيل على Android وتحديث WebView</strong></summary>
+### مشاكل التشغيل على Android وتحديث WebView
 
 إذا تعذّر فتح التطبيق أو بقيت أيقونة التشغيل عالقة في الزاوية العلوية على الأجهزة التي تعمل بأنظمة قديمة مثل Android 10 أو EMUI 10، جرّب تحديث مكوّن WebView المستخدم حالياً في النظام. على الأجهزة التي توفر هذا الإعداد، راجع **خيارات المطوّر ← تنفيذ WebView**. طالع [وثائق Chromium WebView](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider).
 
 - إذا كان جهازك يستخدم Android System WebView من Google (`com.google.android.webview`)، فحدّثه عبر Google Play كخيار أول. وإذا تعذّر استخدام Google Play، اختر إصداراً مستقراً من APKMirror يطابق إصدار Android ومعمارية المعالج لديك: [https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
 - إذا كان جهازك يستخدم WebView من AOSP أو من الشركة المصنّعة، أو لم تكن متأكداً من النوع المستخدم، فتحقق من التحديثات عبر محدّث النظام أو المتجر الرسمي للشركة المصنّعة.
-
-</details>
 
 ## معاينة الواجهة
 
