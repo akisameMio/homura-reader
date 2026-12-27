@@ -11,7 +11,7 @@ const tokens = readFileSync(new URL('../src/assets/styles/tokens.css', import.me
 const paperColors = Object.fromEntries(['--md-parchment-paper', '--md-reader-green-paper'].map(token => [token, tokens.match(new RegExp(`${token}:\\s*([^;]+);`))[1]]));
 
 async function fixture(run, { saved = {}, dark = false, reduced = true } = {}) {
-  const dom = new JSDOM('<!doctype html><html data-mode="light"><head><meta id="homuraThemeColor" content="#F8FAFC"></head><body></body></html>', { url: 'http://localhost/', runScripts: 'outside-only' });
+  const dom = new JSDOM('<!doctype html><html data-mode="light"><head><meta id="homuraThemeColor" content="#F9F7FF"></head><body></body></html>', { url: 'http://localhost/', runScripts: 'outside-only' });
   const names = ['window', 'document', 'localStorage', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'];
   const previous = new Map(names.map(name => [name, globalThis[name]]));
   let listener = null;
@@ -49,11 +49,13 @@ async function fixture(run, { saved = {}, dark = false, reduced = true } = {}) {
 
 test('纯黑偏好持久化但不改变白昼和主题色，夜间同步窗口与地址栏底色', () => fixture(({ theme, chrome }) => {
   theme.setThemeColor('green');
+  assert.equal(document.getElementById('homuraThemeColor').content, '#F2FCF2');
+  assert.deepEqual(chrome.at(-1), ['canvas', '#F2FCF2']);
   theme.setPureBlackMode(true);
   assert.equal(localStorage.getItem('homura_pure_black'), 'true');
   assert.equal(theme.surfaceMode, 'light');
-  assert.equal(document.getElementById('homuraThemeColor').content, '#F8FAFC');
-  assert.deepEqual(chrome.at(-1), ['canvas', '#F8FAFC']);
+  assert.equal(document.getElementById('homuraThemeColor').content, '#F2FCF2');
+  assert.deepEqual(chrome.at(-1), ['canvas', '#F2FCF2']);
   theme.setSurfaceMode('dark');
   assert.equal(document.documentElement.dataset.black, 'pure');
   assert.equal(document.documentElement.dataset.mode, 'dark');
@@ -63,8 +65,8 @@ test('纯黑偏好持久化但不改变白昼和主题色，夜间同步窗口�
   theme.setPureBlackMode(false);
   assert.equal(localStorage.getItem('homura_pure_black'), 'false');
   assert.equal(document.documentElement.dataset.black, 'standard');
-  assert.equal(document.getElementById('homuraThemeColor').content, '#0F1115');
-  assert.deepEqual(chrome.at(-1), ['canvas', '#0F1115']);
+  assert.equal(document.getElementById('homuraThemeColor').content, '#101110');
+  assert.deepEqual(chrome.at(-1), ['canvas', '#101110']);
 }));
 
 test('跟随系统进入夜间时应用纯黑，返回白昼仍保留纯黑偏好', () => fixture(({ theme, systemDark, chrome }) => {
@@ -77,15 +79,16 @@ test('跟随系统进入夜间时应用纯黑，返回白昼仍保留纯黑偏�
   systemDark(false);
   assert.equal(document.documentElement.dataset.mode, 'light');
   assert.equal(theme.pureBlackMode, true);
-  assert.equal(document.getElementById('homuraThemeColor').content, '#F8FAFC');
+  assert.equal(document.getElementById('homuraThemeColor').content, '#F9F7FF');
 }, { saved: { homura_pure_black: 'true' } }));
 
 test('启动引导在 Vue 加载前恢复纯黑，并与设置 Store 保持一致', async () => {
-  for (const [mode, dark, expected] of [['dark', false, '#000000'], ['auto', true, '#000000'], ['auto', false, '#F8FAFC'], ['light', true, '#F8FAFC']]) {
+  for (const [mode, dark, expected] of [['dark', false, '#000000'], ['auto', true, '#000000'], ['auto', false, '#F9F7FF'], ['light', true, '#F9F7FF']]) {
     await fixture(({ theme, boot }) => {
       boot();
       const before = document.getElementById('homuraThemeColor').content;
       assert.equal(before, expected);
+      assert.equal(document.documentElement.style.getPropertyValue('--homura-splash-bg'), expected);
       assert.equal(document.documentElement.dataset.black, 'pure');
       theme.setSurfaceMode(mode, true);
       assert.equal(document.getElementById('homuraThemeColor').content, before);
@@ -100,7 +103,7 @@ test('没有或无效的纯黑偏好沿用标准夜间模式', async () => {
       assert.equal(theme.pureBlackMode, false);
       theme.setSurfaceMode('dark', true);
       assert.equal(document.documentElement.dataset.black, 'standard');
-      assert.equal(document.getElementById('homuraThemeColor').content, '#0F1115');
+      assert.equal(document.getElementById('homuraThemeColor').content, '#111112');
     }, { saved });
   }
 });
@@ -114,7 +117,7 @@ test('纯黑切换在圆形展开动画开始时同步原生底色，连续切�
   theme.setPureBlackMode(false, { x: 40, y: 60 });
   assert.equal(document.querySelectorAll('.surface-reveal').length, 1);
   assert.equal(document.documentElement.dataset.black, 'standard');
-  assert.deepEqual(chrome.at(-1), ['canvas', '#0F1115']);
+  assert.deepEqual(chrome.at(-1), ['canvas', '#111112']);
 }, { reduced: false }));
 
 test('进入阅读时标题栏立即跟随羊皮纸和护眼绿，退出恢复原有纯黑外观', async () => {
@@ -150,7 +153,7 @@ test('阅读中切换纸面、全局表面或纯黑偏好，原生背景始终�
   assert.deepEqual(chrome.slice(-2), [['theme', 'dark'], ['canvas', '#000000']]);
   assert.equal(document.getElementById('homuraThemeColor').content, '#000000');
   theme.setPureBlackMode(false);
-  assert.deepEqual(chrome.at(-1), ['canvas', '#0F1115']);
+  assert.deepEqual(chrome.at(-1), ['canvas', '#111112']);
 }, { reduced: false }));
 
 test('恢复独立阅读纸面后系统深浅色变化不覆盖标题栏，退出再同步系统外观', () => fixture(({ theme, chrome, systemDark }) => {
@@ -160,13 +163,13 @@ test('恢复独立阅读纸面后系统深浅色变化不覆盖标题栏，退�
   assert.equal(theme.effectiveSurfaceMode, 'dark');
   assert.deepEqual(chrome.slice(-2), [['theme', 'light'], ['canvas', paperColors['--md-reader-green-paper']]]);
   theme.setReaderActive(false);
-  assert.deepEqual(chrome.slice(-2), [['theme', null], ['canvas', '#0F1115']]);
+  assert.deepEqual(chrome.slice(-2), [['theme', null], ['canvas', '#111112']]);
   systemDark(false);
-  assert.deepEqual(chrome.at(-1), ['canvas', '#F8FAFC']);
+  assert.deepEqual(chrome.at(-1), ['canvas', '#F9F7FF']);
 }, { saved: { homura_reader_surface_mode: 'green' } }));
 
 test('桌面端从固定浅色切回跟随系统时解除窗口主题锁定并实时同步系统深浅色', async () => {
-  const dom = new JSDOM('<!doctype html><html data-mode="light"><head><meta id="homuraThemeColor" content="#F8FAFC"></head><body></body></html>', { url: 'http://localhost/' });
+  const dom = new JSDOM('<!doctype html><html data-mode="light"><head><meta id="homuraThemeColor" content="#F9F7FF"></head><body></body></html>', { url: 'http://localhost/' });
   const names = ['window', 'document', 'localStorage', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'];
   const previous = new Map(names.map(name => [name, globalThis[name]]));
   let osDark = true;
@@ -224,7 +227,7 @@ test('桌面端从固定浅色切回跟随系统时解除窗口主题锁定并�
     assert.equal(theme.effectiveSurfaceMode, 'dark');
     assert.equal(document.documentElement.dataset.mode, 'dark');
     assert.equal(document.querySelectorAll('.surface-reveal').length, 1);
-    assert.deepEqual(chrome.slice(-2), [['theme', null], ['canvas', '#0F1115']]);
+    assert.deepEqual(chrome.slice(-2), [['theme', null], ['canvas', '#111112']]);
 
     // 处于「跟随系统」时阅读独立纸面会临时锁定浅色标题栏，但不污染系统偏好；退出后恢复跟随系统
     theme.setReaderSurfaceMode('parchment');
@@ -243,7 +246,7 @@ test('桌面端从固定浅色切回跟随系统时解除窗口主题锁定并�
     await flush();
     assert.equal(theme.effectiveSurfaceMode, 'light');
     assert.equal(document.documentElement.dataset.mode, 'light');
-    assert.deepEqual(chrome.slice(-2), [['theme', null], ['canvas', '#F8FAFC']]);
+    assert.deepEqual(chrome.slice(-2), [['theme', null], ['canvas', '#F9F7FF']]);
   } finally {
     disposePinia(pinia);
     dom.window.close();
@@ -273,12 +276,21 @@ test('底部导航栏样式默认悬浮胶囊，无效值忽略，合法切换�
   }, { saved: { homura_mobile_nav_style: 'docked' } });
 });
 
-test('19 套 Material 主题均有明暗色阶，且旧主题名在启动脚本与 Store 中平滑迁移', async () => {
-  const { THEME_OPTIONS, normalizeThemeColor } = await import('../src/stores/theme.ts');
+test('19 套 Material 主题均有明暗色阶与一致的画布底色，且旧主题名在启动脚本与 Store 中平滑迁移', async () => {
+  const { THEME_OPTIONS, THEME_SURFACE_CANVAS, normalizeThemeColor } = await import('../src/stores/theme.ts');
   assert.equal(THEME_OPTIONS.length, 19);
   for (const option of THEME_OPTIONS) {
     assert.match(tokens, new RegExp(`\\[data-theme="${option.name}"\\]`));
     assert.match(tokens, new RegExp(`\\[data-mode="dark"\\]\\[data-theme="${option.name}"\\]`));
+    const block = tokens.match(new RegExp(`\\[data-theme="${option.name}"\\]\\s*\\{([^}]+)\\}`))?.[1];
+    assert.ok(block, `${option.name} 缺少亮色块`);
+    const lightCanvas = block.match(/--md-canvas-light:\s*(#[0-9A-Fa-f]{6});/)?.[1];
+    const darkCanvas = block.match(/--md-canvas-dark:\s*(#[0-9A-Fa-f]{6});/)?.[1];
+    assert.deepEqual(THEME_SURFACE_CANVAS[option.name], { light: lightCanvas, dark: darkCanvas });
+    const bootEntry = bootScript.match(new RegExp(`(?:'${option.name}'|\\b${option.name}):\\s*\\{\\s*light:\\s*'([^']+)',\\s*dark:\\s*'([^']+)'\\s*\\}`));
+    assert.ok(bootEntry, `homura-boot.js 缺少 ${option.name} 画布色`);
+    assert.equal(bootEntry[1], lightCanvas);
+    assert.equal(bootEntry[2], darkCanvas);
   }
   assert.equal(normalizeThemeColor('orchid'), 'deep-purple');
   assert.equal(normalizeThemeColor('violet'), 'indigo');
@@ -287,14 +299,26 @@ test('19 套 Material 主题均有明暗色阶，且旧主题名在启动脚本�
   assert.equal(normalizeThemeColor('olive'), 'lime');
   assert.equal(normalizeThemeColor('unknown-theme'), 'deep-purple');
 
-  await fixture(({ theme, boot }) => {
+  await fixture(({ theme, boot, chrome }) => {
     boot();
     assert.equal(document.documentElement.dataset.theme, 'deep-purple');
+    assert.equal(document.getElementById('homuraThemeColor').content, THEME_SURFACE_CANVAS['deep-purple'].light);
+    assert.equal(document.documentElement.style.getPropertyValue('--homura-splash-bg'), THEME_SURFACE_CANVAS['deep-purple'].light);
     theme.setThemeColor('sakura');
     assert.equal(theme.themeColor, 'pink');
     assert.equal(document.documentElement.dataset.theme, 'pink');
     assert.equal(localStorage.getItem('homura_theme_color'), 'pink');
+    assert.equal(document.getElementById('homuraThemeColor').content, THEME_SURFACE_CANVAS.pink.light);
+    assert.deepEqual(chrome.at(-1), ['canvas', THEME_SURFACE_CANVAS.pink.light]);
   }, { saved: { homura_theme_color: 'orchid' } });
+
+  await fixture(({ theme, boot }) => {
+    boot();
+    assert.equal(document.documentElement.dataset.theme, 'pink');
+    assert.equal(document.getElementById('homuraThemeColor').content, THEME_SURFACE_CANVAS.pink.dark);
+    assert.equal(document.documentElement.style.getPropertyValue('--homura-splash-bg'), THEME_SURFACE_CANVAS.pink.dark);
+    assert.equal(theme.themeColor, 'pink');
+  }, { saved: { homura_theme_color: 'sakura', homura_surface_mode: 'dark' } });
 });
 
 test('背景设置按主页和阅读页分别恢复，临时停用保留修订和构图，损坏配置回到默认值', async () => {

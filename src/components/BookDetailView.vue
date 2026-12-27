@@ -2492,7 +2492,6 @@ defineExpose({
   padding: 20px 22px;
   border-radius: 22px;
   background: var(--md-surface);
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
 }
 
 .book-detail-synopsis-body {
@@ -2609,7 +2608,6 @@ defineExpose({
   overflow: hidden;
   border-radius: 22px;
   background: var(--md-surface);
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
 }
 
 .book-detail-toc-list {

@@ -3427,7 +3427,6 @@ html[data-platform="android"] .collection-detail-cover {
   overflow: hidden;
   border-radius: 22px;
   background: var(--md-surface);
-  border: 1px solid color-mix(in oklab, var(--md-outline-variant) 42%, transparent);
 }
 
 .collection-detail-list {

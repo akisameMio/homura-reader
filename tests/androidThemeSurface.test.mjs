@@ -54,7 +54,7 @@ test('Android 系统栏与原生底色跟随书架、纸面和预览，冷启动
 
     assert.ok(calls.every(([command]) => command === 'plugin:android-system-bars|setAppearance'));
     assert.deepEqual(calls.map(([, appearance]) => appearance), [
-      { dark: true, backgroundColor: '#0F1115', startupBackgroundColor: '#0F1115', startupPureBlack: false },
+      { dark: true, backgroundColor: '#111112', startupBackgroundColor: '#111112', startupPureBlack: false },
       { dark: true, backgroundColor: '#000000', startupBackgroundColor: '#000000', startupPureBlack: false },
       { dark: false, backgroundColor: '#F4E8D3', startupBackgroundColor: '#000000', startupPureBlack: false },
       { dark: false, backgroundColor: '#E8F0E1', startupBackgroundColor: '#000000', startupPureBlack: false },
@@ -62,7 +62,7 @@ test('Android 系统栏与原生底色跟随书架、纸面和预览，冷启动
       { dark: false, backgroundColor: '#E8F0E1', startupBackgroundColor: '#000000', startupPureBlack: false },
       { dark: true, backgroundColor: '#000000', startupBackgroundColor: '#000000', startupPureBlack: false },
       { dark: true, backgroundColor: '#000000', startupBackgroundColor: null, startupPureBlack: true },
-      { dark: false, backgroundColor: '#F8FAFC', startupBackgroundColor: '#F8FAFC', startupPureBlack: false },
+      { dark: false, backgroundColor: '#F9F7FF', startupBackgroundColor: '#F9F7FF', startupPureBlack: false },
     ]);
   } finally {
     disposePinia(pinia);

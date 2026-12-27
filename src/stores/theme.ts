@@ -15,8 +15,29 @@ import {
 } from '../services/backgroundStorage.ts';
 import { createMutationQueue } from '../services/mutationQueue.ts';
 
-// 原生窗口 / 浏览器地址栏底色，与 homura.css 的 --md-surface 保持一致
-const SURFACE_CANVAS = { light: '#F8FAFC', dark: '#0F1115', black: '#000000' };
+// 原生窗口 / 浏览器地址栏底色，与 tokens.css 的 19 套主题 --md-canvas-* 保持一致
+const SURFACE_CANVAS = { light: '#F9F7FF', dark: '#111112', black: '#000000' };
+export const THEME_SURFACE_CANVAS: Readonly<Record<string, Readonly<{ light: string; dark: string }>>> = Object.freeze({
+  red: Object.freeze({ light: '#FFF6F5', dark: '#121010' }),
+  pink: Object.freeze({ light: '#FFF6F7', dark: '#121011' }),
+  purple: Object.freeze({ light: '#FEF5FF', dark: '#111012' }),
+  'deep-purple': Object.freeze({ light: '#F9F7FF', dark: '#111112' }),
+  indigo: Object.freeze({ light: '#F6F8FF', dark: '#101112' }),
+  blue: Object.freeze({ light: '#F4F9FF', dark: '#101112' }),
+  'light-blue': Object.freeze({ light: '#F2FAFF', dark: '#101112' }),
+  cyan: Object.freeze({ light: '#EEFBFE', dark: '#0F1112' }),
+  teal: Object.freeze({ light: '#EEFCF9', dark: '#0F1111' }),
+  green: Object.freeze({ light: '#F2FCF2', dark: '#101110' }),
+  'light-green': Object.freeze({ light: '#F5FBF0', dark: '#101110' }),
+  lime: Object.freeze({ light: '#F8FAEE', dark: '#11110F' }),
+  yellow: Object.freeze({ light: '#FAF9ED', dark: '#11110F' }),
+  amber: Object.freeze({ light: '#FEF8EC', dark: '#11110F' }),
+  orange: Object.freeze({ light: '#FFF7EF', dark: '#12110F' }),
+  'deep-orange': Object.freeze({ light: '#FFF6F4', dark: '#121010' }),
+  brown: Object.freeze({ light: '#FDF7F5', dark: '#121010' }),
+  grey: Object.freeze({ light: '#F9F8F8', dark: '#111111' }),
+  'blue-grey': Object.freeze({ light: '#F5F9FB', dark: '#101111' })
+});
 const PURE_BLACK_KEY = 'homura_pure_black';
 const SURFACE_MATERIAL_KEY = 'homura_surface_material';
 const GLASS_CONFIG_KEY = 'homura_glass_config';
@@ -203,8 +224,18 @@ function readGlassConfig(): GlassConfig {
   return { ...DEFAULT_GLASS_CONFIG };
 }
 
-function surfaceCanvas(modeName: EffectiveSurfaceMode, pureBlack: boolean) {
-  return modeName === 'dark' && pureBlack ? SURFACE_CANVAS.black : SURFACE_CANVAS[modeName];
+function readThemeColor(): string {
+  try {
+    return normalizeThemeColor(localStorage.getItem('homura_theme_color'));
+  } catch (err) {
+    return DEFAULT_THEME_COLOR;
+  }
+}
+
+function surfaceCanvas(modeName: EffectiveSurfaceMode, pureBlack: boolean, themeName: string) {
+  if (modeName === 'dark' && pureBlack) return SURFACE_CANVAS.black;
+  const entry = THEME_SURFACE_CANVAS[normalizeThemeColor(themeName)];
+  return entry ? entry[modeName] : SURFACE_CANVAS[modeName];
 }
 
 function normalizeSurfaceMode(value: unknown): SurfaceMode {
@@ -301,7 +332,7 @@ export const useThemeStore = defineStore('theme', () => {
     });
   }
 
-  const themeColor = ref(DEFAULT_THEME_COLOR);
+  const themeColor = ref(readThemeColor());
   const surfaceMode = ref<SurfaceMode>('light');
   const readerSurfaceMode = ref<ReaderSurfaceMode>(readReaderSurfaceMode());
   const pureBlackMode = ref(readPureBlackMode());
@@ -388,7 +419,7 @@ export const useThemeStore = defineStore('theme', () => {
   function syncSurfaceChrome() {
     const paper = (readerActive || readerLoadingActive) && readerSurfaceMode.value !== 'settings' ? readerSurfaceMode.value : null;
     const mode = readerImagePreviewActive ? 'dark' : paper ? 'light' : effectiveSurfaceMode.value;
-    const globalCanvas = surfaceCanvas(effectiveSurfaceMode.value, pureBlackMode.value);
+    const globalCanvas = surfaceCanvas(effectiveSurfaceMode.value, pureBlackMode.value, themeColor.value);
     const followsSystem = surfaceMode.value === 'auto';
     // 跟随系统且未被独立阅读纸面或看图遮罩临时覆写时，传 null 解除桌面窗口主题锁定，
     // 否则系统深浅色切换及切回「跟随系统」均会被之前的显式主题锁死。
@@ -458,6 +489,7 @@ export const useThemeStore = defineStore('theme', () => {
     themeColor.value = nextTheme;
     document.documentElement.setAttribute('data-theme', nextTheme);
     try { localStorage.setItem('homura_theme_color', nextTheme); } catch (e) {}
+    syncSurfaceChrome();
   }
 
   function applySurfaceMode(nextMode: SurfaceMode, silent = false, origin: SurfaceOrigin = null) {

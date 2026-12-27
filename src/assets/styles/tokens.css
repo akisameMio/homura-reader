@@ -22,6 +22,8 @@
       --md-tertiary: #735D31;
       --md-tertiary-container: #F3DFB9;
       --md-on-tertiary-container: #2A1D00;
+      --md-canvas-light: #FFF6F5;
+      --md-canvas-dark: #121010;
     }
     [data-theme="pink"] {
       --md-primary: #AB2B4E;
@@ -34,6 +36,8 @@
       --md-tertiary: #7B5835;
       --md-tertiary-container: #FCDBBC;
       --md-on-tertiary-container: #311900;
+      --md-canvas-light: #FFF6F7;
+      --md-canvas-dark: #121011;
     }
     [data-theme="purple"] {
       --md-primary: #8C3B9B;
@@ -46,6 +50,8 @@
       --md-tertiary: #835053;
       --md-tertiary-container: #FFD5D7;
       --md-on-tertiary-container: #3B0B13;
+      --md-canvas-light: #FEF5FF;
+      --md-canvas-dark: #111012;
     }
     :where(:root),
     [data-theme="deep-purple"] {
@@ -59,6 +65,8 @@
       --md-tertiary: #7E5066;
       --md-tertiary-container: #FFD3E6;
       --md-on-tertiary-container: #370C24;
+      --md-canvas-light: #F9F7FF;
+      --md-canvas-dark: #111112;
     }
     [data-theme="indigo"] {
       --md-primary: #485BAF;
@@ -71,6 +79,8 @@
       --md-tertiary: #755375;
       --md-tertiary-container: #F5D5F5;
       --md-on-tertiary-container: #310F32;
+      --md-canvas-light: #F6F8FF;
+      --md-canvas-dark: #101112;
     }
     [data-theme="blue"] {
       --md-primary: #0066AD;
@@ -83,6 +93,8 @@
       --md-tertiary: #695780;
       --md-tertiary-container: #E9D9FF;
       --md-on-tertiary-container: #27143B;
+      --md-canvas-light: #F4F9FF;
+      --md-canvas-dark: #101112;
     }
     [data-theme="light-blue"] {
       --md-primary: #006A9C;
@@ -95,6 +107,8 @@
       --md-tertiary: #625983;
       --md-tertiary-container: #E2DCFF;
       --md-on-tertiary-container: #22163F;
+      --md-canvas-light: #F2FAFF;
+      --md-canvas-dark: #101112;
     }
     [data-theme="cyan"] {
       --md-primary: #00707F;
@@ -107,6 +121,8 @@
       --md-tertiary: #4E6087;
       --md-tertiary-container: #D4E1FF;
       --md-on-tertiary-container: #0E1C42;
+      --md-canvas-light: #EEFBFE;
+      --md-canvas-dark: #0F1112;
     }
     [data-theme="teal"] {
       --md-primary: #007368;
@@ -119,6 +135,8 @@
       --md-tertiary: #396683;
       --md-tertiary-container: #C4E7FF;
       --md-on-tertiary-container: #002236;
+      --md-canvas-light: #EEFCF9;
+      --md-canvas-dark: #0F1111;
     }
     [data-theme="green"] {
       --md-primary: #237629;
@@ -131,6 +149,8 @@
       --md-tertiary: #276C6F;
       --md-tertiary-container: #B8EDEF;
       --md-on-tertiary-container: #002527;
+      --md-canvas-light: #F2FCF2;
+      --md-canvas-dark: #101110;
     }
     [data-theme="light-green"] {
       --md-primary: #477200;
@@ -143,6 +163,8 @@
       --md-tertiary: #2A6D66;
       --md-tertiary-container: #B9EEE6;
       --md-on-tertiary-container: #002622;
+      --md-canvas-light: #F5FBF0;
+      --md-canvas-dark: #101110;
     }
     [data-theme="lime"] {
       --md-primary: #626A00;
@@ -155,6 +177,8 @@
       --md-tertiary: #346D5A;
       --md-tertiary-container: #BEEEDC;
       --md-on-tertiary-container: #00261C;
+      --md-canvas-light: #F8FAEE;
+      --md-canvas-dark: #11110F;
     }
     [data-theme="yellow"] {
       --md-primary: #6F6500;
@@ -167,6 +191,8 @@
       --md-tertiary: #3D6C51;
       --md-tertiary-container: #C4EDD3;
       --md-on-tertiary-container: #002714;
+      --md-canvas-light: #FAF9ED;
+      --md-canvas-dark: #11110F;
     }
     [data-theme="amber"] {
       --md-primary: #7E5D00;
@@ -179,6 +205,8 @@
       --md-tertiary: #4C6A45;
       --md-tertiary-container: #CFEBC9;
       --md-on-tertiary-container: #072701;
+      --md-canvas-light: #FEF8EC;
+      --md-canvas-dark: #11110F;
     }
     [data-theme="orange"] {
       --md-primary: #8F5300;
@@ -191,6 +219,8 @@
       --md-tertiary: #5C6638;
       --md-tertiary-container: #DDE7BF;
       --md-on-tertiary-container: #1C2300;
+      --md-canvas-light: #FFF7EF;
+      --md-canvas-dark: #12110F;
     }
     [data-theme="deep-orange"] {
       --md-primary: #AD3207;
@@ -203,6 +233,8 @@
       --md-tertiary: #6F5F30;
       --md-tertiary-container: #EEE1B9;
       --md-on-tertiary-container: #281E00;
+      --md-canvas-light: #FFF6F4;
+      --md-canvas-dark: #121010;
     }
     [data-theme="brown"] {
       --md-primary: #7E594C;
@@ -215,6 +247,8 @@
       --md-tertiary: #69603E;
       --md-tertiary-container: #E9E2C3;
       --md-on-tertiary-container: #261F00;
+      --md-canvas-light: #FDF7F5;
+      --md-canvas-dark: #121010;
     }
     [data-theme="grey"] {
       --md-primary: #646361;
@@ -227,6 +261,8 @@
       --md-tertiary: #5C6167;
       --md-tertiary-container: #DDE2E8;
       --md-on-tertiary-container: #1B2026;
+      --md-canvas-light: #F9F8F8;
+      --md-canvas-dark: #111111;
     }
     [data-theme="blue-grey"] {
       --md-primary: #4C6875;
@@ -239,6 +275,8 @@
       --md-tertiary: #5D5D7A;
       --md-tertiary-container: #DEDFF9;
       --md-on-tertiary-container: #1D1B36;
+      --md-canvas-light: #F5F9FB;
+      --md-canvas-dark: #101111;
     }
 
     /* 夜间：同色相深阶（primary / primary-container 对调为 tone 80 / 30） */
@@ -472,12 +510,11 @@
     }
 
     /* ==========================================================================
-       2. MD3 Surface Scales（白昼 / 暖色护眼 / 夜间）
+       2. MD3 Surface Scales（随 19 套主题微润 / 暖色护眼 / 夜间）
+       --md-canvas-light / --md-canvas-dark 由各 [data-theme] 块声明，勿在此覆盖。
        --md-shadow-color 专供投影与遮罩；夜间保持深色，避免白色泛光。
        ========================================================================== */
     :root {
-      --md-canvas-light: #F8FAFC;
-      --md-canvas-dark: #0F1115;
       --md-canvas-black: #000000;
       --md-parchment-paper: #F4E8D3;
       --md-parchment-ink: #2E2418;
@@ -495,13 +532,13 @@
 
     [data-mode="light"] {
       color-scheme: light;
-      --md-surface: #F8FAFC;
-      --md-surface-low: #F1F4F8;
-      --md-surface-container: #EBEFF4;
-      --md-surface-high: #E4E9EF;
-      --md-surface-highest: #DDE3EA;
+      --md-surface: #FFFFFF;
+      --md-surface-low: var(--md-canvas-light);
+      --md-surface-container: color-mix(in oklab, #FCFCFC 68%, var(--md-primary-container));
+      --md-surface-high: color-mix(in oklab, #F7F7F7 62%, var(--md-primary-container));
+      --md-surface-highest: color-mix(in oklab, #F1F1F1 58%, var(--md-primary-container));
       --md-on-surface: #111827;
-      --md-on-surface-variant: #475569;
+      --md-on-surface-variant: color-mix(in oklab, #4A4A4A 88%, var(--md-primary));
       --md-error: #B3261E;
       --md-on-error: #FFFFFF;
       --md-error-container: #F9DEDC;
@@ -509,8 +546,8 @@
       --md-warning: #B45309;
       --md-warning-container: #FBF0D9;
       --md-on-warning-container: #451A03;
-      --md-outline: #6B7280;
-      --md-outline-variant: #CBD5E1;
+      --md-outline: color-mix(in oklab, #737373 86%, var(--md-primary));
+      --md-outline-variant: color-mix(in oklab, #DCDCDC 82%, var(--md-primary-container));
       --md-shadow-color: var(--md-on-surface);
       --manga-filter: none;
     }
@@ -518,13 +555,13 @@
     /* Dark Mode */
     [data-mode="dark"] {
       color-scheme: dark;
-      --md-surface: #0F1115;
-      --md-surface-low: #14171C;
-      --md-surface-container: #1A1E24;
-      --md-surface-high: #20252C;
-      --md-surface-highest: #272C34;
+      --md-surface: var(--md-canvas-dark);
+      --md-surface-low: color-mix(in oklab, #121212 88%, var(--md-secondary-container));
+      --md-surface-container: color-mix(in oklab, #181818 84%, var(--md-secondary-container));
+      --md-surface-high: color-mix(in oklab, #1E1E1E 82%, var(--md-secondary-container));
+      --md-surface-highest: color-mix(in oklab, #252525 80%, var(--md-secondary-container));
       --md-on-surface: #E2E6EC;
-      --md-on-surface-variant: #B9C2CE;
+      --md-on-surface-variant: color-mix(in oklab, #BDBDBD 94%, var(--md-primary));
       --md-error: #F2B8B5;
       --md-on-error: #601410;
       --md-error-container: #8C1D18;
@@ -532,19 +569,20 @@
       --md-warning: #F6C177;
       --md-warning-container: #5C3A0B;
       --md-on-warning-container: #FBF0D9;
-      --md-outline: #8B95A3;
-      --md-outline-variant: #3A424C;
+      --md-outline: color-mix(in oklab, #8D8D8D 94%, var(--md-primary));
+      --md-outline-variant: color-mix(in oklab, #3A3A3A 86%, var(--md-secondary-container));
       --md-shadow-color: var(--md-surface);
       --manga-filter: brightness(0.92);
     }
 
-    /* 纯黑偏好只覆盖夜间表面，主题强调色与白昼模式保持独立。 */
+    /* 纯黑偏好保持底层画布绝对 #000000，仅上层浮起容器带减淡后的极微主题润色。 */
     [data-mode="dark"][data-black="pure"] {
       --md-surface: var(--md-canvas-black);
       --md-surface-low: var(--md-canvas-black);
-      --md-surface-container: color-mix(in oklab, var(--md-canvas-black) 94%, var(--md-on-surface));
-      --md-surface-high: color-mix(in oklab, var(--md-canvas-black) 90%, var(--md-on-surface));
-      --md-surface-highest: color-mix(in oklab, var(--md-canvas-black) 86%, var(--md-on-surface));
+      --md-pure-black-tint: color-mix(in oklab, #252525 80%, var(--md-secondary-container));
+      --md-surface-container: color-mix(in oklab, var(--md-canvas-black) 66%, var(--md-pure-black-tint));
+      --md-surface-high: color-mix(in oklab, var(--md-canvas-black) 48%, var(--md-pure-black-tint));
+      --md-surface-highest: color-mix(in oklab, var(--md-canvas-black) 30%, var(--md-pure-black-tint));
     }
 
     /* ==========================================================================
@@ -638,15 +676,15 @@
     }
 
     [data-glass-tint="monet"] {
-      --md-glass-base: color-mix(in oklab, var(--md-primary-container) 18%, var(--md-surface));
-      --md-glass-base-low: color-mix(in oklab, var(--md-primary-container) 14%, var(--md-surface-low));
-      --md-glass-base-container: color-mix(in oklab, var(--md-primary-container) 16%, var(--md-surface-container));
+      --md-glass-base: color-mix(in oklab, var(--md-primary-container) 12%, var(--md-surface));
+      --md-glass-base-low: color-mix(in oklab, var(--md-primary-container) 8%, var(--md-surface-low));
+      --md-glass-base-container: color-mix(in oklab, var(--md-primary-container) 10%, var(--md-surface-container));
     }
 
     [data-mode="dark"][data-glass-tint="monet"] {
-      --md-glass-base: color-mix(in oklab, var(--md-primary-container) 22%, var(--md-surface));
-      --md-glass-base-low: color-mix(in oklab, var(--md-primary-container) 18%, var(--md-surface-low));
-      --md-glass-base-container: color-mix(in oklab, var(--md-primary-container) 20%, var(--md-surface-container));
+      --md-glass-base: color-mix(in oklab, var(--md-primary-container) 16%, var(--md-surface));
+      --md-glass-base-low: color-mix(in oklab, var(--md-primary-container) 12%, var(--md-surface-low));
+      --md-glass-base-container: color-mix(in oklab, var(--md-primary-container) 14%, var(--md-surface-container));
     }
 
     html[data-android-webview] {
@@ -702,6 +740,22 @@
         0 1px 2px -1px color-mix(in oklab, var(--md-shadow-color-soft) 18%, transparent),
         0 4px 12px -4px color-mix(in oklab, var(--md-shadow-color-soft) 14%, transparent),
         0 10px 28px -10px color-mix(in oklab, var(--md-shadow-color-soft) 10%, transparent);
+    }
+
+    :root,
+    [data-mode="light"] {
+      --md-surface-card-border: color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
+      --md-surface-card-elevation: inset 0 0 0 1px var(--md-surface-card-border);
+    }
+
+    [data-mode="dark"] {
+      --md-surface-card-border: color-mix(in oklab, var(--md-outline-variant) 28%, transparent);
+      --md-surface-card-elevation: inset 0 0 0 1px var(--md-surface-card-border);
+    }
+
+    [data-mode="dark"][data-black="pure"] {
+      --md-surface-card-border: color-mix(in oklab, var(--md-outline-variant) 55%, transparent);
+      --md-surface-card-elevation: inset 0 0 0 1px var(--md-surface-card-border);
     }
 
     /* ==========================================================================

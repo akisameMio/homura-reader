@@ -74,7 +74,7 @@ test('确认退出即恢复标题栏，300 毫秒退场期间仍保留书籍以�
         assert.equal(back.readerDismissing.value, true);
         assert.ok(reader.currentBook);
         assert.ok(document.documentElement.classList.contains('reader-back-settling'));
-        assert.deepEqual(chrome.slice(-2), [['theme', mode], ['canvas', mode === 'dark' ? '#000000' : '#F8FAFC']]);
+        assert.deepEqual(chrome.slice(-2), [['theme', mode], ['canvas', mode === 'dark' ? '#000000' : '#F9F7FF']]);
         const callsAtStart = chrome.length;
         await finishTimers();
         assert.equal(reader.currentBook, null);
@@ -97,7 +97,7 @@ test('拖动返回后取消不改变阅读标题栏，提交手势才恢复书�
   back.onPointerMove(pointer(window.innerWidth));
   back.onPointerUp(pointer(window.innerWidth));
   assert.equal(back.readerDismissing.value, true);
-  assert.deepEqual(chrome.at(-1), ['canvas', '#F8FAFC']);
+  assert.deepEqual(chrome.at(-1), ['canvas', '#F9F7FF']);
   await finishTimers();
   assert.equal(reader.currentBook, null);
 }));

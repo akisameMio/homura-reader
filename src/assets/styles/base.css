@@ -589,6 +589,36 @@
       backdrop-filter: var(--md-glass-blur);
     }
 
+    /* 经典实色模式：白底卡片与侧栏/工具胶囊统一使用极细主题发丝内描边与轻柔微浮阴影，
+       彩色渐变 KPI 卡与磨砂玻璃模式保持独立，展开/选中态由更高特异性选择器覆写。 */
+    html:not([data-surface-material="frosted"]) :is(
+      .library-back-layer > .sidenav,
+      .library-pill-surface,
+      .continue-card,
+      .stats-surface-card,
+      .stats-empty-card,
+      .settings-card,
+      .settings-detail-hero,
+      .settings-list,
+      .settings-slider-card,
+      .reading-transition-card,
+      .reading-enhance-card,
+      .reading-typography-hero .typography-preview-card,
+      .sync-card,
+      .dav-browser,
+      .logs-control-card,
+      .logs-panel,
+      .background-settings:not(.is-quick),
+      .tts-surface-card,
+      .book-detail-synopsis-card,
+      .book-detail-toc-card,
+      .collection-detail-list-card,
+      .md-mobile-sheet-card,
+      .reader-settings-card
+    ) {
+      box-shadow: var(--md-surface-card-elevation);
+    }
+
     html[data-surface-material="frosted"] .sidenav,
     html[data-surface-material="frosted"] .library-pill-surface,
     html[data-surface-material="frosted"] .continue-card,
@@ -617,7 +647,10 @@
         var(--md-elevation-card-soft);
     }
 
-    html[data-surface-material="frosted"] .settings-card {
+    html[data-surface-material="frosted"] .settings-card,
+    html[data-surface-material="frosted"] .book-detail-synopsis-card,
+    html[data-surface-material="frosted"] .book-detail-toc-card,
+    html[data-surface-material="frosted"] .collection-detail-list-card {
       box-shadow: inset 0 0 0 1px var(--md-glass-border);
     }
 
