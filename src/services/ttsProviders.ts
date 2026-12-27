@@ -22,9 +22,9 @@ import {
   TTS_TIMEOUT_DEFAULT_MS,
   TTS_TIMEOUT_MAX_MS,
   TTS_TIMEOUT_MIN_MS,
-  clampNumber,
-  renderHttpTtsRequest
-} from './ttsSettings.ts';
+  clampNumber
+} from './ttsConstraints.ts';
+import { renderHttpTtsRequest } from './ttsHttpTemplate.ts';
 import type {
   TtsChunkRoleSpan,
   TtsChunkSpeechMix,

@@ -21,8 +21,6 @@ import {
 import type { TtsCacheBookEntryInfo } from './ttsAudioCache.ts';
 import type { TtsProvider, TtsSegment } from './ttsTypes.ts';
 
-const WAV_PARAGRAPH_PAUSE_MS = 160;
-
 /** 双路 32-bit FNV-1a 内容指纹（同步、无依赖、低碰撞）。 */
 export function hashTextFingerprint(text: string): string {
   let h1 = 0x811c9dc5;
@@ -501,99 +499,4 @@ export function summarizeAudiobookSelection(
   return { pendingChunks, pendingChars, totalSelectedChunks };
 }
 
-interface ParsedJsWav {
-  channels: number;
-  sampleRate: number;
-  bitsPerSample: number;
-  pcm: Uint8Array;
-}
-
-function parseJsWav(bytes: Uint8Array): ParsedJsWav {
-  if (bytes.byteLength < 44) throw new Error('WAV 音频块过短');
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const tag = (off: number) => String.fromCharCode(bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]);
-  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('音频块不是有效的 WAV 文件');
-  let pos = 12;
-  let fmt: { format: number; channels: number; sampleRate: number; bits: number } | null = null;
-  let pcm: Uint8Array | null = null;
-  while (pos + 8 <= bytes.byteLength) {
-    const id = tag(pos);
-    const size = view.getUint32(pos + 4, true);
-    pos += 8;
-    const end = Math.min(bytes.byteLength, pos + size);
-    if (id === 'fmt ' && end - pos >= 16) {
-      fmt = {
-        format: view.getUint16(pos, true),
-        channels: view.getUint16(pos + 2, true),
-        sampleRate: view.getUint32(pos + 4, true),
-        bits: view.getUint16(pos + 14, true)
-      };
-    } else if (id === 'data') {
-      pcm = bytes.subarray(pos, end);
-      if (fmt) break;
-    }
-    pos = end + (size % 2);
-  }
-  if (!fmt || !pcm || fmt.format !== 1) throw new Error('仅支持无损 PCM WAV 拼接');
-  return {
-    channels: fmt.channels,
-    sampleRate: fmt.sampleRate,
-    bitsPerSample: fmt.bits,
-    pcm
-  };
-}
-
-/** 纯 JS 无损拼接 PCM WAV 音频块（供 Web 回退导出与单测使用）。 */
-export function stitchWavBytesJs(
-  chunks: readonly { bytes: Uint8Array; pauseBefore: boolean }[]
-): Uint8Array {
-  if (!chunks.length) throw new Error('没有可导出的音频块');
-  const first = parseJsWav(chunks[0].bytes);
-  const blockAlign = first.channels * (first.bitsPerSample / 8);
-  const pauseBytes = Math.floor((first.sampleRate * WAV_PARAGRAPH_PAUSE_MS) / 1000) * blockAlign;
-  const parts: Uint8Array[] = [first.pcm];
-  let totalPcm = first.pcm.byteLength;
-
-  for (let i = 1; i < chunks.length; i++) {
-    const parsed = parseJsWav(chunks[i].bytes);
-    if (
-      parsed.channels !== first.channels
-      || parsed.sampleRate !== first.sampleRate
-      || parsed.bitsPerSample !== first.bitsPerSample
-    ) {
-      throw new Error('章节内包含不同采样率或声道的音频块，无法无损拼接');
-    }
-    if (chunks[i].pauseBefore && pauseBytes > 0) {
-      parts.push(new Uint8Array(pauseBytes));
-      totalPcm += pauseBytes;
-    }
-    parts.push(parsed.pcm);
-    totalPcm += parsed.pcm.byteLength;
-  }
-
-  const out = new Uint8Array(44 + totalPcm);
-  const view = new DataView(out.buffer);
-  const writeAscii = (off: number, s: string) => {
-    for (let i = 0; i < s.length; i++) out[off + i] = s.charCodeAt(i);
-  };
-  writeAscii(0, 'RIFF');
-  view.setUint32(4, 36 + totalPcm, true);
-  writeAscii(8, 'WAVE');
-  writeAscii(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, first.channels, true);
-  view.setUint32(24, first.sampleRate, true);
-  view.setUint32(28, first.sampleRate * blockAlign, true);
-  view.setUint16(32, blockAlign, true);
-  view.setUint16(34, first.bitsPerSample, true);
-  writeAscii(36, 'data');
-  view.setUint32(40, totalPcm, true);
-
-  let cursor = 44;
-  for (const part of parts) {
-    out.set(part, cursor);
-    cursor += part.byteLength;
-  }
-  return out;
-}
+export { stitchWavBytesJs } from './ttsAudioStitcher.ts';

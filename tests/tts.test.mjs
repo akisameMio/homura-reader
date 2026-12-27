@@ -17,27 +17,20 @@ import {
   isDecorativeOnlyText,
   normalizeReadableText
 } from '../src/services/ttsText.ts';
+import { TTS_BREAKPOINT_LIMIT } from '../src/services/ttsConstraints.ts';
 import {
-  clearTtsHttpPresetApiKeysMemory,
-  clearTtsProviderApiKeysMemory,
   createDefaultHttpPreset,
-  normalizeBreakpoints,
   normalizeHttpPreset,
+  renderHttpTtsRequest
+} from '../src/services/ttsHttpTemplate.ts';
+import {
+  createMemoryStorageAdapter,
+  createSessionOnlyCredentialVaultAdapter,
+  createTtsSettingsRepository,
+  normalizeBreakpoints,
   normalizeTtsSettings,
-  readTtsHttpPresets,
-  readStoredTtsProviders,
-  removePresetFromList,
-  removeProviderFromList,
-  renderHttpTtsRequest,
-  stripStoredTtsProviderSecrets,
-  TTS_BREAKPOINT_LIMIT,
   TTS_PRESETS_STORAGE_KEY,
-  TTS_PROVIDERS_STORAGE_KEY,
-  upsertBreakpointInList,
-  upsertPresetInList,
-  upsertProviderInList,
-  writeTtsHttpPresets,
-  writeTtsProviders
+  TTS_PROVIDERS_STORAGE_KEY
 } from '../src/services/ttsSettings.ts';
 import {
   TTS_PROVIDER_CATALOG,
@@ -168,17 +161,21 @@ test('ttsSettings: 归一化 clamp 与预设增删、断点上限淘汰', () => 
   assert.equal(p2.method, 'POST');
   assert.equal(p2.timeoutMs, 120000);
 
-  let list = upsertPresetInList([], p1);
-  list = upsertPresetInList(list, p2);
-  assert.equal(list.length, 2);
-  list = upsertPresetInList(list, { ...p1, name: 'A2' });
-  assert.equal(list[0].name, 'A2');
-  list = removePresetFromList(list, 'p1');
-  assert.deepEqual(list.map(i => i.id), ['p2']);
+  const repo = createTtsSettingsRepository({
+    storage: createMemoryStorageAdapter(),
+    vault: createSessionOnlyCredentialVaultAdapter()
+  });
+  repo.savePreset(p1);
+  repo.savePreset(p2);
+  assert.equal(repo.getSnapshot().presets.length, 2);
+  repo.savePreset({ ...p1, name: 'A2' });
+  assert.equal(repo.getSnapshot().presets.find(i => i.id === 'p1')?.name, 'A2');
+  repo.deletePreset('p1');
+  assert.deepEqual(repo.getSnapshot().presets.map(i => i.id), ['p2']);
 
   let bps = [];
   for (let i = 0; i < TTS_BREAKPOINT_LIMIT + 15; i++) {
-    bps = upsertBreakpointInList(bps, {
+    bps = repo.saveBreakpoint({
       bookId: `book_${i}`,
       chapterIndex: 0,
       segmentIndex: i,
@@ -308,12 +305,18 @@ test('ttsProviders: 旧配置迁移、多系统卡片与保底防删空', () => 
   // 支持多张系统 TTS 卡片，且禁止删空最后 1 张
   const sys1 = createDefaultProvider('system', { id: 's1', name: '中文系统', rate: 1.0 });
   const sys2 = createDefaultProvider('system', { id: 's2', name: '日语慢速', rate: 0.8 });
-  let list = upsertProviderInList([sys1], sys2);
-  assert.equal(list.length, 2);
-  list = removeProviderFromList(list, 's2');
-  assert.equal(list.length, 1);
-  list = removeProviderFromList(list, 's1');
-  assert.equal(list.length, 1);
+  const repo = createTtsSettingsRepository({
+    storage: createMemoryStorageAdapter({
+      [TTS_PROVIDERS_STORAGE_KEY]: JSON.stringify([sys1])
+    }),
+    vault: createSessionOnlyCredentialVaultAdapter()
+  });
+  repo.saveProvider(sys2);
+  assert.equal(repo.getSnapshot().providers.length, 2);
+  assert.equal(repo.deleteProvider('s2'), true);
+  assert.equal(repo.getSnapshot().providers.length, 1);
+  assert.equal(repo.deleteProvider('s1'), false);
+  assert.equal(repo.getSnapshot().providers.length, 1);
 });
 
 test('ttsProviders: 10 家真实协议请求构造', () => {
@@ -740,13 +743,9 @@ async function withMockBrowserEnv(run) {
   for (const [name, value] of Object.entries(replacements)) {
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   }
-  clearTtsHttpPresetApiKeysMemory();
-  clearTtsProviderApiKeysMemory();
   try {
     await run(dom.window);
   } finally {
-    clearTtsHttpPresetApiKeysMemory();
-    clearTtsProviderApiKeysMemory();
     dom.window.close();
     for (const [name, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -765,14 +764,13 @@ test('ttsSettings: 默认预设 ID 使用加密随机源，且写入 localStorag
   assert.equal(generatedIds.size, 16);
 
   await withMockBrowserEnv(async () => {
-    const saved = writeTtsHttpPresets([
-      createDefaultHttpPreset({
-        id: 'p_web',
-        name: 'OpenAI Web',
-        apiKey: 'sk-session-secret'
-      })
-    ]);
-    assert.equal(saved[0].apiKey, 'sk-session-secret');
+    const repo = createTtsSettingsRepository();
+    const saved = repo.savePreset(createDefaultHttpPreset({
+      id: 'p_web',
+      name: 'OpenAI Web',
+      apiKey: 'sk-session-secret'
+    }));
+    assert.equal(saved.apiKey, 'sk-session-secret');
 
     const rawStored = JSON.parse(localStorage.getItem(TTS_PRESETS_STORAGE_KEY));
     assert.equal(rawStored.length, 1);
@@ -780,10 +778,9 @@ test('ttsSettings: 默认预设 ID 使用加密随机源，且写入 localStorag
     assert.equal(rawStored[0].name, 'OpenAI Web');
 
     // 同一会话内读回仍保有内存中的 apiKey
-    assert.equal(readTtsHttpPresets()[0].apiKey, 'sk-session-secret');
+    assert.equal(repo.getSnapshot().presets[0].apiKey, 'sk-session-secret');
 
     // 模拟历史版本残留明文 apiKey：读入会话内存后应立即从 localStorage 剥离
-    clearTtsHttpPresetApiKeysMemory();
     localStorage.setItem(TTS_PRESETS_STORAGE_KEY, JSON.stringify([{
       id: 'p_legacy',
       name: 'Legacy Preset',
@@ -791,7 +788,7 @@ test('ttsSettings: 默认预设 ID 使用加密随机源，且写入 localStorag
       baseUrl: 'https://api.example.com/v1',
       apiKey: 'sk-legacy-plain'
     }]));
-    const migrated = readTtsHttpPresets();
+    const migrated = repo.reloadFromStorage(TTS_PRESETS_STORAGE_KEY).presets;
     assert.equal(migrated[0].apiKey, 'sk-legacy-plain');
     const stripped = JSON.parse(localStorage.getItem(TTS_PRESETS_STORAGE_KEY));
     assert.equal(stripped[0].apiKey, undefined, '读取历史预设后应立即剥离 localStorage 明文 apiKey');
@@ -886,22 +883,23 @@ test('ttsProviders: 提供商 ID 使用加密随机源，且提供商 apiKey 不
   assert.equal(generatedIds.size, 16);
 
   await withMockBrowserEnv(async () => {
-    const saved = writeTtsProviders([
+    const repo = createTtsSettingsRepository();
+    const saved = repo.saveProvider(
       createDefaultProvider('openai', { id: 'prov_web', apiKey: 'sk-provider-session' })
-    ]);
-    assert.equal(saved[0].apiKey, 'sk-provider-session');
+    );
+    assert.equal(saved.apiKey, 'sk-provider-session');
 
     const rawStored = JSON.parse(localStorage.getItem(TTS_PROVIDERS_STORAGE_KEY));
-    assert.equal(rawStored.length, 1);
-    assert.equal(rawStored[0].apiKey, undefined, '本地存储不应包含明文 apiKey');
-    assert.equal(rawStored[0].id, 'prov_web');
+    assert.ok(rawStored.some(item => item.id === 'prov_web'));
+    assert.equal(rawStored.every(item => item.apiKey === undefined), true, '本地存储不应包含明文 apiKey');
 
     // 同一会话内读回仍保有内存中的 apiKey
-    const sameSession = readStoredTtsProviders();
-    assert.equal(sameSession.providers[0].apiKey, 'sk-provider-session');
+    assert.equal(
+      repo.getSnapshot().providers.find(item => item.id === 'prov_web')?.apiKey,
+      'sk-provider-session'
+    );
 
     // 模拟历史版本残留明文 apiKey 与未知敏感字段：读入会话内存后应按白名单剥离
-    clearTtsProviderApiKeysMemory();
     localStorage.setItem(TTS_PROVIDERS_STORAGE_KEY, JSON.stringify([{
       id: 'prov_legacy',
       type: 'openai',
@@ -918,9 +916,8 @@ test('ttsProviders: 提供商 ID 使用加密随机源，且提供商 apiKey 不
       apiKey: 'sk-provider-legacy',
       extraSecret: 'should-not-persist'
     }]));
-    const migrated = readStoredTtsProviders();
-    assert.equal(migrated.providers[0].apiKey, 'sk-provider-legacy');
-    assert.equal(migrated.legacyApiKeys.prov_legacy, 'sk-provider-legacy');
+    const migrated = repo.reloadFromStorage(TTS_PROVIDERS_STORAGE_KEY).providers;
+    assert.equal(migrated[0].apiKey, 'sk-provider-legacy');
     const stripped = JSON.parse(localStorage.getItem(TTS_PROVIDERS_STORAGE_KEY));
     assert.equal(stripped[0].apiKey, undefined);
     assert.equal(stripped[0].extraSecret, undefined);
@@ -928,12 +925,12 @@ test('ttsProviders: 提供商 ID 使用加密随机源，且提供商 apiKey 不
     assert.equal(stripped[0].voice, 'nova');
     assert.equal(stripped[0].stylePrompt, 'gentle');
 
-    // stripStoredTtsProviderSecrets 应同样按白名单清洗残留敏感字段并去重
+    // 重载同样应按白名单清洗残留敏感字段并去重
     localStorage.setItem(TTS_PROVIDERS_STORAGE_KEY, JSON.stringify([
       { id: 'prov_clean', type: 'azure', name: 'Azure A', region: 'eastasia', apiKey: 'sk-1', token: 'drop-me' },
       { id: 'prov_clean', type: 'azure', name: 'Azure Dup', region: 'westus', apiKey: 'sk-2' }
     ]));
-    stripStoredTtsProviderSecrets();
+    repo.reloadFromStorage(TTS_PROVIDERS_STORAGE_KEY);
     const cleaned = JSON.parse(localStorage.getItem(TTS_PROVIDERS_STORAGE_KEY));
     assert.equal(cleaned.length, 1);
     assert.equal(cleaned[0].name, 'Azure A');

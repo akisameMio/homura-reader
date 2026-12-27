@@ -1117,7 +1117,7 @@ import {
   TTS_PITCH_MIN,
   TTS_RATE_MAX,
   TTS_RATE_MIN
-} from '../services/ttsSettings.ts';
+} from '../services/ttsConstraints.ts';
 import {
   QWEN3_TTS_LANG_OPTIONS,
   getLocalKokoroVoices,

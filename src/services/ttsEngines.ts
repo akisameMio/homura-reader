@@ -13,12 +13,7 @@
 
 import { base64ToBytes, canUseNativeBridge } from './nativeRuntime.ts';
 import { isAndroid } from './platform.ts';
-import {
-  getCachedTtsAudio,
-  getCachedTtsAudioByEntry,
-  putCachedTtsAudio,
-  readTtsDiskCacheEnabled
-} from './ttsAudioCache.ts';
+import { ttsAudioCache } from './ttsAudioCache.ts';
 import { hashTextFingerprint, isClientPlaybackRateProvider } from './ttsAudiobookMaker.ts';
 import {
   QWEN3_TTS_LANG_OPTIONS,
@@ -36,7 +31,8 @@ import {
   renderProviderVoiceListRequest,
   resolveQwen3SamplingParams
 } from './ttsProviders.ts';
-import { clampNumber, renderHttpTtsRequest, TTS_PITCH_MAX, TTS_PITCH_MIN, TTS_RATE_MAX, TTS_RATE_MIN, TTS_VOLUME_MAX, TTS_VOLUME_MIN } from './ttsSettings.ts';
+import { clampNumber, TTS_PITCH_MAX, TTS_PITCH_MIN, TTS_RATE_MAX, TTS_RATE_MIN, TTS_VOLUME_MAX, TTS_VOLUME_MIN } from './ttsConstraints.ts';
+import { renderHttpTtsRequest } from './ttsHttpTemplate.ts';
 import {
   parseServerVoicePacksResponse,
   resolveVoicePackDiscoveryUrl
@@ -1412,7 +1408,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
           this.activePrefetchAbort = controller;
 
           const promise = (async (): Promise<AudioCacheItem | null> => {
-            const diskHit = await getCachedTtsAudioByEntry({
+            const diskHit = await ttsAudioCache.get({
               cacheKey: nextTask.cacheKey,
               keyHash: nextTask.cacheKeyHash
             });
@@ -1437,24 +1433,24 @@ class HttpTtsEngine implements TtsEngineAdapter {
               nextTask.context
             );
             this.cache.set(nextTask.cacheKey, item);
-            if (nextTask.bookId && readTtsDiskCacheEnabled()) {
-              const builtRate = isClientPlaybackRateProvider(nextTask.provider?.type) || !speedAppliedInRequest
-                ? 1.0
-                : nextTask.settings.rate;
-              void putCachedTtsAudio({
-                cacheKey: nextTask.cacheKey,
-                bookId: nextTask.bookId,
-                bookTitle: nextTask.bookTitle || '',
-                chapterIndex: nextTask.chapterIndex ?? 0,
-                chunkId: nextTask.chunkId || nextTask.cacheKey,
-                blob,
-                contentType: item.contentType,
-                textHash: nextTask.textHash || hashTextFingerprint(nextTask.text),
-                builtRate,
-                providerType: nextTask.provider?.type,
-                providerId: nextTask.provider?.id
-              }).then(() => nextTask.onProgress?.()).catch(() => {});
-            }
+            const builtRate = isClientPlaybackRateProvider(nextTask.provider?.type) || !speedAppliedInRequest
+              ? 1.0
+              : nextTask.settings.rate;
+            void ttsAudioCache.put({
+              cacheKey: nextTask.cacheKey,
+              bookId: nextTask.bookId,
+              bookTitle: nextTask.bookTitle,
+              chapterIndex: nextTask.chapterIndex,
+              chunkId: nextTask.chunkId,
+              blob,
+              contentType: item.contentType,
+              textHash: nextTask.textHash || hashTextFingerprint(nextTask.text),
+              builtRate,
+              providerType: nextTask.provider?.type,
+              providerId: nextTask.provider?.id
+            }).then(({ persisted }) => {
+              if (persisted) nextTask.onProgress?.();
+            });
             nextTask.onProgress?.();
             return item;
           })()
@@ -1585,7 +1581,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
     textHash?: string;
     signal?: AbortSignal;
   }): Promise<{ sizeBytes: number; fromCache: boolean }> {
-    const hit = await getCachedTtsAudio(args.cacheKey);
+    const hit = await ttsAudioCache.get(args.cacheKey);
     if (hit) {
       return { sizeBytes: hit.sizeBytes, fromCache: true };
     }
@@ -1603,7 +1599,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
     const builtRate = typeof args.builtRate === 'number'
       ? args.builtRate
       : (isClientPlaybackRateProvider(args.provider?.type) || !speedAppliedInRequest ? 1.0 : args.settings.rate);
-    await putCachedTtsAudio({
+    await ttsAudioCache.put({
       cacheKey: args.cacheKey,
       bookId: args.bookId,
       bookTitle: args.bookTitle,
@@ -1611,7 +1607,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
       chunkId: args.chunkId,
       blob,
       contentType: item.contentType,
-      pinned: args.pinned ?? true,
+      persistence: args.pinned === false ? 'auto' : 'pinned',
       textHash: args.textHash || hashTextFingerprint(args.text),
       builtRate,
       providerType: args.provider?.type,
@@ -1664,7 +1660,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
       }
       // 读取 L2 磁盘缓存不再受写入开关限制，确保已制作有声书始终可命中播放
       if (!entry) {
-        const diskHit = await getCachedTtsAudioByEntry({ cacheKey, keyHash: cacheKeyHash });
+        const diskHit = await ttsAudioCache.get({ cacheKey, keyHash: cacheKeyHash });
         if (diskHit && !controller.signal.aborted && this.activeUtteranceId === uttId) {
           const url = URL.createObjectURL(diskHit.blob);
           entry = { url, size: diskHit.sizeBytes, contentType: diskHit.contentType };
@@ -1780,20 +1776,20 @@ class HttpTtsEngine implements TtsEngineAdapter {
                 const blob = new Blob([wavBuffer], { type: 'audio/wav' });
                 const url = URL.createObjectURL(blob);
                 this.cache.set(cacheKey, { url, size: blob.size, contentType: 'audio/wav' });
-                if (options.bookId && options.persistCache !== false && readTtsDiskCacheEnabled()) {
-                  void putCachedTtsAudio({
+                if (options.persistCache !== false) {
+                  void ttsAudioCache.put({
                     cacheKey,
                     bookId: options.bookId,
-                    bookTitle: options.bookTitle || '',
-                    chapterIndex: options.chapterIndex ?? 0,
-                    chunkId: options.chunkId || cacheKey,
+                    bookTitle: options.bookTitle,
+                    chapterIndex: options.chapterIndex,
+                    chunkId: options.chunkId,
                     blob,
                     contentType: 'audio/wav',
                     textHash: options.textHash || hashTextFingerprint(options.text),
                     builtRate: 1.0,
                     providerType: provider.type,
                     providerId: provider.id
-                  }).catch(() => {});
+                  });
                 }
               }
               this.streamPlayer.markStreamEnded();
@@ -1852,20 +1848,20 @@ class HttpTtsEngine implements TtsEngineAdapter {
           ? 1.0
           : options.settings.rate;
         if (cacheKey) this.cache.set(cacheKey, entry);
-        if (cacheKey && options.bookId && options.persistCache !== false && readTtsDiskCacheEnabled()) {
-          void putCachedTtsAudio({
+        if (options.persistCache !== false) {
+          void ttsAudioCache.put({
             cacheKey,
             bookId: options.bookId,
-            bookTitle: options.bookTitle || '',
-            chapterIndex: options.chapterIndex ?? 0,
-            chunkId: options.chunkId || cacheKey,
+            bookTitle: options.bookTitle,
+            chapterIndex: options.chapterIndex,
+            chunkId: options.chunkId,
             blob: synthesized.blob,
             contentType: entry.contentType,
             textHash: options.textHash || hashTextFingerprint(options.text),
             builtRate,
             providerType: provider?.type,
             providerId: provider?.id
-          }).catch(() => {});
+          });
         }
       } finally {
         this.speakingFetchCount = Math.max(0, this.speakingFetchCount - 1);

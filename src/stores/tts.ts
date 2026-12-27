@@ -30,17 +30,8 @@ import {
   type AudiobookChapterPlan
 } from '../services/ttsAudiobookMaker.ts';
 import {
-  checkCachedTtsKeys,
-  clearTtsDiskCache,
-  exportTtsChapterAudio,
-  exportTtsChaptersBatch,
-  getTtsDiskCacheStats,
-  listCachedBookAudioEntries,
-  readTtsDiskCacheEnabled,
-  readTtsTempCacheLimitMb,
-  setTtsBookPinned,
-  writeTtsDiskCacheEnabled,
-  writeTtsTempCacheLimitMb,
+  createEmptyTtsCacheStats,
+  ttsAudioCache,
   type TtsCacheBookEntryInfo,
   type TtsDiskCacheStats,
   type TtsTempCacheLimitMb
@@ -88,47 +79,16 @@ import {
   writeActiveVoicePackId,
   writeTtsVoicePacks
 } from '../services/ttsVoicePacks.ts';
-import { canUseNativeBridge, invokeNativeCommand } from '../services/nativeRuntime.ts';
 import {
   DEFAULT_SYSTEM_PROVIDER_ID,
   createDefaultProvider,
   generateProviderId,
   getDefaultPreviewText,
-  legacyPresetToProvider,
-  migrateLegacyToProviders,
   normalizeProvider,
-  normalizeProviders,
   providerToLegacyPreset
 } from '../services/ttsProviders.ts';
-import {
-  DEFAULT_TTS_SETTINGS,
-  TTS_PRESETS_STORAGE_KEY,
-  TTS_PROVIDERS_STORAGE_KEY,
-  clearTtsBreakpoints,
-  clearTtsHttpPresetApiKeysMemory,
-  clearTtsProviderApiKeysMemory,
-  deleteTtsBreakpoint,
-  extractPresetApiKeys,
-  extractProviderApiKeys,
-  getTtsBreakpoint,
-  hydrateTtsPresets,
-  hydrateTtsProviders,
-  readStoredTtsHttpPresets,
-  readStoredTtsProviders,
-  readTtsSettings,
-  removePresetFromList,
-  removeProviderFromList,
-  saveTtsBreakpoint,
-  stripStoredTtsHttpPresetSecrets,
-  stripStoredTtsProviderSecrets,
-  syncPresetSessionApiKeys,
-  syncProviderSessionApiKeys,
-  upsertPresetInList,
-  upsertProviderInList,
-  writeTtsHttpPresets,
-  writeTtsProviders,
-  writeTtsSettings
-} from '../services/ttsSettings.ts';
+import { DEFAULT_TTS_SETTINGS } from '../services/ttsConstraints.ts';
+import { createTtsSettingsRepository } from '../services/ttsSettings.ts';
 import {
   DEFAULT_MAX_SEGMENT_LENGTH,
   extractChapterSegments,
@@ -196,13 +156,11 @@ export const useTtsStore = defineStore('tts', () => {
   const sleepTimerMode = ref<TtsSleepTimerMode>('off');
   const sleepTimerRemainingMs = ref(0);
 
-  const settings = ref<TtsSettings>(readTtsSettings());
-  const initialStoredPresets = readStoredTtsHttpPresets({ stripLegacy: !canUseNativeBridge() });
-  const initialStoredProviders = readStoredTtsProviders({ stripLegacy: !canUseNativeBridge() });
-  const presets = shallowRef<TtsHttpPreset[]>(initialStoredPresets.presets);
-  const initialProviders = initialStoredProviders.providers
-    ? normalizeProviders(initialStoredProviders.providers)
-    : writeTtsProviders(migrateLegacyToProviders(settings.value, initialStoredPresets.presets));
+  const ttsConfig = createTtsSettingsRepository();
+  const initialConfig = ttsConfig.getSnapshot();
+  const settings = ref<TtsSettings>(initialConfig.settings);
+  const presets = shallowRef<TtsHttpPreset[]>([...initialConfig.presets]);
+  const initialProviders = [...initialConfig.providers];
 
   function resolveInitialActiveProviderId(list: TtsProvider[], cur: TtsSettings): string {
     if (cur.activeProviderId && list.some(item => item.id === cur.activeProviderId)) {
@@ -232,17 +190,10 @@ export const useTtsStore = defineStore('tts', () => {
   const voicesLoading = ref(false);
   const audioCacheBytes = ref(0);
   const audioCacheEntries = ref(0);
-  const diskCacheEnabled = ref(readTtsDiskCacheEnabled());
-  const tempCacheLimitMb = ref<TtsTempCacheLimitMb>(readTtsTempCacheLimitMb());
-  const diskCacheStats = shallowRef<TtsDiskCacheStats>({
-    totalBytes: 0,
-    tempBytes: 0,
-    pinnedBytes: 0,
-    totalEntries: 0,
-    tempEntries: 0,
-    pinnedEntries: 0,
-    books: []
-  });
+  const initialCacheConfig = ttsAudioCache.getConfig();
+  const diskCacheEnabled = ref(initialCacheConfig.enabled);
+  const tempCacheLimitMb = ref<TtsTempCacheLimitMb>(initialCacheConfig.tempLimitMb);
+  const diskCacheStats = shallowRef<TtsDiskCacheStats>(createEmptyTtsCacheStats());
 
   /* 有声书制作浮层与后台任务状态 */
   const audiobookSheetOpen = ref(false);
@@ -271,103 +222,22 @@ export const useTtsStore = defineStore('tts', () => {
   const bufferedAheadCount = ref(0);
   const sentenceCurrentSec = ref(0);
   const sentenceDurationSec = ref(0);
-  const dirtyCredentialIds = new Set<string>();
-  let credentialsGeneration = 0;
-
-  async function hydrateNativeCredentials(legacyApiKeys: Record<string, string>) {
-    if (!canUseNativeBridge()) return;
-    const currentGen = ++credentialsGeneration;
-    try {
-      const storedRaw = await invokeNativeCommand(null, 'tts_http_load_credentials') as Record<string, unknown> | null;
-      if (disposed || currentGen !== credentialsGeneration) return;
-      const merged: Record<string, string> = {};
-      if (storedRaw && typeof storedRaw === 'object' && !Array.isArray(storedRaw)) {
-        for (const [id, val] of Object.entries(storedRaw)) {
-          if (typeof val === 'string' && val.trim()) merged[id] = val.trim();
-        }
-      }
-      const hasLegacy = Object.keys(legacyApiKeys).length > 0;
-      for (const [id, val] of Object.entries(legacyApiKeys)) {
-        if (val) merged[id] = val;
-      }
-      // 保留用户在异步恢复完成前于当前会话新修改或清空的凭据
-      for (const item of [...providers.value, ...presets.value]) {
-        if (!dirtyCredentialIds.has(item.id)) continue;
-        if (item.apiKey) merged[item.id] = item.apiKey;
-        else delete merged[item.id];
-      }
-      const validIds = new Set([...providers.value.map(item => item.id), ...presets.value.map(item => item.id)]);
-      for (const id of Object.keys(merged)) {
-        if (!validIds.has(id)) delete merged[id];
-      }
-      syncProviderSessionApiKeys(providers.value, merged);
-      syncPresetSessionApiKeys(presets.value, merged);
-      providers.value = hydrateTtsProviders(providers.value);
-      presets.value = hydrateTtsPresets(presets.value);
-      if (hasLegacy) {
-        if (Object.keys(merged).length > 0) {
-          await invokeNativeCommand(null, 'tts_http_save_credentials', { apiKeys: merged });
-        } else {
-          await invokeNativeCommand(null, 'tts_http_clear_credentials');
-        }
-        if (disposed || currentGen !== credentialsGeneration) return;
-        stripStoredTtsHttpPresetSecrets();
-        stripStoredTtsProviderSecrets();
-      }
-    } catch {
-      // 原生凭据不可用时保留当前内存状态，并确保不残留明文密钥在本地存储
-      if (Object.keys(legacyApiKeys).length > 0) {
-        stripStoredTtsHttpPresetSecrets();
-        stripStoredTtsProviderSecrets();
-      }
-    }
-  }
-
-  let credentialsReady: Promise<void> = hydrateNativeCredentials({
-    ...initialStoredPresets.legacyApiKeys,
-    ...initialStoredProviders.legacyApiKeys
+  const unsubscribeConfig = ttsConfig.subscribe(snap => {
+    settings.value = snap.settings;
+    providers.value = [...snap.providers];
+    presets.value = [...snap.presets];
   });
 
-  function persistNativeCredentials() {
-    if (!canUseNativeBridge()) return;
-    const apiKeys = {
-      ...extractPresetApiKeys(presets.value),
-      ...extractProviderApiKeys(providers.value)
-    };
-    const task = Object.keys(apiKeys).length > 0
-      ? invokeNativeCommand(null, 'tts_http_save_credentials', { apiKeys })
-      : invokeNativeCommand(null, 'tts_http_clear_credentials');
-    void task.catch(() => {
-      // 原生写盘失败时保留会话内存态，不阻断阅读
-    });
-  }
-
   const handleStorageChange = (event: StorageEvent) => {
-    if (
-      event.key !== null
-      && event.key !== TTS_PRESETS_STORAGE_KEY
-      && event.key !== TTS_PROVIDERS_STORAGE_KEY
-      && event.key !== TTS_VOICE_PACKS_STORAGE_KEY
-    ) return;
     if (event.key === TTS_VOICE_PACKS_STORAGE_KEY || event.key === null) {
       clearTtsVoicePacksMemory();
       voicePacks.value = readTtsVoicePacks();
       activeVoicePackId.value = readActiveVoicePackId();
       if (event.key === TTS_VOICE_PACKS_STORAGE_KEY) return;
     }
-    clearTtsHttpPresetApiKeysMemory();
-    clearTtsProviderApiKeysMemory();
-    dirtyCredentialIds.clear();
-    const reloadedPresets = readStoredTtsHttpPresets({ stripLegacy: !canUseNativeBridge() });
-    const reloadedProviders = readStoredTtsProviders({ stripLegacy: !canUseNativeBridge() });
-    presets.value = reloadedPresets.presets;
-    providers.value = reloadedProviders.providers
-      ? normalizeProviders(reloadedProviders.providers)
-      : writeTtsProviders(migrateLegacyToProviders(settings.value, reloadedPresets.presets));
-    credentialsReady = hydrateNativeCredentials({
-      ...reloadedPresets.legacyApiKeys,
-      ...reloadedProviders.legacyApiKeys
-    });
+    if (ttsConfig.handlesStorageKey(event.key)) {
+      ttsConfig.reloadFromStorage(event.key);
+    }
   };
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('storage', handleStorageChange);
@@ -411,7 +281,7 @@ export const useTtsStore = defineStore('tts', () => {
     if (!forceRefresh && bookCachedEntriesMap.has(targetBookId)) {
       return bookCachedEntriesMap.get(targetBookId)!;
     }
-    const list = await listCachedBookAudioEntries(targetBookId).catch(() => [] as TtsCacheBookEntryInfo[]);
+    const list = await ttsAudioCache.listBookEntries(targetBookId);
     bookCachedEntriesMap.set(targetBookId, list);
     return list;
   }
@@ -513,7 +383,7 @@ export const useTtsStore = defineStore('tts', () => {
     const id = bookId.value;
     if (!id) return;
     const prefix = currentText.value.slice(0, 48);
-    saveTtsBreakpoint({
+    ttsConfig.saveBreakpoint({
       bookId: id,
       chapterIndex: chapterIndex.value,
       segmentIndex: segmentIndex.value,
@@ -949,7 +819,7 @@ export const useTtsStore = defineStore('tts', () => {
     audioCacheEntries.value = stats.entries;
     audioCacheBytes.value = diskCacheStats.value.totalBytes || stats.bytes;
     refreshBufferedAheadCount();
-    void getTtsDiskCacheStats().then(next => {
+    void ttsAudioCache.getStats().then(next => {
       if (disposed) return;
       diskCacheStats.value = next;
       audioCacheBytes.value = next.totalBytes > 0 ? next.totalBytes : (engine?.getCacheStats?.().bytes ?? 0);
@@ -957,19 +827,14 @@ export const useTtsStore = defineStore('tts', () => {
   }
 
   function setDiskCacheEnabled(enabled: boolean) {
-    diskCacheEnabled.value = writeTtsDiskCacheEnabled(enabled);
+    diskCacheEnabled.value = ttsAudioCache.setEnabled(enabled).enabled;
   }
 
   async function setTempCacheLimitMb(mb: TtsTempCacheLimitMb) {
-    tempCacheLimitMb.value = writeTtsTempCacheLimitMb(mb);
-    // 重新触发一次非 pinned 淘汰（用当前已有 pinned 书籍列表刷新状态）
-    const current = await getTtsDiskCacheStats();
-    diskCacheStats.value = current;
-    const firstPinned = current.books.find(b => !b.pinned);
-    if (firstPinned && current.tempBytes > tempCacheLimitMb.value * 1024 * 1024) {
-      diskCacheStats.value = await setTtsBookPinned(firstPinned.bookId, firstPinned.bookTitle, false);
-    }
-    audioCacheBytes.value = diskCacheStats.value.totalBytes;
+    const { tempLimitMb: nextLimit, stats } = await ttsAudioCache.setTempLimitMb(mb);
+    tempCacheLimitMb.value = nextLimit;
+    diskCacheStats.value = stats;
+    audioCacheBytes.value = stats.totalBytes;
   }
 
   async function clearAudioCache(mode: 'temp' | 'book' | 'all' = 'all', targetBookId?: string) {
@@ -987,7 +852,10 @@ export const useTtsStore = defineStore('tts', () => {
     } else if (mode === 'temp') {
       bookCachedEntriesMap.clear();
     }
-    const next = await clearTtsDiskCache(mode, targetBookId).catch(() => null);
+    const clearTarget = mode === 'book'
+      ? { mode: 'book' as const, bookId: targetBookId || '' }
+      : { mode };
+    const next = await ttsAudioCache.clear(clearTarget).catch(() => null);
     if (next) {
       diskCacheStats.value = next;
       audioCacheBytes.value = next.totalBytes;
@@ -1135,7 +1003,7 @@ export const useTtsStore = defineStore('tts', () => {
 
     try {
       if (settings.value.engine === 'http') {
-        await credentialsReady;
+        await ttsConfig.whenCredentialsReady();
         if (token !== playbackToken || disposed) return;
       }
       const bookEntries = await ensureBookCachedEntries(bookId.value);
@@ -1349,7 +1217,7 @@ export const useTtsStore = defineStore('tts', () => {
     let targetSegment = 0;
 
     if (!opts.forceStartHere && !opts.textPrefix) {
-      const bp = getTtsBreakpoint(book.id);
+      const bp = ttsConfig.getBreakpoint(book.id);
       // 仅当旧断点与当前阅读页属于同一章时才恢复句内断点，切章后优先从当前章开头播（Q3=A）
       if (bp && bp.chapterIndex === readerChapter && bp.chapterIndex < cachedChapters.length) {
         targetChapter = bp.chapterIndex;
@@ -1572,7 +1440,7 @@ export const useTtsStore = defineStore('tts', () => {
     voicesLoading.value = true;
     try {
       if (settings.value.engine === 'http') {
-        await credentialsReady;
+        await ttsConfig.whenCredentialsReady();
       }
       const targetEngine = await ensureEngine();
       const prov = activeProvider.value?.type !== 'system' ? activeProvider.value : null;
@@ -1582,13 +1450,6 @@ export const useTtsStore = defineStore('tts', () => {
     } finally {
       voicesLoading.value = false;
     }
-  }
-
-  function syncPresetsFromProviders(list: TtsProvider[]) {
-    const nextPresets = list
-      .filter(item => item.type !== 'system')
-      .map(providerToLegacyPreset);
-    presets.value = writeTtsHttpPresets(nextPresets);
   }
 
   async function selectProvider(id: string, options: { keepVoicePack?: boolean } = {}) {
@@ -1686,11 +1547,7 @@ export const useTtsStore = defineStore('tts', () => {
 
     // 若音色或情感切换，清掉旧音色预缓冲，确保下一句立刻使用新声线
     engine?.cancelPrefetches?.();
-    dirtyCredentialIds.add(nextProvider.id);
-    const nextList = writeTtsProviders(upsertProviderInList(providers.value, nextProvider));
-    providers.value = nextList;
-    syncPresetsFromProviders(nextList);
-    persistNativeCredentials();
+    ttsConfig.saveProvider(nextProvider);
     await selectProvider(nextProvider.id, { keepVoicePack: true });
   }
 
@@ -1731,13 +1588,8 @@ export const useTtsStore = defineStore('tts', () => {
   }
 
   async function saveProvider(provider: TtsProvider, options: { activate?: boolean } = {}) {
-    const normalized = normalizeProvider(provider);
-    const prev = providers.value.find(item => item.id === normalized.id);
-    dirtyCredentialIds.add(normalized.id);
-    const nextList = writeTtsProviders(upsertProviderInList(providers.value, normalized));
-    providers.value = nextList;
-    syncPresetsFromProviders(nextList);
-    persistNativeCredentials();
+    const prev = providers.value.find(item => item.id === provider.id);
+    const normalized = ttsConfig.saveProvider(provider);
 
     const shouldActivate = options.activate === true || normalized.id === activeProviderId.value;
     if (shouldActivate) {
@@ -1756,31 +1608,18 @@ export const useTtsStore = defineStore('tts', () => {
       id: generateProviderId(source.type),
       name: `${source.name} 副本`
     });
-    dirtyCredentialIds.add(copy.id);
-    const nextList = writeTtsProviders(upsertProviderInList(providers.value, copy));
-    providers.value = nextList;
-    syncPresetsFromProviders(nextList);
-    persistNativeCredentials();
-    return copy;
+    return ttsConfig.saveProvider(copy);
   }
 
   async function deleteProvider(id: string): Promise<boolean> {
-    if (providers.value.length <= 1) return false;
-    const target = providers.value.find(item => item.id === id);
-    if (!target) return false;
-    dirtyCredentialIds.add(id);
-    const nextList = writeTtsProviders(removeProviderFromList(providers.value, id));
-    if (nextList.length === providers.value.length) return false;
-    providers.value = nextList;
-    syncPresetsFromProviders(nextList);
-    persistNativeCredentials();
+    if (!ttsConfig.deleteProvider(id)) return false;
 
     if (activeProviderId.value === id) {
-      const fallback = nextList.find(item => item.type === 'system') ?? nextList[0];
+      const fallback = providers.value.find(item => item.type === 'system') ?? providers.value[0];
       if (fallback) await selectProvider(fallback.id);
     } else if (settings.value.activePresetId === id) {
-      const nextHttp = nextList.find(item => item.type !== 'system');
-      settings.value = writeTtsSettings({ ...settings.value, activePresetId: nextHttp?.id ?? null });
+      const nextHttp = providers.value.find(item => item.type !== 'system');
+      ttsConfig.patchSettings({ activePresetId: nextHttp?.id ?? null });
     }
     return true;
   }
@@ -1809,8 +1648,7 @@ export const useTtsStore = defineStore('tts', () => {
     }
     activeProviderId.value = nextProviderId;
 
-    settings.value = writeTtsSettings({
-      ...settings.value,
+    ttsConfig.patchSettings({
       ...patch,
       activeProviderId: nextProviderId
     });
@@ -1824,9 +1662,7 @@ export const useTtsStore = defineStore('tts', () => {
         ...(patch.pitch !== undefined ? { pitch: settings.value.pitch } : {}),
         ...(curProv.type === 'system' && patch.voiceId !== undefined ? { voiceId: settings.value.voiceId } : {})
       });
-      const nextList = writeTtsProviders(upsertProviderInList(providers.value, updatedProv));
-      providers.value = nextList;
-      persistNativeCredentials();
+      ttsConfig.saveProvider(updatedProv, { touchCredentials: false, syncPresets: false });
     }
 
     if (prevVolume !== settings.value.volume) {
@@ -1888,9 +1724,7 @@ export const useTtsStore = defineStore('tts', () => {
       pitch: DEFAULT_TTS_SETTINGS.pitch,
       voiceId: DEFAULT_TTS_SETTINGS.voiceId
     });
-    const nextList = writeTtsProviders(upsertProviderInList(providers.value, resetSys));
-    providers.value = nextList;
-    persistNativeCredentials();
+    ttsConfig.saveProvider(resetSys, { touchCredentials: false, syncPresets: false });
     activeProviderId.value = resetSys.id;
 
     return updateSettings({
@@ -1906,33 +1740,14 @@ export const useTtsStore = defineStore('tts', () => {
   }
 
   function savePreset(preset: TtsHttpPreset) {
-    dirtyCredentialIds.add(preset.id);
-    const nextPresets = writeTtsHttpPresets(upsertPresetInList(presets.value, preset));
-    presets.value = nextPresets;
-    const existing = providers.value.find(item => item.id === preset.id);
-    const synced = legacyPresetToProvider(preset, existing?.rate ?? 1.0);
-    providers.value = writeTtsProviders(upsertProviderInList(providers.value, existing ? { ...existing, ...synced, type: existing.type } : synced));
-    persistNativeCredentials();
-    if (!settings.value.activePresetId) {
-      settings.value = writeTtsSettings({ ...settings.value, activePresetId: preset.id });
-    }
+    ttsConfig.savePreset(preset);
   }
 
   function deletePreset(id: string) {
-    dirtyCredentialIds.add(id);
-    const next = writeTtsHttpPresets(removePresetFromList(presets.value, id));
-    presets.value = next;
-    if (providers.value.length > 1) {
-      const nextProvs = writeTtsProviders(removeProviderFromList(providers.value, id));
-      providers.value = nextProvs;
-      if (activeProviderId.value === id) {
-        const fallback = nextProvs.find(item => item.type === 'system') ?? nextProvs[0];
-        if (fallback) activeProviderId.value = fallback.id;
-      }
-    }
-    persistNativeCredentials();
-    if (settings.value.activePresetId === id) {
-      settings.value = writeTtsSettings({ ...settings.value, activePresetId: next[0]?.id ?? null });
+    ttsConfig.deletePreset(id);
+    if (activeProviderId.value === id) {
+      const fallback = providers.value.find(item => item.type === 'system') ?? providers.value[0];
+      if (fallback) activeProviderId.value = fallback.id;
     }
   }
 
@@ -1962,7 +1777,7 @@ export const useTtsStore = defineStore('tts', () => {
     previewStatus.value = 'loading';
     try {
       if (desiredKind === 'http') {
-        await credentialsReady;
+        await ttsConfig.whenCredentialsReady();
         if (previewUtteranceId !== uttId || disposed) return;
       }
       const prevKind = engineKind;
@@ -2131,15 +1946,15 @@ export const useTtsStore = defineStore('tts', () => {
   }
 
   function getBookBreakpoint(targetBookId: string): TtsBreakpoint | null {
-    return getTtsBreakpoint(targetBookId);
+    return ttsConfig.getBreakpoint(targetBookId);
   }
 
   const stopLifecycleListener = onBookLifecycle(event => {
     if (event.type === 'shelf-cleared') {
       bookCachedEntriesMap.clear();
-      clearTtsBreakpoints();
+      ttsConfig.clearBreakpoints();
       cancelAudiobookBuild();
-      void clearTtsDiskCache('all').then(next => {
+      void ttsAudioCache.clear({ mode: 'all' }).then(next => {
         if (!disposed) {
           diskCacheStats.value = next;
           audioCacheBytes.value = next.totalBytes;
@@ -2150,9 +1965,9 @@ export const useTtsStore = defineStore('tts', () => {
     }
     if ((event.type === 'book-deleted' || event.type === 'source-changed') && event.bookId) {
       bookCachedEntriesMap.delete(event.bookId);
-      if (event.type === 'book-deleted') deleteTtsBreakpoint(event.bookId);
+      if (event.type === 'book-deleted') ttsConfig.deleteBreakpoint(event.bookId);
       if (audiobookJob.value?.bookId === event.bookId) cancelAudiobookBuild();
-      void clearTtsDiskCache('book', event.bookId).then(next => {
+      void ttsAudioCache.clear({ mode: 'book', bookId: event.bookId }).then(next => {
         if (!disposed) {
           diskCacheStats.value = next;
           audioCacheBytes.value = next.totalBytes;
@@ -2178,7 +1993,7 @@ export const useTtsStore = defineStore('tts', () => {
       for (const item of p.items) allKeys.push(item.cacheKey);
     }
     const [found, entries] = await Promise.all([
-      checkCachedTtsKeys(allKeys),
+      ttsAudioCache.hasKeys(allKeys),
       targetId ? ensureBookCachedEntries(targetId, true) : Promise.resolve([] as TtsCacheBookEntryInfo[])
     ]);
     if (disposed) return;
@@ -2302,7 +2117,7 @@ export const useTtsStore = defineStore('tts', () => {
     targetBook: BookMetadata,
     chapterIndices: number[]
   ) {
-    await credentialsReady;
+    await ttsConfig.whenCredentialsReady();
     if (runToken !== audiobookRunToken || disposed) return;
 
     const buildSettings = { ...settings.value };
@@ -2335,7 +2150,7 @@ export const useTtsStore = defineStore('tts', () => {
     }
 
     const targetBookTitle = targetBook.title || targetBook.id;
-    await setTtsBookPinned(targetBook.id, targetBookTitle, true).catch(() => null);
+    await ttsAudioCache.pinBook(targetBook.id, targetBookTitle, true).catch(() => null);
     if (runToken !== audiobookRunToken || disposed) return;
     if (audiobookTargetBook.value?.id === targetBook.id) {
       await refreshAudiobookPlanCompletion(targetBook.id);
@@ -2343,7 +2158,7 @@ export const useTtsStore = defineStore('tts', () => {
     }
     const totalChunks = selectedPlans.reduce((sum, p) => sum + p.totalChunks, 0);
     const allSelectedKeys = selectedPlans.flatMap(p => p.items.map(it => it.cacheKey));
-    const initialExactFound = await checkCachedTtsKeys(allSelectedKeys);
+    const initialExactFound = await ttsAudioCache.hasKeys(allSelectedKeys);
     if (runToken !== audiobookRunToken || disposed) return;
     let completedChunks = allSelectedKeys.reduce((sum, k) => sum + (initialExactFound.has(k) ? 1 : 0), 0);
 
@@ -2366,7 +2181,7 @@ export const useTtsStore = defineStore('tts', () => {
     try {
       for (const plan of selectedPlans) {
         if (runToken !== audiobookRunToken || audiobookPaused || disposed) return;
-        const existing = await checkCachedTtsKeys(plan.items.map(it => it.cacheKey));
+        const existing = await ttsAudioCache.hasKeys(plan.items.map(it => it.cacheKey));
         audiobookJob.value = audiobookJob.value
           ? { ...audiobookJob.value, currentChapterIndex: plan.chapterIndex, currentChapterTitle: plan.title }
           : null;
@@ -2495,7 +2310,7 @@ export const useTtsStore = defineStore('tts', () => {
       const exportItems = plan.resolvedExportItems?.length
         ? plan.resolvedExportItems
         : plan.items.map(it => ({ cacheKey: it.cacheKey, pauseBefore: it.pauseBefore }));
-      return await exportTtsChapterAudio({
+      return await ttsAudioCache.exportChapter({
         bookTitle: target.title || target.id,
         chapterTitle: plan.title,
         chapterIndex: plan.chapterIndex,
@@ -2519,7 +2334,7 @@ export const useTtsStore = defineStore('tts', () => {
     audiobookError.value = '';
     try {
       const targetTitle = target.title || target.id;
-      return await exportTtsChaptersBatch({
+      return await ttsAudioCache.exportChapters({
         bookTitle: targetTitle,
         chapters: ready.map(plan => ({
           bookTitle: targetTitle,
@@ -2539,6 +2354,8 @@ export const useTtsStore = defineStore('tts', () => {
   onScopeDispose(() => {
     disposed = true;
     cancelAudiobookBuild();
+    unsubscribeConfig();
+    ttsConfig.dispose();
     if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
       window.removeEventListener('storage', handleStorageChange);
     }

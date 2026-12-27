@@ -1004,7 +1004,7 @@ import {
 import {
   TTS_RATE_MAX,
   TTS_RATE_MIN
-} from '../services/ttsSettings.ts';
+} from '../services/ttsConstraints.ts';
 import { TTS_TEMP_CACHE_LIMIT_OPTIONS } from '../services/ttsAudioCache.ts';
 import {
   LOCAL_TTS_MODEL_CATALOG,
