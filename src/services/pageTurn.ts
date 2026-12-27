@@ -140,13 +140,15 @@ function createCoverSlide(options: PageTurnOptions): PageTurnController {
   const bottom = forward ? incoming : outgoing;
   const originalStyles = [outgoing.style.cssText, incoming.style.cssText];
   const removePageNumbers = placePageNumbers(options);
-  const dimmer = document.createElement('div');
-  dimmer.className = 'reader-cover-dimmer';
+  const dimmer = config.shade > 0 ? document.createElement('div') : null;
+  if (dimmer) {
+    dimmer.className = 'reader-cover-dimmer';
+    bottom.appendChild(dimmer);
+  }
   const edge = document.createElement('div');
   edge.className = 'reader-cover-edge';
   edge.dataset.side = side === 1 ? 'right' : 'left';
   edge.setAttribute('aria-hidden', 'true');
-  bottom.appendChild(dimmer);
   stage.appendChild(edge);
   Object.assign(top.style, { opacity: '1', zIndex: '22', borderRadius: '0', willChange: 'transform' });
   Object.assign(bottom.style, { opacity: '1', zIndex: '20', willChange: 'transform' });
@@ -176,10 +178,12 @@ function createCoverSlide(options: PageTurnOptions): PageTurnController {
       lastEdgeOpacity = nextEdge;
       edge.style.opacity = nextEdge;
     }
-    const nextDimmer = String(frame.shade);
-    if (nextDimmer !== lastDimmerOpacity) {
-      lastDimmerOpacity = nextDimmer;
-      dimmer.style.opacity = nextDimmer;
+    if (dimmer) {
+      const nextDimmer = String(frame.shade);
+      if (nextDimmer !== lastDimmerOpacity) {
+        lastDimmerOpacity = nextDimmer;
+        dimmer.style.opacity = nextDimmer;
+      }
     }
     const nextBottom = formatBottomTransform(frame);
     if (nextBottom !== lastBottomTransform) {
@@ -258,9 +262,11 @@ function createCoverSlide(options: PageTurnOptions): PageTurnController {
         const anims: Animation[] = [
           primary,
           edge.animate([{ transform: startTransform }, { transform: endTransform }], { duration, easing, fill: 'forwards' }),
-          edge.animate(edgeFrames, { duration, easing: 'linear', fill: 'forwards' }),
-          dimmer.animate(dimmerFrames, { duration, easing: 'linear', fill: 'forwards' })
+          edge.animate(edgeFrames, { duration, easing: 'linear', fill: 'forwards' })
         ];
+        if (dimmer) {
+          anims.push(dimmer.animate(dimmerFrames, { duration, easing: 'linear', fill: 'forwards' }));
+        }
         if (bottomFrames.some(frame => frame.transform !== bottomFrames[0]?.transform)) {
           anims.push(bottom.animate(bottomFrames, { duration, easing: 'linear', fill: 'forwards' }));
         }
@@ -319,7 +325,7 @@ function createCoverSlide(options: PageTurnOptions): PageTurnController {
       destroyed = true;
       cancelAnimation();
       edge.remove();
-      dimmer.remove();
+      dimmer?.remove();
       removePageNumbers();
       outgoing.style.cssText = originalStyles[0];
       incoming.style.cssText = originalStyles[1];

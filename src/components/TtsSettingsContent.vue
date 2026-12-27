@@ -11,8 +11,9 @@
     <!-- 设置页：音频控制台布局（左高右叠主控台 + 语音提供商 + 本地离线模型 + 角色音色包） -->
     <template v-if="settingsOnly">
       <div class="tts-studio">
-        <!-- 顶部主控台：左·当前语音声波舞台 · 右·双层调音与偏好卡 -->
+        <!-- 顶部非对称 Expressive Bento 主控台：左大卡·主控与音量（Primary） · 右上·声波试听（Secondary） · 右下·快捷偏好（Tertiary） -->
         <section class="tts-studio-deck" aria-labelledby="tts-stage-title">
+          <!-- 左大卡：Primary 容器渐变（主信息 + 操作 + 朗读音量内衬面板） -->
           <article v-if="activeProvider" class="tts-stage-card">
             <M3Shape
               name="clover-8"
@@ -31,17 +32,6 @@
                 <p class="tts-stage-sub">{{ providerSummary(activeProvider) }}</p>
               </div>
               <span class="tts-stage-mode">{{ providerModeTag(activeProvider) }}</span>
-            </div>
-
-            <div class="tts-wave-stage">
-              <div
-                class="tts-waveform"
-                :class="{ 'is-active': isStageAudioPlaying }"
-                aria-hidden="true"
-              >
-                <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
-              </div>
-              <p class="tts-stage-quote">{{ activePreviewText }}</p>
             </div>
 
             <div class="tts-stage-actions">
@@ -73,18 +63,61 @@
               </button>
             </div>
 
-            <p
-              v-if="previewErrorById[activeProvider.id]"
-              class="tts-stage-error"
-              role="alert"
-            >
-              {{ previewErrorById[activeProvider.id] }}
-            </p>
+            <div class="tts-stage-volume" :aria-label="t('朗读音量')">
+              <div class="tts-tuner-volume-head">
+                <span class="tts-control-label">
+                  <M3Shape name="puffy-diamond" tone="inherit" icon="volume_up" :icon-size="15" class="tts-shape-badge is-primary" />
+                  <span>{{ t('朗读音量') }}</span>
+                </span>
+                <span class="tts-value-pill tts-tabular">{{ volumePercent }}%</span>
+              </div>
+              <div class="tts-tuner-volume-bar">
+                <button
+                  type="button"
+                  class="tts-vol-step"
+                  :disabled="volumePercent <= 0"
+                  :aria-label="t('降低音量')"
+                  @click="setVolumePercent(volumePercent - 5)"
+                >−</button>
+                <MdRange
+                  class="tts-vol-range"
+                  :model-value="volumePercent"
+                  :min="0"
+                  :max="100"
+                  :step="5"
+                  show-value-indicator
+                  :value-label="`${volumePercent}%`"
+                  :aria-label="t('朗读音量')"
+                  :aria-value-text="`${volumePercent}%`"
+                  @update:model-value="val => setVolumePercent(Number(val))"
+                />
+                <button
+                  type="button"
+                  class="tts-vol-step"
+                  :disabled="volumePercent >= 100"
+                  :aria-label="t('提高音量')"
+                  @click="setVolumePercent(volumePercent + 5)"
+                >+</button>
+              </div>
+            </div>
+
           </article>
 
           <div class="tts-control-stack">
-            <!-- 右上卡：副色柔和 Bento（语速快捷入口 + 朗读音量调节） -->
-            <section class="tts-bento-card tts-tuner-card" :aria-label="t('声音与语速')">
+            <!-- 右上卡：Secondary 容器渐变（独立声波试听舞台） -->
+            <section class="tts-bento-card tts-wave-card" :aria-label="t('试听预览')">
+              <div
+                class="tts-waveform"
+                :class="{ 'is-active': isStageAudioPlaying }"
+                aria-hidden="true"
+              >
+                <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+              </div>
+              <p class="tts-stage-quote">{{ activePreviewText }}</p>
+            </section>
+
+            <!-- 右下卡：Tertiary 柔和渐变（当前语速入口 + 注音文本偏好） -->
+            <section class="tts-bento-card tts-utility-card" :aria-label="t('听书偏好')">
               <button
                 v-if="activeProvider"
                 type="button"
@@ -93,7 +126,7 @@
                 @click="openEditEditor(activeProvider)"
               >
                 <span class="tts-control-label">
-                  <M3Shape name="clover-4" tone="inherit" icon="speed" :icon-size="15" class="tts-shape-badge is-secondary" />
+                  <M3Shape name="clover-4" tone="inherit" icon="speed" :icon-size="15" class="tts-shape-badge is-tertiary" />
                   <span>{{ t('当前语速') }}</span>
                 </span>
                 <span class="tts-control-trailing">
@@ -102,47 +135,6 @@
                 </span>
               </button>
 
-              <div class="tts-tuner-volume">
-                <div class="tts-tuner-volume-head">
-                  <span class="tts-control-label">
-                    <M3Shape name="puffy-diamond" tone="inherit" icon="volume_up" :icon-size="15" class="tts-shape-badge is-secondary" />
-                    <span>{{ t('朗读音量') }}</span>
-                  </span>
-                  <span class="tts-value-pill tts-tabular">{{ volumePercent }}%</span>
-                </div>
-                <div class="tts-tuner-volume-bar">
-                  <button
-                    type="button"
-                    class="tts-vol-step"
-                    :disabled="volumePercent <= 0"
-                    :aria-label="t('降低音量')"
-                    @click="setVolumePercent(volumePercent - 5)"
-                  >−</button>
-                  <MdRange
-                    class="tts-vol-range"
-                    :model-value="volumePercent"
-                    :min="0"
-                    :max="100"
-                    :step="5"
-                    show-value-indicator
-                    :value-label="`${volumePercent}%`"
-                    :aria-label="t('朗读音量')"
-                    :aria-value-text="`${volumePercent}%`"
-                    @update:model-value="val => setVolumePercent(Number(val))"
-                  />
-                  <button
-                    type="button"
-                    class="tts-vol-step"
-                    :disabled="volumePercent >= 100"
-                    :aria-label="t('提高音量')"
-                    @click="setVolumePercent(volumePercent + 5)"
-                  >+</button>
-                </div>
-              </div>
-            </section>
-
-            <!-- 右下卡：第三色柔和 Bento（注音偏好开关 + 音频缓存清理） -->
-            <section class="tts-bento-card tts-utility-card" :aria-label="t('听书偏好')">
               <MdSwitch
                 class="tts-utility-switch"
                 :model-value="tts.settings.preferRubyText"
@@ -152,87 +144,11 @@
                   <b>{{ t('优先朗读注音文本') }}</b>
                 </span>
               </MdSwitch>
-
-              <MdSwitch
-                class="tts-utility-switch"
-                :model-value="tts.diskCacheEnabled"
-                @update:model-value="val => tts.setDiskCacheEnabled(Boolean(val))"
-              >
-                <span class="tts-switch-copy">
-                  <b>{{ t('启用音频磁盘缓存') }}</b>
-                </span>
-              </MdSwitch>
-
-              <div class="tts-utility-cache">
-                <div class="tts-utility-cache-meta">
-                  <span class="tts-control-label">
-                    <M3Shape name="arch" tone="inherit" icon="graphic_eq" :icon-size="15" class="tts-shape-badge is-tertiary" />
-                    <span>{{ t('临时缓存') }}</span>
-                  </span>
-                  <span class="tts-cache-size tts-tabular">{{ formattedTempCacheSize }}</span>
-                </div>
-                <button
-                  type="button"
-                  class="tts-cache-clear-btn"
-                  :disabled="tts.diskCacheStats.tempBytes <= 0"
-                  @click="tts.clearAudioCache('temp')"
-                >
-                  <MdIcon name="delete" :size="15" />
-                  <span>{{ t('清临时') }}</span>
-                </button>
-              </div>
-
-              <div class="tts-cache-limit-row" role="radiogroup" :aria-label="t('临时缓存上限')">
-                <button
-                  v-for="limitMb in TTS_TEMP_CACHE_LIMIT_OPTIONS"
-                  :key="limitMb"
-                  type="button"
-                  class="tts-cache-limit-chip tts-tabular"
-                  :class="{ 'is-active': tts.tempCacheLimitMb === limitMb }"
-                  role="radio"
-                  :aria-checked="tts.tempCacheLimitMb === limitMb"
-                  @click="tts.setTempCacheLimitMb(limitMb)"
-                >
-                  {{ limitMb >= 1024 ? `${limitMb / 1024} GB` : `${limitMb} MB` }}
-                </button>
-              </div>
-
-              <div v-if="tts.diskCacheStats.books.length > 0" class="tts-cache-books">
-                <div class="tts-cache-books-head">
-                  <span class="tts-cache-books-label">
-                    {{ t('已合成音频') }} · {{ formattedTotalCacheSize }}
-                  </span>
-                  <button
-                    type="button"
-                    class="tts-cache-all-clear"
-                    @click="tts.clearAudioCache('all')"
-                  >
-                    {{ t('全部清除') }}
-                  </button>
-                </div>
-                <div
-                  v-for="book in tts.diskCacheStats.books"
-                  :key="book.bookId"
-                  class="tts-cache-book-row"
-                >
-                  <span class="tts-cache-book-title">{{ book.bookTitle || book.bookId }}</span>
-                  <span v-if="book.pinned" class="tts-cache-pinned-badge">{{ t('有声书') }}</span>
-                  <span class="tts-cache-book-size tts-tabular">{{ formatCacheBytes(book.sizeBytes) }}</span>
-                  <button
-                    type="button"
-                    class="tts-cache-book-del"
-                    :aria-label="`${t('清除')} ${book.bookTitle || book.bookId}`"
-                    @click="tts.clearAudioCache('book', book.bookId)"
-                  >
-                    <MdIcon name="delete" :size="15" />
-                  </button>
-                </div>
-              </div>
             </section>
           </div>
         </section>
 
-        <!-- 语音提供商表面大卡容器 + Tonal 选中态子卡 -->
+        <!-- 语音提供商与本地离线模型合并大卡：同一 3 列网格去重展示 -->
         <section class="tts-surface-card tts-providers-card" :aria-label="t('语音提供商')">
           <div class="tts-surface-head">
             <h2 class="tts-surface-title">
@@ -240,18 +156,40 @@
               <span>{{ t('语音提供商') }}</span>
               <span class="tts-group-count tts-tabular">{{ tts.providers.length }}</span>
             </h2>
-            <button
-              type="button"
-              class="md-tonal-button tts-add-provider-btn"
-              :aria-label="t('添加 TTS 提供商')"
-              @click="openCreateEditor"
-            >
-              <MdIcon name="add" :size="18" />
-              <span>{{ t('添加') }}</span>
-            </button>
+            <div class="tts-surface-actions">
+              <button
+                v-if="tts.localTtsStatus?.supported"
+                type="button"
+                class="md-tonal-button tts-pack-action-btn"
+                aria-haspopup="dialog"
+                @click="openLocalMirrorDialog"
+              >
+                <MdIcon name="language" :size="16" />
+                <span>{{ t('下载镜像') }}</span>
+              </button>
+              <button
+                v-if="tts.localTtsStatus?.supported"
+                type="button"
+                class="md-tonal-button tts-pack-action-btn"
+                :disabled="Boolean(tts.localTtsInstallingId)"
+                @click="onImportLocalRuntimeOrModel"
+              >
+                <MdIcon name="upload_file" :size="16" />
+                <span>{{ t('导入离线包') }}</span>
+              </button>
+              <button
+                type="button"
+                class="md-filled-button tts-add-provider-btn"
+                :aria-label="t('添加 TTS 提供商')"
+                @click="openCreateEditor"
+              >
+                <MdIcon name="add" :size="18" />
+                <span>{{ t('添加') }}</span>
+              </button>
+            </div>
           </div>
 
-          <div class="tts-provider-list" role="radiogroup" :aria-label="t('语音提供商')">
+          <div class="tts-provider-list" :aria-label="t('语音提供商')">
             <article
               v-for="item in tts.providers"
               :key="item.id"
@@ -266,240 +204,147 @@
                   :aria-checked="isProviderSelected(item.id)"
                   @click="onSelectProvider(item.id)"
                 >
-                  <TtsProviderBadge :type="item.type" class="tts-provider-avatar" />
+                  <span class="tts-provider-avatar-wrap">
+                    <TtsProviderBadge :type="item.type" class="tts-provider-avatar" />
+                    <span
+                      class="tts-selected-badge"
+                      :class="{ 'is-checked': isProviderSelected(item.id) }"
+                      aria-hidden="true"
+                    >
+                      <M3Shape name="sunny" tone="inherit" icon="check" :icon-size="11" class="tts-selected-shape" />
+                    </span>
+                  </span>
                   <span class="tts-provider-copy">
                     <span class="tts-provider-title">{{ item.name }}</span>
                     <span class="tts-provider-sub">{{ providerSummary(item) }}</span>
                   </span>
-                  <span
-                    class="tts-selected-badge"
-                    :class="{ 'is-checked': isProviderSelected(item.id) }"
-                    aria-hidden="true"
-                  >
-                    <M3Shape name="sunny" tone="inherit" icon="check" :icon-size="14" class="tts-selected-shape" />
-                  </span>
                 </button>
-
-                <div class="tts-provider-menu-anchor">
-                  <MdIconButton
-                    type="button"
-                    class="tts-provider-more-btn"
-                    :class="{ 'is-selected-tone': isProviderSelected(item.id) }"
-                    :aria-label="t('提供商操作')"
-                    aria-haspopup="menu"
-                    :aria-expanded="openMenuId === item.id"
-                    @click="toggleProviderMenu(item.id)"
-                  >
-                    <MdIcon name="more_vert" :size="20" />
-                  </MdIconButton>
-
-                  <div
-                    v-if="openMenuId === item.id"
-                    class="md-menu tts-provider-menu"
-                    role="menu"
-                    :aria-label="t('提供商操作')"
-                  >
-                    <button type="button" class="md-menu-item" role="menuitem" @click="openEditEditor(item)">
-                      <MdIcon name="edit" :size="18" />
-                      <span>{{ t('编辑') }}</span>
-                    </button>
-                    <button type="button" class="md-menu-item" role="menuitem" @click="onDuplicateProvider(item.id)">
-                      <MdIcon name="content_copy" :size="18" />
-                      <span>{{ t('复制') }}</span>
-                    </button>
-                    <button
-                      type="button"
-                      class="md-menu-item is-danger"
-                      role="menuitem"
-                      :disabled="tts.providers.length <= 1"
-                      @click="requestDeleteProvider(item)"
-                    >
-                      <MdIcon name="delete" :size="18" />
-                      <span>{{ t('删除') }}</span>
-                    </button>
-                  </div>
-                </div>
               </div>
 
               <div class="tts-provider-foot">
-                <span class="tts-mode-chip">{{ providerModeTag(item) }}</span>
-                <span class="tts-speed-chip tts-tabular">{{ formatFactor(item.rate) }}×</span>
-              </div>
-            </article>
-          </div>
-        </section>
+                <span class="tts-mode-chip tts-tabular">{{ providerFooterTag(item) }}</span>
+                <div class="tts-provider-foot-end">
+                  <span class="tts-speed-chip tts-tabular">{{ formatFactor(item.rate) }}×</span>
+                  <div class="tts-provider-menu-anchor">
+                    <MdIconButton
+                      type="button"
+                      class="tts-provider-more-btn"
+                      :class="{ 'is-selected-tone': isProviderSelected(item.id) }"
+                      :aria-label="t('提供商操作')"
+                      aria-haspopup="menu"
+                      :aria-expanded="openMenuId === item.id"
+                      @click="toggleProviderMenu(item.id)"
+                    >
+                      <MdIcon name="more_vert" :size="18" />
+                    </MdIconButton>
 
-        <!-- 本地离线模型：桌面端 Kokoro / Qwen3-TTS 按需下载与校验 -->
-        <section
-          v-if="tts.localTtsStatus?.supported"
-          class="tts-surface-card tts-local-models-card"
-          :aria-label="t('本地离线模型')"
-        >
-          <div class="tts-surface-head">
-            <h2 class="tts-surface-title">
-              <M3Shape name="puffy-diamond" tone="primary" icon="download" :icon-size="16" class="tts-surface-badge" />
-              <span>{{ t('本地离线模型') }}</span>
-              <span class="tts-group-count tts-tabular">{{ localInstalledCount }} / {{ localModelItems.length }}</span>
-            </h2>
-            <div class="tts-surface-actions">
-              <button
-                type="button"
-                class="md-tonal-button tts-pack-action-btn"
-                :aria-expanded="localMirrorOpen"
-                @click="localMirrorOpen = !localMirrorOpen"
-              >
-                <MdIcon name="language" :size="16" />
-                <span>{{ t('下载镜像') }}</span>
-              </button>
-              <button
-                type="button"
-                class="md-tonal-button tts-pack-action-btn"
-                :disabled="Boolean(tts.localTtsInstallingId)"
-                @click="onImportLocalRuntimeOrModel"
-              >
-                <MdIcon name="upload_file" :size="16" />
-                <span>{{ t('导入离线包') }}</span>
-              </button>
-            </div>
-          </div>
-
-          <div v-if="localMirrorOpen" class="tts-local-mirror-panel">
-            <div class="tts-local-mirror-row">
-              <input
-                v-model="localMirrorDraft"
-                type="url"
-                class="tts-local-mirror-input"
-                :placeholder="t('GitHub 镜像前缀（可选 HTTPS，留空直连）')"
-                :aria-label="t('GitHub 镜像')"
-                autocomplete="off"
-                @keydown.enter.prevent="onSaveLocalMirror"
-              />
-            </div>
-            <div class="tts-local-mirror-row">
-              <input
-                v-model="localHfMirrorDraft"
-                type="url"
-                class="tts-local-mirror-input"
-                :placeholder="t('HF 镜像前缀（如 https://hf-mirror.com，留空直连）')"
-                :aria-label="t('Hugging Face 镜像')"
-                autocomplete="off"
-                @keydown.enter.prevent="onSaveLocalMirror"
-              />
-              <button
-                type="button"
-                class="md-tonal-button tts-local-action-btn"
-                @click="onSaveLocalMirror"
-              >
-                <span>{{ t('保存') }}</span>
-              </button>
-              <button
-                v-if="tts.localTtsMirrorUrl || tts.localTtsHfMirrorUrl"
-                type="button"
-                class="md-text-button tts-local-action-btn"
-                @click="onClearLocalMirror"
-              >
-                <span>{{ t('恢复官方') }}</span>
-              </button>
-            </div>
-          </div>
-
-          <p v-if="localMirrorError || tts.localTtsError" class="tts-stage-error tts-pack-error" role="alert">
-            {{ localMirrorError || tts.localTtsError }}
-          </p>
-
-          <div class="tts-local-model-list">
-            <article
-              v-for="item in localModelItems"
-              :key="item.id"
-              class="tts-local-model-card"
-              :class="{ 'is-selected': isLocalModelActive(item.id) }"
-            >
-              <div class="tts-local-model-row">
-                <div class="tts-local-model-main">
-                  <TtsProviderBadge
-                    :type="item.providerType"
-                    size="sm"
-                    class="tts-local-model-badge"
-                    :selected="isLocalModelActive(item.id)"
-                  />
-                  <div class="tts-local-model-info">
-                    <div class="tts-local-model-title-line">
-                      <span class="tts-provider-title">{{ t(item.label) }}</span>
-                      <span
-                        class="tts-mode-chip tts-local-status-chip"
-                        :class="{ 'is-installed': item.installed }"
+                    <div
+                      v-if="openMenuId === item.id"
+                      class="md-menu tts-provider-menu"
+                      role="menu"
+                      :aria-label="t('提供商操作')"
+                    >
+                      <button type="button" class="md-menu-item" role="menuitem" @click="openEditEditor(item)">
+                        <MdIcon name="edit" :size="18" />
+                        <span>{{ t('编辑') }}</span>
+                      </button>
+                      <button type="button" class="md-menu-item" role="menuitem" @click="onDuplicateProvider(item.id)">
+                        <MdIcon name="content_copy" :size="18" />
+                        <span>{{ t('复制') }}</span>
+                      </button>
+                      <button
+                        v-if="findLocalModelForProvider(item)?.installed"
+                        type="button"
+                        class="md-menu-item is-danger"
+                        role="menuitem"
+                        @click="requestUninstallLocalModel(item)"
                       >
-                        {{ item.installed ? t('已安装') : t(item.tierLabel) }}
-                      </span>
-                    </div>
-                    <p class="tts-local-model-sub">
-                      <span>{{ t(item.sub) }}</span>
-                      <span class="tts-local-model-dot" aria-hidden="true">·</span>
-                      <span class="tts-tabular tts-local-model-size">{{ item.sizeLabel }}</span>
-                    </p>
-                    <div class="tts-local-model-tags">
-                      <span v-for="tag in item.tags" :key="tag" class="tts-mode-chip">{{ t(tag) }}</span>
-                      <span v-if="item.hardwareNote" class="tts-mode-chip">{{ t(item.hardwareNote) }}</span>
+                        <MdIcon name="delete_forever" :size="18" />
+                        <span>{{ t('卸载模型') }}</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="md-menu-item is-danger"
+                        role="menuitem"
+                        :disabled="tts.providers.length <= 1"
+                        @click="requestDeleteProvider(item)"
+                      >
+                        <MdIcon name="delete" :size="18" />
+                        <span>{{ t('删除') }}</span>
+                      </button>
                     </div>
                   </div>
                 </div>
+              </div>
+            </article>
+
+            <!-- 未安装的本地离线模型占位卡：下载完成后自动转为上方常规提供商卡 -->
+            <article
+              v-for="model in uninstalledLocalModels"
+              :key="`local-model-${model.id}`"
+              class="tts-local-model-card is-uninstalled"
+              :class="{ 'is-downloading': tts.localTtsInstallingId === model.id }"
+            >
+              <div class="tts-local-model-head">
+                <TtsProviderBadge
+                  :type="model.providerType"
+                  class="tts-provider-avatar"
+                />
+                <div class="tts-local-model-info">
+                  <span class="tts-provider-title">{{ t(model.label) }}</span>
+                  <p class="tts-local-model-sub">{{ t(model.sub) }}</p>
+                </div>
+              </div>
+
+              <div class="tts-local-model-foot">
+                <div class="tts-local-foot-slot">
+                  <Transition name="tts-foot-swap" mode="out-in">
+                    <div
+                      v-if="tts.localTtsInstallingId === model.id"
+                      key="progress"
+                      class="tts-local-progress"
+                    >
+                      <div class="tts-local-progress-track">
+                        <span
+                          class="tts-local-progress-fill"
+                          :style="{ width: `${localProgressPercent}%` }"
+                        ></span>
+                      </div>
+                      <span class="tts-local-progress-text tts-tabular">{{ localProgressLabel || '0%' }}</span>
+                    </div>
+                    <span
+                      v-else
+                      key="size"
+                      class="tts-mode-chip tts-tabular tts-local-model-size"
+                    >{{ model.sizeLabel }}</span>
+                  </Transition>
+                </div>
 
                 <div class="tts-local-model-actions">
-                  <template v-if="!item.supported">
-                    <span class="tts-mode-chip">{{ t('当前架构暂不支持') }}</span>
-                  </template>
-                  <template v-else-if="tts.localTtsInstallingId === item.id">
+                  <Transition name="tts-foot-swap" mode="out-in">
+                    <span v-if="!model.supported" key="unsupported" class="tts-mode-chip">{{ t('当前架构暂不支持') }}</span>
                     <button
+                      v-else-if="tts.localTtsInstallingId === model.id"
+                      key="cancel"
                       type="button"
                       class="md-tonal-button tts-local-action-btn"
-                      @click="tts.cancelLocalModelInstall(item.id)"
+                      @click="tts.cancelLocalModelInstall(model.id)"
                     >
                       <span>{{ t('取消') }}</span>
                     </button>
-                  </template>
-                  <template v-else-if="item.installed">
                     <button
-                      type="button"
-                      class="md-tonal-button tts-local-action-btn"
-                      :disabled="isLocalModelActive(item.id)"
-                      @click="tts.activateLocalModel(item.id)"
-                    >
-                      <MdStableLabel
-                        :label="isLocalModelActive(item.id) ? t('使用中') : t('设为当前')"
-                        :candidates="[t('使用中'), t('设为当前')]"
-                      />
-                    </button>
-                    <MdIconButton
-                      type="button"
-                      class="tts-pack-icon-btn"
-                      :aria-label="t('卸载模型')"
-                      @click="tts.uninstallLocalModel(item.id)"
-                    >
-                      <MdIcon name="delete" :size="17" />
-                    </MdIconButton>
-                  </template>
-                  <template v-else>
-                    <button
+                      v-else
+                      key="install"
                       type="button"
                       class="md-tonal-button tts-local-action-btn"
                       :disabled="Boolean(tts.localTtsInstallingId)"
-                      @click="tts.installLocalModel(item.id)"
+                      @click="tts.installLocalModel(model.id)"
                     >
                       <MdIcon name="download" :size="16" />
                       <span>{{ t('下载安装') }}</span>
                     </button>
-                  </template>
+                  </Transition>
                 </div>
-              </div>
-
-              <div v-if="tts.localTtsInstallingId === item.id && tts.localTtsProgress" class="tts-local-progress">
-                <div class="tts-local-progress-track">
-                  <span
-                    class="tts-local-progress-fill"
-                    :style="{ width: `${localProgressPercent}%` }"
-                  ></span>
-                </div>
-                <span class="tts-local-progress-text tts-tabular">{{ localProgressLabel }}</span>
               </div>
             </article>
           </div>
@@ -540,10 +385,6 @@
               </button>
             </div>
           </div>
-
-          <p v-if="packActionError" class="tts-stage-error tts-pack-error" role="alert">
-            {{ packActionError }}
-          </p>
 
           <div v-if="tts.voicePacks.length > 0" class="tts-voice-pack-list" role="radiogroup" :aria-label="t('角色音色')">
             <article
@@ -633,6 +474,97 @@
           </div>
         </section>
 
+        <!-- 音频缓存管理表面大卡 -->
+        <section class="tts-surface-card tts-cache-card" :aria-label="t('音频缓存')">
+          <div class="tts-surface-head tts-cache-head">
+            <h2 class="tts-surface-title">
+              <M3Shape name="arch" tone="tertiary" icon="graphic_eq" :icon-size="16" class="tts-surface-badge" />
+              <span>{{ t('音频缓存') }}</span>
+              <span class="tts-group-count tts-tabular">{{ formattedTotalCacheSize }}</span>
+            </h2>
+            <MdSwitch
+              class="tts-cache-master-switch"
+              :model-value="tts.diskCacheEnabled"
+              @update:model-value="val => tts.setDiskCacheEnabled(Boolean(val))"
+            >
+              <span class="tts-cache-master-label">{{ t('启用音频磁盘缓存') }}</span>
+            </MdSwitch>
+          </div>
+
+          <div class="tts-cache-controls">
+            <div class="tts-cache-panel tts-cache-temp-panel">
+              <div class="tts-cache-panel-copy">
+                <span class="tts-cache-panel-title">{{ t('临时缓存') }}</span>
+                <span class="tts-cache-size tts-tabular">{{ formattedTempCacheSize }}</span>
+              </div>
+              <button
+                type="button"
+                class="tts-cache-clear-btn"
+                :disabled="tts.diskCacheStats.tempBytes <= 0"
+                @click="tts.clearAudioCache('temp')"
+              >
+                <MdIcon name="delete" :size="15" />
+                <span>{{ t('清临时') }}</span>
+              </button>
+            </div>
+
+            <div class="tts-cache-panel tts-cache-limit-panel">
+              <span class="tts-cache-panel-title">{{ t('临时缓存上限') }}</span>
+              <div class="tts-cache-limit-row" role="radiogroup" :aria-label="t('临时缓存上限')">
+                <button
+                  v-for="limitMb in TTS_TEMP_CACHE_LIMIT_OPTIONS"
+                  :key="limitMb"
+                  type="button"
+                  class="tts-cache-limit-chip tts-tabular"
+                  :class="{ 'is-active': tts.tempCacheLimitMb === limitMb }"
+                  role="radio"
+                  :aria-checked="tts.tempCacheLimitMb === limitMb"
+                  @click="tts.setTempCacheLimitMb(limitMb)"
+                >
+                  {{ limitMb >= 1024 ? `${limitMb / 1024} GB` : `${limitMb} MB` }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="audiobookCacheBooks.length > 0" class="tts-cache-books">
+            <div class="tts-cache-books-head">
+              <span class="tts-cache-books-label">
+                <span>{{ t('有声书') }}</span>
+                <span class="tts-group-count tts-tabular">{{ audiobookCacheBooks.length }}</span>
+                <span class="tts-cache-group-size tts-tabular">{{ formattedAudiobookCacheSize }}</span>
+              </span>
+              <button
+                type="button"
+                class="tts-cache-all-clear"
+                @click="confirmClearAllCacheOpen = true"
+              >
+                {{ t('全部清除') }}
+              </button>
+            </div>
+
+            <MdList :aria-label="t('有声书')" max-height="min(260px, 38dvh)">
+              <MdListItem
+                v-for="book in audiobookCacheBooks"
+                :key="book.bookId"
+                :title="book.bookTitle || book.bookId"
+              >
+                <template #trailing>
+                  <span class="tts-cache-book-size tts-tabular">{{ formatCacheBytes(book.sizeBytes) }}</span>
+                  <button
+                    type="button"
+                    class="tts-cache-book-del"
+                    :aria-label="`${t('清除')} ${book.bookTitle || book.bookId}`"
+                    @click="tts.clearAudioCache('book', book.bookId)"
+                  >
+                    <MdIcon name="delete" :size="15" />
+                  </button>
+                </template>
+              </MdListItem>
+            </MdList>
+          </div>
+        </section>
+
       </div>
 
       <TtsProviderEditorSheet
@@ -653,6 +585,80 @@
         @close="pendingDelete = null"
         @cancel="pendingDelete = null"
         @confirm="confirmDeleteProvider"
+      />
+
+      <SystemDialog
+        :open="Boolean(pendingUninstallModel)"
+        role="alertdialog"
+        icon="delete_forever"
+        tone="danger"
+        :title="t('卸载本地模型')"
+        :subtitle="pendingUninstallModel ? t('将从磁盘移除「{0}」（{1}），之后可重新下载。', { 0: pendingUninstallModel.label, 1: pendingUninstallModel.sizeLabel }) : ''"
+        :cancel-label="t('取消')"
+        :confirm-label="t('卸载')"
+        @close="pendingUninstallModel = null"
+        @cancel="pendingUninstallModel = null"
+        @confirm="confirmUninstallLocalModel"
+      />
+
+      <SystemDialog
+        :open="localMirrorOpen"
+        icon="language"
+        :title="t('下载镜像')"
+        :subtitle="t('可选填写 HTTPS 镜像前缀，留空则直连官方源。')"
+        :cancel-label="t('取消')"
+        :confirm-label="t('保存')"
+        @close="closeLocalMirrorDialog"
+        @cancel="closeLocalMirrorDialog"
+        @confirm="onSaveLocalMirror"
+      >
+        <div class="tts-local-mirror-form">
+          <label class="tts-local-mirror-field">
+            <span class="tts-local-mirror-label">{{ t('GitHub 镜像') }}</span>
+            <input
+              v-model="localMirrorDraft"
+              type="url"
+              class="tts-local-mirror-input"
+              :placeholder="t('可选 HTTPS 镜像前缀，留空直连')"
+              autocomplete="off"
+              @keydown.enter.prevent="onSaveLocalMirror"
+            />
+          </label>
+          <label class="tts-local-mirror-field">
+            <span class="tts-local-mirror-label">{{ t('Hugging Face 镜像') }}</span>
+            <input
+              v-model="localHfMirrorDraft"
+              type="url"
+              class="tts-local-mirror-input"
+              :placeholder="t('如 https://hf-mirror.com，留空直连')"
+              autocomplete="off"
+              @keydown.enter.prevent="onSaveLocalMirror"
+            />
+          </label>
+        </div>
+        <template v-if="hasLocalMirrorConfigOrDraft" #footer-start>
+          <button
+            type="button"
+            class="md-text-button tts-mirror-reset-btn"
+            @click="onClearLocalMirror"
+          >
+            <span>{{ t('恢复官方') }}</span>
+          </button>
+        </template>
+      </SystemDialog>
+
+      <SystemDialog
+        :open="confirmClearAllCacheOpen"
+        role="alertdialog"
+        icon="delete"
+        tone="danger"
+        :title="t('清除全部已合成音频')"
+        :subtitle="t('将同时删除所有有声书与临时缓存音频，此操作无法撤销。')"
+        :cancel-label="t('取消')"
+        :confirm-label="t('全部清除')"
+        @close="confirmClearAllCacheOpen = false"
+        @cancel="confirmClearAllCacheOpen = false"
+        @confirm="confirmClearAllAudioCache"
       />
     </template>
 
@@ -680,10 +686,6 @@
           <span>{{ t('导入音色包') }}</span>
         </button>
       </div>
-
-      <p v-if="packActionError" class="tts-error-box tts-drawer-pack-error" role="alert">
-        {{ packActionError }}
-      </p>
 
       <div v-if="tts.voicePacks.length > 0" class="md-mobile-sheet-card" role="radiogroup" :aria-label="t('角色音色')">
         <div
@@ -989,8 +991,9 @@
    暴露 primaryAction / runPrimaryAction / focusInitial 以符合双端浮层约定。
    ========================================================================== */
 
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useI18n } from '../composables/useI18n.ts';
+import { toast } from '../services/toast.ts';
 import { formatTtsError } from '../services/ttsEngines.ts';
 import {
   getDefaultPreviewText,
@@ -1018,6 +1021,8 @@ import MdIconButton from './MdIconButton.vue';
 import MdRange from './MdRange.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdSliderField from './MdSliderField.vue';
+import MdList from './MdList.vue';
+import MdListItem from './MdListItem.vue';
 import MdStableLabel from './MdStableLabel.vue';
 import MdSwitch from './MdSwitch.vue';
 import SystemDialog from './SystemDialog.vue';
@@ -1052,7 +1057,6 @@ const openMenuId = ref<string | null>(null);
 const editorOpen = ref(false);
 const editingProvider = shallowRef<TtsProvider | null>(null);
 const pendingDelete = shallowRef<TtsProvider | null>(null);
-const previewErrorById = reactive<Record<string, string>>({});
 const packImportError = ref('');
 const drawerScrubbing = ref(false);
 const drawerScrubIndex = ref(0);
@@ -1146,6 +1150,19 @@ const activePreviewText = computed(() => {
 });
 
 const packActionError = computed(() => packImportError.value || tts.voicePacksError);
+
+watch(
+  () => tts.localTtsError,
+  (msg) => {
+    if (msg) toast.error(msg, { id: 'tts-local-model-error' });
+    else toast.dismiss('tts-local-model-error');
+  }
+);
+
+watch(packActionError, (msg) => {
+  if (msg) toast.error(msg, { id: 'tts-voice-pack-error' });
+  else toast.dismiss('tts-voice-pack-error');
+});
 
 const activeVoicePackLabel = computed(() => {
   const pack = tts.activeVoicePack;
@@ -1310,6 +1327,17 @@ function formatCacheBytes(rawBytes: number): string {
 const formattedTempCacheSize = computed(() => formatCacheBytes(tts.diskCacheStats.tempBytes));
 const formattedTotalCacheSize = computed(() => formatCacheBytes(tts.diskCacheStats.totalBytes || tts.audioCacheBytes));
 
+const confirmClearAllCacheOpen = ref(false);
+const audiobookCacheBooks = computed(() => tts.diskCacheStats.books.filter(book => book.pinned));
+const formattedAudiobookCacheSize = computed(() => formatCacheBytes(
+  audiobookCacheBooks.value.reduce((sum, book) => sum + (book.sizeBytes || 0), 0)
+));
+
+function confirmClearAllAudioCache() {
+  confirmClearAllCacheOpen.value = false;
+  void tts.clearAudioCache('all');
+}
+
 const drawerAudiobookBadge = computed(() => {
   const job = tts.audiobookJob;
   if (!job || !reader.currentBook || job.bookId !== reader.currentBook.id) return '';
@@ -1399,11 +1427,18 @@ async function runProviderTest(item: TtsProvider) {
     await tts.stopPreview();
     return;
   }
-  delete previewErrorById[item.id];
+  toast.dismiss('tts-stage-preview-error');
   try {
     await tts.previewProvider(item);
   } catch (err) {
-    previewErrorById[item.id] = formatTtsError(err);
+    const msg = formatTtsError(err);
+    const needsConfig = /HTTP\s*(401|403|404)\b/i.test(msg);
+    toast.error(msg, {
+      id: 'tts-stage-preview-error',
+      action: needsConfig
+        ? { label: t('配置'), onClick: () => openEditEditor(item) }
+        : undefined
+    });
   }
 }
 
@@ -1444,7 +1479,12 @@ function onDocumentKeydown(event: KeyboardEvent) {
 const localMirrorOpen = ref(false);
 const localMirrorDraft = ref('');
 const localHfMirrorDraft = ref('');
-const localMirrorError = ref('');
+const hasLocalMirrorConfigOrDraft = computed(() => Boolean(
+  tts.localTtsMirrorUrl
+  || tts.localTtsHfMirrorUrl
+  || localMirrorDraft.value.trim()
+  || localHfMirrorDraft.value.trim()
+));
 
 function formatLocalModelSize(bytes: number): string {
   const mib = bytes / (1024 * 1024);
@@ -1473,7 +1513,49 @@ const localModelItems = computed(() => {
   });
 });
 
-const localInstalledCount = computed(() => localModelItems.value.filter(item => item.installed).length);
+const localModelById = computed(() => new Map(localModelItems.value.map(item => [item.id, item])));
+
+const uninstalledLocalModels = computed(() => {
+  if (!tts.localTtsStatus?.supported) return [];
+  return localModelItems.value.filter(item => !item.installed);
+});
+
+function findLocalModelForProvider(item: TtsProvider) {
+  if (!tts.localTtsStatus?.supported) return null;
+  const meta = LOCAL_TTS_MODEL_CATALOG.find(m => m.providerType === item.type && m.id === item.model);
+  if (!meta) return null;
+  return localModelById.value.get(meta.id) ?? null;
+}
+
+function providerFooterTag(item: TtsProvider): string {
+  const localModel = findLocalModelForProvider(item);
+  if (localModel) {
+    return localModel.installed
+      ? `${t('本地')} · ${localModel.sizeLabel}`
+      : `${t('本地')} · ${t('未下载')}`;
+  }
+  return providerModeTag(item);
+}
+
+const pendingUninstallModel = ref<{ id: LocalTtsModelId; label: string; sizeLabel: string } | null>(null);
+
+function requestUninstallLocalModel(item: TtsProvider) {
+  openMenuId.value = null;
+  const localModel = findLocalModelForProvider(item);
+  if (!localModel || !localModel.installed) return;
+  pendingUninstallModel.value = {
+    id: localModel.id,
+    label: t(localModel.label),
+    sizeLabel: localModel.sizeLabel
+  };
+}
+
+async function confirmUninstallLocalModel() {
+  const target = pendingUninstallModel.value;
+  pendingUninstallModel.value = null;
+  if (!target) return;
+  await tts.uninstallLocalModel(target.id);
+}
 
 const localProgressPercent = computed(() => {
   const frac = tts.localTtsProgress?.fraction;
@@ -1493,27 +1575,36 @@ const localProgressLabel = computed(() => {
   return `${localProgressPercent.value}%`;
 });
 
-function isLocalModelActive(modelId: LocalTtsModelId): boolean {
-  const meta = LOCAL_TTS_MODEL_CATALOG.find(item => item.id === modelId);
-  if (!meta) return false;
-  return tts.activeProvider?.type === meta.providerType && tts.activeProvider.model === modelId;
+function openLocalMirrorDialog() {
+  toast.dismiss('tts-local-mirror-error');
+  localMirrorDraft.value = tts.localTtsMirrorUrl;
+  localHfMirrorDraft.value = tts.localTtsHfMirrorUrl;
+  localMirrorOpen.value = true;
+}
+
+function closeLocalMirrorDialog() {
+  toast.dismiss('tts-local-mirror-error');
+  localMirrorDraft.value = tts.localTtsMirrorUrl;
+  localHfMirrorDraft.value = tts.localTtsHfMirrorUrl;
+  localMirrorOpen.value = false;
 }
 
 function onSaveLocalMirror() {
-  localMirrorError.value = '';
+  toast.dismiss('tts-local-mirror-error');
   try {
     localMirrorDraft.value = tts.setLocalTtsMirrorUrl(localMirrorDraft.value);
     localHfMirrorDraft.value = tts.setLocalTtsHfMirrorUrl(localHfMirrorDraft.value);
     localMirrorOpen.value = false;
   } catch (err) {
-    localMirrorError.value = formatTtsError(err);
+    toast.error(formatTtsError(err), { id: 'tts-local-mirror-error' });
   }
 }
 
 function onClearLocalMirror() {
-  localMirrorError.value = '';
+  toast.dismiss('tts-local-mirror-error');
   localMirrorDraft.value = tts.setLocalTtsMirrorUrl('');
   localHfMirrorDraft.value = tts.setLocalTtsHfMirrorUrl('');
+  localMirrorOpen.value = false;
 }
 
 async function onImportLocalRuntimeOrModel() {
@@ -1564,10 +1655,10 @@ defineExpose({
   color: var(--md-on-surface);
 }
 
-/* 顶部音频控制台：左高右叠 */
+/* 顶部非对称 Expressive Bento 主控台：左大卡（Primary 主控+音量） · 右叠双卡（Secondary 声波 / Tertiary 偏好） */
 .tts-studio-deck {
   display: grid;
-  grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   gap: 14px;
   align-items: stretch;
 }
@@ -1581,7 +1672,7 @@ defineExpose({
   flex-direction: column;
   justify-content: space-between;
   gap: 16px;
-  padding: 20px 22px;
+  padding: 22px 24px;
   border-radius: 24px;
   background: linear-gradient(
     180deg,
@@ -1589,6 +1680,16 @@ defineExpose({
     color-mix(in oklab, var(--md-primary-container) 88%, var(--md-surface)) 100%
   );
   color: var(--md-on-primary-container);
+}
+
+.tts-stage-volume {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 13px;
+  border-radius: 16px;
+  background: color-mix(in oklab, var(--md-surface) 64%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-primary) 12%, transparent);
 }
 
 .tts-stage-watermark {
@@ -1669,9 +1770,11 @@ defineExpose({
 
 .tts-wave-stage {
   display: flex;
+  min-height: 108px;
   flex-direction: column;
-  gap: 12px;
-  padding: 15px 16px 14px;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 20px 20px 18px;
   border-radius: 16px;
   background: color-mix(in oklab, var(--md-surface) 64%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-primary) 12%, transparent);
@@ -1839,7 +1942,7 @@ defineExpose({
   overflow-wrap: anywhere;
 }
 
-/* 右侧叠放多色阶 Expressive Bento 控制卡 */
+/* 右侧叠放双卡：声波试听（Secondary） + 快捷偏好（Tertiary） */
 .tts-control-stack {
   display: flex;
   min-width: 0;
@@ -1848,15 +1951,19 @@ defineExpose({
 }
 
 .tts-bento-card {
-  border-radius: 22px;
+  border-radius: 24px;
   overflow: hidden;
 }
 
-.tts-tuner-card {
+.tts-wave-card {
   display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 112px;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  justify-content: center;
+  gap: 14px;
+  padding: 18px 20px;
   background: linear-gradient(
     180deg,
     color-mix(in oklab, var(--md-secondary-container) 72%, var(--md-surface)) 0%,
@@ -1865,13 +1972,28 @@ defineExpose({
   color: var(--md-on-secondary-container);
 }
 
+.tts-wave-card .tts-waveform i {
+  background: color-mix(in oklab, var(--md-secondary) 48%, transparent);
+}
+
+.tts-wave-card .tts-waveform.is-active i {
+  background: var(--md-secondary);
+}
+
+.tts-wave-card .tts-stage-quote {
+  color: color-mix(in oklab, var(--md-on-secondary-container) 84%, transparent);
+  font-size: 13.5px;
+  line-height: 1.55;
+  -webkit-line-clamp: 3;
+}
+
 .tts-utility-card {
-  flex: 1;
   display: flex;
+  min-width: 0;
   flex-direction: column;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px;
+  gap: 6px;
+  padding: 14px 16px;
   background: linear-gradient(
     180deg,
     color-mix(in oklab, var(--md-tertiary-container) 46%, var(--md-surface)) 0%,
@@ -1899,6 +2021,14 @@ defineExpose({
 
 .tts-shape-badge.is-secondary {
   color: color-mix(in oklab, var(--md-on-secondary-container) 13%, transparent);
+}
+
+.tts-shape-badge.is-primary {
+  color: color-mix(in oklab, var(--md-on-primary-container) 13%, transparent);
+}
+
+.tts-shape-badge.is-primary :deep(.md3-icon) {
+  color: var(--md-on-primary-container);
 }
 
 .tts-shape-badge.is-secondary :deep(.md3-icon) {
@@ -1934,7 +2064,7 @@ defineExpose({
   padding: 0 10px;
   border-radius: 999px;
   background: color-mix(in oklab, var(--md-surface) 66%, transparent);
-  color: var(--md-on-secondary-container);
+  color: inherit;
   font-size: 12px;
   font-weight: 700;
 }
@@ -1958,19 +2088,9 @@ defineExpose({
 }
 
 .tts-tuner-speed-row:focus-visible {
-  outline: 2px solid var(--md-primary);
+  outline: 2px solid var(--md-on-tertiary-container);
   outline-offset: -2px;
   border-radius: 14px;
-}
-
-.tts-tuner-volume {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px 13px;
-  border-radius: 16px;
-  background: color-mix(in oklab, var(--md-surface) 64%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-secondary) 12%, transparent);
 }
 
 .tts-tuner-volume-head {
@@ -1997,8 +2117,8 @@ defineExpose({
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: color-mix(in oklab, var(--md-on-secondary-container) 11%, transparent);
-  color: var(--md-on-secondary-container);
+  background: color-mix(in oklab, var(--md-on-primary-container) 11%, transparent);
+  color: var(--md-on-primary-container);
   font-size: 15px;
   font-weight: 600;
   line-height: 1;
@@ -2012,7 +2132,7 @@ defineExpose({
 }
 
 .tts-vol-step:focus-visible {
-  outline: 2px solid var(--md-on-secondary-container);
+  outline: 2px solid var(--md-on-primary-container);
   outline-offset: 2px;
 }
 
@@ -2022,33 +2142,79 @@ defineExpose({
 }
 
 .tts-utility-switch {
-  padding: 10px 10px;
+  padding: 8px 10px;
   color: var(--md-on-tertiary-container);
 }
 
-.tts-utility-cache {
+/* 底部独立表面大卡：音频缓存管理 */
+.tts-cache-card {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 11px 14px;
-  border-radius: 16px;
-  background: color-mix(in oklab, var(--md-surface) 64%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-tertiary) 12%, transparent);
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px 20px;
 }
 
-.tts-utility-cache-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
+.tts-cache-head {
+  margin-bottom: 0;
   flex-wrap: wrap;
 }
 
-.tts-cache-size {
-  color: color-mix(in oklab, var(--md-on-tertiary-container) 74%, transparent);
-  font-size: 12.5px;
+.tts-cache-master-switch {
+  flex: none;
+  width: auto;
+  gap: 10px;
+  padding: 0;
+  color: var(--md-on-surface-variant);
+}
+
+.tts-cache-master-label {
+  font-size: 13px;
   font-weight: 600;
+}
+
+.tts-cache-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.tts-cache-panel {
+  display: flex;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--md-surface-low);
+}
+
+.tts-cache-temp-panel {
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tts-cache-panel-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tts-cache-limit-panel {
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+}
+
+.tts-cache-panel-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--md-on-surface-variant);
+}
+
+.tts-cache-size {
+  color: var(--md-on-surface);
+  font-size: 15px;
+  font-weight: 700;
 }
 
 .tts-cache-clear-btn {
@@ -2056,11 +2222,11 @@ defineExpose({
   flex: none;
   align-items: center;
   gap: 4px;
-  height: 30px;
-  padding: 0 12px;
+  height: 32px;
+  padding: 0 13px;
   border: 0;
   border-radius: 999px;
-  background: color-mix(in oklab, var(--md-on-tertiary-container) 12%, transparent);
+  background: color-mix(in oklab, var(--md-tertiary-container) 78%, var(--md-surface));
   color: var(--md-on-tertiary-container);
   font-size: 12px;
   font-weight: 600;
@@ -2074,7 +2240,7 @@ defineExpose({
 }
 
 .tts-cache-clear-btn:focus-visible {
-  outline: 2px solid var(--md-on-tertiary-container);
+  outline: 2px solid var(--md-primary);
   outline-offset: 2px;
 }
 
@@ -2089,8 +2255,8 @@ defineExpose({
   padding: 0 11px;
   border: 0;
   border-radius: 999px;
-  background: color-mix(in oklab, var(--md-surface) 56%, transparent);
-  color: color-mix(in oklab, var(--md-on-tertiary-container) 82%, transparent);
+  background: var(--md-surface-high);
+  color: var(--md-on-surface-variant);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
@@ -2103,16 +2269,15 @@ defineExpose({
 }
 
 .tts-cache-limit-chip:focus-visible {
-  outline: 2px solid var(--md-on-tertiary-container);
+  outline: 2px solid var(--md-primary);
   outline-offset: 2px;
 }
 
 .tts-cache-books {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-top: 4px;
-  border-top: 1px solid color-mix(in oklab, var(--md-on-tertiary-container) 12%, transparent);
+  gap: 8px;
+  padding-top: 2px;
 }
 
 .tts-cache-books-head {
@@ -2123,64 +2288,43 @@ defineExpose({
 }
 
 .tts-cache-books-label {
-  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: color-mix(in oklab, var(--md-on-tertiary-container) 78%, transparent);
+  color: var(--md-on-surface-variant);
 }
 
 .tts-cache-all-clear {
   border: 0;
-  padding: 2px 8px;
+  padding: 4px 10px;
   border-radius: 999px;
   background: transparent;
-  color: var(--md-on-tertiary-container);
-  font-size: 11.5px;
+  color: var(--md-on-surface-variant);
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
 }
 
 .tts-cache-all-clear:focus-visible {
-  outline: 2px solid var(--md-on-tertiary-container);
+  outline: 2px solid var(--md-primary);
   outline-offset: 2px;
 }
 
-.tts-cache-book-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 6px 8px;
-  border-radius: 12px;
-  background: color-mix(in oklab, var(--md-surface) 48%, transparent);
-}
-
-.tts-cache-book-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
+.tts-cache-group-size {
+  font-size: 11.5px;
   font-weight: 500;
-  color: var(--md-on-tertiary-container);
-}
-
-.tts-cache-pinned-badge {
-  flex: none;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--md-tertiary) 20%, transparent);
-  color: var(--md-on-tertiary-container);
-  font-size: 10.5px;
-  font-weight: 700;
-  line-height: 1.4;
+  color: var(--md-on-surface-variant);
+  opacity: 0.85;
 }
 
 .tts-cache-book-size {
   flex: none;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
-  color: color-mix(in oklab, var(--md-on-tertiary-container) 74%, transparent);
+  color: var(--md-on-surface-variant);
 }
 
 .tts-cache-book-del {
@@ -2188,19 +2332,21 @@ defineExpose({
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: var(--md-on-tertiary-container);
+  color: var(--md-on-surface-variant);
   cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
 }
 
 .tts-cache-book-del:focus-visible {
-  outline: 2px solid var(--md-on-tertiary-container);
+  outline: 2px solid var(--md-primary);
   outline-offset: 2px;
 }
+
 
 /* 下方: 语音提供商表面大卡 */
 .tts-providers-card {
@@ -2266,7 +2412,7 @@ defineExpose({
   position: relative;
   display: flex;
   min-width: 0;
-  min-height: 104px;
+  min-height: 118px;
   flex-direction: column;
   justify-content: space-between;
   gap: 12px;
@@ -2338,6 +2484,12 @@ defineExpose({
   outline-offset: 2px;
 }
 
+.tts-provider-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
 .tts-provider-avatar {
   transition: transform 220ms var(--md-ease-spring, ease);
 }
@@ -2378,8 +2530,15 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 4px 0 2px;
+  padding: 0 0 0 2px;
   pointer-events: none;
+}
+
+.tts-provider-foot-end {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
 }
 
 .tts-mode-chip,
@@ -2403,13 +2562,20 @@ defineExpose({
 }
 
 .tts-selected-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  z-index: 2;
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--md-primary-container) 88%, var(--md-surface));
   color: var(--md-primary);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--md-primary-container) 88%, var(--md-surface));
   opacity: 0;
   transform: scale(0.45) rotate(-24deg);
   pointer-events: none;
@@ -2424,8 +2590,8 @@ defineExpose({
 }
 
 .tts-selected-shape {
-  width: 26px;
-  height: 26px;
+  width: 19px;
+  height: 19px;
 }
 
 .tts-selected-shape :deep(.md3-icon) {
@@ -2436,11 +2602,13 @@ defineExpose({
   position: relative;
   z-index: 2;
   flex: none;
+  pointer-events: auto;
 }
 
 .tts-provider-more-btn {
-  width: 36px;
-  height: 36px;
+  width: 28px;
+  height: 28px;
+  margin-right: -4px;
   color: var(--md-on-surface-variant);
 }
 
@@ -2774,7 +2942,7 @@ html[data-surface-material="frosted"] .tts-stage-card {
   );
 }
 
-html[data-surface-material="frosted"] .tts-tuner-card {
+html[data-surface-material="frosted"] .tts-wave-card {
   background: linear-gradient(
     180deg,
     color-mix(in oklab, color-mix(in oklab, var(--md-secondary-container) 72%, var(--md-surface)) var(--tts-bento-glass-alpha), transparent) 0%,
@@ -2791,11 +2959,12 @@ html[data-surface-material="frosted"] .tts-utility-card {
 }
 
 html[data-surface-material="frosted"] .tts-wave-stage,
-html[data-surface-material="frosted"] .tts-tuner-volume,
-html[data-surface-material="frosted"] .tts-utility-cache,
+html[data-surface-material="frosted"] .tts-stage-volume,
 html[data-surface-material="frosted"] .tts-stage-edit-btn,
 html[data-surface-material="frosted"] .tts-value-pill,
 html[data-surface-material="frosted"] .tts-vol-step,
+html[data-surface-material="frosted"] .tts-cache-panel,
+html[data-surface-material="frosted"] .tts-cache-limit-chip:not(.is-active),
 html[data-surface-material="frosted"] .tts-provider-card:not(.is-selected),
 html[data-surface-material="frosted"] .tts-local-model-card:not(.is-selected),
 html[data-surface-material="frosted"] .tts-voice-pack-card:not(.is-selected),
@@ -2814,7 +2983,6 @@ html[data-surface-material="frosted"] .tts-voice-pack-card:not(.is-selected) {
 }
 
 html[data-surface-material="frosted"] .tts-provider-card.is-selected,
-html[data-surface-material="frosted"] .tts-local-model-card.is-selected,
 html[data-surface-material="frosted"] .tts-voice-pack-card.is-selected {
   background: linear-gradient(
     180deg,
@@ -2837,11 +3005,11 @@ html[data-surface-material="frosted"] .tts-error-box {
 }
 
 html[data-mode="dark"][data-black="pure"] .tts-stage-card,
-html[data-mode="dark"][data-black="pure"] .tts-tuner-card,
+html[data-mode="dark"][data-black="pure"] .tts-wave-card,
+html[data-mode="dark"][data-black="pure"] .tts-stage-volume,
 html[data-mode="dark"][data-black="pure"] .tts-utility-card,
 html[data-mode="dark"][data-black="pure"] .tts-wave-stage,
-html[data-mode="dark"][data-black="pure"] .tts-tuner-volume,
-html[data-mode="dark"][data-black="pure"] .tts-utility-cache,
+html[data-mode="dark"][data-black="pure"] .tts-cache-panel,
 html[data-mode="dark"][data-black="pure"] .tts-local-model-card,
 html[data-mode="dark"][data-black="pure"] .tts-voice-pack-card,
 html[data-mode="dark"][data-black="pure"] .tts-provider-card {
@@ -3027,59 +3195,43 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   outline-offset: 1px;
 }
 
-.tts-local-models-card {
-  padding: 18px 20px 20px;
-}
-
-.tts-local-model-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
 .tts-local-model-card {
   display: flex;
+  min-width: 0;
+  min-height: 118px;
   flex-direction: column;
+  justify-content: space-between;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 14px 12px 13px 15px;
   border-radius: 18px;
+  border: 1px solid transparent;
   background: var(--md-surface-low);
   color: var(--md-on-surface);
   transition:
     background-color 220ms var(--md-ease-emphasized, ease),
+    border-color 220ms var(--md-ease-emphasized, ease),
     border-radius 260ms var(--md-ease-spring, ease),
-    color 200ms var(--md-ease-emphasized, ease);
+    color 200ms var(--md-ease-emphasized, ease),
+    box-shadow 220ms var(--md-ease-emphasized, ease);
 }
 
-.tts-local-model-card.is-selected {
-  border-radius: 22px;
-  background: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--md-primary-container) 74%, var(--md-surface)) 0%,
-    color-mix(in oklab, var(--md-primary-container) 88%, var(--md-surface)) 100%
-  );
-  color: var(--md-on-primary-container);
+.tts-local-model-card.is-uninstalled {
+  border-color: color-mix(in oklab, var(--md-outline-variant) 78%, transparent);
+  border-style: dashed;
+  background: color-mix(in oklab, var(--md-surface-low) 72%, var(--md-surface));
 }
 
-.tts-local-model-row {
+.tts-local-model-card.is-uninstalled.is-downloading {
+  border-style: solid;
+  border-color: color-mix(in oklab, var(--md-primary) 42%, transparent);
+  background: color-mix(in oklab, var(--md-primary-container) 34%, var(--md-surface-low));
+}
+
+.tts-local-model-head {
   display: flex;
+  min-width: 0;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-width: 0;
-}
-
-.tts-local-model-main {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  align-items: flex-start;
   gap: 12px;
-}
-
-.tts-local-model-badge {
-  flex: none;
-  margin-top: 1px;
 }
 
 .tts-local-model-info {
@@ -3087,58 +3239,64 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   flex: 1;
   min-width: 0;
   flex-direction: column;
-  gap: 5px;
-}
-
-.tts-local-model-title-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
+  gap: 2px;
 }
 
 .tts-local-model-sub {
   margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--md-on-surface-variant);
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.38;
 }
 
-.tts-local-model-dot {
-  margin: 0 5px;
-  opacity: 0.65;
+.tts-local-model-foot {
+  display: flex;
+  min-width: 0;
+  min-height: 34px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tts-local-foot-slot {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+}
+
+.tts-foot-swap-enter-active,
+.tts-foot-swap-leave-active {
+  transition:
+    opacity 170ms var(--md-ease-emphasized, ease),
+    transform 190ms var(--md-ease-emphasized, ease);
+}
+
+.tts-foot-swap-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.tts-foot-swap-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 
 .tts-local-model-size {
+  flex: none;
   font-weight: 600;
+  white-space: nowrap;
 }
 
-.tts-local-model-card.is-selected .tts-local-model-sub {
-  color: color-mix(in oklab, var(--md-on-primary-container) 78%, transparent);
-}
-
-.tts-local-status-chip.is-installed {
-  background: color-mix(in oklab, var(--md-primary-container) 56%, var(--md-surface));
-  color: var(--md-on-primary-container);
-}
-
-.tts-local-model-card.is-selected .tts-mode-chip {
-  background: color-mix(in oklab, var(--md-surface) 64%, transparent);
-  color: var(--md-on-primary-container);
-}
-
-.tts-local-model-tags {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
 
 .tts-local-model-actions {
   display: inline-flex;
   flex: none;
   align-items: center;
+  justify-content: flex-end;
   flex-wrap: nowrap;
   gap: 6px;
 }
@@ -3150,29 +3308,34 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   white-space: nowrap;
 }
 
-.tts-local-mirror-panel {
+.tts-local-mirror-form {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 14px;
 }
 
-.tts-local-mirror-row {
+.tts-local-mirror-field {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tts-local-mirror-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--md-on-surface-variant);
 }
 
 .tts-local-mirror-input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
-  height: 36px;
+  height: 40px;
   padding: 0 12px;
   border: 1px solid color-mix(in oklab, var(--md-outline-variant) 58%, transparent);
   border-radius: 12px;
   background: var(--md-surface);
   color: var(--md-on-surface);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .tts-local-mirror-input:focus-visible {
@@ -3180,8 +3343,22 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   outline-offset: 1px;
 }
 
+.tts-local-mirror-error {
+  margin: 0;
+}
+
+.tts-mirror-reset-btn {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .tts-local-progress {
   display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
   gap: 8px;
 }
@@ -3211,7 +3388,9 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
 
 @media (prefers-reduced-motion: reduce) {
   .tts-local-model-card,
-  .tts-local-progress-fill {
+  .tts-local-progress-fill,
+  .tts-foot-swap-enter-active,
+  .tts-foot-swap-leave-active {
     transition: none;
   }
 }
@@ -3362,7 +3541,7 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   }
 
   .tts-tuner-speed-row:hover {
-    background: color-mix(in oklab, var(--md-on-secondary-container) 6%, transparent);
+    background: color-mix(in oklab, var(--md-on-tertiary-container) 7%, transparent);
   }
 
   .tts-tuner-speed-row:hover .tts-shape-badge {
@@ -3370,11 +3549,22 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   }
 
   .tts-vol-step:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--md-on-secondary-container) 19%, transparent);
+    background: color-mix(in oklab, var(--md-on-primary-container) 19%, transparent);
   }
 
   .tts-cache-clear-btn:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--md-on-tertiary-container) 20%, transparent);
+    background: var(--md-tertiary-container);
+  }
+
+  .tts-cache-limit-chip:not(.is-active):hover {
+    background: color-mix(in oklab, var(--md-on-surface) 10%, var(--md-surface-high));
+    color: var(--md-on-surface);
+  }
+
+  .tts-cache-all-clear:hover,
+  .tts-cache-book-del:hover {
+    background: color-mix(in oklab, var(--md-on-surface) 8%, transparent);
+    color: var(--md-on-surface);
   }
 
   .tts-provider-card:not(.is-menu-open):hover {
@@ -3430,9 +3620,20 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   }
 }
 
+@container tts-studio (min-width: 800px) {
+  .tts-provider-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 @container tts-studio (max-width: 719px) {
-  .tts-studio-deck {
+  .tts-studio-deck,
+  .tts-cache-controls {
     grid-template-columns: 1fr;
+  }
+
+  .tts-wave-card {
+    min-height: 112px;
   }
 }
 
@@ -3442,9 +3643,10 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
     grid-template-columns: 1fr;
   }
 
+  .tts-stage-card,
   .tts-providers-card,
-  .tts-local-models-card,
-  .tts-voice-packs-card {
+  .tts-voice-packs-card,
+  .tts-cache-card {
     padding: 16px;
   }
 
@@ -3502,6 +3704,9 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   .tts-tuner-speed-row,
   .tts-vol-step,
   .tts-cache-clear-btn,
+  .tts-cache-limit-chip,
+  .tts-cache-all-clear,
+  .tts-cache-book-del,
   .tts-voice-pack-card,
   .tts-style-chip,
   .tts-drawer-track-buffered,

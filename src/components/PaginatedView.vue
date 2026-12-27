@@ -82,12 +82,14 @@
     />
 
     <header
-      v-if="!isManga && !opening && reader.currentBook?.title"
+      v-if="!isManga && !opening && runningHeaderTitle"
       class="reader-running-header"
       :class="{ 'is-hidden': ui.readerChromeVisible }"
       aria-hidden="true"
     >
-      <span class="reader-running-header-title">{{ reader.currentBook.title }}</span>
+      <Transition name="reader-title-swap" mode="out-in">
+        <span :key="runningHeaderTitle" class="reader-running-header-title">{{ runningHeaderTitle }}</span>
+      </Transition>
     </header>
 
     <ReaderFooter />
@@ -608,6 +610,20 @@ const pageStage = shallowRef<HTMLElement | null>(null);
 let stageResizeObserver: ResizeObserver | null = null;
 
 const isManga = computed(() => reader.currentBook && reader.currentBook.type === 'manga');
+const runningHeaderTitle = computed(() => {
+  if (isManga.value) return '';
+  const bookTitle = reader.currentBook?.title || '';
+  const page = reader.activePages[reader.currentIndex];
+  const explicit = String(page?.chapterTitle || '').trim();
+  if (explicit && explicit !== bookTitle) return explicit;
+  const chapters = reader.currentBook?.chapters;
+  const chapterIndex = page?.chapterIndex;
+  if (chapters && Number.isInteger(chapterIndex)) {
+    const title = String(chapters[chapterIndex as number]?.title || '').trim();
+    if (title && title !== bookTitle) return title;
+  }
+  return bookTitle;
+});
 
 // 纸面几何：变量挂在舞台上，两个 buffer 槽位与纸页共同继承。
 // 不经过响应式 :style 绑定，避免翻页动画进行中被重渲染改写 transform。
@@ -974,16 +990,18 @@ function finishPaperTurn(controller: PageTurnController, slot: number) {
 
 function paperTurnPageNumbers(outgoingSlot: number, incomingSlot: number, targetPair?: ReaderPage[]) {
   const label = pageStage.value?.querySelector<HTMLElement>('.md-reader-footer-pages');
+  if (!label || label.closest('.md-reader-footer-row.is-yielded')) return undefined;
   const outgoing = slotVMs.value[outgoingSlot]?.folios;
   const incoming = targetPair ? buildSlotVM(targetPair, reader.activePages.length).folios : slotVMs.value[incomingSlot]?.folios;
-  if (!label || !outgoing?.length || !incoming?.length) return undefined;
-  return { label, outgoing, incoming, total: reader.activePages.length, showTotal: label.dataset.pageCountVisible === 'true' };
+  if (!outgoing?.length || !incoming?.length) return undefined;
+  return { label, outgoing, incoming, total: reader.activePages.length, showTotal: false };
 }
 
 function snapshotKey(index: number) {
   const book = reader.currentBook;
   const stage = pageStage.value;
   const cfg = reader.layoutConfig;
+  const footerPages = stage?.querySelector<HTMLElement>('.md-reader-footer-pages');
   return [
     book?.id || '',
     index,
@@ -1005,9 +1023,10 @@ function snapshotKey(index: number) {
     theme.surfaceMode,
     theme.effectiveSurfaceMode,
     ui.readerChromeEngaged,
+    footerPages?.closest('.md-reader-footer-row.is-yielded') ? 'y' : 'n',
     theme.pureBlackMode,
     snapshotGeneration,
-    stage?.querySelector<HTMLElement>('.md-reader-footer-pages')?.dataset.pageCountVisible === 'true'
+    footerPages?.dataset.pageCountVisible === 'true'
       ? reader.activePages.length
       : 0
   ].join('|');

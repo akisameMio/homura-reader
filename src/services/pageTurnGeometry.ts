@@ -25,10 +25,10 @@ export function turnPhase(progress: number, forward: boolean) {
 }
 
 export const COVER_SLIDE = {
-  desktop: { duration: 380, shade: 0.065, parallax: 0.018, scale: 1 },
-  mobile: { duration: 360, shade: 0.085, parallax: 0.025, scale: 1 }
+  desktop: { duration: 280, shade: 0, parallax: 0, scale: 1 },
+  mobile: { duration: 260, shade: 0, parallax: 0, scale: 1 }
 } as const;
-export const COVER_SLIDE_OVERSCAN = 40;
+export const COVER_SLIDE_OVERSCAN = 16;
 export const PUSH_SLIDE_GAP = 16;
 
 export function slideGeometry(width: number, progress: number, forward: boolean, side: TurnSide, config: typeof COVER_SLIDE[keyof typeof COVER_SLIDE]) {

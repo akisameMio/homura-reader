@@ -4,8 +4,8 @@
 
 export const TAP_MAX_DURATION = 300;
 export const TAP_MAX_DISTANCE = 8;
-export const TAP_EDGE_RATIO = 0.2;
-export const TAP_EDGE_MAX_PX = 180;
+export const TAP_EDGE_RATIO = 0.16;
+export const TAP_EDGE_MAX_PX = 120;
 
 export function readerTapZone(x: number, width: number) {
   const safeWidth = Math.max(1, width);

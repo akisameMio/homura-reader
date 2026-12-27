@@ -1032,10 +1032,6 @@
         </div>
       </template>
 
-      <div v-if="editorError" class="tts-editor-error" role="alert">
-        <MdIcon name="warning" :size="18" />
-        <span>{{ editorError }}</span>
-      </div>
     </form>
 
     <template #footer>
@@ -1102,6 +1098,7 @@
 
 import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import { useI18n } from '../composables/useI18n.ts';
+import { toast } from '../services/toast.ts';
 import { formatTtsError } from '../services/ttsEngines.ts';
 import {
   GOOGLE_TRANSLATE_VOICES,
@@ -1179,6 +1176,11 @@ const advancedOpen = ref(false);
 const customModelInput = ref('');
 const previewBusy = ref(false);
 const editorError = ref('');
+
+watch(editorError, (msg) => {
+  if (msg) toast.error(msg, { id: 'tts-editor-error' });
+  else toast.dismiss('tts-editor-error');
+});
 const remoteVoices = shallowRef<TtsVoiceInfo[]>([]);
 const remoteVoicesLoading = ref(false);
 const remoteVoicesError = ref('');
@@ -1881,6 +1883,12 @@ async function onSubmit() {
   });
   const activate = !isEditing.value;
   await tts.saveProvider(normalized, { activate });
+  toast.success(
+    activate
+      ? t('已添加「{0}」并设为当前', { 0: normalized.name })
+      : t('已保存「{0}」', { 0: normalized.name }),
+    { id: 'tts-provider-saved' }
+  );
   emit('saved', normalized);
   emit('close');
 }

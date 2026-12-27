@@ -34,6 +34,7 @@
       ref="viewportRef"
       class="relative flex-1 min-h-0 overflow-hidden"
       @pointermove="onViewportPointerMove"
+      @pointerleave="arrowZoneActive = false"
       @pointerdown="onTouchStart"
       @pointerup="onTouchEnd"
       @pointercancel="cancelVerticalGesture"
@@ -46,7 +47,7 @@
       <template v-if="reader.currentBook">
         <div
           class="reader-stage-shell"
-          :class="{ 'is-chrome-visible': readerChromeVisible, 'is-obscured': ui.readerDrawerOpen }"
+          :class="{ 'is-chrome-visible': readerChromeVisible, 'is-arrows-visible': arrowsVisible, 'is-obscured': ui.readerDrawerOpen }"
           :inert="ui.readerDrawerOpen"
         >
           <WebtoonView
@@ -64,13 +65,13 @@
               @first-frame="onFirstFrame"
               @page-shown="setContrastPage"
             />
-            <!-- 翻页箭头随顶栏显隐；RTL 下同步对调边界态与提示 -->
+            <!-- 翻页箭头随顶栏或鼠标进入翻页热区显隐；RTL 下同步对调边界态与提示 -->
             <button
               v-if="!opening"
               type="button"
               class="reader-page-arrow is-prev"
               :class="{ 'is-dim': leftArrowDim }"
-              :inert="!readerChromeVisible"
+              :inert="!arrowsVisible"
               :aria-disabled="leftArrowDim"
               :aria-label="leftArrowInverted ? t('下一页') : t('上一页')"
               @click="!leftArrowDim && reader.onLeftButtonClick()"
@@ -82,7 +83,7 @@
               type="button"
               class="reader-page-arrow is-next"
               :class="{ 'is-dim': rightArrowDim }"
-              :inert="!readerChromeVisible"
+              :inert="!arrowsVisible"
               :aria-disabled="rightArrowDim"
               :aria-label="leftArrowInverted ? t('上一页') : t('下一页')"
               @click="!rightArrowDim && reader.onRightButtonClick()"
@@ -133,7 +134,7 @@
    ========================================================================== */
 
 import { computed, shallowRef, watch, onBeforeUnmount, type PropType } from 'vue';
-import { classifyReaderGesture } from '../services/readerGestures.ts';
+import { classifyReaderGesture, readerTapZone } from '../services/readerGestures.ts';
 import { toast } from '../services/toast.ts';
 import { useReaderStore } from '../stores/reader.ts';
 import { useUiStore } from '../stores/ui.ts';
@@ -219,6 +220,15 @@ const contentEl = shallowRef<HTMLElement | null>(null);
 const viewportRef = shallowRef<HTMLElement | null>(null);
 const { setContrastPage, updateChromeContrast } = useReaderChromeContrast(viewportRef, isOpening, surfaceEl);
 const readerChromeVisible = computed(() => Boolean(reader.currentBook) && !props.opening && ui.readerChromeVisible);
+const arrowZoneActive = shallowRef(false);
+const arrowsVisible = computed(() =>
+  Boolean(reader.currentBook)
+  && !props.opening
+  && !ui.readerDrawerOpen
+  && !ui.imagePreview
+  && !ui.readerBookDetailOpen
+  && (ui.readerChromeVisible || arrowZoneActive.value)
+);
 const topBarMorphing = computed(() => ui.imagePreviewChromeMorph !== 'idle');
 function onTopBarAfterEnter() {
   ui.clearImagePreviewChromeMorph();
@@ -344,8 +354,32 @@ function updateWebtoonHoverCursor(e: PointerEvent) {
   if (scrollEl.style.cursor !== nextCursor) scrollEl.style.cursor = nextCursor;
 }
 
+function updateArrowHotZone(e: PointerEvent) {
+  if (e.pointerType !== 'mouse' || e.buttons) return;
+  if (
+    reader.layoutConfig.direction === 'vertical'
+    || !reader.currentBook
+    || props.opening
+    || reader.openingBook
+    || ui.readerDrawerOpen
+    || ui.imagePreview
+    || ui.readerBookDetailOpen
+  ) {
+    arrowZoneActive.value = false;
+    return;
+  }
+  const bounds = viewportRef.value?.getBoundingClientRect();
+  if (!bounds || bounds.width <= 0) {
+    arrowZoneActive.value = false;
+    return;
+  }
+  const zone = readerTapZone(e.clientX - bounds.left, bounds.width);
+  arrowZoneActive.value = zone === 'left' || zone === 'right';
+}
+
 function onViewportPointerMove(e: PointerEvent) {
   onMouseMove(e);
+  updateArrowHotZone(e);
   if (!tapInfo.active) {
     updateWebtoonHoverCursor(e);
     return;
@@ -467,6 +501,7 @@ watch([() => !!reader.currentBook, isOpening], ([active, opening]) => {
 
 watch(() => reader.currentBook?.id, id => {
   cancelVerticalGesture();
+  arrowZoneActive.value = false;
   if (!id) toast.dismiss('reader-daily-checkin');
   document.documentElement.classList.toggle('reader-active', !!id);
   ui.resetReaderUi();

@@ -1625,7 +1625,11 @@ async function saveGoalDialog() {
   min-height: 184px;
   padding: 18px 20px;
   border-radius: 24px;
-  background: var(--md-primary-container);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--md-primary-container) 74%, var(--md-surface)) 0%,
+    color-mix(in oklab, var(--md-primary-container) 88%, var(--md-surface)) 100%
+  );
   color: var(--md-on-primary-container);
 }
 
@@ -1640,7 +1644,11 @@ async function saveGoalDialog() {
 }
 
 .stats-kpi-bento.is-primary:active {
-  background: color-mix(in oklab, var(--md-primary-container) 88%, var(--md-on-primary-container));
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--md-primary-container) 86%, var(--md-surface)) 0%,
+    color-mix(in oklab, var(--md-primary-container) 100%, var(--md-surface)) 100%
+  );
   transform: scale(0.985);
 }
 
@@ -1665,42 +1673,83 @@ async function saveGoalDialog() {
 }
 
 .stats-kpi-bento.is-secondary {
-  background: var(--md-secondary-container);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--md-secondary-container) 72%, var(--md-surface)) 0%,
+    color-mix(in oklab, var(--md-secondary-container) 86%, var(--md-surface)) 100%
+  );
   color: var(--md-on-secondary-container);
 }
 
 .stats-kpi-bento.is-secondary:active {
-  background: color-mix(in oklab, var(--md-secondary-container) 88%, var(--md-on-secondary-container));
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--md-secondary-container) 84%, var(--md-surface)) 0%,
+    color-mix(in oklab, var(--md-secondary-container) 98%, var(--md-surface)) 100%
+  );
   transform: scale(0.985);
 }
 
 .stats-kpi-bento.is-tertiary {
-  background: var(--md-tertiary-container);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--md-tertiary-container) 46%, var(--md-surface)) 0%,
+    color-mix(in oklab, var(--md-tertiary-container) 60%, var(--md-surface)) 100%
+  );
   color: var(--md-on-tertiary-container);
 }
 
 .stats-kpi-bento.is-tertiary:active {
-  background: color-mix(in oklab, var(--md-tertiary-container) 88%, var(--md-on-tertiary-container));
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--md-tertiary-container) 58%, var(--md-surface)) 0%,
+    color-mix(in oklab, var(--md-tertiary-container) 72%, var(--md-surface)) 100%
+  );
   transform: scale(0.985);
 }
 
 .stats-kpi-bento.is-warm {
-  background: color-mix(in oklab, var(--md-primary-container) 34%, var(--md-surface));
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--md-primary-container) 26%, var(--md-surface)) 0%,
+    color-mix(in oklab, var(--md-primary-container) 40%, var(--md-surface)) 100%
+  );
   color: var(--md-on-surface);
 }
 
 .stats-kpi-bento.is-warm.is-checked-in {
-  background: color-mix(in oklab, var(--md-primary-container) 48%, var(--md-surface));
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--md-primary-container) 42%, var(--md-surface)) 0%,
+    color-mix(in oklab, var(--md-primary-container) 56%, var(--md-surface)) 100%
+  );
 }
 
 .stats-kpi-bento.is-warm:active {
-  background: color-mix(in oklab, var(--md-primary-container) 56%, var(--md-surface));
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--md-primary-container) 38%, var(--md-surface)) 0%,
+    color-mix(in oklab, var(--md-primary-container) 52%, var(--md-surface)) 100%
+  );
+  transform: scale(0.985);
+}
+
+.stats-kpi-bento.is-warm.is-checked-in:active {
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--md-primary-container) 52%, var(--md-surface)) 0%,
+    color-mix(in oklab, var(--md-primary-container) 66%, var(--md-surface)) 100%
+  );
   transform: scale(0.985);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .stats-kpi-bento.is-primary:hover {
-    background: color-mix(in oklab, var(--md-primary-container) 92%, var(--md-on-primary-container));
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--md-primary-container) 82%, var(--md-surface)) 0%,
+      color-mix(in oklab, var(--md-primary-container) 96%, var(--md-surface)) 100%
+    );
   }
 
   .stats-kpi-bento.is-primary:hover .stats-kpi-shape-badge {
@@ -1713,7 +1762,11 @@ async function saveGoalDialog() {
   }
 
   .stats-kpi-bento.is-secondary:hover {
-    background: color-mix(in oklab, var(--md-secondary-container) 92%, var(--md-on-secondary-container));
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--md-secondary-container) 80%, var(--md-surface)) 0%,
+      color-mix(in oklab, var(--md-secondary-container) 94%, var(--md-surface)) 100%
+    );
   }
 
   .stats-kpi-bento.is-secondary:hover .stats-kpi-shape-badge {
@@ -1721,7 +1774,11 @@ async function saveGoalDialog() {
   }
 
   .stats-kpi-bento.is-tertiary:hover {
-    background: color-mix(in oklab, var(--md-tertiary-container) 92%, var(--md-on-tertiary-container));
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--md-tertiary-container) 54%, var(--md-surface)) 0%,
+      color-mix(in oklab, var(--md-tertiary-container) 68%, var(--md-surface)) 100%
+    );
   }
 
   .stats-kpi-bento.is-tertiary:hover .stats-ring-wrap {
@@ -1729,7 +1786,19 @@ async function saveGoalDialog() {
   }
 
   .stats-kpi-bento.is-warm:hover {
-    background: color-mix(in oklab, var(--md-primary-container) 44%, var(--md-surface));
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--md-primary-container) 34%, var(--md-surface)) 0%,
+      color-mix(in oklab, var(--md-primary-container) 48%, var(--md-surface)) 100%
+    );
+  }
+
+  .stats-kpi-bento.is-warm.is-checked-in:hover {
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--md-primary-container) 48%, var(--md-surface)) 0%,
+      color-mix(in oklab, var(--md-primary-container) 62%, var(--md-surface)) 100%
+    );
   }
 
   .stats-kpi-bento.is-warm:hover .stats-kpi-shape-badge {
@@ -3135,56 +3204,124 @@ html[data-mode="dark"][data-surface-material="frosted"] .stats-kpi-bento {
 }
 
 html[data-surface-material="frosted"] .stats-kpi-bento.is-primary {
-  background: color-mix(in oklab, var(--md-primary-container) var(--stats-kpi-glass-alpha), transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 74%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+    color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 88%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+  );
 }
 
 html[data-surface-material="frosted"] .stats-kpi-bento.is-primary:active {
-  background: color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 88%, var(--md-on-primary-container)) var(--stats-kpi-glass-alpha), transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 86%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+    color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 100%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+  );
 }
 
 html[data-surface-material="frosted"] .stats-kpi-bento.is-secondary {
-  background: color-mix(in oklab, var(--md-secondary-container) var(--stats-kpi-glass-alpha), transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, color-mix(in oklab, var(--md-secondary-container) 72%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+    color-mix(in oklab, color-mix(in oklab, var(--md-secondary-container) 86%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+  );
 }
 
 html[data-surface-material="frosted"] .stats-kpi-bento.is-secondary:active {
-  background: color-mix(in oklab, color-mix(in oklab, var(--md-secondary-container) 88%, var(--md-on-secondary-container)) var(--stats-kpi-glass-alpha), transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, color-mix(in oklab, var(--md-secondary-container) 84%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+    color-mix(in oklab, color-mix(in oklab, var(--md-secondary-container) 98%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+  );
 }
 
 html[data-surface-material="frosted"] .stats-kpi-bento.is-tertiary {
-  background: color-mix(in oklab, var(--md-tertiary-container) var(--stats-kpi-glass-alpha), transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, color-mix(in oklab, var(--md-tertiary-container) 46%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+    color-mix(in oklab, color-mix(in oklab, var(--md-tertiary-container) 60%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+  );
 }
 
 html[data-surface-material="frosted"] .stats-kpi-bento.is-tertiary:active {
-  background: color-mix(in oklab, color-mix(in oklab, var(--md-tertiary-container) 88%, var(--md-on-tertiary-container)) var(--stats-kpi-glass-alpha), transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, color-mix(in oklab, var(--md-tertiary-container) 58%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+    color-mix(in oklab, color-mix(in oklab, var(--md-tertiary-container) 72%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+  );
 }
 
 html[data-surface-material="frosted"] .stats-kpi-bento.is-warm {
-  background: color-mix(in oklab, var(--md-primary-container) 34%, var(--md-glass-surface));
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 26%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+    color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 40%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+  );
 }
 
 html[data-surface-material="frosted"] .stats-kpi-bento.is-warm.is-checked-in {
-  background: color-mix(in oklab, var(--md-primary-container) 48%, var(--md-glass-surface));
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 42%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+    color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 56%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+  );
 }
 
 html[data-surface-material="frosted"] .stats-kpi-bento.is-warm:active {
-  background: color-mix(in oklab, var(--md-primary-container) 56%, var(--md-glass-surface));
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 38%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+    color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 52%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+  );
+}
+
+html[data-surface-material="frosted"] .stats-kpi-bento.is-warm.is-checked-in:active {
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 52%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+    color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 66%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+  );
 }
 
 @media (hover: hover) and (pointer: fine) {
   html[data-surface-material="frosted"] .stats-kpi-bento.is-primary:hover {
-    background: color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 92%, var(--md-on-primary-container)) var(--stats-kpi-glass-alpha), transparent);
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 82%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+      color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 96%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+    );
   }
 
   html[data-surface-material="frosted"] .stats-kpi-bento.is-secondary:hover {
-    background: color-mix(in oklab, color-mix(in oklab, var(--md-secondary-container) 92%, var(--md-on-secondary-container)) var(--stats-kpi-glass-alpha), transparent);
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklab, color-mix(in oklab, var(--md-secondary-container) 80%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+      color-mix(in oklab, color-mix(in oklab, var(--md-secondary-container) 94%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+    );
   }
 
   html[data-surface-material="frosted"] .stats-kpi-bento.is-tertiary:hover {
-    background: color-mix(in oklab, color-mix(in oklab, var(--md-tertiary-container) 92%, var(--md-on-tertiary-container)) var(--stats-kpi-glass-alpha), transparent);
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklab, color-mix(in oklab, var(--md-tertiary-container) 54%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+      color-mix(in oklab, color-mix(in oklab, var(--md-tertiary-container) 68%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+    );
   }
 
   html[data-surface-material="frosted"] .stats-kpi-bento.is-warm:hover {
-    background: color-mix(in oklab, var(--md-primary-container) 44%, var(--md-glass-surface));
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 34%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+      color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 48%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+    );
+  }
+
+  html[data-surface-material="frosted"] .stats-kpi-bento.is-warm.is-checked-in:hover {
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 48%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 0%,
+      color-mix(in oklab, color-mix(in oklab, var(--md-primary-container) 62%, var(--md-surface)) var(--stats-kpi-glass-alpha), transparent) 100%
+    );
   }
 
   html[data-surface-material="frosted"] .stats-surface-card .stats-assist-chip:hover::before {

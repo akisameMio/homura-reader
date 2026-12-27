@@ -176,15 +176,61 @@ export function resolveAudioPlaybackRate(targetRate: number, speedAppliedInReque
   return clampNumber(targetRate, TTS_RATE_MIN, TTS_RATE_MAX, 1.0);
 }
 
-/** 统一提取可读错误文本 */
-export function formatTtsError(error: unknown): string {
+function extractRawTtsErrorText(error: unknown): string {
   if (typeof error === 'string' && error.trim()) return error.trim();
   if (error && typeof error === 'object') {
     const record = error as { message?: unknown; error?: unknown };
     if (typeof record.message === 'string' && record.message.trim()) return record.message.trim();
     if (typeof record.error === 'string' && record.error.trim()) return record.error.trim();
   }
-  return '朗读服务调用失败';
+  return '';
+}
+
+function truncateTtsError(text: string, maxLen = 84): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLen) return normalized;
+  return `${normalized.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function extractJsonErrorMessage(raw: string): string {
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start < 0 || end <= start) return '';
+  try {
+    const parsed = JSON.parse(raw.slice(start, end + 1)) as Record<string, unknown>;
+    const nested = parsed.error && typeof parsed.error === 'object'
+      ? (parsed.error as Record<string, unknown>)
+      : null;
+    const candidate = nested?.message ?? parsed.message ?? parsed.detail ?? parsed.error;
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim();
+    }
+  } catch {
+    // 非标准 JSON 片段直接忽略，回退到截断后的原文本
+  }
+  return '';
+}
+
+/** 统一提取可读错误文本（将 HTTP 状态码与 JSON 报错简化为短文案） */
+export function formatTtsError(error: unknown): string {
+  const raw = extractRawTtsErrorText(error);
+  if (!raw) return '朗读服务调用失败';
+
+  const statusMatch = raw.match(/(?:HTTP\s*|status\s*[:=]?\s*)(\d{3})\b/i);
+  if (statusMatch) {
+    const code = Number(statusMatch[1]);
+    if (code === 401) return 'API Key 缺失或无效（HTTP 401）';
+    if (code === 403) return '接口无访问权限（HTTP 403）';
+    if (code === 404) return '接口地址不存在（HTTP 404）';
+    if (code === 408) return '请求超时（HTTP 408）';
+    if (code === 429) return '请求过于频繁（HTTP 429）';
+    if (code >= 500 && code <= 599) return `服务端异常（HTTP ${code}）`;
+  }
+
+  const jsonMessage = extractJsonErrorMessage(raw);
+  if (jsonMessage) return truncateTtsError(jsonMessage);
+
+  return truncateTtsError(raw);
 }
 
 function getTauriCore(): TauriCoreLike | null {

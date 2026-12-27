@@ -73,29 +73,20 @@
       user-select: none;
       background: transparent;
     }
-    .md-reader-topbar:not(.is-manga)::before {
+    html[data-reader-background] .md-reader-topbar:not(.is-manga)::before {
       content: '';
       position: absolute;
       z-index: -1;
       top: calc(-1 * max(var(--homura-safe-top, 0px), var(--homura-window-titlebar-inset, 0px)));
       right: 0;
-      bottom: -14px;
+      bottom: 0;
       left: 0;
       background: linear-gradient(
         to bottom,
-        var(--md-reader-paper) 0%,
-        color-mix(in oklab, var(--md-reader-paper) 92%, transparent) 62%,
+        color-mix(in oklab, var(--md-reader-paper) 56%, transparent) 0%,
         transparent 100%
       );
       pointer-events: none;
-    }
-    html[data-reader-background] .md-reader-topbar:not(.is-manga)::before {
-      background: linear-gradient(
-        to bottom,
-        color-mix(in oklab, var(--md-reader-paper) 82%, transparent) 0%,
-        color-mix(in oklab, var(--md-reader-paper) 54%, transparent) 62%,
-        transparent 100%
-      );
     }
     .md-reader-topbar-side {
       display: flex;
@@ -209,34 +200,25 @@
       -webkit-user-select: none;
       user-select: none;
     }
-    .md-reader-footer:not(.is-manga, .is-vertical)::before {
+    html[data-reader-background] .md-reader-footer:not(.is-manga, .is-vertical)::before {
       content: '';
       position: absolute;
       z-index: -1;
-      top: -16px;
+      top: 0;
       right: 0;
       bottom: 0;
       left: 0;
       background: linear-gradient(
         to top,
-        var(--md-reader-paper) 0%,
-        color-mix(in oklab, var(--md-reader-paper) 92%, transparent) 62%,
+        color-mix(in oklab, var(--md-reader-paper) 56%, transparent) 0%,
         transparent 100%
       );
       opacity: 0;
       pointer-events: none;
       transition: opacity 220ms var(--md-ease-emphasized);
     }
-    .md-reader-footer.is-bar-active:not(.is-manga, .is-vertical)::before {
+    html[data-reader-background] .md-reader-footer.is-bar-active:not(.is-manga, .is-vertical)::before {
       opacity: 1;
-    }
-    html[data-reader-background] .md-reader-footer:not(.is-manga, .is-vertical)::before {
-      background: linear-gradient(
-        to top,
-        color-mix(in oklab, var(--md-reader-paper) 82%, transparent) 0%,
-        color-mix(in oklab, var(--md-reader-paper) 54%, transparent) 62%,
-        transparent 100%
-      );
     }
     .md-reader-footer-row {
       position: relative;
@@ -360,6 +342,34 @@
     .md-reader-footer-folio.is-right {
       left: calc(50% + var(--reader-gutter, 0px) / 2 + var(--reader-page-width, 50%) / 2);
     }
+    .md-reader-footer-page-label {
+      display: inline-flex;
+      align-items: center;
+      white-space: nowrap;
+    }
+    .md-reader-footer-page-total {
+      display: inline-grid;
+      grid-template-columns: 0fr;
+      align-items: center;
+      opacity: 0;
+      transition:
+        grid-template-columns 220ms var(--md-ease-emphasized),
+        opacity 220ms var(--md-ease-emphasized);
+    }
+    .md-reader-footer-page-total.is-open {
+      grid-template-columns: 1fr;
+      opacity: 1;
+    }
+    .md-reader-footer-page-total-inner {
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      transform: translate3d(-4px, 0, 0);
+      transition: transform 220ms var(--md-ease-emphasized);
+    }
+    .md-reader-footer-page-total.is-open .md-reader-footer-page-total-inner {
+      transform: translate3d(0, 0, 0);
+    }
     .md-reader-footer-page-label,
     .md-reader-footer-remaining {
       color: var(--md-reader-ink-faint);
@@ -463,7 +473,7 @@
       display: inline-flex;
       flex: none;
       align-items: center;
-      margin-inline-start: 14px;
+      margin-inline-start: 0;
       color: var(--md-reader-ink-soft);
       font-size: 11px;
       font-weight: 500;
@@ -471,22 +481,24 @@
       letter-spacing: 0.02em;
       line-height: 1.2;
       white-space: nowrap;
+      transition: margin-inline-start var(--md-duration-short) var(--md-ease-emphasized);
+    }
+    .md-reader-footer-meta.is-open {
+      margin-inline-start: 14px;
     }
     .md-reader-footer-meta-remaining-slot .md-reader-footer-slot-inner {
       gap: 6px;
       transform: translate3d(4px, 0, 0);
     }
-    .md-reader-footer-meta-remaining-slot.has-page .md-reader-footer-slot-inner {
-      padding-inline-start: 6px;
-    }
     .md-reader-footer-meta-remaining-slot.is-open .md-reader-footer-slot-inner {
       transform: translate3d(0, 0, 0);
     }
-    .md-reader-footer-meta-sep {
-      opacity: 0.55;
+    .md-reader-footer-meta-remaining {
+      min-width: 82px;
+      text-align: end;
     }
     @media (max-width: 699px) {
-      .md-reader-footer-meta-remaining-slot {
+      .md-reader-footer-meta {
         display: none;
       }
     }
@@ -721,9 +733,6 @@
       .md-reader-footer-bar-history-slot.is-open {
         margin-inline-end: 8px;
       }
-      .md-reader-footer-meta {
-        margin-inline-start: 10px;
-      }
       .md-reader-footer-row {
         gap: 10px;
         min-height: 28px;
@@ -896,6 +905,8 @@
       .md-reader-footer-bar,
       .md-reader-footer-slot,
       .md-reader-footer-slot-inner,
+      .md-reader-footer-page-total,
+      .md-reader-footer-page-total-inner,
       .md-reader-footer-remaining,
       .md-reader-footer-track,
       .md-reader-footer-history,
@@ -903,7 +914,10 @@
       .md-reader-footer-track-rail,
       .md-reader-footer-track-fill,
       .md-reader-footer-tick,
-      .md-reader-footer-thumb {
+      .md-reader-footer-thumb,
+      .reader-running-header,
+      .reader-title-swap-enter-active,
+      .reader-title-swap-leave-active {
         transition: none;
       }
       .md-reader-footer.is-vertical .md-reader-footer-track.is-dragging .md-reader-footer-track-rail,
@@ -930,7 +944,8 @@
       top: max(22px, calc(var(--homura-safe-top, 0px) + 18px));
       left: 50%;
       max-width: min(72vw, 760px);
-      transform: translateX(-50%);
+      transform: translate3d(-50%, 0, 0) scale(1);
+      transform-origin: center top;
       color: var(--md-reader-ink-faint);
       font-family: var(--font-sans, system-ui, sans-serif);
       font-size: 12px;
@@ -941,16 +956,33 @@
       pointer-events: none;
       user-select: none;
       -webkit-user-select: none;
-      transition: opacity 180ms var(--md-ease-emphasized);
+      transition:
+        opacity 240ms var(--md-ease-emphasized),
+        transform 240ms var(--md-ease-emphasized);
     }
     .reader-running-header.is-hidden {
       opacity: 0;
+      transform: translate3d(-50%, 10px, 0) scale(0.92);
     }
     .reader-running-header-title {
       display: block;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    .reader-title-swap-enter-active,
+    .reader-title-swap-leave-active {
+      transition:
+        opacity 160ms var(--md-ease-emphasized),
+        transform 160ms var(--md-ease-emphasized);
+    }
+    .reader-title-swap-enter-from {
+      opacity: 0;
+      transform: translate3d(0, 6px, 0);
+    }
+    .reader-title-swap-leave-to {
+      opacity: 0;
+      transform: translate3d(0, -6px, 0);
     }
     @media (max-width: 899px) {
       .reader-running-header {
@@ -1005,7 +1037,7 @@
     .reader-page-arrow.is-next {
       right: max(16px, env(safe-area-inset-right, 0px));
     }
-    .reader-stage-shell.is-chrome-visible:not(.is-obscured) .reader-page-arrow {
+    .reader-stage-shell.is-arrows-visible:not(.is-obscured) .reader-page-arrow {
       opacity: var(--reader-arrow-opacity, 0.56);
       visibility: visible;
       pointer-events: auto;
@@ -1013,18 +1045,18 @@
       transition-delay: 0s;
     }
     @media (hover: hover) and (pointer: fine) {
-      .reader-stage-shell.is-chrome-visible:not(.is-obscured) .reader-page-arrow:not(.is-dim):hover {
+      .reader-stage-shell.is-arrows-visible:not(.is-obscured) .reader-page-arrow:not(.is-dim):hover {
         opacity: 1;
         background: color-mix(in oklab, var(--md-reader-ink) 7%, transparent);
       }
-      .reader-stage-shell.is-chrome-visible:not(.is-obscured) .reader-page-arrow.is-prev:not(.is-dim):hover {
+      .reader-stage-shell.is-arrows-visible:not(.is-obscured) .reader-page-arrow.is-prev:not(.is-dim):hover {
         transform: translate3d(-2px, -50%, 0);
       }
-      .reader-stage-shell.is-chrome-visible:not(.is-obscured) .reader-page-arrow.is-next:not(.is-dim):hover {
+      .reader-stage-shell.is-arrows-visible:not(.is-obscured) .reader-page-arrow.is-next:not(.is-dim):hover {
         transform: translate3d(2px, -50%, 0);
       }
     }
-    .reader-stage-shell.is-chrome-visible:not(.is-obscured) .reader-page-arrow:not(.is-dim):active {
+    .reader-stage-shell.is-arrows-visible:not(.is-obscured) .reader-page-arrow:not(.is-dim):active {
       transform: translate3d(0, -50%, 0) scale(0.94);
     }
     .reader-page-arrow:focus-visible {

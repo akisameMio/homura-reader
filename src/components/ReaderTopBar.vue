@@ -35,7 +35,9 @@
 
     <div class="md-reader-topbar-heading">
       <p class="md-reader-topbar-title">{{ bookTitle }}</p>
-      <p v-if="currentChapterTitle" class="md-reader-topbar-chapter">{{ currentChapterTitle }}</p>
+      <Transition name="reader-title-swap" mode="out-in">
+        <p v-if="currentChapterTitle" :key="currentChapterTitle" class="md-reader-topbar-chapter">{{ currentChapterTitle }}</p>
+      </Transition>
     </div>
 
     <div class="md-reader-topbar-side is-end">

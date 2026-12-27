@@ -44,7 +44,17 @@
           :class="`is-${folio.position}`"
           :data-reader-folio="folio.position"
         >
-          <span class="md-reader-footer-page-label">{{ folioLabelText(folio.pageNumber) }}</span>
+          <span class="md-reader-footer-page-label">
+            <span>{{ folioCurrentText(folio.pageNumber) }}</span>
+            <span
+              v-if="showFolioTotalSuffix"
+              class="md-reader-footer-page-total"
+              :class="{ 'is-open': pageCountVisible }"
+              :aria-hidden="!pageCountVisible || undefined"
+            >
+              <span class="md-reader-footer-page-total-inner">&nbsp;/ {{ total }}</span>
+            </span>
+          </span>
         </div>
       </div>
 
@@ -152,16 +162,17 @@
         </Transition>
       </div>
 
-      <div v-if="!isVerticalTrack" class="md-reader-footer-meta">
-        <span v-if="compactPageLabel" class="md-reader-footer-meta-page">{{ compactPageLabel }}</span>
+      <div
+        v-if="!isVerticalTrack && reader.currentBook?.type !== 'manga'"
+        class="md-reader-footer-meta"
+        :class="{ 'is-open': showChapterRemaining }"
+      >
         <div
-          v-if="reader.currentBook?.type !== 'manga'"
           class="md-reader-footer-slot md-reader-footer-meta-remaining-slot"
-          :class="{ 'is-open': showChapterRemaining, 'has-page': Boolean(compactPageLabel) }"
+          :class="{ 'is-open': showChapterRemaining }"
           :aria-hidden="!showChapterRemaining || undefined"
         >
           <div class="md-reader-footer-slot-inner">
-            <span v-if="compactPageLabel" class="md-reader-footer-meta-sep" aria-hidden="true">·</span>
             <span v-if="displayChapterRemaining > 0" class="md-reader-footer-meta-remaining">{{ t('本章还剩 {0} 页', { 0: displayChapterRemaining }) }}</span>
           </div>
         </div>
@@ -181,9 +192,13 @@
 
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useReaderStore } from '../stores/reader.ts';
+import { useThemeStore } from '../stores/theme.ts';
 import { useTtsStore } from '../stores/tts.ts';
 import { useUiStore } from '../stores/ui.ts';
+import { useViewport } from '../composables/useViewport.ts';
 import { isAndroid } from '../services/platform.ts';
+import { COVER_SLIDE } from '../services/pageTurnGeometry.ts';
+import { prefersReducedMotion } from '../services/spring.ts';
 import {
   findChapterTickAtX,
   resolveChapterTicks,
@@ -202,8 +217,10 @@ import { useI18n } from '../composables/useI18n.ts';
 const { t } = useI18n();
 
 const reader = useReaderStore();
+const theme = useThemeStore();
 const tts = useTtsStore();
 const ui = useUiStore();
+const { isCompact } = useViewport();
 const rangeEl = shallowRef<HTMLInputElement | null>(null);
 const trackSizePx = ref(600);
 const scrubbing = ref(false);
@@ -237,7 +254,32 @@ const maxIndex = computed(() => Math.max(0, total.value - 1));
 const sliderValue = ref(reader.currentIndex);
 const previewIndex = computed(() => Math.max(0, Math.min(maxIndex.value, Math.round(sliderValue.value))));
 let pageCountTimer: ReturnType<typeof setTimeout> | null = null;
+let pageCountShowTimer: ReturnType<typeof setTimeout> | null = null;
+let pageCountRaf: number | null = null;
 let lastSilentRemap = reader.silentRemapCount;
+
+function clearPageCountTimers() {
+  if (pageCountShowTimer) {
+    clearTimeout(pageCountShowTimer);
+    pageCountShowTimer = null;
+  }
+  if (pageCountTimer) {
+    clearTimeout(pageCountTimer);
+    pageCountTimer = null;
+  }
+  if (pageCountRaf !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(pageCountRaf);
+    pageCountRaf = null;
+  }
+}
+
+function pageCountRevealDelayMs() {
+  if (prefersReducedMotion() || theme.transitionStyle === 'none' || isVerticalTrack.value) return 0;
+  if (theme.transitionStyle === 'slide' || theme.transitionStyle === 'push' || theme.transitionStyle === 'curl') {
+    return isCompact.value || isAndroid ? COVER_SLIDE.mobile.duration : COVER_SLIDE.desktop.duration;
+  }
+  return 200;
+}
 
 const isVerticalTrack = computed(() => reader.layoutConfig.direction === 'vertical');
 const isRtlTrack = computed(() => reader.layoutConfig.direction === 'rtl');
@@ -316,23 +358,12 @@ const visibleFolios = computed(() => {
   });
 });
 
-function folioLabelText(pageNumber: number) {
-  if (isNovelPaginating.value && stableNovelProgress.value !== null) return `${pageNumber}%`;
-  return pageCountVisible.value ? `${pageNumber} / ${total.value}` : String(pageNumber);
-}
+const showFolioTotalSuffix = computed(() => !(isNovelPaginating.value && stableNovelProgress.value !== null) && total.value > 0);
 
-const compactPageLabel = computed(() => {
-  if (isNovelPaginating.value && stableNovelProgress.value !== null) {
-    return `${Math.round(stableNovelProgress.value)}%`;
-  }
-  const folios = visibleFolios.value;
-  if (!folios.length || total.value <= 0) return '';
-  if (folios.length > 1) {
-    const nums = folios.map(folio => folio.pageNumber).sort((a, b) => a - b);
-    return `${nums[0]}–${nums[nums.length - 1]} / ${total.value}`;
-  }
-  return `${folios[0]!.pageNumber} / ${total.value}`;
-});
+function folioCurrentText(pageNumber: number) {
+  if (isNovelPaginating.value && stableNovelProgress.value !== null) return `${pageNumber}%`;
+  return String(pageNumber);
+}
 
 function isSplitContinuationChapter(bookChapters: Array<{ splitContinuation?: boolean; sourceChapterIndex?: number }>, chapterIdx: number, prevIdx: number) {
   const curr = bookChapters[chapterIdx];
@@ -582,12 +613,28 @@ watch(() => reader.currentIndex, value => {
     trackVisible.value = false;
   }
   if (isNovelPaginating.value) return;
-  pageCountVisible.value = true;
-  if (pageCountTimer) clearTimeout(pageCountTimer);
-  pageCountTimer = setTimeout(() => {
-    pageCountVisible.value = false;
-    pageCountTimer = null;
-  }, 1200);
+  clearPageCountTimers();
+  pageCountVisible.value = false;
+  const scheduleHide = () => {
+    pageCountTimer = setTimeout(() => {
+      pageCountVisible.value = false;
+      pageCountTimer = null;
+    }, 1200);
+  };
+  const delay = pageCountRevealDelayMs();
+  if (delay <= 0 && typeof requestAnimationFrame === 'function') {
+    pageCountRaf = requestAnimationFrame(() => {
+      pageCountRaf = null;
+      pageCountVisible.value = true;
+      scheduleHide();
+    });
+  } else {
+    pageCountShowTimer = setTimeout(() => {
+      pageCountShowTimer = null;
+      pageCountVisible.value = true;
+      scheduleHide();
+    }, delay);
+  }
 });
 
 watch(() => ui.readerChromeVisible, visible => {
@@ -613,10 +660,7 @@ watch(() => reader.currentBook?.id, () => {
   trackVisible.value = true;
   trackHovered.value = false;
   pageCountVisible.value = false;
-  if (pageCountTimer) {
-    clearTimeout(pageCountTimer);
-    pageCountTimer = null;
-  }
+  clearPageCountTimers();
   hoveredTickIndex.value = null;
   sliderValue.value = Math.min(reader.currentIndex, maxIndex.value);
   displayPreviousPageNumber.value = previousPageNumber.value;
@@ -1087,7 +1131,7 @@ onBeforeUnmount(() => {
   abortPointer();
   trackResizeObserver?.disconnect();
   trackResizeObserver = null;
-  if (pageCountTimer) clearTimeout(pageCountTimer);
+  clearPageCountTimers();
   if (touchHoldTimer) clearTimeout(touchHoldTimer);
   if (revealChangeTimer) clearTimeout(revealChangeTimer);
   window.removeEventListener('resize', syncTrackSize);

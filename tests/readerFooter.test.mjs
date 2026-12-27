@@ -35,6 +35,8 @@ async function compileFooter() {
   compiled = compiled.replace("import MdIcon from './MdIcon.vue';", 'const MdIcon = { render: () => null };');
   compiled = compiled.replace("import MdTooltip from './MdTooltip.vue';", 'const MdTooltip = { setup(_, { slots }) { return () => slots.default?.(); } };');
   compiled = compiled.replace("import { useReaderStore } from '../stores/reader.ts';", 'const useReaderStore = () => globalThis.footerTestReader;');
+  compiled = compiled.replace("import { useThemeStore } from '../stores/theme.ts';", "const useThemeStore = () => ({ transitionStyle: 'fade' });");
+  compiled = compiled.replace("import { useViewport } from '../composables/useViewport.ts';", 'const useViewport = () => ({ isCompact: { value: true } });');
   compiled = compiled.replace("import { useTtsStore } from '../stores/tts.ts';", 'const useTtsStore = () => ({ isActive: false, bookId: "", followPaused: false, setFollowPaused: () => {} });');
   compiled = compiled.replace(
     "import { isAndroid } from '../services/platform.ts';",
@@ -42,6 +44,8 @@ async function compileFooter() {
   );
   compiled = compiled.replaceAll("'../stores/ui.ts'", `'${new URL('../src/stores/ui.ts', import.meta.url).href}'`);
   compiled = compiled.replaceAll("'../services/readerLayout.ts'", `'${new URL('../src/services/readerLayout.ts', import.meta.url).href}'`);
+  compiled = compiled.replaceAll("'../services/pageTurnGeometry.ts'", `'${new URL('../src/services/pageTurnGeometry.ts', import.meta.url).href}'`);
+  compiled = compiled.replaceAll("'../services/spring.ts'", `'${new URL('../src/services/spring.ts', import.meta.url).href}'`);
   compiled = compiled.replaceAll("'../composables/useI18n.ts'", `'${new URL('../src/composables/useI18n.ts', import.meta.url).href}'`);
   const { code } = await transform(compiled, { loader: 'ts', format: 'esm', target: 'esnext' });
   return `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;

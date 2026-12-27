@@ -237,7 +237,7 @@ test('覆盖滑动直接移动双缓冲纸面，首帧跟手，打断时清理�
       const top = forward ? a : b;
       const bottom = forward ? b : a;
       const edge = stage.querySelector('.reader-cover-edge');
-      const dimmer = bottom.querySelector('.reader-cover-dimmer');
+      assert.equal(bottom.querySelector('.reader-cover-dimmer'), null);
       const initialX = forward ? 0 : -side * 390;
       const dx = (forward ? -side : side) * 8;
       controller.move(dx, 150);
@@ -246,12 +246,11 @@ test('覆盖滑动直接移动双缓冲纸面，首帧跟手，打断时清理�
       assert.equal(frames.size, 0);
 
       controller.move((390 + COVER_SLIDE_OVERSCAN) * 0.74 * Math.sign(dx), 0);
-      assert.equal(dimmer.style.opacity, '0');
       const finished = controller.finish(true);
       flush();
       assert.equal(await finished, true);
       assert.equal(edge.style.opacity, '0');
-      assert.equal(top.style.transform, `translate3d(${forward ? -side * 430 : 0}px,0,0)`);
+      assert.equal(top.style.transform, `translate3d(${forward ? -side * (390 + COVER_SLIDE_OVERSCAN) : 0}px,0,0)`);
       const interrupted = controller.finish(false);
       controller.destroy();
       assert.equal(await interrupted, false);
@@ -262,13 +261,15 @@ test('覆盖滑动直接移动双缓冲纸面，首帧跟手，打断时清理�
   }
 });
 
-test('覆盖滑动使用双端景深配置，移动端仅接受足够位移或同向甩手', () => {
+test('覆盖滑动不启用景深与暗角，移动端仅接受足够位移或同向甩手', () => {
   const desktop = slideGeometry(1440, 0, true, 1, COVER_SLIDE.desktop);
   const mobile = slideGeometry(390, 0, true, 1, COVER_SLIDE.mobile);
   assert.equal(desktop.bottomScale, 1);
-  assert.ok(desktop.bottomX > 0 && desktop.bottomX <= 1440 * 0.03);
+  assert.equal(desktop.bottomX, 0);
+  assert.equal(desktop.shade, 0);
   assert.equal(mobile.bottomScale, 1);
-  assert.ok(mobile.bottomX > 0 && mobile.bottomX <= 390 * 0.03);
+  assert.equal(mobile.bottomX, 0);
+  assert.equal(mobile.shade, 0);
   assert.equal(shouldCommitCoverSlide(-117, 0, 390), false);
   assert.equal(shouldCommitCoverSlide(-118, 0, 390), true);
   assert.equal(shouldCommitCoverSlide(-25, -0.36, 390), true);
@@ -559,23 +560,23 @@ test('覆盖滑动收尾在支持 WAAPI 时走合成器线程，完成与打断�
   const controller = createPageTurn({ stage, outgoing: a, incoming: b, style: 'slide', forward: true, side: 1, originY: 400, lowPower: true });
   controller.move(-80, 0);
   const finishing = controller.finish(true, -0.5);
-  assert.equal(animations.length, 5);
+  assert.equal(animations.length, 3);
   assert.match(animations[0].options.easing, /^cubic-bezier\(0\.3333, \d\.\d{4}, 0\.6667, 1\)$/);
   assert.equal(animations[0].options.fill, 'forwards');
-  assert.equal(animations[3].options.easing, 'linear');
-  assert.equal(animations[3].keyframes.length, 13);
+  assert.equal(animations[2].options.easing, 'linear');
+  assert.equal(animations[2].keyframes.length, 13);
 
   animations[0].onfinish();
   assert.equal(await finishing, true);
   assert.ok(animations.every(anim => anim.cancelled));
-  assert.equal(a.style.transform, 'translate3d(-430px,0,0)');
+  assert.equal(a.style.transform, `translate3d(-${390 + COVER_SLIDE_OVERSCAN}px,0,0)`);
   controller.destroy();
 
   animations.length = 0;
   const controller2 = createPageTurn({ stage, outgoing: a, incoming: b, style: 'slide', forward: true, side: 1, originY: 400, lowPower: true });
   controller2.move(-100, 0);
   const interrupted = controller2.finish(true, 0);
-  assert.equal(animations.length, 5);
+  assert.equal(animations.length, 3);
   controller2.destroy();
   assert.equal(await interrupted, false);
   assert.ok(animations.every(anim => anim.cancelled));
