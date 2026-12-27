@@ -51,15 +51,12 @@ HOMURA は**ローカルファースト**のリーダーです。漫画、ライ
 >
 > **Android**：「提供元不明のアプリをインストール」を許可する必要があります。debug と release の署名は相互に上書きアップデートできないため、切り替える前に旧バージョンをアンインストールしてください。
 
-<details>
-<summary><strong>Android の起動トラブルと WebView の更新</strong></summary>
+### Android の起動トラブルと WebView の更新
 
 Android 10 や EMUI 10 などを搭載した端末でアプリアイコンが左上に表示されたままになる、またはアプリが起動しない場合は、端末で現在使われている WebView の更新をお試しください。「開発者向けオプション → WebView の実装」がある端末では、そこで確認できます。詳しくは [Chromium の WebView ドキュメント](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider)を参照してください。
 
 - Google 版の Android System WebView（`com.google.android.webview`）を使用している場合は、Google Play で更新してください。Google Play を利用できない場合は、APKMirror で端末の Android バージョンと CPU アーキテクチャに合う安定版を選んでください。[https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
 - AOSP 版や端末メーカー独自の WebView を使用している場合や、使用中の WebView を確認できない場合は、端末メーカーのシステムアップデートか公式アプリストアで更新を確認してください。
-
-</details>
 
 ## 画面プレビュー
 

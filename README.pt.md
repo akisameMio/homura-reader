@@ -51,15 +51,12 @@ Baixe o instalador correspondente em [GitHub Releases](https://github.com/Leon-N
 >
 > **Android**: é necessário permitir «Instalar apps desconhecidos». As assinaturas debug e release não podem ser atualizadas entre si — desinstale a versão anterior antes de alternar.
 
-<details>
-<summary><strong>Problemas na inicialização no Android e atualização do WebView</strong></summary>
+### Problemas na inicialização no Android e atualização do WebView
 
 Se o aplicativo não abrir ou o ícone de inicialização ficar travado no canto superior esquerdo em dispositivos com sistemas mais antigos, como Android 10 ou EMUI 10, tente atualizar o WebView atualmente utilizado pelo sistema. Em dispositivos com essa opção disponível, verifique em **Opções do desenvolvedor → Implementação do WebView**. Consulte a [documentação do WebView do Chromium](https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/webview-providers.md#the-currently-selected-webview-provider).
 
 - Se o dispositivo utiliza o Android System WebView do Google (`com.google.android.webview`), atualize preferencialmente pela Google Play. Caso não tenha acesso à Google Play, escolha uma versão estável no APKMirror compatível com sua versão do Android e arquitetura de CPU: [https://www.apkmirror.com/apk/google-inc/android-system-webview/](https://www.apkmirror.com/apk/google-inc/android-system-webview/)
 - Se o dispositivo usa um WebView AOSP ou da fabricante, ou se você não tiver certeza de qual está ativo, verifique atualizações pelo atualizador do sistema ou pela loja oficial da fabricante.
-
-</details>
 
 ## Prévia da interface
 
