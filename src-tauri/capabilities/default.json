@@ -5,6 +5,7 @@
   "permissions": [
     "core:default",
     "allow-webdav-read",
+    "allow-gdrive-commands",
     "allow-native-commands",
     "allow-backgrounds",
     "allow-tts-commands",
@@ -32,6 +33,8 @@
         "$APPDATA/.homura-native-references.json.tmp",
         "$APPDATA/homura-webdav-credentials.json",
         "$APPDATA/.homura-webdav-credentials.json.tmp",
+        "$APPDATA/homura-gdrive-credentials.json",
+        "$APPDATA/.homura-gdrive-credentials.json.tmp",
         "$APPDATA/homura-metadata",
         "$APPDATA/homura-metadata/**"
       ]

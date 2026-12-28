@@ -23,6 +23,7 @@ compiled = compiled.replace(/import \{ toast \} from '[^']+';/, "const toast = g
 compiled = compiled.replace("from '../services/webdav.ts'", `from '${new URL('../src/services/webdav.ts', import.meta.url).href}'`);
 compiled = compiled.replace("from '../services/nativeRuntime.ts'", `from '${new URL('../src/services/nativeRuntime.ts', import.meta.url).href}'`);
 compiled = compiled.replace(/import \{ WebDavBooksClient \} from '[^']+';/, 'const WebDavBooksClient = globalThis.connectionTestClient;');
+compiled = compiled.replace(/import \{ createWebDavBrowserAdapter \} from '[^']+';/, 'const createWebDavBrowserAdapter = () => null;');
 compiled = compiled.replace(/import (\w+) from '[^']+\.vue';/g, 'const $1 = {};');
 const { code } = await transform(compiled, { loader: 'ts', format: 'esm' });
 const requests = [];

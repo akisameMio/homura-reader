@@ -1,11 +1,14 @@
 /* ============================================================================
    HOMURA · 云端书籍引用
    ----------------------------------------------------------------------------
-   只持久化远端定位信息；密码由当前 WebDAV 会话提供，永不进入书籍来源。
+   统一描述 WebDAV 与 Google Drive 只读引用；仅持久化非敏感定位信息，
+   密码与 OAuth Token 由当前原生/会话层提供，永不进入书籍来源。
    ========================================================================== */
 import type { BookSource } from '../types.ts';
 import { normalizeWebDavUrl, WebDavClient, type WebDavConfig } from './webdav.ts';
 import { scopedDavUrl, type DavEntry } from './webdavBooks.ts';
+
+export type RemoteProviderKind = 'webdav' | 'gdrive';
 
 export interface RemoteBookSource extends BookSource {
   kind: 'webdav';
@@ -15,17 +18,55 @@ export interface RemoteBookSource extends BookSource {
   href: string;
   size?: number;
 }
+
+export interface GDriveBookSource extends BookSource {
+  kind: 'gdrive';
+  accountSub: string;
+  fileId: string;
+  name: string;
+  size?: number;
+  rootFolderId?: string;
+  folderPath?: string;
+}
+
+export type AnyRemoteBookSource = RemoteBookSource | GDriveBookSource;
+
+const READABLE_REMOTE_EXT = /\.(epub|cbz|zip|pdf|txt|md)$/i;
+const VALID_DRIVE_ID = /^(?:root|shared|[A-Za-z0-9_-]{1,256})$/;
+
 let credentialsProvider: (() => WebDavConfig | Promise<WebDavConfig>) | null = null;
+let gdriveAccountProvider: (() => { accountSub: string; authorized: boolean; tokenInvalid: boolean } | Promise<{ accountSub: string; authorized: boolean; tokenInvalid: boolean }>) | null = null;
 
 export function setRemoteBookCredentialsProvider(provider: () => WebDavConfig | Promise<WebDavConfig>) {
   credentialsProvider = provider;
+}
+
+export function setGDriveAccountProvider(
+  provider: () => { accountSub: string; authorized: boolean; tokenInvalid: boolean } | Promise<{ accountSub: string; authorized: boolean; tokenInvalid: boolean }>
+) {
+  gdriveAccountProvider = provider;
+}
+
+export function remoteBookProviderFromId(id: string | null | undefined): RemoteProviderKind | null {
+  if (typeof id !== 'string') return null;
+  if (id.startsWith('webdav_')) return 'webdav';
+  if (id.startsWith('gdrive_')) return 'gdrive';
+  return null;
+}
+
+export function isRemoteBookId(id: string | null | undefined): boolean {
+  return remoteBookProviderFromId(id) !== null;
+}
+
+export function isRemoteBookSource(source: BookSource | null | undefined): source is AnyRemoteBookSource {
+  return source?.kind === 'webdav' || source?.kind === 'gdrive';
 }
 
 export function makeRemoteBookSource(config: WebDavConfig, entry: DavEntry): RemoteBookSource {
   new WebDavClient(config);
   const root = normalizeWebDavUrl(config.url, true);
   const href = scopedDavUrl(root, entry.href);
-  if (entry.directory || !/\.(epub|cbz|zip|pdf|txt|md)$/i.test(entry.name) || href.endsWith('/')
+  if (entry.directory || !READABLE_REMOTE_EXT.test(entry.name) || href.endsWith('/')
     || !entry.name || /[\\/\u0000-\u001f]/.test(entry.name)) throw new Error('云端书籍引用无效');
   return {
     kind: 'webdav', root, username: config.username, href, name: entry.name,
@@ -55,4 +96,75 @@ export async function resolveRemoteBookConfig(source: RemoteBookSource): Promise
     throw new Error('请在 WebDAV 设置中连接此云端书籍的服务器');
   }
   return { url: source.root, username: source.username, password: config.password };
+}
+
+function sanitizeFolderPath(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '/') return undefined;
+  const parts = trimmed.split('/').filter(Boolean);
+  if (!parts.length || parts.some(p => p === '.' || p === '..' || /[\u0000-\u001f\u007f\\]/.test(p))) return undefined;
+  return '/' + parts.join('/');
+}
+
+export function makeGDriveBookSource(
+  accountSub: string,
+  entry: { id: string; targetId?: string | null; name: string; directory?: boolean; size?: number | null },
+  options: { rootFolderId?: string | null; folderPath?: string | null } = {}
+): GDriveBookSource {
+  const sub = typeof accountSub === 'string' ? accountSub.trim() : '';
+  const fileId = typeof entry.targetId === 'string' && entry.targetId ? entry.targetId : entry.id;
+  if (!sub || sub.length > 512 || !VALID_DRIVE_ID.test(fileId) || fileId === 'root' || fileId === 'shared') {
+    throw new Error('云端书籍引用无效');
+  }
+  if (entry.directory || !entry.name || !READABLE_REMOTE_EXT.test(entry.name)
+    || /[\\/\u0000-\u001f]/.test(entry.name)) {
+    throw new Error('云端书籍引用无效');
+  }
+  const rootFolderId = typeof options.rootFolderId === 'string' && VALID_DRIVE_ID.test(options.rootFolderId)
+    ? options.rootFolderId
+    : undefined;
+  const folderPath = sanitizeFolderPath(options.folderPath);
+  return {
+    kind: 'gdrive',
+    accountSub: sub,
+    fileId,
+    name: entry.name,
+    ...(Number.isSafeInteger(entry.size) && (entry.size as number) >= 0 ? { size: entry.size as number } : {}),
+    ...(rootFolderId ? { rootFolderId } : {}),
+    ...(folderPath ? { folderPath } : {})
+  };
+}
+
+export function normalizeGDriveBookSource(source: BookSource): GDriveBookSource {
+  if (source.kind !== 'gdrive' || typeof source.accountSub !== 'string'
+    || typeof source.fileId !== 'string' || typeof source.name !== 'string') {
+    throw new Error('云端书籍引用无效');
+  }
+  return makeGDriveBookSource(
+    source.accountSub,
+    { id: source.fileId, name: source.name, directory: false, size: typeof source.size === 'number' ? source.size : null },
+    {
+      rootFolderId: typeof source.rootFolderId === 'string' ? source.rootFolderId : undefined,
+      folderPath: typeof source.folderPath === 'string' ? source.folderPath : undefined
+    }
+  );
+}
+
+// 身份仅依赖账号唯一 ID 与文件 ID，网盘内重命名或移动目录不会丢失本机阅读进度与收藏。
+export async function gdriveBookId(source: Pick<GDriveBookSource, 'accountSub' | 'fileId'>): Promise<string> {
+  const identity = new TextEncoder().encode(JSON.stringify(['gdrive', source.accountSub, source.fileId]));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', identity));
+  return 'gdrive_' + Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export async function resolveGDriveAccount(source: GDriveBookSource): Promise<{ accountSub: string }> {
+  if (!gdriveAccountProvider) throw new Error('请在云端与同步设置中登录此书籍对应的 Google 账号');
+  const current = await gdriveAccountProvider();
+  if (!current.authorized) throw new Error('请在云端与同步设置中登录此书籍对应的 Google 账号');
+  if (current.tokenInvalid) throw new Error('Google Drive 授权已失效，请重新登录');
+  if (!current.accountSub || current.accountSub !== source.accountSub) {
+    throw new Error('当前登录的 Google 账号与此云端书籍不匹配');
+  }
+  return { accountSub: current.accountSub };
 }

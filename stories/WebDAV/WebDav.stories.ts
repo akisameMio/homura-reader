@@ -1,11 +1,11 @@
 import type { Meta, StoryObj } from '@storybook/vue3-vite';
 import { defineComponent } from 'vue';
 import MdIcon from '../../src/components/MdIcon.vue';
-import WebDavBrowser from '../../src/components/WebDavBrowser.vue';
+import RemoteBrowser from '../../src/components/RemoteBrowser.vue';
 import { useI18n } from '../../src/composables/useI18n.ts';
 import StoryCard from '../components/StoryCard.vue';
 import StoryGrid from '../components/StoryGrid.vue';
-import { createWebDavPreview, type WebDavPreset } from '../fixtures/webdav.ts';
+import { createWebDavAdapterFixture, type WebDavPreset } from '../fixtures/webdav.ts';
 
 const DAV_CARDS: Array<{ preset: WebDavPreset; title: string }> = [
   { preset: 'loading', title: '读取目录中' },
@@ -15,19 +15,19 @@ const DAV_CARDS: Array<{ preset: WebDavPreset; title: string }> = [
 ];
 
 const BrowserStatesView = defineComponent({
-  name: 'WebDavBrowserStates',
-  components: { StoryCard, StoryGrid, WebDavBrowser },
+  name: 'RemoteBrowserStates',
+  components: { StoryCard, StoryGrid, RemoteBrowser },
   setup() {
     const items = DAV_CARDS.map(item => ({
       ...item,
-      preview: createWebDavPreview(item.preset)
+      adapter: createWebDavAdapterFixture(item.preset)
     }));
     return { items };
   },
   template: `
     <StoryGrid min-width="380px">
       <StoryCard v-for="item in items" :key="item.preset" :title="item.title" :badge="item.preset">
-        <WebDavBrowser url="https://dav.example.com/books/" :preview="item.preview" />
+        <RemoteBrowser :open="true" :adapter="item.adapter" :panel-id="'story-dav-' + item.preset" />
       </StoryCard>
     </StoryGrid>
   `

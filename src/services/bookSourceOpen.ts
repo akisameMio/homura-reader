@@ -61,7 +61,8 @@ import {
 import { readPdfOutline } from './pdfOutline.ts';
 import { isAndroid } from './platform.ts';
 import { releaseReadingResources } from './readingSession.ts';
-import { normalizeRemoteBookSource, resolveRemoteBookConfig } from './remoteBookSource.ts';
+import { normalizeGDriveBookSource, normalizeRemoteBookSource, resolveGDriveAccount, resolveRemoteBookConfig } from './remoteBookSource.ts';
+import { GDriveBooksClient } from './gdriveBooks.ts';
 import { openRemoteZip, type RemoteZip, type RemoteZipEntry } from './remoteZip.ts';
 import { loadSmartArchive } from './smartStorageRuntime.ts';
 import { HomuraStore } from './storage.ts';
@@ -788,6 +789,26 @@ export async function readStoredBook(
     const parsed = await openRemoteBook(new WebDavBooksClient(config), {
       href: remote.href, name: remote.name, directory: false, size: remote.size ?? null, etag: null
     }, remote.username, onReadError, signal);
+    if (parsed.id !== book.id) {
+      await releaseReadingResources(parsed);
+      throw new Error('云端书籍引用无效');
+    }
+    Object.assign(book, parsed, {
+      cover: book.cover, coverBlob: book.coverBlob, customCoverBlob: book.customCoverBlob,
+      favorite: book.favorite, remote: true, remoteShelf: true, restored: false
+    });
+    releaseParsedCover(parsed);
+    return book;
+  }
+
+  if (source.kind === 'gdrive') {
+    const remote = normalizeGDriveBookSource(source);
+    const { accountSub } = await resolveGDriveAccount(remote);
+    const { openGDriveBook } = await import('./remoteBooks.ts');
+    if (signal?.aborted) return null;
+    const parsed = await openGDriveBook(new GDriveBooksClient(), {
+      id: remote.fileId, name: remote.name, directory: false, size: remote.size ?? null
+    }, accountSub, onReadError, signal);
     if (parsed.id !== book.id) {
       await releaseReadingResources(parsed);
       throw new Error('云端书籍引用无效');

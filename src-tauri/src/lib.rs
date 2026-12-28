@@ -12,6 +12,8 @@ mod chm_archive;
 mod cover_thumb;
 mod desktop_archive;
 mod dev_storybook;
+mod gdrive_books;
+mod gdrive_oauth;
 mod log_export;
 mod metadata_store;
 mod mobi_parser;
@@ -122,6 +124,7 @@ pub fn run() {
         .manage(native_reference::NativeReferenceState::default())
         .manage(metadata_store::MetadataState::default())
         .manage(dev_storybook::StorybookDevState::default())
+        .manage(gdrive_oauth::GDriveState::default())
         .manage(tts_audio_cache::TtsAudioCacheState::default())
         .manage(tts_local::TtsLocalState::default())
         .manage(tts_native::TtsNativeState::default())
@@ -140,6 +143,19 @@ pub fn run() {
             system_fonts::list_system_fonts,
             system_fonts::list_system_fonts_info,
             webdav_books::webdav_read,
+            gdrive_oauth::gdrive_load_status,
+            gdrive_oauth::gdrive_save_client_config,
+            gdrive_oauth::gdrive_import_client_json,
+            gdrive_oauth::gdrive_activate_builtin,
+            gdrive_oauth::gdrive_start_oauth,
+            gdrive_oauth::gdrive_wait_oauth,
+            gdrive_oauth::gdrive_cancel_oauth,
+            gdrive_oauth::gdrive_set_root_folder,
+            gdrive_oauth::gdrive_disconnect,
+            gdrive_books::gdrive_check_connection,
+            gdrive_books::gdrive_list_folder,
+            gdrive_books::gdrive_get_file_meta,
+            gdrive_books::gdrive_read_range,
             sync_webdav::sync_webdav_request,
             sync_webdav::sync_fingerprint_source,
             sync_webdav::sync_webdav_save_credentials,

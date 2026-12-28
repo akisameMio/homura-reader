@@ -135,3 +135,14 @@ EPUB、CBZ、ZIP、PDF 及 TXT / Markdown 使用 Range 响应中的强 ETag 或�
 浏览器服务端还须允许 `PROPFIND`、`Depth`、`Range`、`If-Match`、`If-Unmodified-Since`，并暴露 `Content-Range`、`ETag`、`Last-Modified`、`Content-Length`、`Retry-After`。返回 HTTP 429 或 503 时，读取会进行有限次数的退避重试。Tauri 通过只读原生命令访问，不放宽 WebView CSP。原生命令仍限制为同源配置目录内的 URL，禁止重定向、编码分隔符、双重编码和路径穿越。
 
 验证使用自动化用例和本机模拟 WebDAV；真实 NAS、真实大书和 Android 设备在线阅读仍需分别验证。
+
+## Google Drive 远程书籍（只读）
+
+原生桌面端与 Android 端额外支持接入 Google Drive（纯 Web 端暂不接入），与 WebDAV **同时并存**、互不覆盖；第一期仅提供只读目录浏览、在线阅读、云端书架入架与按目录建合集，不将元数据同步文档（`homura-sync-v1.json`）写入 Google Drive。
+
+- **鉴权方式（BYO 与自用内置）**：同时支持两种方式（统一入口自动识别 JSON 文件或直接粘贴 JSON 文本），也可在个人自用构建中将凭据放到已 gitignore 的项目根目录 `.homura-gdrive.json`（或设置环境变量 `HOMURA_GDRIVE_CREDENTIALS_JSON`），由 `src-tauri/build.rs` 编译期注入实现「一键连接 / 登录 Google」（公开构建无该文件时自动回退引导态；本机装有 `gcloud` 时可运行 `npm run gdrive:setup` 一键生成服务账号密钥）：
+  1. **服务账号 JSON（推荐个人自用）**：导入 `"type": "service_account"` 密钥，由 Rust 端使用 `ring` 签发 RS256 JWT 直接换取短期 Access Token（`drive.readonly`），无需 OAuth 同意屏幕、浏览器回跳或 7 天续签；在 Google Drive 中将书库文件夹共享（查看者）给服务账号邮箱即可，默认根目录为「已共享目录（`shared`）」。
+  2. **OAuth 桌面应用 JSON**：导入 `"installed"` 客户端或手填 Client ID / Secret，桌面与 Android 统一通过临时 `127.0.0.1:<随机端口>` 回环 + PKCE 完成授权；Android 端调用系统浏览器并附带轻量回跳 Scheme（`com.homura.reader://oauth-done`）拉回前台。
+- **凭据与网络边界**：OAuth 客户端配置、Refresh Token 与服务账号私钥仅保存于应用私有文件 `homura-gdrive-credentials.json`（Unix `0o600` 原子写，拒绝前端 `fs:scope` 直接读写，私钥绝不返回 WebView），Access Token 仅驻留内存并自动刷新。原生请求仅访问 Google 官方固定 HTTPS 域名，复用桌面/Android 系统代理，不放宽 WebView CSP。
+- **书目身份与共享缓存**：书籍引用使用 `kind: 'gdrive'`，以 `(accountSub, fileId)` 计算稳定的 `gdrive_<sha256>` ID（网盘内改名或移动目录不丢本机进度与收藏）。读取走 `alt=media` + 严格 `HTTP 206` Range（拒绝 `200` 整包），以 `md5Checksum`（缺失回退 `version` + `size`）作为分块缓存版本键，与 WebDAV 共用 `homura_remote_cache` 缓存池；解绑时按 `webdav_` / `gdrive_` 前缀分别清理缓存，保留书架条目与阅读进度。
+- **目录与限制**：默认根目录为「我的云端硬盘」，可在设置中选择任意子目录作为书籍根目录；支持解析指向受支持书籍或文件夹的快捷方式，过滤 Google 在线文档；「与我共享」与「共享云端硬盘」暂未接入。扫描限额与按子目录建合集规则与 WebDAV 保持一致（128 个目录、4 层深度、500 本书）。若 OAuth 应用处于 Testing 状态，Refresh Token 可能每 7 天过期，重新登录即可恢复。

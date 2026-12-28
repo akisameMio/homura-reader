@@ -16,11 +16,12 @@ import { loadProgressMap } from '../services/progress.ts';
 import { createDemoManga, createDemoNovel } from '../services/demo.ts';
 import { forgetBookCover, forgetBookCovers, hasPendingBookCovers, hasStoredBookCover, prepareBookCover, replaceBookCover, retireBookCover, subscribeBookCovers } from '../services/bookCover.ts';
 import { createCoverThumbnail } from '../services/coverThumb.ts';
-import { normalizeRemoteBookSource, remoteBookId } from '../services/remoteBookSource.ts';
+import { gdriveBookId, normalizeGDriveBookSource, normalizeRemoteBookSource, remoteBookId, remoteBookProviderFromId, type RemoteProviderKind } from '../services/remoteBookSource.ts';
 import {
   hasLegacyRemoteRootCollection,
   isLegacyRemoteRootCollection,
   organizeRemoteBooksCollections,
+  planGDriveFolderCollections,
   planRemoteFolderCollections,
   remoteFolderCollectionId,
   remoteFolderSourceKey
@@ -74,6 +75,8 @@ export const useShelfStore = defineStore('shelf', () => {
   const collections = shallowRef<Collection[]>([]);
   const hiddenRemoteIds = ref<string[]>(loadHiddenRemoteIds());
   const hiddenRemoteCount = computed(() => hiddenRemoteIds.value.length);
+  const hiddenWebDavCount = computed(() => hiddenRemoteIds.value.filter(id => remoteBookProviderFromId(id) === 'webdav').length);
+  const hiddenGDriveCount = computed(() => hiddenRemoteIds.value.filter(id => remoteBookProviderFromId(id) === 'gdrive').length);
   const activeCollectionId = ref<string | null>(null);
   const typeFilter = storedShelfPreference('homura_shelf_type_filter', [...shelfCategoryFilters, ...shelfFormatFilters], 'all');
   const statusFilter = storedShelfPreference('homura_shelf_status_filter', shelfStatusFilters, 'all');
@@ -92,11 +95,19 @@ export const useShelfStore = defineStore('shelf', () => {
     saveHiddenRemoteIds(hiddenRemoteIds.value);
   }
 
-  function restoreHiddenRemoteBooks() {
-    const count = hiddenRemoteIds.value.length;
+  function restoreHiddenRemoteBooks(provider?: RemoteProviderKind) {
+    if (!provider) {
+      const count = hiddenRemoteIds.value.length;
+      if (!count) return 0;
+      hiddenRemoteIds.value = [];
+      saveHiddenRemoteIds([]);
+      return count;
+    }
+    const next = hiddenRemoteIds.value.filter(id => remoteBookProviderFromId(id) !== provider);
+    const count = hiddenRemoteIds.value.length - next.length;
     if (!count) return 0;
-    hiddenRemoteIds.value = [];
-    saveHiddenRemoteIds([]);
+    hiddenRemoteIds.value = next;
+    saveHiddenRemoteIds(next);
     return count;
   }
   let collectionQueue: Promise<unknown> = Promise.resolve();
@@ -477,6 +488,208 @@ export const useShelfStore = defineStore('shelf', () => {
     });
   }
 
+  async function organizeGDriveFolderEntries(
+    entries: Array<{ id: string; folderPath?: string }>,
+    accountSub: string,
+    rootFolderId: string,
+    isCurrent = () => true
+  ) {
+    if (!accountSub || !entries.length || !isCurrent()) return false;
+    const plan = await planGDriveFolderCollections(accountSub, rootFolderId || 'root', entries);
+    if (!plan.folders.length || !isCurrent()) return false;
+    let changed = false;
+    await runCollectionMutation(async () => {
+      if (!isCurrent()) return;
+      const validIds = new Set(library.value.map(book => book.id));
+      const filtered = new Map<string, string[]>();
+      for (const [folderPath, ids] of plan.booksByPath) {
+        const present = ids.filter(id => validIds.has(id));
+        if (present.length) filtered.set(folderPath, present);
+      }
+      if (!filtered.size) return;
+      const result = organizeRemoteBooksCollections(collections.value, {
+        ...plan,
+        booksByPath: filtered,
+        rootBookIds: plan.rootBookIds.filter(id => validIds.has(id))
+      });
+      if (!result.changed) return;
+      collections.value = await bookRepository.saveCollections(result.collections);
+      if (activeCollectionId.value && !collections.value.some(item => item.id === activeCollectionId.value)) {
+        activeCollectionId.value = null;
+      }
+      error.value = '';
+      changed = true;
+    }).catch(err => {
+      error.value = err.message || t('合集保存失败，请重试');
+      console.warn('[HOMURA] Google Drive 目录合集保存失败', err);
+      throw err;
+    });
+    return changed;
+  }
+
+  function organizeGDriveShelfBooks(accountSub: string, rootFolderId: string, isCurrent = () => true) {
+    return runShelfMutation(async () => {
+      if (!accountSub || !isCurrent()) return false;
+      const normalizedRoot = rootFolderId || 'root';
+      const entries: Array<{ id: string; folderPath?: string }> = [];
+      for (const book of library.value) {
+        if (!book.remote) continue;
+        const rawSource = await bookRepository.getSource(book.id).catch(() => null) as BookSource | null;
+        if (!rawSource || rawSource.kind !== 'gdrive') continue;
+        try {
+          const reference = normalizeGDriveBookSource(rawSource);
+          if (reference.accountSub === accountSub && (reference.rootFolderId || 'root') === normalizedRoot) {
+            entries.push({ id: book.id, folderPath: reference.folderPath });
+          }
+        } catch {
+          // 跳过格式不合规的引用
+        }
+      }
+      if (!entries.length || !isCurrent()) return false;
+      return organizeGDriveFolderEntries(entries, accountSub, normalizedRoot, isCurrent);
+    });
+  }
+
+  function addGDriveBook(
+    book: BookMetadata,
+    source: BookSource,
+    isCurrent = () => true,
+    options: { organizeByFolder?: boolean } = {}
+  ) {
+    return runShelfMutation(async () => {
+      if (!isCurrent()) {
+        if (book.cover?.startsWith('blob:')) URL.revokeObjectURL(book.cover);
+        return null;
+      }
+      const reference = normalizeGDriveBookSource(source);
+      if (!book.remote || book.id !== await gdriveBookId(reference)) throw new Error('云端书籍引用无效');
+      const existing = library.value.find(item => item.id === book.id);
+      if (existing) {
+        unhideRemoteBook(book.id);
+        if (book.cover?.startsWith('blob:')) URL.revokeObjectURL(book.cover);
+        if (options.organizeByFolder && reference.folderPath) {
+          await organizeGDriveFolderEntries(
+            [{ id: existing.id, folderPath: reference.folderPath }],
+            reference.accountSub,
+            reference.rootFolderId || 'root',
+            isCurrent
+          );
+        }
+        return existing;
+      }
+      await addBook(book, reference, { coverThumb: book.coverBlob || null });
+      unhideRemoteBook(book.id);
+      if (options.organizeByFolder && reference.folderPath) {
+        await organizeGDriveFolderEntries(
+          [{ id: book.id, folderPath: reference.folderPath }],
+          reference.accountSub,
+          reference.rootFolderId || 'root',
+          isCurrent
+        );
+      }
+      return book;
+    });
+  }
+
+  function addGDriveBooks(
+    items: Array<{ book: BookMetadata; source: BookSource }>,
+    accountSub: string,
+    rootFolderId: string,
+    isCurrent = () => true,
+    options: { organizeByFolder?: boolean } = {}
+  ) {
+    return runShelfMutation(async () => {
+      const empty = { added: 0, total: 0 };
+      if (!isCurrent()) return empty;
+      const normalizedRoot = rootFolderId || 'root';
+      const activeIds = new Set<string>();
+      const activeEntries: Array<{ id: string; folderPath?: string }> = [];
+      const toAdd: ImportEntry[] = [];
+      const existingIds = new Set(library.value.map(book => book.id));
+      for (const item of items) {
+        const reference = normalizeGDriveBookSource(item.source);
+        if (reference.accountSub !== accountSub) continue;
+        if (!item.book.remote || !item.book.remoteShelf || item.book.id !== await gdriveBookId(reference)
+          || activeIds.has(item.book.id)) continue;
+        unhideRemoteBook(item.book.id);
+        activeIds.add(item.book.id);
+        activeEntries.push({ id: item.book.id, folderPath: reference.folderPath });
+        if (!existingIds.has(item.book.id)) {
+          toAdd.push({ book: item.book, source: reference, coverThumb: item.book.coverBlob || null });
+        }
+      }
+      if (!isCurrent()) return empty;
+      let added = 0;
+      if (toAdd.length) {
+        const result = await bookRepository.persistBooks(toAdd);
+        if (result.saved.length) {
+          added = result.saved.length;
+          library.value = [
+            ...result.saved.slice().reverse().map(book => toBookMetadata({ ...book, restored: true })),
+            ...library.value
+          ];
+        }
+        if (result.failed.length) throw new Error(t('部分远程书籍未能加入书架，请重试'));
+      }
+      if (options.organizeByFolder && activeEntries.length && isCurrent()) {
+        await organizeGDriveFolderEntries(activeEntries, accountSub, normalizedRoot, isCurrent);
+      }
+      return { added, total: activeIds.size };
+    });
+  }
+
+  function syncGDriveBooks(
+    items: Array<{ book: BookMetadata; source: BookSource }>,
+    accountSub: string,
+    rootFolderId: string,
+    isCurrent = () => true,
+    options: { organizeByFolder?: boolean } = {}
+  ) {
+    return runShelfMutation(async () => {
+      const empty = { added: 0, total: 0, hidden: 0 };
+      if (!isCurrent()) return empty;
+      const normalizedRoot = rootFolderId || 'root';
+      const activeIds = new Set<string>();
+      const activeEntries: Array<{ id: string; folderPath?: string }> = [];
+      const hiddenSet = new Set(hiddenRemoteIds.value);
+      const toAdd: ImportEntry[] = [];
+      const existingIds = new Set(library.value.map(book => book.id));
+      let hidden = 0;
+      for (const item of items) {
+        const reference = normalizeGDriveBookSource(item.source);
+        if (reference.accountSub !== accountSub) continue;
+        if (!item.book.remote || !item.book.remoteShelf || item.book.id !== await gdriveBookId(reference)
+          || activeIds.has(item.book.id)) continue;
+        if (hiddenSet.has(item.book.id)) {
+          hidden++;
+          continue;
+        }
+        activeIds.add(item.book.id);
+        activeEntries.push({ id: item.book.id, folderPath: reference.folderPath });
+        if (!existingIds.has(item.book.id)) {
+          toAdd.push({ book: item.book, source: reference, coverThumb: item.book.coverBlob || null });
+        }
+      }
+      if (!isCurrent()) return empty;
+      let added = 0;
+      if (toAdd.length) {
+        const result = await bookRepository.persistBooks(toAdd);
+        if (result.saved.length) {
+          added = result.saved.length;
+          library.value = [
+            ...result.saved.slice().reverse().map(book => toBookMetadata({ ...book, restored: true })),
+            ...library.value
+          ];
+        }
+        if (result.failed.length) throw new Error(t('部分远程书籍未能加入书架，请重试'));
+      }
+      if (options.organizeByFolder && activeEntries.length && isCurrent()) {
+        await organizeGDriveFolderEntries(activeEntries, accountSub, normalizedRoot, isCurrent);
+      }
+      return { added, total: activeIds.size, hidden };
+    });
+  }
+
   // 批量导入：整批落盘成功后只替换一次 library，避免每加一本就重排整架。
   async function addBooks(items: ImportEntry[], options: { onSaved?: (book: Book) => unknown | Promise<unknown>; [key: string]: unknown } = {}) {
     if (!items.length) return { saved: [], failed: [] };
@@ -509,7 +722,7 @@ export const useShelfStore = defineStore('shelf', () => {
         runExclusive: action => runShelfMutation(() => runCollectionMutation(action)),
         onCommitted: ({ previous }) => {
           const existing = library.value.find(b => b.id === id);
-          if (previous?.kind === 'webdav' || existing?.remote) {
+          if (previous?.kind === 'webdav' || previous?.kind === 'gdrive' || existing?.remote) {
             hideRemoteBook(id);
           }
           sampleSources.delete(id);
@@ -805,8 +1018,14 @@ export const useShelfStore = defineStore('shelf', () => {
     syncRemoteBooks,
     organizeRemoteShelfBooks,
     migrateLegacyRemoteRootCollection,
+    addGDriveBook,
+    addGDriveBooks,
+    syncGDriveBooks,
+    organizeGDriveShelfBooks,
     hiddenRemoteIds,
     hiddenRemoteCount,
+    hiddenWebDavCount,
+    hiddenGDriveCount,
     restoreHiddenRemoteBooks,
     addBooks,
     addSampleBook,

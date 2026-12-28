@@ -158,6 +158,7 @@ test('仓库当前版本、启动、CSP、Cargo、PDF.js、画布底色、更新
   validateTauriSecurity(tauriConf);
   validateCargoInvariants(cargoToml);
   validatePdfjsAndGitignore(viteConfig, gitignore);
+  assert.ok(gitignore.split(/\r?\n/).includes('.homura-gdrive.json'), '.gitignore 必须忽略 .homura-gdrive.json 以防个人凭据误提交');
   validateThreeWayCanvasColors(indexHtml, bootJs, themeStore);
   validateOfficialRepoLock(updatesTs, externalTs);
 

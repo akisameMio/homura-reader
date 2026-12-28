@@ -164,8 +164,8 @@
             <span v-else>{{ t('在书架直接点开即可按需阅读') }}</span>
           </div>
           <div class="remote-card-actions">
-            <button v-if="shelf.hiddenRemoteCount > 0" type="button" class="md-text-button" :disabled="editorBusy || remoteBusy || dirty" @click="restoreHiddenRemote">
-              {{ t('恢复已隐藏 ({0})', { 0: shelf.hiddenRemoteCount }) }}
+            <button v-if="shelf.hiddenWebDavCount > 0" type="button" class="md-text-button" :disabled="editorBusy || remoteBusy || dirty" @click="restoreHiddenRemote">
+              {{ t('恢复已隐藏 ({0})', { 0: shelf.hiddenWebDavCount }) }}
             </button>
             <button
               type="button"
@@ -187,6 +187,27 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <RemoteBrowser
+      v-if="sync.config.url && webDavAdapter"
+      :open="browserOpen"
+      :adapter="webDavAdapter"
+      panel-id="webdav-browser-sheet"
+      :disabled="dirty || editorBusy"
+      :organize-folders="sync.organizeRemoteFolders"
+      @close="browserOpen = false"
+      @saving="browserSaving = $event"
+      @opened-book="browserOpen = false"
+    />
+
+    <GDriveSettingsSection
+      @gdrive-active-change="gdriveActive = $event"
+      @cache-changed="refreshRemoteCacheUsage"
+    />
+
+    <section v-if="sync.config.url || gdriveActive || remoteCacheUsedBytes > 0" class="sync-group" aria-labelledby="remote-cache-title">
+      <h2 id="remote-cache-title"><MdIcon name="cloud" :size="16" class="sync-group-icon" />{{ t('云端缓存') }}</h2>
       <SettingsSliderCard
         icon="cloud"
         :title="t('云端缓存上限')"
@@ -212,20 +233,6 @@
         </template>
       </SettingsSliderCard>
     </section>
-
-    <WebDavBrowser
-      v-if="sync.config.url"
-      :open="browserOpen"
-      :trust="sync.trust"
-      :url="sync.config.url"
-      :username="sync.config.username"
-      :password="sync.password"
-      :disabled="dirty || editorBusy"
-      :organize-folders="sync.organizeRemoteFolders"
-      @close="browserOpen = false"
-      @saving="browserSaving = $event"
-      @opened-book="browserOpen = false"
-    />
 
     <section v-if="sync.config.url && sync.enabled" class="sync-group" aria-labelledby="sync-status-title">
       <h2 id="sync-status-title"><MdIcon name="sync" :size="16" class="sync-group-icon" />{{ t('同步状态') }}<MdInfoHint v-if="sync.remoteOnlyCount > 0" :label="t('同步状态')">{{ t('在本机导入对应作品后，才能应用远端记录。') }}</MdInfoHint></h2>
@@ -272,7 +279,9 @@ import MobileBottomSheet from './MobileBottomSheet.vue';
 import SheetFieldRow from './SheetFieldRow.vue';
 import MdTooltip from './MdTooltip.vue';
 import SettingsSliderCard from './SettingsSliderCard.vue';
-import WebDavBrowser from './WebDavBrowser.vue';
+import RemoteBrowser from './RemoteBrowser.vue';
+import GDriveSettingsSection from './GDriveSettingsSection.vue';
+import { createWebDavBrowserAdapter } from '../services/remoteBrowserAdapter.ts';
 import { needsWebDavHttpApproval, normalizeWebDavUrl, WebDavError } from '../services/webdav.ts';
 import { WebDavBooksClient } from '../services/webdavBooks.ts';
 import { bytesToBase64, canUseNativeBridge } from '../services/nativeRuntime.ts';
@@ -292,6 +301,7 @@ const reader = useReaderStore();
 const editorOpen = ref(false);
 const browserOpen = ref(false);
 const browserSaving = ref(false);
+const gdriveActive = ref(false);
 const editingExistingConnection = ref(false);
 const connectionResult = shallowRef<true | WebDavError | null>(null);
 const checkingConnection = ref(false);
@@ -327,7 +337,15 @@ const performingSync = ref(false);
 const clearingRemoteCache = ref(false);
 const remoteCacheUsedBytes = ref(0);
 const localError = ref('');
-const remoteShelfCount = computed(() => shelf.library.filter(book => book.remote && book.remoteShelf).length);
+const remoteShelfCount = computed(() => shelf.library.filter(book => book.remote && book.remoteShelf && book.id.startsWith('webdav_')).length);
+const webDavAdapter = computed(() => {
+  if (!sync.config.url) return null;
+  return createWebDavBrowserAdapter({
+    url: sync.config.url,
+    username: sync.config.username,
+    password: sync.password
+  });
+});
 const remoteCacheBudgetMb = computed(() => sync.remoteCacheBudgetMb ?? 256);
 
 function formatCacheBudget(mb: number) {
@@ -535,7 +553,7 @@ async function refreshRemoteLibrary() {
 }
 async function restoreHiddenRemote() {
   if (editorBusy.value || remoteBusy.value || dirty.value) return;
-  shelf.restoreHiddenRemoteBooks();
+  shelf.restoreHiddenRemoteBooks('webdav');
   await refreshRemoteLibrary();
 }
 function cancelConnectionCheck() {

@@ -318,6 +318,7 @@ import { matchesBookQuery, sortShelfBooks } from './services/bookTitles.ts';
 import { bookReadingStatus, bookShelfCategory, shelfFormatFilters } from './services/shelfSections.ts';
 import { installProgressFlushHooks } from './services/progress.ts';
 import { useSyncStore } from './stores/sync.ts';
+import { useGDriveStore } from './stores/gdrive.ts';
 import { useImporter } from './composables/useImporter.ts';
 import { useDuplicateImport } from './composables/useDuplicateImport.ts';
 import { useShelfDialogs } from './composables/useShelfDialogs.ts';
@@ -1617,6 +1618,7 @@ onMounted(async () => {
   schedulePdfPreload();
   scheduleStartupUpdateCheck();
   void useSyncStore().initialize().catch(() => {});
+  void useGDriveStore().initialize().catch(() => {});
 });
 
 onBeforeUnmount(() => {

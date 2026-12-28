@@ -13,5 +13,18 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-z,common-page-size=16384");
     }
 
+    // 支持个人自用构建通过本地 gitignore 的 .homura-gdrive.json 或环境变量编译期注入凭据。
+    // 公开构建无该文件时写入空文件，确保 include_str! 始终可编译且不泄露任何个人密钥。
+    println!("cargo:rerun-if-changed=../.homura-gdrive.json");
+    println!("cargo:rerun-if-env-changed=HOMURA_GDRIVE_CREDENTIALS_JSON");
+    let out_dir = std::env::var("OUT_DIR").expect("missing OUT_DIR");
+    let builtin_path = std::path::Path::new(&out_dir).join("homura-gdrive-builtin.json");
+    let builtin_json = std::env::var("HOMURA_GDRIVE_CREDENTIALS_JSON")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| std::fs::read_to_string("../.homura-gdrive.json").ok())
+        .unwrap_or_default();
+    std::fs::write(builtin_path, builtin_json).expect("failed to write builtin gdrive json");
+
     tauri_build::build()
 }

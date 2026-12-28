@@ -26,6 +26,7 @@
     "android:build:arm64": "node scripts/patch-android-manifest.mjs && tauri android build --target aarch64 --split-per-abi --apk",
     "android:build:arm32": "node scripts/patch-android-manifest.mjs && tauri android build --target armv7 --split-per-abi --apk",
     "android:build:debug": "node scripts/patch-android-manifest.mjs && tauri android build --debug --target aarch64 armv7 --split-per-abi --apk",
+    "gdrive:setup": "node scripts/setup-gdrive-service-account.mjs",
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {

@@ -242,18 +242,18 @@
               <MdIcon name="cloud" :size="18" />
             </span>
             <div class="settings-card-head-end">
-              <span class="settings-badge" :class="{ 'is-muted': !sync.config.url || !sync.enabled }">{{ syncStatusBadge }}</span>
+              <span class="settings-badge" :class="{ 'is-muted': !syncCardConnected }">{{ syncStatusBadge }}</span>
               <button
                 type="button"
                 class="settings-card-open"
-                :aria-label="t('配置同步连接')"
+                :aria-label="t('配置云端与同步')"
                 @click="openSection('sync')"
               >
                 <MdIcon name="chevron_right" :size="18" />
               </button>
             </div>
           </div>
-          <h2 id="settings-sync-title" class="settings-tile-title">{{ t('WebDAV 同步') }}</h2>
+          <h2 id="settings-sync-title" class="settings-tile-title">{{ t('云端与同步') }}</h2>
           <div class="settings-tile-foot">
             <p v-if="hasSyncPending" class="settings-sync-pending">
               <i class="settings-sync-dot" aria-hidden="true"></i>
@@ -1144,6 +1144,7 @@ import {
 } from '../stores/theme.ts';
 import { useUpdateStore } from '../stores/updates.ts';
 import { useSyncStore } from '../stores/sync.ts';
+import { useGDriveStore } from '../stores/gdrive.ts';
 import { useStatsStore } from '../stores/stats.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import { buildSettingsSurroundClip, createSettingsTransition, measureSettingsTransition, scalePredictiveBackProgress, settingsSelectBackKey } from '../composables/useSettingsTransition.ts';
@@ -1183,6 +1184,7 @@ const theme = useThemeStore();
 const { background: homeBackground } = useBackground(() => theme.homeBackground, () => theme.effectiveSurfaceMode === 'dark');
 const updates = useUpdateStore();
 const sync = useSyncStore();
+const gdrive = useGDriveStore();
 const statsStore = useStatsStore();
 const runtimeLogs = useRuntimeLogStore();
 const statsDaysCount = computed(() => new Set([
@@ -1424,14 +1426,19 @@ const ttsCardSummary = computed(() => {
   const rate = Number(tts.settings.rate).toFixed(2).replace(/\.?0+$/, '');
   return `${providerName} · ${rate}×`;
 });
+const syncCardConnected = computed(() => Boolean((sync.config.url && sync.enabled) || (gdrive.authorized && !gdrive.tokenInvalid)));
 const syncStatusBadge = computed(() => {
-  if (!sync.config.url) return t('暂无信息');
-  return sync.enabled ? t('同步已启用') : t('已暂停');
+  const hasWebDav = Boolean(sync.config.url);
+  const hasGDrive = Boolean(gdrive.authorized);
+  if (!hasWebDav && !hasGDrive) return t('暂无信息');
+  if (gdrive.tokenInvalid && !(hasWebDav && sync.enabled)) return t('授权已失效');
+  if (syncCardConnected.value) return t('已连接');
+  return t('已暂停');
 });
 const hasSyncPending = computed(() => Boolean(sync.config.url && sync.pendingCount > 0));
 const syncCardNote = computed(() => {
   if (hasSyncPending.value) return t('待同步 {0} 项', { 0: sync.pendingCount });
-  return t('同步阅读进度、收藏与合集，原始文件不会上传。');
+  return t('连接 WebDAV 或 Google Drive，在线阅读云端书籍或同步元数据。');
 });
 const storageNativeText = computed(() =>
   diskStats.value ? formatBytes(diskStats.value.appBytes) : '0 B'

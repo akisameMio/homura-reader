@@ -12,7 +12,7 @@ import { createSyncEngine, type SyncPhase, type SyncStats } from '../services/sy
 import { loadSyncState, saveSyncState } from '../services/syncPersistence.ts';
 import { fingerprintSource, prepareSourceIdentity } from '../services/syncIdentity.ts';
 import { HomuraStore, subscribeMetadataChanges } from '../services/storage.ts';
-import { setRemoteBookCredentialsProvider } from '../services/remoteBookSource.ts';
+import { remoteBookProviderFromId, setRemoteBookCredentialsProvider } from '../services/remoteBookSource.ts';
 import { retryFailedRemoteCovers, setRemoteCoverLoader } from '../services/bookCover.ts';
 import { WebDavBooksClient } from '../services/webdavBooks.ts';
 import { WebDavClient, needsWebDavHttpApproval, normalizeWebDavUrl, webDavNativeMessage } from '../services/webdav.ts';
@@ -97,6 +97,23 @@ export const useSyncStore = defineStore('sync', () => {
   });
 
   setRemoteCoverLoader(async book => {
+    const provider = remoteBookProviderFromId(book.id);
+    if (provider === 'gdrive') {
+      const { useGDriveStore } = await import('./gdrive.ts');
+      const gdrive = useGDriveStore();
+      await gdrive.initialize();
+      const { fetchRemoteBookCover } = await import('../services/remoteBooks.ts');
+      const result = await fetchRemoteBookCover(book.id);
+      if (!result) return null;
+      await runShelfMutation(async () => {
+        const current = shelf.library.find(item => item.id === book.id);
+        if (!current) return;
+        await HomuraStore.updateBookMeta(book.id, result.meta);
+        const latest = shelf.library.find(item => item.id === book.id);
+        if (latest) shelf.touchBook({ ...latest, ...result.meta, coverBlob: null });
+      });
+      return result.coverBlob;
+    }
     await initialize();
     const currentGeneration = generation;
     const { fetchRemoteBookCover } = await import('../services/remoteBooks.ts');
@@ -614,7 +631,7 @@ export const useSyncStore = defineStore('sync', () => {
       status.value = 'idle';
       remoteSyncStatus.value = 'idle';
       remoteSyncError.value = '';
-      await remoteRangeCache.clear().catch(failure => console.warn('[HOMURA] 清空云端缓存失败', failure));
+      await remoteRangeCache.evictPrefix('webdav_').catch(failure => console.warn('[HOMURA] 清空云端缓存失败', failure));
     } catch (failure) {
       error.value = message(failure);
       throw failure;

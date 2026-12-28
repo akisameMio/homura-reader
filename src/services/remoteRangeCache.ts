@@ -40,6 +40,7 @@ export interface RemoteRangeCache {
   get(bookId: string, version: string, start: number, end: number): Promise<Uint8Array | null>;
   put(bookId: string, version: string, start: number, end: number, bytes: Uint8Array): Promise<void>;
   evictBook(bookId: string): Promise<void>;
+  evictPrefix(prefix: string): Promise<void>;
   clear(): Promise<void>;
   getBudgetMb(): number;
   setBudgetMb(mb: number): number;
@@ -349,6 +350,43 @@ export function createRemoteRangeCache(options: {
     }
   }
 
+  async function evictPrefix(prefix: string): Promise<void> {
+    if (!prefix) return;
+    evictionGeneration++;
+    for (const [key, entry] of memory) {
+      if (entry.bookId.startsWith(prefix)) {
+        memoryBytes -= entry.bytes.byteLength;
+        memory.delete(key);
+      }
+    }
+    for (const bookId of Array.from(seenVersions.keys())) {
+      if (bookId.startsWith(prefix)) seenVersions.delete(bookId);
+    }
+    if (dbDisabled) return;
+    try {
+      const db = await openDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_CHUNKS, 'readwrite');
+        const req = tx.objectStore(STORE_CHUNKS).openCursor();
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) return;
+          const record = cursor.value as CachedChunkRecord;
+          if (record.bookId.startsWith(prefix)) {
+            if (persistentBytes !== null) persistentBytes = Math.max(0, persistentBytes - record.size);
+            cursor.delete();
+          }
+          cursor.continue();
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+    } catch {
+      // 忽略清理失败
+    }
+  }
+
   async function clear(): Promise<void> {
     evictionGeneration++;
     memory.clear();
@@ -419,7 +457,7 @@ export function createRemoteRangeCache(options: {
     return { memoryBytes, memoryEntries: memory.size };
   }
 
-  return { get, put, evictBook, clear, getBudgetMb, setBudgetMb, estimatePersistentBytes, stats };
+  return { get, put, evictBook, evictPrefix, clear, getBudgetMb, setBudgetMb, estimatePersistentBytes, stats };
 }
 
 export const remoteRangeCache = createRemoteRangeCache();

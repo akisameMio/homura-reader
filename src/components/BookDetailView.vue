@@ -74,7 +74,7 @@
                   <div class="book-detail-eyebrow">
                     <span class="book-detail-source-pill">
                       <MdIcon :name="book.remote ? 'cloud' : 'auto_stories'" :size="14" />
-                      <span>{{ t(book.remote ? '云端卷' : '本地卷') }}</span>
+                      <span>{{ sourcePillLabel }}</span>
                     </span>
                     <template v-for="(item, index) in metaItems" :key="index">
                       <span class="book-detail-dot" aria-hidden="true">·</span>
@@ -677,6 +677,7 @@ import { resolveBookCoverFontStack, resolveFontLabel } from '../services/readerL
 import { onBookLifecycle } from '../services/bookRepository.ts';
 import { HomuraStore } from '../services/storage.ts';
 import { resolveBookFormat } from '../services/utils.ts';
+import { remoteBookProviderFromId } from '../services/remoteBookSource.ts';
 import { toast } from '../services/toast.ts';
 import {
   getCachedEpubDetailPreview,
@@ -735,6 +736,14 @@ const book = computed(() => entry.value && (shelf.library.find(item => item.id =
 const coverUrl = computed(() => heldCover.value || shelf.coverFor(book.value));
 const hasCustomCover = computed(() => !!book.value && hasCustomBookCover(book.value));
 const canEditCover = computed(() => !!book.value && !(book.value.remote && !book.value.remoteShelf));
+const sourcePillLabel = computed(() => {
+  const item = book.value;
+  if (!item?.remote) return t('本地卷');
+  const provider = remoteBookProviderFromId(item.id);
+  if (provider === 'gdrive') return t('云端卷 · Google Drive');
+  if (provider === 'webdav') return t('云端卷 · WebDAV');
+  return t('云端卷');
+});
 const record = computed(() => book.value ? shelf.progressMap[book.value.id] : undefined);
 const format = computed(() => resolveBookFormat(book.value));
 const isManga = computed(() => book.value?.type === 'manga' || format.value === 'pdf');

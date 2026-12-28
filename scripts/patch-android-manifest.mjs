@@ -66,6 +66,30 @@ if (changed) {
   writeFileSync(MANIFEST, patched, 'utf8');
 }
 
+// 补齐 Google Drive OAuth 完成后的轻量回跳 Scheme，仅用于将 HOMURA 拉回前台。
+const OAUTH_RETURN_FILTER = `            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.homura.reader" android:host="oauth-done" />
+            </intent-filter>`;
+if (!patched.includes('android:host="oauth-done"')) {
+  const withOAuth = patched.replace(
+    /(\s*<\/activity>)/,
+    `\n${OAUTH_RETURN_FILTER}$1`
+  );
+  if (withOAuth === patched) {
+    console.error('[android-manifest] 未匹配到 </activity>，OAuth 回跳 Scheme 补写失败');
+    process.exit(1);
+  }
+  patched = withOAuth;
+  changed = true;
+  writeFileSync(MANIFEST, patched, 'utf8');
+  console.log('[android-manifest] 已补写 OAuth 回跳 Scheme');
+} else {
+  console.log('[android-manifest] OAuth 回跳 Scheme 已存在');
+}
+
 for (const folder of ['values', 'values-night']) {
   const path = resolve('src-tauri/gen/android/app/src/main/res', folder, 'themes.xml');
   const source = readFileSync(path, 'utf8');

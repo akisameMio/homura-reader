@@ -139,11 +139,13 @@ test('SVG 反斜杠 CSS 转义、HTML 集成点 <title>、高危标签、反斜�
   assert.ok(!selfUse.includes('href="#loop"'), '自引用 <use> 应被移除');
 });
 
-test('Tauri fs:scope 明确拒绝前端直接读写原生 WebDAV 凭据文件', () => {
+test('Tauri fs:scope 明确拒绝前端直接读写原生 WebDAV 与 Google Drive 凭据文件', () => {
   const cap = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/default.json', import.meta.url), 'utf8'));
   const scopeDeny = cap.permissions.find(item => typeof item === 'object' && item?.identifier === 'fs:scope');
   assert.ok(scopeDeny?.deny?.includes('$APPDATA/homura-webdav-credentials.json'));
   assert.ok(scopeDeny?.deny?.includes('$APPDATA/.homura-webdav-credentials.json.tmp'));
+  assert.ok(scopeDeny?.deny?.includes('$APPDATA/homura-gdrive-credentials.json'));
+  assert.ok(scopeDeny?.deny?.includes('$APPDATA/.homura-gdrive-credentials.json.tmp'));
 });
 
 test('stripHtmlTags 彻底剥离嵌套与未闭合 HTML 标签且不残留尖括号', () => {
