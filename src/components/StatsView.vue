@@ -823,7 +823,7 @@ import {
   DAILY_GOAL_MIN_MINUTES,
   DAILY_GOAL_PRESET_MINUTES,
   formatLocalDateKey
-} from '../services/readingStats.ts';
+} from '../services/readingStatsAnalytics.ts';
 import ContinueReading from './ContinueReading.vue';
 import M3Shape from './M3Shape.vue';
 import MdIcon from './MdIcon.vue';

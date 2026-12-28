@@ -19,25 +19,25 @@ document.documentElement.classList.add('homura-splashing');
 (function () {
   try {
     var canvases = {
-      red: { light: '#FFF6F5', dark: '#121010' },
-      pink: { light: '#FFF6F7', dark: '#121011' },
-      purple: { light: '#FEF5FF', dark: '#111012' },
-      'deep-purple': { light: '#F9F7FF', dark: '#111112' },
-      indigo: { light: '#F6F8FF', dark: '#101112' },
-      blue: { light: '#F4F9FF', dark: '#101112' },
-      'light-blue': { light: '#F2FAFF', dark: '#101112' },
-      cyan: { light: '#EEFBFE', dark: '#0F1112' },
-      teal: { light: '#EEFCF9', dark: '#0F1111' },
-      green: { light: '#F2FCF2', dark: '#101110' },
-      'light-green': { light: '#F5FBF0', dark: '#101110' },
-      lime: { light: '#F8FAEE', dark: '#11110F' },
-      yellow: { light: '#FAF9ED', dark: '#11110F' },
-      amber: { light: '#FEF8EC', dark: '#11110F' },
-      orange: { light: '#FFF7EF', dark: '#12110F' },
-      'deep-orange': { light: '#FFF6F4', dark: '#121010' },
-      brown: { light: '#FDF7F5', dark: '#121010' },
-      grey: { light: '#F9F8F8', dark: '#111111' },
-      'blue-grey': { light: '#F5F9FB', dark: '#101111' }
+      red: { light: '#F6F1F0', dark: '#121010' },
+      pink: { light: '#F6F0F1', dark: '#121011' },
+      purple: { light: '#F4F0F4', dark: '#111012' },
+      'deep-purple': { light: '#F2F1F5', dark: '#111112' },
+      indigo: { light: '#F0F2F6', dark: '#101112' },
+      blue: { light: '#EFF2F6', dark: '#101112' },
+      'light-blue': { light: '#EFF2F5', dark: '#101112' },
+      cyan: { light: '#EEF3F4', dark: '#0F1112' },
+      teal: { light: '#EEF3F2', dark: '#0F1111' },
+      green: { light: '#F0F3EF', dark: '#101110' },
+      'light-green': { light: '#F0F3EF', dark: '#101110' },
+      lime: { light: '#F2F2EE', dark: '#11110F' },
+      yellow: { light: '#F2F2EE', dark: '#11110F' },
+      amber: { light: '#F4F2EE', dark: '#11110F' },
+      orange: { light: '#F5F1EE', dark: '#12110F' },
+      'deep-orange': { light: '#F6F1EF', dark: '#121010' },
+      brown: { light: '#F5F1F0', dark: '#121010' },
+      grey: { light: '#F2F2F1', dark: '#111111' },
+      'blue-grey': { light: '#F0F2F4', dark: '#101111' }
     };
     var legacyThemes = { orchid: 'deep-purple', violet: 'indigo', sakura: 'pink', mint: 'teal', olive: 'lime' };
     var savedTheme = localStorage.getItem('homura_theme_color');

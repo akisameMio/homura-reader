@@ -22,7 +22,7 @@
       --md-tertiary: #735D31;
       --md-tertiary-container: #F3DFB9;
       --md-on-tertiary-container: #2A1D00;
-      --md-canvas-light: #FFF6F5;
+      --md-canvas-light: #F6F1F0;
       --md-canvas-dark: #121010;
     }
     [data-theme="pink"] {
@@ -36,7 +36,7 @@
       --md-tertiary: #7B5835;
       --md-tertiary-container: #FCDBBC;
       --md-on-tertiary-container: #311900;
-      --md-canvas-light: #FFF6F7;
+      --md-canvas-light: #F6F0F1;
       --md-canvas-dark: #121011;
     }
     [data-theme="purple"] {
@@ -50,7 +50,7 @@
       --md-tertiary: #835053;
       --md-tertiary-container: #FFD5D7;
       --md-on-tertiary-container: #3B0B13;
-      --md-canvas-light: #FEF5FF;
+      --md-canvas-light: #F4F0F4;
       --md-canvas-dark: #111012;
     }
     :where(:root),
@@ -65,7 +65,7 @@
       --md-tertiary: #7E5066;
       --md-tertiary-container: #FFD3E6;
       --md-on-tertiary-container: #370C24;
-      --md-canvas-light: #F9F7FF;
+      --md-canvas-light: #F2F1F5;
       --md-canvas-dark: #111112;
     }
     [data-theme="indigo"] {
@@ -79,7 +79,7 @@
       --md-tertiary: #755375;
       --md-tertiary-container: #F5D5F5;
       --md-on-tertiary-container: #310F32;
-      --md-canvas-light: #F6F8FF;
+      --md-canvas-light: #F0F2F6;
       --md-canvas-dark: #101112;
     }
     [data-theme="blue"] {
@@ -93,7 +93,7 @@
       --md-tertiary: #695780;
       --md-tertiary-container: #E9D9FF;
       --md-on-tertiary-container: #27143B;
-      --md-canvas-light: #F4F9FF;
+      --md-canvas-light: #EFF2F6;
       --md-canvas-dark: #101112;
     }
     [data-theme="light-blue"] {
@@ -107,7 +107,7 @@
       --md-tertiary: #625983;
       --md-tertiary-container: #E2DCFF;
       --md-on-tertiary-container: #22163F;
-      --md-canvas-light: #F2FAFF;
+      --md-canvas-light: #EFF2F5;
       --md-canvas-dark: #101112;
     }
     [data-theme="cyan"] {
@@ -121,7 +121,7 @@
       --md-tertiary: #4E6087;
       --md-tertiary-container: #D4E1FF;
       --md-on-tertiary-container: #0E1C42;
-      --md-canvas-light: #EEFBFE;
+      --md-canvas-light: #EEF3F4;
       --md-canvas-dark: #0F1112;
     }
     [data-theme="teal"] {
@@ -135,7 +135,7 @@
       --md-tertiary: #396683;
       --md-tertiary-container: #C4E7FF;
       --md-on-tertiary-container: #002236;
-      --md-canvas-light: #EEFCF9;
+      --md-canvas-light: #EEF3F2;
       --md-canvas-dark: #0F1111;
     }
     [data-theme="green"] {
@@ -149,7 +149,7 @@
       --md-tertiary: #276C6F;
       --md-tertiary-container: #B8EDEF;
       --md-on-tertiary-container: #002527;
-      --md-canvas-light: #F2FCF2;
+      --md-canvas-light: #F0F3EF;
       --md-canvas-dark: #101110;
     }
     [data-theme="light-green"] {
@@ -163,7 +163,7 @@
       --md-tertiary: #2A6D66;
       --md-tertiary-container: #B9EEE6;
       --md-on-tertiary-container: #002622;
-      --md-canvas-light: #F5FBF0;
+      --md-canvas-light: #F0F3EF;
       --md-canvas-dark: #101110;
     }
     [data-theme="lime"] {
@@ -177,7 +177,7 @@
       --md-tertiary: #346D5A;
       --md-tertiary-container: #BEEEDC;
       --md-on-tertiary-container: #00261C;
-      --md-canvas-light: #F8FAEE;
+      --md-canvas-light: #F2F2EE;
       --md-canvas-dark: #11110F;
     }
     [data-theme="yellow"] {
@@ -191,7 +191,7 @@
       --md-tertiary: #3D6C51;
       --md-tertiary-container: #C4EDD3;
       --md-on-tertiary-container: #002714;
-      --md-canvas-light: #FAF9ED;
+      --md-canvas-light: #F2F2EE;
       --md-canvas-dark: #11110F;
     }
     [data-theme="amber"] {
@@ -205,7 +205,7 @@
       --md-tertiary: #4C6A45;
       --md-tertiary-container: #CFEBC9;
       --md-on-tertiary-container: #072701;
-      --md-canvas-light: #FEF8EC;
+      --md-canvas-light: #F4F2EE;
       --md-canvas-dark: #11110F;
     }
     [data-theme="orange"] {
@@ -219,7 +219,7 @@
       --md-tertiary: #5C6638;
       --md-tertiary-container: #DDE7BF;
       --md-on-tertiary-container: #1C2300;
-      --md-canvas-light: #FFF7EF;
+      --md-canvas-light: #F5F1EE;
       --md-canvas-dark: #12110F;
     }
     [data-theme="deep-orange"] {
@@ -233,7 +233,7 @@
       --md-tertiary: #6F5F30;
       --md-tertiary-container: #EEE1B9;
       --md-on-tertiary-container: #281E00;
-      --md-canvas-light: #FFF6F4;
+      --md-canvas-light: #F6F1EF;
       --md-canvas-dark: #121010;
     }
     [data-theme="brown"] {
@@ -247,7 +247,7 @@
       --md-tertiary: #69603E;
       --md-tertiary-container: #E9E2C3;
       --md-on-tertiary-container: #261F00;
-      --md-canvas-light: #FDF7F5;
+      --md-canvas-light: #F5F1F0;
       --md-canvas-dark: #121010;
     }
     [data-theme="grey"] {
@@ -261,7 +261,7 @@
       --md-tertiary: #5C6167;
       --md-tertiary-container: #DDE2E8;
       --md-on-tertiary-container: #1B2026;
-      --md-canvas-light: #F9F8F8;
+      --md-canvas-light: #F2F2F1;
       --md-canvas-dark: #111111;
     }
     [data-theme="blue-grey"] {
@@ -275,7 +275,7 @@
       --md-tertiary: #5D5D7A;
       --md-tertiary-container: #DEDFF9;
       --md-on-tertiary-container: #1D1B36;
-      --md-canvas-light: #F5F9FB;
+      --md-canvas-light: #F0F2F4;
       --md-canvas-dark: #101111;
     }
 
@@ -534,9 +534,9 @@
       color-scheme: light;
       --md-surface: #FFFFFF;
       --md-surface-low: var(--md-canvas-light);
-      --md-surface-container: color-mix(in oklab, #FCFCFC 68%, var(--md-primary-container));
-      --md-surface-high: color-mix(in oklab, #F7F7F7 62%, var(--md-primary-container));
-      --md-surface-highest: color-mix(in oklab, #F1F1F1 58%, var(--md-primary-container));
+      --md-surface-container: color-mix(in oklab, #EFEFEF 78%, var(--md-secondary-container));
+      --md-surface-high: color-mix(in oklab, #E8E8E8 74%, var(--md-secondary-container));
+      --md-surface-highest: color-mix(in oklab, #E0E0E0 70%, var(--md-secondary-container));
       --md-on-surface: #111827;
       --md-on-surface-variant: color-mix(in oklab, #4A4A4A 88%, var(--md-primary));
       --md-error: #B3261E;
@@ -547,7 +547,7 @@
       --md-warning-container: #FBF0D9;
       --md-on-warning-container: #451A03;
       --md-outline: color-mix(in oklab, #737373 86%, var(--md-primary));
-      --md-outline-variant: color-mix(in oklab, #DCDCDC 82%, var(--md-primary-container));
+      --md-outline-variant: color-mix(in oklab, #D6D6D6 84%, var(--md-secondary-container));
       --md-shadow-color: var(--md-on-surface);
       --manga-filter: none;
     }
@@ -744,13 +744,13 @@
 
     :root,
     [data-mode="light"] {
-      --md-surface-card-border: color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
-      --md-surface-card-elevation: inset 0 0 0 1px var(--md-surface-card-border);
+      --md-surface-card-border: transparent;
+      --md-surface-card-elevation: none;
     }
 
     [data-mode="dark"] {
-      --md-surface-card-border: color-mix(in oklab, var(--md-outline-variant) 28%, transparent);
-      --md-surface-card-elevation: inset 0 0 0 1px var(--md-surface-card-border);
+      --md-surface-card-border: transparent;
+      --md-surface-card-elevation: none;
     }
 
     [data-mode="dark"][data-black="pure"] {

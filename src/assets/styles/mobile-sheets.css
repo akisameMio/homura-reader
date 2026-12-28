@@ -833,6 +833,7 @@ html[data-surface-material="frosted"] .md-sheet-icon-action.is-danger {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  transform-origin: right bottom;
 }
 .md-sheet-footer-stage:empty {
   display: none;
@@ -846,19 +847,71 @@ html[data-surface-material="frosted"] .md-sheet-icon-action.is-danger {
 .md-sheet-status-stage:empty {
   display: none;
 }
-.md-sheet-status-fade-enter-active,
-.md-sheet-footer-fade-enter-active {
+.md-sheet-status-fade-enter-active {
   transition: opacity 180ms var(--md-ease-emphasized);
 }
-.md-sheet-status-fade-leave-active,
-.md-sheet-footer-fade-leave-active {
+.md-sheet-status-fade-leave-active {
   transition: opacity 100ms var(--md-ease-emphasized);
 }
 .md-sheet-status-fade-enter-from,
-.md-sheet-status-fade-leave-to,
-.md-sheet-footer-fade-enter-from,
+.md-sheet-status-fade-leave-to {
+  opacity: 0;
+}
+
+/* 底栏操作区：整栏轻浮现；右下角圆形图标按钮组改为柔和缩放 + 轻错峰，外层时长严格包住内层避免中途截断 */
+.md-sheet-footer-fade-enter-active {
+  transition:
+    opacity 180ms var(--md-ease-emphasized),
+    transform 220ms var(--md-ease-emphasized);
+}
+.md-sheet-footer-fade-leave-active {
+  transition:
+    opacity 95ms var(--md-ease-emphasized),
+    transform 110ms var(--md-ease-emphasized);
+}
+.md-sheet-footer-fade-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 4px, 0) scale(0.98);
+}
 .md-sheet-footer-fade-leave-to {
   opacity: 0;
+  transform: translate3d(0, 3px, 0) scale(0.98);
+}
+.md-sheet-footer-fade-enter-active:has(.md-sheet-icon-actions) {
+  transition: opacity 280ms var(--md-ease-emphasized);
+}
+.md-sheet-footer-fade-leave-active:has(.md-sheet-icon-actions) {
+  transition: opacity 115ms var(--md-ease-emphasized);
+}
+.md-sheet-footer-fade-enter-from:has(.md-sheet-icon-actions),
+.md-sheet-footer-fade-leave-to:has(.md-sheet-icon-actions) {
+  transform: none;
+}
+.md-sheet-footer-fade-enter-active .md-sheet-icon-actions > * {
+  transform-origin: center;
+  transition:
+    opacity 200ms var(--md-ease-emphasized),
+    transform 220ms var(--md-ease-emphasized);
+}
+.md-sheet-footer-fade-enter-active .md-sheet-icon-actions > :nth-last-child(2) {
+  transition-delay: 28ms;
+}
+.md-sheet-footer-fade-enter-active .md-sheet-icon-actions > :nth-last-child(3) {
+  transition-delay: 52ms;
+}
+.md-sheet-footer-fade-leave-active .md-sheet-icon-actions > * {
+  transform-origin: center;
+  transition:
+    opacity 90ms var(--md-ease-emphasized),
+    transform 110ms var(--md-ease-emphasized);
+}
+.md-sheet-footer-fade-enter-from .md-sheet-icon-actions > * {
+  opacity: 0;
+  transform: translate3d(0, 5px, 0) scale(0.88);
+}
+.md-sheet-footer-fade-leave-to .md-sheet-icon-actions > * {
+  opacity: 0;
+  transform: translate3d(0, 4px, 0) scale(0.92);
 }
 @media (prefers-reduced-motion: reduce) {
   .md-sheet-page-forward-enter-active,
@@ -868,14 +921,21 @@ html[data-surface-material="frosted"] .md-sheet-icon-action.is-danger {
   .md-sheet-status-fade-enter-active,
   .md-sheet-status-fade-leave-active,
   .md-sheet-footer-fade-enter-active,
-  .md-sheet-footer-fade-leave-active {
+  .md-sheet-footer-fade-leave-active,
+  .md-sheet-footer-fade-enter-active .md-sheet-icon-actions > *,
+  .md-sheet-footer-fade-leave-active .md-sheet-icon-actions > * {
     transition: none;
+    transition-delay: 0ms;
     will-change: auto;
   }
   .md-sheet-page-forward-enter-from,
   .md-sheet-page-forward-leave-to,
   .md-sheet-page-backward-enter-from,
-  .md-sheet-page-backward-leave-to {
+  .md-sheet-page-backward-leave-to,
+  .md-sheet-footer-fade-enter-from,
+  .md-sheet-footer-fade-leave-to,
+  .md-sheet-footer-fade-enter-from .md-sheet-icon-actions > *,
+  .md-sheet-footer-fade-leave-to .md-sheet-icon-actions > * {
     transform: none;
   }
 }

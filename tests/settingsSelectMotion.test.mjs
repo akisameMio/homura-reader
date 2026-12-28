@@ -34,7 +34,7 @@ function fixture(run, { contentHeight = 220, bottomBoundary, userAgent } = {}) {
   });
   const bounds = { left: 703.75, top: 212.25, right: 800, bottom: 248.25, width: 96.25, height: 36 };
   const control = {
-    ...element({ borderTopRightRadius: '999px', backgroundColor: 'transparent' }),
+    ...element({ borderTopRightRadius: '999px', backgroundColor: 'var(--md-surface-high)' }),
     getBoundingClientRect: () => bounds
   };
   const menu = element();
@@ -78,95 +78,101 @@ function edges(menu) {
   return [parseFloat(left), parseFloat(top), parseFloat(left) + parseFloat(width), parseFloat(top) + parseFloat(height)];
 }
 
-test('菜单从胶囊精确起步，沿固定右上角单调展开和收回', () => fixture(({ setOpen, control, menu, step, frames, closed }) => {
-  const collapsed = [703.75, 212.25, 800, 248.25];
+test('菜单从紧凑 1:1 圆形水珠沿右上角弹性展开，全程纯净卡片底色并无过冲缩回淡出', () => fixture(({ setOpen, control, menu, options, step, frames, closed }) => {
   setOpen(true);
-  assert.deepEqual(edges(menu), collapsed);
+  const seed = edges(menu);
+  // 初始为紧凑 1:1 圆形水珠（脱离 96.25px 扁平宽度）
+  assert.equal(seed[2] - seed[0], 36);
+  assert.equal(seed[3] - seed[1], 36);
+  assert.deepEqual(seed.slice(1, 3), [212.25, 800]);
   assert.equal(menu.style.borderRadius, '18px');
-  assert.equal(menu.style.backgroundColor, 'transparent');
-  assert.equal(menu.style.opacity, '1');
-  let previous = collapsed;
-  for (let i = 0; i < 28; i++) {
+  assert.equal(menu.style.backgroundColor, 'var(--md-surface)');
+
+  let maxBottom = seed[3];
+  let sawBigCircle = false;
+  for (let i = 0; i < 24; i++) {
     step(10);
     const current = edges(menu);
-    assert.ok(current[0] <= previous[0] && current[3] >= previous[3]);
-    assert.deepEqual(current.slice(1, 3), collapsed.slice(1, 3));
-    assert.equal(control.style.opacity, '0');
-    previous = current;
+    const w = current[2] - current[0];
+    const h = current[3] - current[1];
+    const r = parseFloat(menu.style.borderRadius);
+    assert.deepEqual(current.slice(1, 3), [212.25, 800]);
+    assert.equal(menu.style.backgroundColor, 'var(--md-surface)');
+    maxBottom = Math.max(maxBottom, current[3]);
+    // 展开前半程保持接近 50% 的大圆水泡
+    if (w > 65 && Math.abs(r - Math.min(w, h) / 2) < 1) sawBigCircle = true;
   }
+  assert.equal(sawBigCircle, true);
+  assert.ok(maxBottom > 432.25 && maxBottom < 440);
   assert.deepEqual(edges(menu), [688, 212.25, 800, 432.25]);
-  assert.equal(menu.style.borderRadius, '15px');
-  assert.equal(menu.style.backgroundColor, 'var(--md-surface)');
+  assert.equal(menu.style.borderRadius, '20px');
+  assert.equal(menu.style.opacity, '1');
   assert.equal(menu.style['--settings-select-menu-elevation'], '1');
+  assert.equal(control.style.opacity, '0');
+  assert.equal(options.style.transform, '');
 
   setOpen(false);
+  let previous = edges(menu);
+  let sawMenuFadeOut = false;
   for (let i = 0; i < 21; i++) {
     step(10);
     const current = edges(menu);
     assert.ok(current[0] >= previous[0] && current[3] <= previous[3]);
-    assert.deepEqual(current.slice(1, 3), collapsed.slice(1, 3));
-    assert.equal(control.style.opacity, '0');
+    assert.deepEqual(current.slice(1, 3), [212.25, 800]);
+    if (Number(menu.style.opacity) > 0 && Number(menu.style.opacity) < 1) sawMenuFadeOut = true;
     previous = current;
   }
+  assert.equal(sawMenuFadeOut, true);
   step(10);
-  assert.deepEqual(edges(menu), collapsed);
   assert.equal(menu.style.opacity, '0');
   assert.equal(control.style.opacity, '');
+  assert.equal(control.style.transform, '');
   assert.equal(frames.size, 0);
   assert.equal(closed(), 1);
 }));
 
-test('文字与箭头按开合阶段交叉淡化，跳过低于 0.5px 的模糊节点', () => fixture(({ setOpen, pill, options, step }) => {
+test('展开 150ms 左右文字即完全清晰，收起时列表迅速雾散且原位触发文案提前缩放浮现', () => fixture(({ setOpen, control, options, step }) => {
   setOpen(true);
-  assert.equal(pill.style.filter, 'none');
-  assert.equal(options.style.opacity, '0');
-  step(10);
-  assert.ok(Number(pill.style.opacity) < 1);
-  assert.equal(pill.style.filter, 'none');
-  step(25);
-  assert.equal(pill.style.opacity, '0.5');
-  assert.equal(pill.style.filter, 'blur(3px)');
-  step(35);
-  assert.equal(pill.style.opacity, '0');
-  step(70);
-  assert.equal(options.style.opacity, '0.5');
-  assert.equal(options.style.filter, 'blur(3px)');
-  step(70);
+  assert.equal(options.style.transformOrigin, '100% 0%');
+  step(40);
+  assert.ok(Number(options.style.opacity) > 0);
+  assert.ok(options.style.filter.startsWith('blur('));
+  step(110);
   assert.equal(options.style.opacity, '1');
-  step(70);
+  assert.equal(options.style.filter, 'none');
+  step(90);
+  assert.equal(options.style.transform, '');
 
   setOpen(false);
-  step(66);
-  assert.equal(options.style.opacity, '0');
-  step(33);
-  assert.equal(pill.style.opacity, '0');
-  step(11);
-  assert.ok(Number(pill.style.opacity) > 0);
-  step(100);
-  assert.ok(Number(pill.style.opacity) < 1);
-  assert.equal(pill.style.filter, 'none');
-  step(10);
-  assert.equal(pill.style.opacity, '1');
-  assert.equal(pill.style.filter, 'none');
+  step(70);
+  assert.ok(Number(options.style.opacity) < 0.05);
+  step(30);
+  // 100ms 时触发文案已在原位开始缩放浮现
+  assert.ok(Number(control.style.opacity) > 0 && Number(control.style.opacity) < 1);
+  assert.ok(control.style.transform.includes('scale('));
+  step(120);
+  assert.equal(control.style.opacity, '');
+  assert.equal(control.style.transform, '');
 }));
 
-test('视口底部空间不足时胶囊文字与外壳一起锁定右下角', () => fixture(({ setOpen, menu, list, pill, viewport, step }) => {
+test('视口底部空间不足时水珠锚点锁定右下角并向上展开收回', () => fixture(({ setOpen, menu, list, options, viewport, step }) => {
   viewport.height = 270;
   setOpen(true);
-  step(35);
-  assert.equal(pill.style.top, 'auto');
-  assert.equal(pill.style.bottom, '0px');
+  assert.equal(options.style.transformOrigin, '100% 100%');
+  assert.equal(edges(menu)[3], 248.25);
+  assert.equal(edges(menu)[2], 800);
+  step(80);
   assert.equal(edges(menu)[3], 248.25);
   assert.ok(edges(menu)[1] < 212.25);
-  step(245);
+  step(160);
   assert.equal(list.style.height, '220px');
   assert.deepEqual(edges(menu), [688, 28.25, 800, 248.25]);
   setOpen(false);
   step(110);
-  assert.ok(edges(menu)[1] > 12 && edges(menu)[1] < 212.25);
+  assert.ok(edges(menu)[1] > 28.25 && edges(menu)[1] < 212.25);
   assert.equal(edges(menu)[3], 248.25);
   step(110);
-  assert.deepEqual(edges(menu), [703.75, 212.25, 800, 248.25]);
+  assert.equal(menu.style.opacity, '0');
 }));
 
 test('紧凑菜单在底栏上方完整展开三项', () => fixture(({ setOpen, menu, list, bounds, viewport }) => {
@@ -176,7 +182,7 @@ test('紧凑菜单在底栏上方完整展开三项', () => fixture(({ setOpen, 
   setOpen(true, true);
   assert.deepEqual(edges(menu), [688, 338, 800, 506]);
   assert.equal(list.style.height, '168px');
-  assert.equal(menu.style.borderRadius, '15px');
+  assert.equal(menu.style.borderRadius, '20px');
 }, { contentHeight: 168, bottomBoundary: 512 }));
 
 test('锚点两侧空间均不足时平移紧凑菜单以完整显示选项', () => fixture(({ setOpen, menu, bounds, viewport }) => {
@@ -212,7 +218,7 @@ test('长列表超出最大高度时限制滚动区高度', () => fixture(({ set
 
 test('仅完全展开后显示滚动条，收起首帧的高度变化小于剩余行程十分之一', () => fixture(({ setOpen, menu, list, step }) => {
   setOpen(true);
-  step(279);
+  step(239);
   assert.equal(list.classList.contains('is-settled'), false);
   step(1);
   assert.equal(list.classList.contains('is-settled'), true);
@@ -226,7 +232,7 @@ test('仅完全展开后显示滚动条，收起首帧的高度变化小于剩�
 
 test('反向时沿用当前边界和内容透明度，下一帧直接朝新目标移动', () => fixture(({ setOpen, control, menu, options, step, closed }) => {
   setOpen(true);
-  step(120);
+  step(80);
   const opening = edges(menu);
   const opacity = options.style.opacity;
   setOpen(false);
@@ -239,45 +245,17 @@ test('反向时沿用当前边界和内容透明度，下一帧直接朝新目�
   assert.deepEqual(edges(menu), closing);
   step(16);
   assert.ok(edges(menu)[0] < closing[0]);
-  step(280);
+  step(240);
   assert.equal(closed(), 0);
   assert.equal(control.style.opacity, '0');
 }));
 
-test('收起时使用新选项的胶囊边界和底色', () => fixture(({ setOpen, bounds, control, menu, pill, step }) => {
-  setOpen(true);
-  step(280);
-  bounds.left = 690;
-  bounds.width = 110;
-  control.style['--settings-select-control-surface'] = 'var(--md-surface-high)';
-  setOpen(false);
-  assert.equal(pill.style.width, '110px');
-  step(220);
-  assert.deepEqual(edges(menu), [690, 212.25, 800, 248.25]);
-  assert.equal(menu.style.backgroundColor, 'var(--md-surface-high)');
-}));
-
-test('WebKit 下 style.font 为空时仍逐项同步胶囊字体样式', () => fixture(({ setOpen, control, pill }) => {
-  control.style.font = '';
-  control.style.fontSize = '12px';
-  control.style.fontFamily = '"PingFang SC", sans-serif';
-  control.style.fontWeight = '500';
-  control.style.lineHeight = '18px';
-  control.style.letterSpacing = '0.01em';
-  setOpen(true, true);
-  assert.equal(pill.style.fontSize, '12px');
-  assert.equal(pill.style.fontFamily, '"PingFang SC", sans-serif');
-  assert.equal(pill.style.fontWeight, '500');
-  assert.equal(pill.style.lineHeight, '18px');
-  assert.equal(pill.style.letterSpacing, '0.01em');
-}));
-
-test('快速切换、减少动态效果和卸载都会清理待执行的帧', () => fixture(({ motion, setOpen, control, menu, step, media, listeners, frames, closed }) => {
+test('快速切换、减少动态效果和卸载都会清理待执行的帧与触发器样式', () => fixture(({ motion, setOpen, control, menu, step, media, listeners, frames, closed }) => {
   for (let click = 0; click < 20; click++) {
     setOpen(click % 2 === 0);
-    step(32);
+    step(28);
   }
-  step(280);
+  step(240);
   assert.equal(frames.size, 0);
   assert.equal(closed(), 1);
 
@@ -290,6 +268,7 @@ test('快速切换、减少动态效果和卸载都会清理待执行的帧', ()
   setOpen(false);
   assert.equal(closed(), 2);
   assert.equal(control.style.opacity, '');
+  assert.equal(control.style.transform, '');
 
   media.matches = false;
   setOpen(true);
@@ -299,29 +278,26 @@ test('快速切换、减少动态效果和卸载都会清理待执行的帧', ()
   setOpen(true);
   motion.dispose();
   assert.equal(control.style.opacity, '');
+  assert.equal(control.style.transform, '');
   assert.equal(frames.size, 0);
   assert.equal(listeners.size, 0);
 }));
 
-test('macOS WKWebView 下开合动画跳过 filter: blur() 并保持文字交叉淡化', () => fixture(({ setOpen, pill, options, step }) => {
+test('macOS WKWebView 下启用独立合成层安全模糊过渡，展开与收起末帧清除滤镜与变换', () => fixture(({ setOpen, control, options, step }) => {
   setOpen(true);
-  assert.equal(pill.style.filter, 'none');
-  assert.equal(options.style.filter, 'none');
-  assert.equal(options.style.opacity, '0');
-  for (let i = 0; i < 28; i++) {
-    step(10);
-    assert.equal(pill.style.filter, 'none');
-    assert.equal(options.style.filter, 'none');
-  }
-  assert.equal(pill.style.opacity, '0');
+  step(60);
+  assert.ok(options.style.transform.startsWith('translate3d(0, 0, 0) scale('));
+  assert.ok(options.style.filter.startsWith('blur('));
+  step(180);
   assert.equal(options.style.opacity, '1');
+  assert.equal(options.style.filter, 'none');
+  assert.equal(options.style.transform, '');
 
   setOpen(false);
-  for (let i = 0; i < 22; i++) {
-    step(10);
-    assert.equal(pill.style.filter, 'none');
-    assert.equal(options.style.filter, 'none');
-  }
-  assert.equal(pill.style.opacity, '1');
-  assert.equal(options.style.opacity, '0');
+  step(40);
+  assert.ok(options.style.transform.startsWith('translate3d(0, 0, 0) scale('));
+  assert.ok(options.style.filter.startsWith('blur('));
+  step(180);
+  assert.equal(control.style.opacity, '');
+  assert.equal(control.style.transform, '');
 }, { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)' }));

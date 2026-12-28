@@ -25,7 +25,6 @@ export const useUiStore = defineStore('ui', () => {
   const fontMenuFromSettings = ref(false);
   const fontMenuTab = ref<'cjk' | 'latin'>('cjk');
   const readerBookDetailOpen = ref(false);
-  const pendingReadingDefaultsTab = ref<'typography' | 'appearance' | null>(null);
   const pendingSettingsSection = ref<SettingsSection | null>(null);
   const imagePreview = shallowRef<ReaderImagePreviewTarget | null>(null);
   const imagePreviewClosing = ref(false);
@@ -267,17 +266,6 @@ export const useUiStore = defineStore('ui', () => {
     clearHideTimer();
   }
 
-  function requestReadingDefaults(tab: 'typography' | 'appearance') {
-    clearDrawersForSettingsJump();
-    pendingReadingDefaultsTab.value = tab;
-  }
-
-  function consumeReadingDefaultsTab() {
-    const tab = pendingReadingDefaultsTab.value;
-    pendingReadingDefaultsTab.value = null;
-    return tab;
-  }
-
   function requestSettingsSection(section: SettingsSection) {
     clearDrawersForSettingsJump();
     pendingSettingsSection.value = section;
@@ -353,9 +341,6 @@ export const useUiStore = defineStore('ui', () => {
     closeFontMenu,
     toggleFontMenu,
     readerBookDetailOpen,
-    pendingReadingDefaultsTab,
-    requestReadingDefaults,
-    consumeReadingDefaultsTab,
     pendingSettingsSection,
     requestSettingsSection,
     consumeSettingsSection,

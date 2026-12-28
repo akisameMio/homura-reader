@@ -836,3 +836,101 @@ test('合集内切书在同大类间继承上一本完整排版，跨漫画与�
   assert.equal(reader.layoutConfig.spread, 1);
   assert.equal(reader.layoutConfig.coverOffset, true);
 }));
+
+test('阅读设置「恢复默认」原子对齐「阅读默认值」，不改动全局纸面与音量键且尊重漫画/PDF边界', () => fixture(async ({ reader, settings, shelf }) => {
+  const theme = useThemeStore();
+  theme.setReaderSurfaceMode('green');
+  settings.setVolumeKeysTurnPage(true);
+  settings.setReaderDefault('fontSize', 26);
+  settings.setReaderDefault('fontFamily', 'kai');
+  settings.setReaderDefault('lineHeight', 'loose');
+  settings.setReaderDefault('pageMargin', 'wide');
+  settings.setReaderDefault('spread', 1);
+  settings.setReaderDefault('verticalText', true);
+  settings.setReaderDefault('followBookLayout', false);
+
+  const novelBook = {
+    id: 'reset-novel',
+    type: 'novel',
+    format: 'epub',
+    chapters: [{ title: '第一章', htmlContent: '<p>正文内容。</p>' }]
+  };
+  const rtlManga = {
+    id: 'reset-manga',
+    type: 'manga',
+    format: 'images',
+    readingDirection: 'rtl',
+    pageItems: Array.from({ length: 4 }, (_, index) => ({ url: `m-${index}.webp` }))
+  };
+  const pdfBook = {
+    id: 'reset-pdf',
+    type: 'manga',
+    format: 'pdf',
+    pageItems: Array.from({ length: 4 }, (_, index) => ({ url: `p-${index}.webp` }))
+  };
+  setSampleBooks(shelf, [novelBook, rtlManga, pdfBook]);
+
+  // 小说：修改多项后切到条漫，恢复默认精确回到阅读默认值
+  assert.equal(await reader.openBook('reset-novel'), true);
+  assert.equal(reader.isAtDefaultLayout, true);
+  reader.setFontSize(16);
+  reader.setFontFamily('song');
+  reader.setLineHeight('tight');
+  reader.setPageMargin('narrow');
+  reader.setSpreadCount(2);
+  reader.toggleCoverOffset();
+  reader.setWebtoonFit('wide');
+  reader.setDirection('vertical');
+  assert.equal(reader.isAtDefaultLayout, false);
+
+  reader.resetLayoutToDefaults();
+  assert.equal(reader.layoutConfig.direction, 'rtl');
+  assert.equal(reader.layoutConfig.pagedDirection, 'rtl');
+  assert.equal(reader.layoutConfig.verticalText, true);
+  assert.equal(reader.layoutConfig.fontSize, 26);
+  assert.equal(reader.layoutConfig.fontFamily, 'kai');
+  assert.equal(reader.layoutConfig.lineHeight, 'loose');
+  assert.equal(reader.layoutConfig.pageMargin, 'wide');
+  assert.equal(reader.layoutConfig.spread, 1);
+  assert.equal(reader.layoutConfig.coverOffset, true);
+  assert.equal(reader.layoutConfig.webtoonFit, 'screen');
+  assert.equal(reader.isAtDefaultLayout, true);
+  assert.equal(theme.readerSurfaceMode, 'green');
+  assert.equal(settings.volumeKeysTurnPage, true);
+
+  // 漫画：强制 verticalText 为 false，并尊重单书默认重置项
+  settings.setReaderDefault('verticalText', false);
+  settings.setDefaultReadingDirection('auto');
+  settings.setReaderDefault('spread', 2);
+  assert.equal(await reader.openBook('reset-manga'), true);
+  reader.setDirection('ltr');
+  reader.toggleCoverOffset();
+  reader.setWebtoonFit('medium');
+  assert.equal(reader.isAtDefaultLayout, false);
+
+  reader.resetLayoutToDefaults();
+  assert.equal(reader.layoutConfig.direction, 'rtl');
+  assert.equal(reader.layoutConfig.verticalText, false);
+  assert.equal(reader.layoutConfig.spread, 2);
+  assert.equal(reader.layoutConfig.coverOffset, true);
+  assert.equal(reader.layoutConfig.webtoonFit, 'screen');
+  assert.equal(reader.layoutConfig.imageEnhance, 'off');
+  assert.equal(reader.isAtDefaultLayout, true);
+
+  // PDF：即使阅读默认值是双页，恢复默认仍保持单页保护
+  assert.equal(await reader.openBook('reset-pdf'), true);
+  reader.setSpreadCount(2);
+  assert.equal(reader.isAtDefaultLayout, false);
+  reader.resetLayoutToDefaults();
+  assert.equal(reader.layoutConfig.spread, 1);
+  assert.equal(reader.isAtDefaultLayout, true);
+
+  // 默认条漫：当前书手动切成分页后，恢复默认会切回条漫模式
+  settings.setTransitionStyle('scroll');
+  assert.equal(await reader.openBook('reset-novel'), true);
+  reader.setDirection('ltr');
+  assert.equal(reader.isAtDefaultLayout, false);
+  reader.resetLayoutToDefaults();
+  assert.equal(reader.layoutConfig.direction, 'vertical');
+  assert.equal(reader.isAtDefaultLayout, true);
+}));

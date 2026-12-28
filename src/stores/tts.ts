@@ -12,7 +12,7 @@ import { computed, onScopeDispose, ref, shallowRef } from 'vue';
 import { onBookLifecycle } from '../services/bookRepository.ts';
 import { readStoredBook } from '../services/bookSourceOpen.ts';
 import { hydrateChmChapterWindow } from '../services/chmParser.ts';
-import { recordReadingDelta } from '../services/readingStats.ts';
+import { readingStats } from '../services/readingStats.ts';
 import { releaseReadingResources } from '../services/readingSession.ts';
 import { HomuraStore } from '../services/storage.ts';
 import {
@@ -469,13 +469,13 @@ export const useTtsStore = defineStore('tts', () => {
 
     shelf.setProgressRecord(nextRecord);
     if (deltaMs > 0) {
-      void recordReadingDelta({
+      void readingStats.record({
         bookId: id,
         bookType: 'novel',
         durationMs: deltaMs,
         pages: 0,
         timestampMs: now
-      }).catch(() => {});
+      });
     }
     try {
       const saved = await HomuraStore.saveProgress(nextRecord, deltaMs);

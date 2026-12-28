@@ -62,7 +62,7 @@ test('Android 系统栏与原生底色跟随书架、纸面和预览，冷启动
       { dark: false, backgroundColor: '#E8F0E1', startupBackgroundColor: '#000000', startupPureBlack: false },
       { dark: true, backgroundColor: '#000000', startupBackgroundColor: '#000000', startupPureBlack: false },
       { dark: true, backgroundColor: '#000000', startupBackgroundColor: null, startupPureBlack: true },
-      { dark: false, backgroundColor: '#F9F7FF', startupBackgroundColor: '#F9F7FF', startupPureBlack: false },
+      { dark: false, backgroundColor: '#F2F1F5', startupBackgroundColor: '#F2F1F5', startupPureBlack: false },
     ]);
   } finally {
     disposePinia(pinia);

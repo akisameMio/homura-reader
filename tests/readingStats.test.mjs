@@ -1,5 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { JSDOM } from 'jsdom';
+import { createPinia, disposePinia, setActivePinia } from 'pinia';
 import {
   buildDailyTrend,
   buildReadingHeatmap,
@@ -18,6 +21,13 @@ import {
   READING_IDLE_TIMEOUT_MS,
   shiftLocalDateKey,
   splitReadingIntervalByLocalDay
+} from '../src/services/readingStatsAnalytics.ts';
+import {
+  ReadingStatsStorageError,
+  createIndexedDbReadingStatsBackend,
+  createMemoryReadingStatsBackend,
+  createMemoryReadingStatsPreferences,
+  createReadingStatsRepository
 } from '../src/services/readingStats.ts';
 
 function localTs(year, month, day, hour = 12, minute = 0, second = 0) {
@@ -270,5 +280,437 @@ describe('readingStats 每日目标打卡', () => {
     assert.equal(futureCell.checkedIn, false);
     assert.ok(uncheckedPastCell);
     assert.equal(uncheckedPastCell.checkedIn, false);
+  });
+});
+
+describe('readingStats 持久化仓储、回填与打卡状态机', () => {
+  it('跨午夜 record 拆段、末段挂 pages、24h 截断与零增量 no-op', async () => {
+    const endMs = localTs(2026, 12, 14, 0, 10, 0);
+    const repo = createReadingStatsRepository({
+      backend: createMemoryReadingStatsBackend(),
+      preferences: createMemoryReadingStatsPreferences({ dailyGoalMinutes: 60, backfilled: true }),
+      now: () => endMs
+    });
+
+    const noop = await repo.record({ bookId: 'b1', bookType: 'novel', durationMs: 0, pages: 0, timestampMs: endMs });
+    assert.equal(noop.ok, true);
+    assert.equal(noop.written.length, 0);
+
+    const res = await repo.record({
+      bookId: 'b1',
+      bookType: 'novel',
+      durationMs: 25 * 60 * 1000,
+      pages: 7,
+      timestampMs: endMs
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.written.length, 2);
+    assert.equal(res.written[0].dateKey, '2026-12-13');
+    assert.equal(res.written[0].durationMs, 15 * 60 * 1000);
+    assert.equal(res.written[0].pages, 0);
+    assert.equal(res.written[1].dateKey, '2026-12-14');
+    assert.equal(res.written[1].durationMs, 10 * 60 * 1000);
+    assert.equal(res.written[1].pages, 7);
+
+    // 超过 24h 的单次 flush 应被封顶
+    const capped = await repo.record({
+      bookId: 'b2',
+      bookType: 'manga',
+      durationMs: 30 * 60 * 60 * 1000,
+      timestampMs: localTs(2026, 12, 14, 12, 0, 0)
+    });
+    const totalMs = capped.written.reduce((s, item) => s + item.durationMs, 0);
+    assert.equal(totalMs, 24 * 60 * 60 * 1000);
+  });
+
+  it('Bug 1 & Bug 2 回归：回填瞬态失败绝不标完成且不永久锁死，恢复后可成功补录且不弹庆祝', async () => {
+    const nowMs = localTs(2026, 12, 14, 20, 0);
+    const baseBackend = createMemoryReadingStatsBackend({
+      entries: [
+        makeEntry('2026-12-12', 'b1', 20 * 60 * 1000),
+        makeEntry('2026-12-13', 'b1', 15 * 60 * 1000),
+        makeEntry('2026-12-14', 'b1', 15 * 60 * 1000)
+      ]
+    });
+    let failOnce = true;
+    const flakyBackend = {
+      ...baseBackend,
+      async applyAtomic(scope, reducer) {
+        if (failOnce) {
+          failOnce = false;
+          throw new ReadingStatsStorageError('io', 'transient failure');
+        }
+        return baseBackend.applyAtomic(scope, reducer);
+      }
+    };
+    const prefs = createMemoryReadingStatsPreferences({ dailyGoalMinutes: 15, backfilled: false });
+    const repo = createReadingStatsRepository({
+      backend: flakyBackend,
+      preferences: prefs,
+      now: () => nowMs
+    });
+
+    const events = [];
+    repo.subscribe(evt => events.push(evt));
+
+    // 第 1 次 load 瞬态失败：不置 loaded、不标 backfilled
+    const failed = await repo.load();
+    assert.equal(failed.ok, false);
+    assert.equal(repo.getState().loaded, false);
+    assert.equal(prefs.isCheckinBackfilled(), false);
+    assert.equal(events.length, 0);
+
+    // 第 2 次 load 自动恢复：补录 3 天打卡并置 backfilled，但不触发 todayGoalAchieved 庆祝
+    const recovered = await repo.load();
+    assert.equal(recovered.ok, true);
+    assert.equal(recovered.state.loaded, true);
+    assert.equal(prefs.isCheckinBackfilled(), true);
+    assert.equal(recovered.state.checkins.length, 3);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].reason, 'loaded');
+    assert.equal(events[0].todayGoalAchieved, null);
+  });
+
+  it('Bug 3 回归：未 load 前后台 record 首次达标仍读取历史打卡计算精确 streakDays，且不改 loaded', async () => {
+    const nowMs = localTs(2026, 12, 14, 21, 0);
+    const backend = createMemoryReadingStatsBackend({
+      checkins: [
+        { dateKey: '2026-12-12', targetMs: 15 * 60 * 1000, achievedAt: nowMs - 2 * 86_400_000 },
+        { dateKey: '2026-12-13', targetMs: 15 * 60 * 1000, achievedAt: nowMs - 86_400_000 }
+      ]
+    });
+    const repo = createReadingStatsRepository({
+      backend,
+      preferences: createMemoryReadingStatsPreferences({ dailyGoalMinutes: 15, backfilled: true }),
+      now: () => nowMs
+    });
+
+    const events = [];
+    repo.subscribe(evt => events.push(evt));
+
+    const res = await repo.record({
+      bookId: 'b-tts',
+      bookType: 'novel',
+      durationMs: 15 * 60 * 1000,
+      timestampMs: nowMs
+    });
+    assert.equal(res.ok, true);
+    assert.equal(repo.getState().loaded, false);
+    assert.equal(res.todayGoalAchieved?.dateKey, '2026-12-14');
+    assert.equal(res.todayGoalAchieved?.streakDays, 3);
+    assert.equal(events[0].todayGoalAchieved?.streakDays, 3);
+  });
+
+  it('setDailyGoalMinutes 调高不删历史打卡，调低触发今日达标；存储失败时目标偏好仍生效', async () => {
+    const nowMs = localTs(2026, 12, 14, 18, 0);
+    const baseBackend = createMemoryReadingStatsBackend({
+      entries: [makeEntry('2026-12-14', 'b1', 10 * 60 * 1000)],
+      checkins: [{ dateKey: '2026-12-13', targetMs: 15 * 60 * 1000, achievedAt: nowMs - 86_400_000 }]
+    });
+    let failSync = false;
+    const backend = {
+      ...baseBackend,
+      async applyAtomic(scope, reducer) {
+        if (failSync) throw new ReadingStatsStorageError('io', 'sync failed');
+        return baseBackend.applyAtomic(scope, reducer);
+      }
+    };
+    const prefs = createMemoryReadingStatsPreferences({ dailyGoalMinutes: 15, backfilled: true });
+    const repo = createReadingStatsRepository({ backend, preferences: prefs, now: () => nowMs });
+    await repo.load();
+
+    // 调高目标不删已有打卡
+    const raised = await repo.setDailyGoalMinutes(30);
+    assert.equal(raised.ok, true);
+    assert.equal(raised.dailyGoalMinutes, 30);
+    assert.equal(repo.getState().checkins.length, 1);
+    assert.equal(raised.todayGoalAchieved, null);
+
+    // 调低至 10 分钟，今日累计 10 分钟应立刻达标并发射 todayGoalAchieved（连签 2 天）
+    const lowered = await repo.setDailyGoalMinutes(10);
+    assert.equal(lowered.ok, true);
+    assert.equal(lowered.todayGoalAchieved?.dateKey, '2026-12-14');
+    assert.equal(lowered.todayGoalAchieved?.streakDays, 2);
+
+    // 同步失败时，偏好更新仍立即生效
+    failSync = true;
+    const failedGoal = await repo.setDailyGoalMinutes(5);
+    assert.equal(failedGoal.ok, false);
+    assert.equal(prefs.getDailyGoalMinutes(), 5);
+    assert.equal(repo.getState().dailyGoalMinutes, 5);
+  });
+
+  it('clear 失败时不假清也不标回填；成功时清空并置位；单订阅者抛错不影响其余订阅者', async () => {
+    const nowMs = localTs(2026, 12, 14, 15, 0);
+    const baseBackend = createMemoryReadingStatsBackend({
+      entries: [makeEntry('2026-12-14', 'b1', 20 * 60 * 1000)],
+      checkins: [{ dateKey: '2026-12-14', targetMs: 15 * 60 * 1000, achievedAt: nowMs }]
+    });
+    let failClear = true;
+    const backend = {
+      ...baseBackend,
+      async clear() {
+        if (failClear) throw new ReadingStatsStorageError('io', 'clear failed');
+        return baseBackend.clear();
+      }
+    };
+    const prefs = createMemoryReadingStatsPreferences({ dailyGoalMinutes: 15, backfilled: false });
+    const repo = createReadingStatsRepository({ backend, preferences: prefs, now: () => nowMs });
+    await repo.load();
+
+    // 先把 backfilled 重置为未标记场景以验证 clear 失败不误标
+    const prefs2 = createMemoryReadingStatsPreferences({ dailyGoalMinutes: 15, backfilled: false });
+    const repo2 = createReadingStatsRepository({ backend, preferences: prefs2, now: () => nowMs });
+    const received = [];
+    repo2.subscribe(() => { throw new Error('boom'); });
+    repo2.subscribe(evt => received.push(evt.reason));
+
+    const badClear = await repo2.clear();
+    assert.equal(badClear.ok, false);
+    assert.equal(prefs2.isCheckinBackfilled(), false);
+    assert.equal(received.length, 0);
+
+    failClear = false;
+    const goodClear = await repo2.clear();
+    assert.equal(goodClear.ok, true);
+    assert.equal(prefs2.isCheckinBackfilled(), true);
+    assert.equal(goodClear.state.entries.length, 0);
+    assert.equal(goodClear.state.checkins.length, 0);
+    assert.deepEqual(received, ['cleared']);
+    assert.equal((await baseBackend.readAll()).entries.length, 0);
+  });
+
+  it('并发 record 与 clear 严格串行，不会出现清空后幽灵回写', async () => {
+    const nowMs = localTs(2026, 12, 14, 16, 0);
+    const repo = createReadingStatsRepository({
+      backend: createMemoryReadingStatsBackend(),
+      preferences: createMemoryReadingStatsPreferences({ dailyGoalMinutes: 15, backfilled: true }),
+      now: () => nowMs
+    });
+
+    const p1 = repo.record({ bookId: 'b1', bookType: 'novel', durationMs: 60_000, timestampMs: nowMs });
+    const p2 = repo.clear();
+    const p3 = repo.record({ bookId: 'b2', bookType: 'manga', durationMs: 120_000, timestampMs: nowMs });
+    await Promise.all([p1, p2, p3]);
+
+    const finalState = repo.getState();
+    assert.equal(finalState.entries.length, 1);
+    assert.equal(finalState.entries[0].bookId, 'b2');
+    assert.equal(finalState.entries[0].durationMs, 120_000);
+  });
+
+  it('IndexedDB 连接失效时自动重置重连，且缺失 checkins store / byDateKey 索引时优雅降级', async () => {
+    const prevIndexedDb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    let openCount = 0;
+    let closeCount = 0;
+    const sampleEntries = [
+      makeEntry('2026-12-14', 'b1', 60_000),
+      makeEntry('2026-12-13', 'b2', 120_000)
+    ];
+
+    function makeFakeDb({ failFirstTransaction = false, hasCheckins = true, hasDateIndex = true } = {}) {
+      let txCount = 0;
+      const storeNames = hasCheckins ? ['daily', 'checkins'] : ['daily'];
+      const dailyIndexNames = hasDateIndex ? ['byDateKey', 'byBookId'] : ['byBookId'];
+      return {
+        objectStoreNames: { contains: name => storeNames.includes(name) },
+        onversionchange: null,
+        onclose: null,
+        close() {
+          closeCount += 1;
+        },
+        transaction(names) {
+          txCount += 1;
+          if (failFirstTransaction && txCount === 1) {
+            throw new DOMException('The database connection is closing.', 'InvalidStateError');
+          }
+          const pendingCallbacks = [];
+          let aborted = false;
+          const scheduleReq = value => {
+            const req = { result: value, onsuccess: null, onerror: null };
+            pendingCallbacks.push(() => {
+              if (!aborted) req.onsuccess?.();
+            });
+            return req;
+          };
+          const tx = {
+            error: null,
+            oncomplete: null,
+            onerror: null,
+            onabort: null,
+            abort() {
+              aborted = true;
+              this.onabort?.();
+            },
+            objectStore(name) {
+              if (!names.includes(name)) throw new DOMException(`Missing store ${name}`, 'NotFoundError');
+              if (name === 'daily') {
+                return {
+                  indexNames: { contains: idx => dailyIndexNames.includes(idx) },
+                  index(idx) {
+                    if (!dailyIndexNames.includes(idx)) {
+                      throw new DOMException(`Missing index ${idx}`, 'NotFoundError');
+                    }
+                    return {
+                      getAll: key => scheduleReq(sampleEntries.filter(e => e.dateKey === key))
+                    };
+                  },
+                  getAll: () => scheduleReq(sampleEntries.slice()),
+                  put(entry) {
+                    const existingIdx = sampleEntries.findIndex(e => e.key === entry.key);
+                    if (existingIdx >= 0) sampleEntries[existingIdx] = entry;
+                    else sampleEntries.push(entry);
+                    return scheduleReq(entry.key);
+                  },
+                  clear() {
+                    sampleEntries.length = 0;
+                    return scheduleReq(undefined);
+                  }
+                };
+              }
+              return {
+                getAll: () => scheduleReq([]),
+                get: () => scheduleReq(undefined),
+                put: rec => scheduleReq(rec.dateKey),
+                clear: () => scheduleReq(undefined)
+              };
+            }
+          };
+          queueMicrotask(() => {
+            while (pendingCallbacks.length > 0 && !aborted) {
+              pendingCallbacks.shift()();
+            }
+            if (!aborted) tx.oncomplete?.();
+          });
+          return tx;
+        }
+      };
+    }
+
+    const dbSequence = [
+      makeFakeDb({ failFirstTransaction: true, hasCheckins: true, hasDateIndex: true }),
+      makeFakeDb({ failFirstTransaction: false, hasCheckins: false, hasDateIndex: false })
+    ];
+
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      writable: true,
+      value: {
+        open() {
+          const db = dbSequence[Math.min(openCount, dbSequence.length - 1)];
+          openCount += 1;
+          const req = {
+            result: db,
+            transaction: null,
+            onupgradeneeded: null,
+            onsuccess: null,
+            onerror: null
+          };
+          queueMicrotask(() => req.onsuccess?.());
+          return req;
+        }
+      }
+    });
+
+    try {
+      const backend = createIndexedDbReadingStatsBackend();
+      const first = await backend.readAll();
+      assert.equal(openCount, 2, '首次 InvalidStateError 后必须重开连接');
+      assert.equal(closeCount, 1, '失效连接应被安全关闭');
+      assert.equal(first.entries.length, 2);
+      assert.deepEqual(first.checkins, []);
+
+      // 缺少 checkins store 且缺少 byDateKey 索引时，按 dateKeys 原子更新应降级成功
+      const updated = await backend.applyAtomic({ dateKeys: ['2026-12-14'] }, current => {
+        assert.equal(current.entries.length, 1);
+        assert.equal(current.entries[0].dateKey, '2026-12-14');
+        assert.deepEqual(current.checkins, []);
+        const next = { ...current.entries[0], durationMs: current.entries[0].durationMs + 1000 };
+        return {
+          patch: {
+            putEntries: [next],
+            putCheckins: [{ dateKey: '2026-12-14', targetMs: 60_000, achievedAt: 123 }]
+          },
+          result: next
+        };
+      });
+      assert.equal(updated.durationMs, 61_000);
+    } finally {
+      if (prevIndexedDb) Object.defineProperty(globalThis, 'indexedDB', prevIndexedDb);
+      else delete globalThis.indexedDB;
+    }
+  });
+
+  it('armDailyGoalTimer 在 statsStore.load 失败且 loaded 保持 false 时不会陷入死循环', async () => {
+    const dom = new JSDOM('<!doctype html><html data-mode="light"><body></body></html>', {
+      url: 'http://localhost/'
+    });
+    const names = ['window', 'document', 'localStorage', 'indexedDB', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'];
+    const previous = new Map(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+    let openCalls = 0;
+
+    dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    Object.defineProperty(dom.window.document, 'hidden', { configurable: true, get: () => false });
+    Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: dom.window });
+    Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: dom.window.document });
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: dom.window.localStorage });
+    Object.defineProperty(globalThis, 'getComputedStyle', { configurable: true, writable: true, value: dom.window.getComputedStyle.bind(dom.window) });
+    Object.defineProperty(globalThis, 'requestAnimationFrame', { configurable: true, writable: true, value: () => 1 });
+    Object.defineProperty(globalThis, 'cancelAnimationFrame', { configurable: true, writable: true, value: () => {} });
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      writable: true,
+      value: {
+        open() {
+          openCalls += 1;
+          const req = { error: new Error('idb failed'), onupgradeneeded: null, onsuccess: null, onerror: null };
+          queueMicrotask(() => req.onerror?.());
+          return req;
+        }
+      }
+    });
+
+    const hook = registerHooks({
+      resolve(specifier, context, nextResolve) {
+        if (specifier.endsWith('?url')) return { url: 'data:text/javascript,export default "worker.js"', shortCircuit: true };
+        return nextResolve(specifier, context);
+      }
+    });
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    let reader;
+    try {
+      const { useReaderStore } = await import('../src/stores/reader.ts');
+      const { useStatsStore } = await import('../src/stores/stats.ts');
+      reader = useReaderStore();
+      const statsStore = useStatsStore();
+      let loadCalls = 0;
+      const origLoad = statsStore.load.bind(statsStore);
+      statsStore.load = async (force = false) => {
+        loadCalls += 1;
+        return origLoad(force);
+      };
+
+      const book = { id: 'loop-test', title: '测试书', type: 'novel', chapters: [] };
+      reader.currentBook = book;
+      reader.startReadingTime(book);
+
+      // 连续冲刷多轮微任务，确认不会因 loaded === false 无限重试
+      for (let i = 0; i < 20; i += 1) {
+        await Promise.resolve();
+      }
+      assert.equal(statsStore.loaded, false);
+      assert.equal(loadCalls, 1, 'statsStore.load 失败后不应无限递归重试');
+      assert.equal(openCalls, 1, 'IDB open 失败后不应被 armDailyGoalTimer 循环重试');
+    } finally {
+      reader?.closeReader?.();
+      hook.deregister();
+      disposePinia(pinia);
+      dom.window.close();
+      for (const [name, desc] of previous) {
+        if (desc) Object.defineProperty(globalThis, name, desc);
+        else delete globalThis[name];
+      }
+    }
   });
 });

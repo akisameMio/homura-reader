@@ -13,7 +13,7 @@ import { t } from '../composables/useI18n.ts';
 import { defineStore } from 'pinia';
 import { ref, shallowRef, reactive, computed, nextTick, onScopeDispose, watch } from 'vue';
 import { useShelfStore } from './shelf.ts';
-import { useSettingsStore } from './settings.ts';
+import { DEFAULT_READER_SETTINGS, useSettingsStore } from './settings.ts';
 import { useStatsStore } from './stats.ts';
 import { TRANSITION_OPTIONS, useThemeStore } from './theme.ts';
 import { useUiStore } from './ui.ts';
@@ -52,7 +52,7 @@ import { defaultReadingDirectionForBook } from '../services/shelfSections.ts';
 import { pageTurnTarget } from '../services/pageTurnGeometry.ts';
 import { scheduleSmartStorage } from '../services/smartStorageRuntime.ts';
 import { readSmartStorageConfig } from '../services/smartStorageSettings.ts';
-import { computeIdleCappedElapsed, READING_IDLE_TIMEOUT_MS } from '../services/readingStats.ts';
+import { computeIdleCappedElapsed, READING_IDLE_TIMEOUT_MS } from '../services/readingStatsAnalytics.ts';
 import { SMART_STORAGE_DEFAULTS } from '../services/smartStorage.ts';
 import { canStoreManagedNovel } from '../services/managedBook.ts';
 import { hasEpubShadowContent } from '../services/epubColumns.ts';
@@ -183,7 +183,9 @@ export const useReaderStore = defineStore('reader', () => {
     const statsStore = useStatsStore();
     if (!statsStore.loaded) {
       void statsStore.load().then(() => {
-        if (readingClock?.bookId === targetBookId) armDailyGoalTimer(minDelayMs);
+        if (readingClock?.bookId === targetBookId && statsStore.loaded) {
+          armDailyGoalTimer(minDelayMs);
+        }
       }).catch(() => {});
       return;
     }
@@ -638,22 +640,36 @@ export const useReaderStore = defineStore('reader', () => {
 
   // ---- 打开 / 关闭 ----
 
+  // 首次打开该书与阅读页「恢复默认」共用的目标排版解析。
+  function resolveDefaultLayoutForBook(book: Book | null): ReaderLayout {
+    const next: ReaderLayout = {
+      ...settings.readerDefaults,
+      coverOffset: DEFAULT_READER_SETTINGS.coverOffset,
+      webtoonFit: DEFAULT_READER_SETTINGS.webtoonFit,
+      imageEnhance: DEFAULT_READER_SETTINGS.imageEnhance
+    } as ReaderLayout;
+    if (!book) return next;
+    const isMangaBook = book.type === 'manga' || book.format === 'pdf';
+    if (isMangaBook) next.verticalText = false;
+    // PDF 版式固定、字号小，双页并排会挤成一团：首次打开默认单页
+    if (book.format === 'pdf') next.spread = 1;
+    if (settings.readerDefaults.directionByBook && !next.verticalText) {
+      next.pagedDirection = defaultReadingDirectionForBook(book);
+      if (next.direction !== 'vertical') next.direction = next.pagedDirection;
+    }
+    if (next.direction !== 'vertical') next.pagedDirection = next.direction;
+    return next;
+  }
+
   // 打开书籍时先套用设置页默认值，再用这本书自己的排版记录覆盖
   function applyLayoutForBook(book: Book) {
     const shelf = useShelfStore();
     const rec = shelf.progressMap[book.id];
     const saved = (rec && rec.layout) as ReaderLayout | undefined | null;
-    const next: ReaderLayout = { ...settings.readerDefaults } as ReaderLayout;
-    // PDF 版式固定、字号小，双页并排会挤成一团：首次打开默认单页
     if (!saved) {
-      if (book.format === 'pdf') next.spread = 1;
-      if (settings.readerDefaults.directionByBook && !next.verticalText) {
-        next.pagedDirection = defaultReadingDirectionForBook(book);
-        if (next.direction !== 'vertical') next.direction = next.pagedDirection;
-      }
-      if (next.direction !== 'vertical') next.pagedDirection = next.direction;
-      return next;
+      return resolveDefaultLayoutForBook(book);
     }
+    const next: ReaderLayout = { ...settings.readerDefaults } as ReaderLayout;
 
     if (LAYOUT_DIRECTIONS.includes(saved.direction)) next.direction = saved.direction;
     if (typeof saved.verticalText === 'boolean') next.verticalText = saved.verticalText;
@@ -676,6 +692,117 @@ export const useReaderStore = defineStore('reader', () => {
     next.pagedDirection = next.direction !== 'vertical' ? next.direction
       : saved.pagedDirection === 'ltr' || saved.pagedDirection === 'rtl' ? saved.pagedDirection : next.pagedDirection;
     return next;
+  }
+
+  const isAtDefaultLayout = computed(() => {
+    const book = currentBook.value;
+    if (!book) return true;
+    const target = resolveDefaultLayoutForBook(book);
+    const isMangaBook = book.type === 'manga' || book.format === 'pdf';
+    if (
+      layoutConfig.direction !== target.direction
+      || layoutConfig.pagedDirection !== target.pagedDirection
+      || layoutConfig.spread !== target.spread
+      || layoutConfig.coverOffset !== target.coverOffset
+      || layoutConfig.webtoonFit !== target.webtoonFit
+    ) {
+      return false;
+    }
+    if (isMangaBook) {
+      return !IMAGE_ENHANCE_ENABLED || layoutConfig.imageEnhance === target.imageEnhance;
+    }
+    if (
+      layoutConfig.fontSize !== target.fontSize
+      || layoutConfig.fontFamily !== target.fontFamily
+      || layoutConfig.latinFontFamily !== target.latinFontFamily
+      || layoutConfig.lineHeight !== target.lineHeight
+      || layoutConfig.pageMargin !== target.pageMargin
+      || layoutConfig.verticalText !== target.verticalText
+    ) {
+      return false;
+    }
+    if (hasEpubShadowContent(book) && layoutConfig.followBookLayout !== target.followBookLayout) {
+      return false;
+    }
+    return true;
+  });
+
+  // 原子重置当前书籍排版至「阅读默认值」（仅触发一次重分页/渲染与一次落盘）。
+  function resetLayoutToDefaults() {
+    const book = currentBook.value;
+    if (!book) return;
+    window.clearTimeout(fontPaginationTimer);
+    fontPaginationTimer = 0;
+    const target = resolveDefaultLayoutForBook(book);
+    const isMangaBook = book.type === 'manga' || book.format === 'pdf';
+    const hasShadowLayout = !isMangaBook && hasEpubShadowContent(book);
+
+    const prevDirection = layoutConfig.direction;
+    const prevSpread = layoutConfig.spread;
+    const prevVerticalText = layoutConfig.verticalText;
+    const prevFollowBookLayout = layoutConfig.followBookLayout;
+    const prevFontSize = layoutConfig.fontSize;
+    const prevFontFamily = layoutConfig.fontFamily;
+    const prevLatinFontFamily = layoutConfig.latinFontFamily;
+    const prevLineHeight = layoutConfig.lineHeight;
+    const prevPageMargin = layoutConfig.pageMargin;
+
+    let changed = false;
+    const assign = (key: string, value: unknown) => {
+      const cfg = layoutConfig as Record<string, unknown>;
+      if (cfg[key] === value) return;
+      cfg[key] = value;
+      changed = true;
+    };
+
+    assign('direction', target.direction);
+    assign('pagedDirection', target.pagedDirection);
+    assign('spread', target.spread);
+    assign('coverOffset', target.coverOffset);
+    assign('webtoonFit', target.webtoonFit);
+    if (target.direction === 'rtl') {
+      layoutConfig.rtlInvertButtons = true;
+    }
+    if (isMangaBook) {
+      assign('verticalText', false);
+      assign('imageEnhance', IMAGE_ENHANCE_ENABLED ? target.imageEnhance : 'off');
+    } else {
+      assign('fontSize', target.fontSize);
+      assign('fontFamily', target.fontFamily);
+      assign('latinFontFamily', target.latinFontFamily);
+      assign('lineHeight', target.lineHeight);
+      assign('pageMargin', target.pageMargin);
+      assign('verticalText', target.verticalText);
+      if (hasShadowLayout) {
+        assign('followBookLayout', target.followBookLayout);
+      }
+    }
+
+    if (!changed) return;
+
+    const toggledVertical = (prevDirection === 'vertical') !== (layoutConfig.direction === 'vertical');
+    const needRepaginate = !isMangaBook && (
+      toggledVertical
+      || (
+        layoutConfig.direction !== 'vertical' && (
+          prevSpread !== layoutConfig.spread
+          || prevVerticalText !== layoutConfig.verticalText
+          || (hasShadowLayout && prevFollowBookLayout !== layoutConfig.followBookLayout)
+          || prevFontSize !== layoutConfig.fontSize
+          || prevFontFamily !== layoutConfig.fontFamily
+          || prevLatinFontFamily !== layoutConfig.latinFontFamily
+          || prevLineHeight !== layoutConfig.lineHeight
+          || prevPageMargin !== layoutConfig.pageMargin
+        )
+      )
+    );
+
+    if (needRepaginate) {
+      recalculateNovelPaginationAndRender();
+    } else {
+      requestRender('fade');
+    }
+    touchProgress();
   }
 
   function applyReaderDefaults() {
@@ -1974,6 +2101,8 @@ export const useReaderStore = defineStore('reader', () => {
     recalculateNovelPaginationAndRender,
     handleViewportChange,
     applyReaderDefaults,
+    isAtDefaultLayout,
+    resetLayoutToDefaults,
     setDirection,
     setTransitionStyle,
     setSpreadCount,

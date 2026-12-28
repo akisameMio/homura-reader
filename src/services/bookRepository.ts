@@ -31,7 +31,7 @@ import {
 } from './nativeStorage.ts';
 import { getFile, putFile, removeBookDir, removeFile } from './opfs.ts';
 import { canUseOPFS, isAndroid } from './platform.ts';
-import { clearDailyReadingEntries } from './readingStats.ts';
+import { readingStats } from './readingStats.ts';
 import { normalizeRemoteBookSource } from './remoteBookSource.ts';
 import { remoteRangeCache } from './remoteRangeCache.ts';
 import {
@@ -116,7 +116,7 @@ export interface BookRepositoryPorts {
   makeManagedNovelSource: typeof makeManagedNovelSource;
   evictRemoteRange: (bookId: string) => Promise<void> | void;
   clearRemoteRange: () => Promise<void> | void;
-  clearDailyReadingEntries: typeof clearDailyReadingEntries;
+  clearDailyReadingEntries: () => Promise<void>;
 }
 
 const METADATA_FIELDS = [
@@ -276,7 +276,7 @@ const defaultPorts: BookRepositoryPorts = {
   makeManagedNovelSource,
   evictRemoteRange: (bookId: string) => remoteRangeCache.evictBook(bookId),
   clearRemoteRange: () => remoteRangeCache.clear(),
-  clearDailyReadingEntries
+  clearDailyReadingEntries: () => readingStats.clear().then(() => undefined)
 };
 
 export function createBookRepository(overrides: Partial<BookRepositoryPorts> = {}) {

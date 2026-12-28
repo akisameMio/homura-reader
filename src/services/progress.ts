@@ -7,7 +7,7 @@
    ========================================================================== */
 
 import { HomuraStore } from './storage.ts';
-import { recordReadingDelta } from './readingStats.ts';
+import { readingStats } from './readingStats.ts';
 import type { Book, ChapterItem, ReaderPage, ReadingProgress } from '../types.ts';
 
 const SAVE_DEBOUNCE_MS = 600;
@@ -128,15 +128,13 @@ function writeCurrentProgress(reader: ReaderLike, shelf: ShelfLike) {
   const optimistic = { ...record, readingDurationMs: previousDuration + elapsedMs };
   // 先同步更新内存表，书架重绘时能立刻读到最新百分比
   shelf.setProgressRecord(optimistic);
-  if (elapsedMs > 0 || pagesDelta > 0) {
-    void recordReadingDelta({
-      bookId: record.id,
-      bookType: record.type === 'manga' ? 'manga' : 'novel',
-      durationMs: elapsedMs,
-      pages: pagesDelta,
-      timestampMs: record.updatedAt
-    }).catch(() => {});
-  }
+  void readingStats.record({
+    bookId: record.id,
+    bookType: record.type === 'manga' ? 'manga' : 'novel',
+    durationMs: elapsedMs,
+    pages: pagesDelta,
+    timestampMs: record.updatedAt
+  });
   return HomuraStore.saveProgress(optimistic, elapsedMs).then(saved => {
     if (shelf.progressMap?.[record.id] === optimistic && saved.readingDurationMs !== optimistic.readingDurationMs) {
       shelf.setProgressRecord({ ...optimistic, readingDurationMs: saved.readingDurationMs });

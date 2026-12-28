@@ -11,7 +11,7 @@ const tokens = readFileSync(new URL('../src/assets/styles/tokens.css', import.me
 const paperColors = Object.fromEntries(['--md-parchment-paper', '--md-reader-green-paper'].map(token => [token, tokens.match(new RegExp(`${token}:\\s*([^;]+);`))[1]]));
 
 async function fixture(run, { saved = {}, dark = false, reduced = true } = {}) {
-  const dom = new JSDOM('<!doctype html><html data-mode="light"><head><meta id="homuraThemeColor" content="#F9F7FF"></head><body></body></html>', { url: 'http://localhost/', runScripts: 'outside-only' });
+  const dom = new JSDOM('<!doctype html><html data-mode="light"><head><meta id="homuraThemeColor" content="#F2F1F5"></head><body></body></html>', { url: 'http://localhost/', runScripts: 'outside-only' });
   const names = ['window', 'document', 'localStorage', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'];
   const previous = new Map(names.map(name => [name, globalThis[name]]));
   let listener = null;
@@ -49,13 +49,13 @@ async function fixture(run, { saved = {}, dark = false, reduced = true } = {}) {
 
 test('纯黑偏好持久化但不改变白昼和主题色，夜间同步窗口与地址栏底色', () => fixture(({ theme, chrome }) => {
   theme.setThemeColor('green');
-  assert.equal(document.getElementById('homuraThemeColor').content, '#F2FCF2');
-  assert.deepEqual(chrome.at(-1), ['canvas', '#F2FCF2']);
+  assert.equal(document.getElementById('homuraThemeColor').content, '#F0F3EF');
+  assert.deepEqual(chrome.at(-1), ['canvas', '#F0F3EF']);
   theme.setPureBlackMode(true);
   assert.equal(localStorage.getItem('homura_pure_black'), 'true');
   assert.equal(theme.surfaceMode, 'light');
-  assert.equal(document.getElementById('homuraThemeColor').content, '#F2FCF2');
-  assert.deepEqual(chrome.at(-1), ['canvas', '#F2FCF2']);
+  assert.equal(document.getElementById('homuraThemeColor').content, '#F0F3EF');
+  assert.deepEqual(chrome.at(-1), ['canvas', '#F0F3EF']);
   theme.setSurfaceMode('dark');
   assert.equal(document.documentElement.dataset.black, 'pure');
   assert.equal(document.documentElement.dataset.mode, 'dark');
@@ -79,11 +79,11 @@ test('跟随系统进入夜间时应用纯黑，返回白昼仍保留纯黑偏�
   systemDark(false);
   assert.equal(document.documentElement.dataset.mode, 'light');
   assert.equal(theme.pureBlackMode, true);
-  assert.equal(document.getElementById('homuraThemeColor').content, '#F9F7FF');
+  assert.equal(document.getElementById('homuraThemeColor').content, '#F2F1F5');
 }, { saved: { homura_pure_black: 'true' } }));
 
 test('启动引导在 Vue 加载前恢复纯黑，并与设置 Store 保持一致', async () => {
-  for (const [mode, dark, expected] of [['dark', false, '#000000'], ['auto', true, '#000000'], ['auto', false, '#F9F7FF'], ['light', true, '#F9F7FF']]) {
+  for (const [mode, dark, expected] of [['dark', false, '#000000'], ['auto', true, '#000000'], ['auto', false, '#F2F1F5'], ['light', true, '#F2F1F5']]) {
     await fixture(({ theme, boot }) => {
       boot();
       const before = document.getElementById('homuraThemeColor').content;
@@ -165,11 +165,11 @@ test('恢复独立阅读纸面后系统深浅色变化不覆盖标题栏，退�
   theme.setReaderActive(false);
   assert.deepEqual(chrome.slice(-2), [['theme', null], ['canvas', '#111112']]);
   systemDark(false);
-  assert.deepEqual(chrome.at(-1), ['canvas', '#F9F7FF']);
+  assert.deepEqual(chrome.at(-1), ['canvas', '#F2F1F5']);
 }, { saved: { homura_reader_surface_mode: 'green' } }));
 
 test('桌面端从固定浅色切回跟随系统时解除窗口主题锁定并实时同步系统深浅色', async () => {
-  const dom = new JSDOM('<!doctype html><html data-mode="light"><head><meta id="homuraThemeColor" content="#F9F7FF"></head><body></body></html>', { url: 'http://localhost/' });
+  const dom = new JSDOM('<!doctype html><html data-mode="light"><head><meta id="homuraThemeColor" content="#F2F1F5"></head><body></body></html>', { url: 'http://localhost/' });
   const names = ['window', 'document', 'localStorage', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'];
   const previous = new Map(names.map(name => [name, globalThis[name]]));
   let osDark = true;
@@ -246,7 +246,7 @@ test('桌面端从固定浅色切回跟随系统时解除窗口主题锁定并�
     await flush();
     assert.equal(theme.effectiveSurfaceMode, 'light');
     assert.equal(document.documentElement.dataset.mode, 'light');
-    assert.deepEqual(chrome.slice(-2), [['theme', null], ['canvas', '#F9F7FF']]);
+    assert.deepEqual(chrome.slice(-2), [['theme', null], ['canvas', '#F2F1F5']]);
   } finally {
     disposePinia(pinia);
     dom.window.close();

@@ -491,11 +491,14 @@
             </MdSwitch>
           </div>
 
-          <div class="tts-cache-controls">
-            <div class="tts-cache-panel tts-cache-temp-panel">
+          <div class="tts-cache-panel tts-cache-temp-panel">
+            <div class="tts-cache-temp-head">
               <div class="tts-cache-panel-copy">
                 <span class="tts-cache-panel-title">{{ t('临时缓存') }}</span>
-                <span class="tts-cache-size tts-tabular">{{ formattedTempCacheSize }}</span>
+                <span class="tts-cache-size tts-tabular">
+                  {{ formattedTempCacheSize }}
+                  <span class="tts-cache-size-limit">/ {{ formattedTempCacheLimit }}</span>
+                </span>
               </div>
               <button
                 type="button"
@@ -503,25 +506,41 @@
                 :disabled="tts.diskCacheStats.tempBytes <= 0"
                 @click="tts.clearAudioCache('temp')"
               >
-                <MdIcon name="delete" :size="15" />
-                <span>{{ t('清临时') }}</span>
+                {{ t('清除临时') }}
               </button>
             </div>
 
-            <div class="tts-cache-panel tts-cache-limit-panel">
-              <span class="tts-cache-panel-title">{{ t('临时缓存上限') }}</span>
-              <div class="tts-cache-limit-row" role="radiogroup" :aria-label="t('临时缓存上限')">
+            <div class="tts-cache-limit-slider">
+              <MdRange
+                :model-value="tempCacheLimitIndex"
+                :min="0"
+                :max="TTS_TEMP_CACHE_LIMIT_OPTIONS.length - 1"
+                :step="1"
+                show-ticks
+                show-value-indicator
+                :value-label="formattedTempCacheLimit"
+                :aria-label="t('临时缓存上限')"
+                :aria-value-text="formattedTempCacheLimit"
+                @update:model-value="onTempCacheLimitIndexChange"
+              />
+              <div class="tts-cache-limit-ticks" aria-hidden="true">
                 <button
-                  v-for="limitMb in TTS_TEMP_CACHE_LIMIT_OPTIONS"
+                  v-for="(limitMb, idx) in TTS_TEMP_CACHE_LIMIT_OPTIONS"
                   :key="limitMb"
                   type="button"
-                  class="tts-cache-limit-chip tts-tabular"
-                  :class="{ 'is-active': tts.tempCacheLimitMb === limitMb }"
-                  role="radio"
-                  :aria-checked="tts.tempCacheLimitMb === limitMb"
+                  tabindex="-1"
+                  class="tts-cache-limit-tick tts-tabular"
+                  :class="{
+                    'is-active': tts.tempCacheLimitMb === limitMb,
+                    'is-start': idx === 0,
+                    'is-end': idx === TTS_TEMP_CACHE_LIMIT_OPTIONS.length - 1
+                  }"
+                  :style="idx > 0 && idx < TTS_TEMP_CACHE_LIMIT_OPTIONS.length - 1
+                    ? { left: `calc(7px + (100% - 14px) * ${idx / Math.max(1, TTS_TEMP_CACHE_LIMIT_OPTIONS.length - 1)})` }
+                    : undefined"
                   @click="tts.setTempCacheLimitMb(limitMb)"
                 >
-                  {{ limitMb >= 1024 ? `${limitMb / 1024} GB` : `${limitMb} MB` }}
+                  {{ formatCacheLimitLabel(limitMb) }}
                 </button>
               </div>
             </div>
@@ -1148,6 +1167,26 @@ const activePreviewText = computed(() => {
   if (!provider) return '';
   return getDefaultPreviewText(provider);
 });
+
+function formatCacheLimitLabel(limitMb: number): string {
+  return limitMb >= 1024 ? `${limitMb / 1024} GB` : `${limitMb} MB`;
+}
+
+const tempCacheLimitIndex = computed(() => {
+  const idx = TTS_TEMP_CACHE_LIMIT_OPTIONS.findIndex(option => option === tts.tempCacheLimitMb);
+  return idx >= 0 ? idx : 0;
+});
+
+const formattedTempCacheLimit = computed(() => formatCacheLimitLabel(tts.tempCacheLimitMb));
+
+function onTempCacheLimitIndexChange(raw: number | string) {
+  const idx = Math.min(
+    TTS_TEMP_CACHE_LIMIT_OPTIONS.length - 1,
+    Math.max(0, Math.round(Number(raw)))
+  );
+  const limitMb = TTS_TEMP_CACHE_LIMIT_OPTIONS[idx];
+  if (limitMb != null) tts.setTempCacheLimitMb(limitMb);
+}
 
 const packActionError = computed(() => packImportError.value || tts.voicePacksError);
 
@@ -2172,21 +2211,21 @@ defineExpose({
   font-weight: 600;
 }
 
-.tts-cache-controls {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
 .tts-cache-panel {
   display: flex;
   min-width: 0;
-  padding: 12px 14px;
-  border-radius: 16px;
+  padding: 14px 18px 16px;
+  border-radius: 18px;
   background: var(--md-surface-low);
 }
 
 .tts-cache-temp-panel {
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tts-cache-temp-head {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -2199,12 +2238,6 @@ defineExpose({
   gap: 2px;
 }
 
-.tts-cache-limit-panel {
-  flex-direction: column;
-  justify-content: center;
-  gap: 8px;
-}
-
 .tts-cache-panel-title {
   font-size: 12px;
   font-weight: 600;
@@ -2212,26 +2245,35 @@ defineExpose({
 }
 
 .tts-cache-size {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
   color: var(--md-on-surface);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 700;
+}
+
+.tts-cache-size-limit {
+  color: var(--md-on-surface-variant);
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .tts-cache-clear-btn {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
   height: 32px;
   padding: 0 13px;
   border: 0;
   border-radius: 999px;
-  background: color-mix(in oklab, var(--md-tertiary-container) 78%, var(--md-surface));
-  color: var(--md-on-tertiary-container);
+  background: transparent;
+  color: var(--md-on-surface-variant);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 150ms ease, opacity 150ms ease;
+  transition: background-color 150ms ease, color 150ms ease, opacity 150ms ease;
 }
 
 .tts-cache-clear-btn:disabled {
@@ -2244,33 +2286,48 @@ defineExpose({
   outline-offset: 2px;
 }
 
-.tts-cache-limit-row {
+.tts-cache-limit-slider {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 2px;
 }
 
-.tts-cache-limit-chip {
-  height: 28px;
-  padding: 0 11px;
+.tts-cache-limit-ticks {
+  position: relative;
+  height: 16px;
+}
+
+.tts-cache-limit-tick {
+  position: absolute;
+  top: 0;
+  padding: 0;
   border: 0;
-  border-radius: 999px;
-  background: var(--md-surface-high);
+  background: transparent;
   color: var(--md-on-surface-variant);
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  transform: translateX(-50%);
   cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease;
+  transition: color 150ms ease;
 }
 
-.tts-cache-limit-chip.is-active {
-  background: var(--md-tertiary);
-  color: var(--md-on-tertiary);
+.tts-cache-limit-tick.is-start {
+  left: 0;
+  transform: none;
 }
 
-.tts-cache-limit-chip:focus-visible {
-  outline: 2px solid var(--md-primary);
-  outline-offset: 2px;
+.tts-cache-limit-tick.is-end {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+.tts-cache-limit-tick.is-active {
+  color: var(--md-primary);
+  font-weight: 700;
 }
 
 .tts-cache-books {
@@ -2285,6 +2342,7 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding-inline: 18px;
 }
 
 .tts-cache-books-label {
@@ -2297,8 +2355,13 @@ defineExpose({
 }
 
 .tts-cache-all-clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 13px;
   border: 0;
-  padding: 4px 10px;
   border-radius: 999px;
   background: transparent;
   color: var(--md-on-surface-variant);
@@ -2964,7 +3027,6 @@ html[data-surface-material="frosted"] .tts-stage-edit-btn,
 html[data-surface-material="frosted"] .tts-value-pill,
 html[data-surface-material="frosted"] .tts-vol-step,
 html[data-surface-material="frosted"] .tts-cache-panel,
-html[data-surface-material="frosted"] .tts-cache-limit-chip:not(.is-active),
 html[data-surface-material="frosted"] .tts-provider-card:not(.is-selected),
 html[data-surface-material="frosted"] .tts-local-model-card:not(.is-selected),
 html[data-surface-material="frosted"] .tts-voice-pack-card:not(.is-selected),
@@ -3552,15 +3614,11 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
     background: color-mix(in oklab, var(--md-on-primary-container) 19%, transparent);
   }
 
-  .tts-cache-clear-btn:hover:not(:disabled) {
-    background: var(--md-tertiary-container);
-  }
-
-  .tts-cache-limit-chip:not(.is-active):hover {
-    background: color-mix(in oklab, var(--md-on-surface) 10%, var(--md-surface-high));
+  .tts-cache-limit-tick:not(.is-active):hover {
     color: var(--md-on-surface);
   }
 
+  .tts-cache-clear-btn:hover:not(:disabled),
   .tts-cache-all-clear:hover,
   .tts-cache-book-del:hover {
     background: color-mix(in oklab, var(--md-on-surface) 8%, transparent);
@@ -3627,8 +3685,7 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
 }
 
 @container tts-studio (max-width: 719px) {
-  .tts-studio-deck,
-  .tts-cache-controls {
+  .tts-studio-deck {
     grid-template-columns: 1fr;
   }
 
@@ -3704,7 +3761,7 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
   .tts-tuner-speed-row,
   .tts-vol-step,
   .tts-cache-clear-btn,
-  .tts-cache-limit-chip,
+  .tts-cache-limit-tick,
   .tts-cache-all-clear,
   .tts-cache-book-del,
   .tts-voice-pack-card,

@@ -423,7 +423,7 @@
         </div>
         <div ref="detailRef" class="settings-page has-detail" :inert="returningDetail">
           <header class="settings-topbar md-topbar-fade">
-            <div class="settings-topbar-inner" :class="{ 'has-reading-tabs': activeSection === 'reading' }">
+            <div class="settings-topbar-inner">
               <MdIconButton
                 ref="backButtonRef"
                 type="button"
@@ -436,24 +436,12 @@
               <div class="settings-topbar-title">
                 <h1 class="md-topbar-title">{{ t(sectionTitles[activeSection]) }}</h1>
               </div>
-              <MdSegmentedControl
-                v-if="activeSection === 'reading'"
-                class="settings-reading-tabs"
-                :model-value="readingTab"
-                :options="readingTabOptions"
-                tab-id-prefix="settings-reading"
-                :aria-label="t('阅读默认值分类')"
-                @update:model-value="selectReadingTab"
-              />
             </div>
           </header>
           <div
             ref="detailScrollRef"
             class="settings-detail-scroll"
-            :class="{
-              'is-fixed-viewport': activeSection === 'logs',
-              'has-reading-tabs': activeSection === 'reading'
-            }"
+            :class="{ 'is-fixed-viewport': activeSection === 'logs' }"
           >
           <div class="settings-detail">
             <template v-if="activeSection === 'appearance'">
@@ -586,7 +574,6 @@
             </template>
             <SettingsReadingDetail
               v-else-if="activeSection === 'reading'"
-              :active-tab="readingTab"
               @open-font-picker="openFontPicker"
             />
             <template v-else-if="activeSection === 'tts'">
@@ -1176,7 +1163,7 @@ import ThemeSwatchGrid from './ThemeSwatchGrid.vue';
 import { useBackground } from '../composables/useBackground.ts';
 import BackgroundSettings from './BackgroundSettings.vue';
 import SettingsInterfacePreview from './SettingsInterfacePreview.vue';
-import SettingsReadingDetail, { type ReadingDefaultsTab } from './SettingsReadingDetail.vue';
+import SettingsReadingDetail from './SettingsReadingDetail.vue';
 import SettingsFontPickerSheet from './SettingsFontPickerSheet.vue';
 import SettingsSelectRow from './SettingsSelectRow.vue';
 import SettingsSliderCard from './SettingsSliderCard.vue';
@@ -1224,17 +1211,7 @@ const spreadOptions = [
 ];
 const emit = defineEmits(['detail-change']);
 const activeSection = ref<SettingsSection | null>(null);
-const readingTab = ref<ReadingDefaultsTab>('typography');
-const readingTabOptions: { value: ReadingDefaultsTab; label: string }[] = [
-  { value: 'typography', label: '排版' },
-  { value: 'appearance', label: '外观' }
-];
 const fontPickerOpen = ref(false);
-function selectReadingTab(tab: ReadingDefaultsTab) {
-  if (tab === readingTab.value) return;
-  readingTab.value = tab;
-  if (detailScrollRef.value) detailScrollRef.value.scrollTop = 0;
-}
 function openFontPicker() {
   fontPickerOpen.value = true;
 }
@@ -1616,10 +1593,9 @@ watch(activeSection, (_next, prev) => {
   if (prev) saveDetailScroll(prev);
 }, { flush: 'pre' });
 
-function enterSection(section: SettingsSection, animate: boolean, initialReadingTab?: ReadingDefaultsTab) {
+function enterSection(section: SettingsSection, animate: boolean) {
   if (!animate) measureSection(section);
   if (section === 'reading') {
-    readingTab.value = initialReadingTab ?? 'typography';
     fontPickerOpen.value = false;
   }
   openingAnchor.value = animate ? anchor : null;
@@ -1787,30 +1763,6 @@ function onSettingsResize() {
   if (activeSection.value) measureSection(activeSection.value);
 }
 
-function openReadingDefaults(tab: ReadingDefaultsTab = 'typography') {
-  closeGlassDialog();
-  closeFontPicker();
-  closeDataAction();
-  if (activeSection.value === 'reading') {
-    selectReadingTab(tab);
-    return;
-  }
-  const currentSubPage = readSettingsSection(window.history.state);
-  try {
-    const nextState = { ...window.history.state, homuraSettings: true, subPage: 'reading' };
-    if (currentSubPage) window.history.replaceState(nextState, '');
-    else window.history.pushState(nextState, '');
-  } catch (error) {
-    console.warn('[HOMURA] 写入设置详情历史失败', error);
-    return;
-  }
-  selectBack.value?.();
-  motion?.destroy();
-  motion = null;
-  returningDetail.value = false;
-  enterSection('reading', false, tab);
-}
-
 function openDirectSection(section: SettingsSection) {
   closeGlassDialog();
   closeFontPicker();
@@ -1832,7 +1784,7 @@ function openDirectSection(section: SettingsSection) {
   enterSection(section, false);
 }
 
-defineExpose({ dismissBack, canUsePredictiveBack, onPredictiveBack, leaveDetail, openReadingDefaults, openDirectSection });
+defineExpose({ dismissBack, canUsePredictiveBack, onPredictiveBack, leaveDetail, openDirectSection });
 
 function selectSurfaceMode(value: string, event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -3222,54 +3174,6 @@ html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])
   gap: 20px;
 }
 
-.settings-reading-tabs {
-  margin-inline-start: auto;
-  flex: none;
-  border-radius: 999px;
-  pointer-events: auto;
-}
-
-.settings-reading-tabs :deep(.md-segmented-options),
-.settings-reading-tabs :deep(.md-segmented-labels) {
-  grid-template-columns: repeat(var(--md-segment-count), minmax(68px, 1fr));
-}
-
-.settings-reading-tabs :deep(.md-segmented-option) {
-  min-height: 36px;
-  padding: 6px 16px;
-  border-radius: 999px;
-  font-size: 13px;
-}
-
-@media (max-width: 899px) {
-  .has-detail .settings-topbar-inner.has-reading-tabs {
-    flex-wrap: wrap;
-    row-gap: 12px;
-    padding-bottom: 14px;
-  }
-
-  .settings-reading-tabs {
-    flex: 1 0 100%;
-    width: 100%;
-    margin-inline-start: 0;
-  }
-
-  .settings-reading-tabs :deep(.md-segmented-options),
-  .settings-reading-tabs :deep(.md-segmented-labels) {
-    grid-template-columns: repeat(var(--md-segment-count), minmax(0, 1fr));
-  }
-
-  .settings-reading-tabs :deep(.md-segmented-option) {
-    min-height: 34px;
-    padding: 5px 10px;
-    font-size: 12px;
-  }
-
-  .settings-detail-scroll.has-reading-tabs {
-    --settings-detail-topbar-height: calc(156px + var(--settings-detail-top-inset, 0px));
-  }
-}
-
 .settings-detail {
   max-width: 1036px;
   margin: auto;
@@ -3788,10 +3692,6 @@ button.settings-list-row {
 @container settings (max-width: 699px) {
   .settings-detail-scroll {
     --settings-detail-topbar-height: calc(92px + var(--settings-detail-top-inset, 0px));
-  }
-
-  .settings-detail-scroll.has-reading-tabs {
-    --settings-detail-topbar-height: calc(148px + var(--settings-detail-top-inset, 0px));
   }
 
   .has-detail .settings-topbar-inner {

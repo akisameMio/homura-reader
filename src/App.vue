@@ -974,14 +974,6 @@ function resetReaderForSettingsJump() {
   else reader.clearOpenError();
 }
 
-async function openReadingDefaultsFromReader(tab) {
-  if (bookDetailRef.value?.leaveDetail(() => void openReadingDefaultsFromReader(tab))) return;
-  if (collectionDetailRef.value?.leaveDetail(() => void openReadingDefaultsFromReader(tab))) return;
-  activeNav.value = 'settings';
-  await nextTick();
-  settingsViewRef.value?.openReadingDefaults?.(tab);
-}
-
 async function openSettingsSectionFromReader(section) {
   if (bookDetailRef.value?.leaveDetail(() => void openSettingsSectionFromReader(section))) return;
   if (collectionDetailRef.value?.leaveDetail(() => void openSettingsSectionFromReader(section))) return;
@@ -989,15 +981,6 @@ async function openSettingsSectionFromReader(section) {
   await nextTick();
   settingsViewRef.value?.openDirectSection?.(section);
 }
-
-watch(() => ui.pendingReadingDefaultsTab, async pending => {
-  if (!pending) return;
-  const tab = ui.consumeReadingDefaultsTab();
-  if (!tab) return;
-  resetReaderForSettingsJump();
-  await nextTick();
-  await openReadingDefaultsFromReader(tab);
-});
 
 watch(() => ui.pendingSettingsSection, async pending => {
   if (!pending) return;

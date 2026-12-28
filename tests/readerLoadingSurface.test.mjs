@@ -103,7 +103,7 @@ test('加载页出现即同步纸面和原生标题栏，数据提前就绪不�
         assert.equal(document.querySelector('.rlp-root'), null);
         assert.deepEqual(chrome.at(-1), ['canvas', paperColors[token]]);
         theme.setReaderActive(false);
-        assert.deepEqual(chrome.at(-1), ['canvas', mode === 'dark' ? '#000000' : '#F9F7FF']);
+        assert.deepEqual(chrome.at(-1), ['canvas', mode === 'dark' ? '#000000' : '#F2F1F5']);
       }, { mode, paper, reduced: true });
     }
   }
@@ -277,7 +277,7 @@ test('真正满格后才清场，取消后不再绘制或触发旧揭幕', () =>
     await nextTick();
     await paintFrame();
     assert.equal(document.querySelector('.rlp-root'), null);
-    assert.deepEqual(chrome.at(-1), ['canvas', '#F9F7FF']);
+    assert.deepEqual(chrome.at(-1), ['canvas', '#F2F1F5']);
 
     props.visible = true;
     await nextTick();

@@ -102,7 +102,7 @@ export function validatePdfjsAndGitignore(viteConfig, gitignore) {
 }
 
 export function validateThreeWayCanvasColors(indexHtml, bootJs, themeStore) {
-  for (const color of ['#F9F7FF', '#111112', '#000000']) {
+  for (const color of ['#F2F1F5', '#111112', '#000000']) {
     assert.ok(indexHtml.includes(color), `index.html 缺少画布色 ${color}`);
     assert.ok(bootJs.includes(color), `public/homura-boot.js 缺少画布色 ${color}`);
     assert.ok(themeStore.includes(color), `src/stores/theme.ts 缺少画布色 ${color}`);
@@ -134,7 +134,7 @@ test('破坏性夹具测试：每项仓库不变量在真实违规时都会失�
   })));
   assert.throws(() => validateCargoInvariants('rust-version = "1.86"\ntauri = { version = "2", features = [] }\nrusqlite = { features = ["bundled"] }\nimage = { version = "=0.25.5" }'));
   assert.throws(() => validatePdfjsAndGitignore("const PDFJS_ASSET_DIRS = ['cmaps'];", 'dist/\n'));
-  assert.throws(() => validateThreeWayCanvasColors('#F9F7FF #111112', '#F9F7FF #111112 #000000', '#F9F7FF #111112 #000000'));
+  assert.throws(() => validateThreeWayCanvasColors('#F2F1F5 #111112', '#F2F1F5 #111112 #000000', '#F2F1F5 #111112 #000000'));
   assert.throws(() => validateOfficialRepoLock("export const REPOSITORY_URL = 'https://github.com/evil/fork'", "const repositoryPath = '/Leon-Ning-san/HomuraReader'"));
   assert.throws(() => validateComponentScriptLangTs('<template><div/></template><script setup></script>', 'Broken.vue'));
 });

@@ -16,27 +16,27 @@ import {
 import { createMutationQueue } from '../services/mutationQueue.ts';
 
 // 原生窗口 / 浏览器地址栏底色，与 tokens.css 的 19 套主题 --md-canvas-* 保持一致
-const SURFACE_CANVAS = { light: '#F9F7FF', dark: '#111112', black: '#000000' };
+const SURFACE_CANVAS = { light: '#F2F1F5', dark: '#111112', black: '#000000' };
 export const THEME_SURFACE_CANVAS: Readonly<Record<string, Readonly<{ light: string; dark: string }>>> = Object.freeze({
-  red: Object.freeze({ light: '#FFF6F5', dark: '#121010' }),
-  pink: Object.freeze({ light: '#FFF6F7', dark: '#121011' }),
-  purple: Object.freeze({ light: '#FEF5FF', dark: '#111012' }),
-  'deep-purple': Object.freeze({ light: '#F9F7FF', dark: '#111112' }),
-  indigo: Object.freeze({ light: '#F6F8FF', dark: '#101112' }),
-  blue: Object.freeze({ light: '#F4F9FF', dark: '#101112' }),
-  'light-blue': Object.freeze({ light: '#F2FAFF', dark: '#101112' }),
-  cyan: Object.freeze({ light: '#EEFBFE', dark: '#0F1112' }),
-  teal: Object.freeze({ light: '#EEFCF9', dark: '#0F1111' }),
-  green: Object.freeze({ light: '#F2FCF2', dark: '#101110' }),
-  'light-green': Object.freeze({ light: '#F5FBF0', dark: '#101110' }),
-  lime: Object.freeze({ light: '#F8FAEE', dark: '#11110F' }),
-  yellow: Object.freeze({ light: '#FAF9ED', dark: '#11110F' }),
-  amber: Object.freeze({ light: '#FEF8EC', dark: '#11110F' }),
-  orange: Object.freeze({ light: '#FFF7EF', dark: '#12110F' }),
-  'deep-orange': Object.freeze({ light: '#FFF6F4', dark: '#121010' }),
-  brown: Object.freeze({ light: '#FDF7F5', dark: '#121010' }),
-  grey: Object.freeze({ light: '#F9F8F8', dark: '#111111' }),
-  'blue-grey': Object.freeze({ light: '#F5F9FB', dark: '#101111' })
+  red: Object.freeze({ light: '#F6F1F0', dark: '#121010' }),
+  pink: Object.freeze({ light: '#F6F0F1', dark: '#121011' }),
+  purple: Object.freeze({ light: '#F4F0F4', dark: '#111012' }),
+  'deep-purple': Object.freeze({ light: '#F2F1F5', dark: '#111112' }),
+  indigo: Object.freeze({ light: '#F0F2F6', dark: '#101112' }),
+  blue: Object.freeze({ light: '#EFF2F6', dark: '#101112' }),
+  'light-blue': Object.freeze({ light: '#EFF2F5', dark: '#101112' }),
+  cyan: Object.freeze({ light: '#EEF3F4', dark: '#0F1112' }),
+  teal: Object.freeze({ light: '#EEF3F2', dark: '#0F1111' }),
+  green: Object.freeze({ light: '#F0F3EF', dark: '#101110' }),
+  'light-green': Object.freeze({ light: '#F0F3EF', dark: '#101110' }),
+  lime: Object.freeze({ light: '#F2F2EE', dark: '#11110F' }),
+  yellow: Object.freeze({ light: '#F2F2EE', dark: '#11110F' }),
+  amber: Object.freeze({ light: '#F4F2EE', dark: '#11110F' }),
+  orange: Object.freeze({ light: '#F5F1EE', dark: '#12110F' }),
+  'deep-orange': Object.freeze({ light: '#F6F1EF', dark: '#121010' }),
+  brown: Object.freeze({ light: '#F5F1F0', dark: '#121010' }),
+  grey: Object.freeze({ light: '#F2F2F1', dark: '#111111' }),
+  'blue-grey': Object.freeze({ light: '#F0F2F4', dark: '#101111' })
 });
 const PURE_BLACK_KEY = 'homura_pure_black';
 const SURFACE_MATERIAL_KEY = 'homura_surface_material';

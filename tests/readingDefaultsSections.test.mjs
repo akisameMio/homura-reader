@@ -61,43 +61,7 @@ async function withStoreEnv(run, saved = {}) {
   }
 }
 
-test('resetTypographyDefaults 仅重置排版字段和音量键，保留条漫模式', () => withStoreEnv(({ settings }) => {
-  settings.setDefaultReadingDirection('rtl');
-  settings.setReaderDefault('verticalText', true);
-  settings.setReaderDefault('verticalAutoRtl', false);
-  settings.setReaderDefault('followBookLayout', false);
-  settings.setReaderDefault('spread', 1);
-  settings.setReaderDefault('coverOffset', false);
-  settings.setReaderDefault('fontSize', 28);
-  settings.setReaderDefault('webtoonFit', 'wide');
-  settings.setReaderDefault('fontFamily', 'serif');
-  settings.setReaderDefault('lineHeight', 'loose');
-  settings.setReaderDefault('pageMargin', 'wide');
-  settings.setVolumeKeysTurnPage(true);
-  settings.setTransitionStyle('scroll');
-
-  assert.equal(settings.readerDefaults.direction, 'vertical');
-
-  settings.resetTypographyDefaults();
-
-  assert.equal(settings.readerDefaults.direction, 'vertical');
-  assert.equal(settings.readerDefaults.directionByBook, DEFAULT_READER_SETTINGS.directionByBook);
-  assert.equal(settings.readerDefaults.pagedDirection, DEFAULT_READER_SETTINGS.pagedDirection);
-  assert.equal(settings.readerDefaults.verticalText, DEFAULT_READER_SETTINGS.verticalText);
-  assert.equal(settings.readerDefaults.verticalAutoRtl, DEFAULT_READER_SETTINGS.verticalAutoRtl);
-  assert.equal(settings.readerDefaults.followBookLayout, DEFAULT_READER_SETTINGS.followBookLayout);
-  assert.equal(settings.readerDefaults.spread, DEFAULT_READER_SETTINGS.spread);
-  assert.equal(settings.readerDefaults.coverOffset, DEFAULT_READER_SETTINGS.coverOffset);
-  assert.equal(settings.readerDefaults.fontSize, DEFAULT_READER_SETTINGS.fontSize);
-  assert.equal(settings.readerDefaults.webtoonFit, DEFAULT_READER_SETTINGS.webtoonFit);
-  assert.equal(settings.readerDefaults.fontFamily, DEFAULT_READER_SETTINGS.fontFamily);
-  assert.equal(settings.readerDefaults.latinFontFamily, DEFAULT_READER_SETTINGS.latinFontFamily);
-  assert.equal(settings.readerDefaults.lineHeight, DEFAULT_READER_SETTINGS.lineHeight);
-  assert.equal(settings.readerDefaults.pageMargin, DEFAULT_READER_SETTINGS.pageMargin);
-  assert.equal(settings.volumeKeysTurnPage, false);
-}));
-
-test('resetReadingAppearanceDefaults 还原纸面、翻页方式并退出条漫，保留阅读背景', () => {
+test('resetReaderDefaults 重置阅读默认值、翻页方式与音量键，保留阅读纸面与阅读背景', () => {
   const validAssetId = `web-${'a'.repeat(32)}`;
   const savedBackground = JSON.stringify({
     home: { assetId: null, enabled: false, opacity: 35, blur: 0, fit: 'cover', position: 'center', nightDim: true },
@@ -106,16 +70,35 @@ test('resetReadingAppearanceDefaults 还原纸面、翻页方式并退出条漫�
   return withStoreEnv(({ settings, theme }) => {
     theme.setReaderSurfaceMode('green');
     settings.setDefaultReadingDirection('rtl');
+    settings.setReaderDefault('verticalText', true);
+    settings.setReaderDefault('verticalAutoRtl', false);
+    settings.setReaderDefault('followBookLayout', false);
+    settings.setReaderDefault('spread', 1);
+    settings.setReaderDefault('fontSize', 28);
+    settings.setReaderDefault('fontFamily', 'serif');
+    settings.setReaderDefault('lineHeight', 'loose');
+    settings.setReaderDefault('pageMargin', 'wide');
+    settings.setTransitionStyle('curl');
     settings.setTransitionStyle('scroll');
-    settings.setReaderDefault('fontSize', 26);
+    settings.setVolumeKeysTurnPage(true);
 
-    settings.resetReadingAppearanceDefaults();
+    settings.resetReaderDefaults();
 
-    assert.equal(theme.readerSurfaceMode, 'parchment');
+    assert.equal(settings.readerDefaults.direction, DEFAULT_READER_SETTINGS.direction);
+    assert.equal(settings.readerDefaults.directionByBook, DEFAULT_READER_SETTINGS.directionByBook);
+    assert.equal(settings.readerDefaults.pagedDirection, DEFAULT_READER_SETTINGS.pagedDirection);
+    assert.equal(settings.readerDefaults.verticalText, DEFAULT_READER_SETTINGS.verticalText);
+    assert.equal(settings.readerDefaults.verticalAutoRtl, DEFAULT_READER_SETTINGS.verticalAutoRtl);
+    assert.equal(settings.readerDefaults.followBookLayout, DEFAULT_READER_SETTINGS.followBookLayout);
+    assert.equal(settings.readerDefaults.spread, DEFAULT_READER_SETTINGS.spread);
+    assert.equal(settings.readerDefaults.fontSize, DEFAULT_READER_SETTINGS.fontSize);
+    assert.equal(settings.readerDefaults.fontFamily, DEFAULT_READER_SETTINGS.fontFamily);
+    assert.equal(settings.readerDefaults.latinFontFamily, DEFAULT_READER_SETTINGS.latinFontFamily);
+    assert.equal(settings.readerDefaults.lineHeight, DEFAULT_READER_SETTINGS.lineHeight);
+    assert.equal(settings.readerDefaults.pageMargin, DEFAULT_READER_SETTINGS.pageMargin);
     assert.equal(theme.transitionStyle, 'slide');
-    assert.equal(settings.readerDefaults.direction, 'rtl');
-    assert.equal(settings.readerDefaults.imageEnhance, DEFAULT_READER_SETTINGS.imageEnhance);
-    assert.equal(settings.readerDefaults.fontSize, 26);
+    assert.equal(settings.volumeKeysTurnPage, false);
+    assert.equal(theme.readerSurfaceMode, 'green');
     assert.equal(theme.readerBackground.assetId, validAssetId);
     assert.equal(theme.readerBackground.enabled, true);
   }, { [BACKGROUND_KEY]: savedBackground });
@@ -147,17 +130,17 @@ test('tts.resetSettings 还原语音参数与开关，保留 HTTP 预设及 acti
   assert.equal(tts.presets[0].id, preset.id);
 }));
 
-test('ui.requestReadingDefaults 关闭阅读器抽屉并传递目标板块', () => withStoreEnv(({ ui }) => {
+test('ui.requestSettingsSection 关闭阅读器抽屉并传递目标设置页', () => withStoreEnv(({ ui }) => {
   ui.openTts();
   assert.equal(ui.ttsOpen, true);
 
-  ui.requestReadingDefaults('tts');
+  ui.requestSettingsSection('tts');
   assert.equal(ui.ttsOpen, false);
   assert.equal(ui.settingsOpen, false);
   assert.equal(ui.tocOpen, false);
   assert.equal(ui.fontMenuOpen, false);
-  assert.equal(ui.pendingReadingDefaultsTab, 'tts');
+  assert.equal(ui.pendingSettingsSection, 'tts');
 
-  assert.equal(ui.consumeReadingDefaultsTab(), 'tts');
-  assert.equal(ui.pendingReadingDefaultsTab, null);
+  assert.equal(ui.consumeSettingsSection(), 'tts');
+  assert.equal(ui.pendingSettingsSection, null);
 }));

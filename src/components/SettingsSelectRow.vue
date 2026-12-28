@@ -364,6 +364,7 @@ onBeforeUnmount(() => {
 .settings-select-menu {
   position: fixed;
   z-index: 50;
+  isolation: isolate;
   box-sizing: border-box;
   overflow: hidden;
   overflow: clip;
@@ -371,9 +372,12 @@ onBeforeUnmount(() => {
   --settings-select-menu-elevation: 0;
   box-shadow:
     inset 0 0 0 1px color-mix(in oklab, var(--md-outline-variant)
-      calc(65% * var(--settings-select-menu-elevation)), transparent),
-    0 calc(6px * var(--settings-select-menu-elevation)) calc(24px * var(--settings-select-menu-elevation))
-      color-mix(in oklab, var(--md-shadow-color-soft) calc(26% * var(--settings-select-menu-elevation)), transparent);
+      calc(58% * var(--settings-select-menu-elevation)), transparent),
+    0 calc(2px * var(--settings-select-menu-elevation)) calc(8px * var(--settings-select-menu-elevation))
+      color-mix(in oklab, var(--md-shadow-color-soft) calc(14% * var(--settings-select-menu-elevation)), transparent),
+    0 calc(10px * var(--settings-select-menu-elevation)) calc(28px * var(--settings-select-menu-elevation))
+      color-mix(in oklab, var(--md-shadow-color-soft) calc(22% * var(--settings-select-menu-elevation)), transparent);
+  will-change: left, top, width, height, border-radius;
   opacity: 0;
 }
 
@@ -387,20 +391,23 @@ onBeforeUnmount(() => {
 
 .settings-select-menu-pill {
   pointer-events: none;
+  backface-visibility: hidden;
+  will-change: transform, opacity, filter;
 }
 
 .settings-select-menu-list {
   --settings-select-scrollbar-opacity: 0;
   --settings-select-scrollbar-color: color-mix(in oklab, var(--md-on-surface-variant)
     calc(28% * var(--settings-select-scrollbar-opacity)), transparent);
-  overflow: hidden auto;
+  overflow: hidden;
   overscroll-behavior: contain;
-  border: 5px solid transparent;
+  border: 6px solid transparent;
   scrollbar-width: thin;
   scrollbar-color: var(--settings-select-scrollbar-color) transparent;
 }
 
 .settings-select-menu-list.is-settled {
+  overflow: hidden auto;
   --settings-select-scrollbar-opacity: 1;
   transition: --settings-select-scrollbar-opacity 160ms cubic-bezier(0.2, 0, 0, 1);
 }
@@ -426,6 +433,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  backface-visibility: hidden;
+  will-change: transform, opacity, filter;
 }
 
 .settings-select-option {

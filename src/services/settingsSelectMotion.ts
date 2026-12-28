@@ -1,7 +1,9 @@
 /* ============================================================================
-   HOMURA · 设置选择器容器形变
+   HOMURA · 设置选择器液态水泡形变
    ----------------------------------------------------------------------------
-   固定定位的外壳直接插值四条边，文字保持原字号，在外壳内部交替显现。
+   从触发锚点以紧凑 1:1 圆形水珠起落：展开前半程保持全圆水泡揭示模糊选项、
+   后半程舒展为 20px 圆角卡片；收起时选项迅速雾散、触发文案在原位轻盈放大
+   浮现，纯白水珠同步等比缩小并在尾段柔和淡出。
    ========================================================================== */
 
 interface SelectMotionElements {
@@ -28,17 +30,66 @@ interface MenuBounds extends Bounds {
 interface Pose extends Bounds {
   radius: number;
   elevation: number;
-  pillOpacity: number;
+  menuOpacity: number;
+  controlOpacity: number;
+  controlScale: number;
   listOpacity: number;
+  listScale: number;
 }
 
 const VIEWPORT_INSET = 12;
 const MENU_MIN_WIDTH = 112;
 const MENU_MAX_WIDTH = 220;
-const MENU_RADIUS = 15;
+const MENU_RADIUS = 20;
 const MENU_MAX_HEIGHT = 320;
 const MIN_BLUR = 0.5;
-const MAX_BLUR = 6;
+const MAX_BLUR = 5.5;
+const OPEN_DURATION = 240;
+const CLOSE_DURATION = 220;
+const LIST_COLLAPSED_SCALE = 0.9;
+const CONTROL_OPEN_SCALE = 0.86;
+const CONTROL_REEMERGE_SCALE = 0.78;
+const SEED_MAX_SIZE = 44;
+const SEED_MIN_SIZE = 32;
+
+// 轻微欠阻尼弹簧（ζ = 0.78, ωn = 9.0）：展开峰值约 2% 柔弹过冲，尾段干净落稳。
+const SPRING_ZETA = 0.78;
+const SPRING_OMEGA = 9.0;
+const SPRING_OMEGA_D = SPRING_OMEGA * Math.sqrt(1 - SPRING_ZETA * SPRING_ZETA);
+const SPRING_RATIO = SPRING_ZETA / Math.sqrt(1 - SPRING_ZETA * SPRING_ZETA);
+
+function rawOpenSpring(time: number) {
+  const decay = Math.exp(-SPRING_ZETA * SPRING_OMEGA * time);
+  return 1 - decay * (Math.cos(SPRING_OMEGA_D * time) + SPRING_RATIO * Math.sin(SPRING_OMEGA_D * time));
+}
+
+const SPRING_END = rawOpenSpring(1);
+
+function openSpring(time: number) {
+  if (time <= 0) return 0;
+  if (time >= 1) return 1;
+  return rawOpenSpring(time) / SPRING_END;
+}
+
+function closeCurve(time: number) {
+  if (time <= 0) return 0;
+  if (time >= 1) return 1;
+  // 收起首帧斜率柔缓（首帧位移 < 10%），中段迅速缩成小水珠、尾段柔和减速。
+  return 1 - (1 - time) ** 3 * (1 + 2 * time);
+}
+
+function clamp01(value: number) {
+  return Math.max(0, Math.min(1, value));
+}
+
+function mix(from: number, to: number, progress: number) {
+  return from + (to - from) * progress;
+}
+
+function fade(progress: number, start: number, end: number) {
+  const value = clamp01((progress - start) / (end - start));
+  return value * value * (3 - 2 * value);
+}
 
 function expandedBounds(pill: Bounds, menu: HTMLElement, list: HTMLElement, bottomBoundary?: number): MenuBounds {
   const viewport = window.visualViewport;
@@ -74,36 +125,56 @@ function expandedBounds(pill: Bounds, menu: HTMLElement, list: HTMLElement, bott
   return { left, top, right: left + width, bottom: top + height, opensUp };
 }
 
-function mix(from: number, to: number, progress: number) {
-  return from + (to - from) * progress;
+function dropletSeedBounds(trigger: Bounds, target: MenuBounds): Bounds {
+  const menuW = Math.max(1, target.right - target.left);
+  const menuH = Math.max(1, target.bottom - target.top);
+  const triggerH = Math.max(SEED_MIN_SIZE, trigger.bottom - trigger.top);
+  const size = Math.min(SEED_MAX_SIZE, triggerH, menuW * 0.42, menuH * 0.42);
+  const right = target.right;
+  const left = right - size;
+  const top = target.opensUp ? target.bottom - size : target.top;
+  return { left, top, right, bottom: top + size };
 }
 
-function fade(progress: number, start: number, end: number) {
-  const value = Math.max(0, Math.min(1, (progress - start) / (end - start)));
-  return value * value * (3 - 2 * value);
+function computeDropletRadius(width: number, height: number, time: number, open: boolean) {
+  const halfMin = Math.max(0, Math.min(width, height) / 2);
+  const settledRadius = Math.min(MENU_RADIUS, halfMin);
+  if (open) {
+    if (time >= 1) return settledRadius;
+    // 前半程（0 → 0.42）保持接近 50% 全圆水泡，后半程（0.42 → 0.98）平滑舒展到 20px。
+    const unfurl = fade(time, 0.42, 0.98);
+    return mix(halfMin, settledRadius, unfurl);
+  }
+  if (time <= 0) return settledRadius;
+  // 收起时随尺寸缩小平滑过渡为圆角水珠。
+  const roundness = fade(time, 0.15, 0.78);
+  return Math.min(halfMin, mix(settledRadius, Math.max(settledRadius, halfMin * 0.92), roundness));
 }
 
-function supportsTextBlurFilter() {
-  const nav = window.navigator ?? (typeof navigator !== 'undefined' ? navigator : undefined);
-  const ua = nav?.userAgent ?? '';
-  // macOS WebKit（WKWebView / Safari）对动态变化的 filter: blur() 文本层光栅化会在顶部边缘产生紫色伪影。
-  const isMacWebKit = /Macintosh|Mac OS X/i.test(ua)
-    && !/iPad|iPhone|iPod/i.test(ua)
-    && /AppleWebKit/i.test(ua)
-    && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(ua);
-  return !isMacWebKit;
+function drawBlurredLayer(element: HTMLElement, opacity: number, scale: number, settled: boolean) {
+  const clampedOpacity = clamp01(opacity);
+  const blur = MAX_BLUR * (1 - clampedOpacity);
+  element.style.opacity = String(clampedOpacity);
+  if (settled) {
+    element.style.filter = 'none';
+    element.style.transform = '';
+    return;
+  }
+  // 配合独立合成层（translate3d）与容器透明出血边距，避免 macOS WKWebView 模糊边缘伪影。
+  element.style.filter = clampedOpacity > 0 && blur >= MIN_BLUR ? `blur(${blur.toFixed(2)}px)` : 'none';
+  element.style.transform = `translate3d(0, 0, 0) scale(${scale.toFixed(4)})`;
 }
 
-function drawInk(element: HTMLElement, opacity: number, allowBlur: boolean) {
-  const blur = MAX_BLUR * (1 - opacity);
-  element.style.opacity = String(opacity);
-  // CSS filter: blur() 的边缘采样为透明（decal），低半径直接绕过滤镜。
-  element.style.filter = allowBlur && opacity > 0 && blur >= MIN_BLUR ? `blur(${blur}px)` : 'none';
+function resetControlStyle(control: HTMLElement | null) {
+  if (!control) return;
+  control.style.opacity = '';
+  control.style.transform = '';
+  control.style.transformOrigin = '';
+  control.style.filter = '';
 }
 
 export function createSettingsSelectMotion(elements: SelectMotionElements) {
   const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-  const allowBlur = supportsTextBlurFilter();
   let expanded: MenuBounds | null = null;
   let current: Pose | null = null;
   let targetOpen = false;
@@ -121,7 +192,7 @@ export function createSettingsSelectMotion(elements: SelectMotionElements) {
     const menu = elements.menu();
     const control = elements.control();
     if (menu) menu.style.opacity = '0';
-    if (control) control.style.opacity = '';
+    resetControlStyle(control);
     current = null;
     expanded = null;
     elements.onClosed();
@@ -142,57 +213,94 @@ export function createSettingsSelectMotion(elements: SelectMotionElements) {
     cancel();
     targetOpen = open;
     const rect = control.getBoundingClientRect();
-    const style = getComputedStyle(control);
-    const collapsed = {
-      left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
-      radius: Math.min(parseFloat(style.borderTopRightRadius || '999'), rect.height / 2, rect.width / 2),
-      elevation: 0, pillOpacity: 1, listOpacity: 0
+    const triggerBounds: Bounds = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+    expanded ??= expandedBounds(triggerBounds, menu, list, elements.bottomBoundary?.());
+    const seed = dropletSeedBounds(triggerBounds, expanded);
+    const seedRadius = Math.min(seed.right - seed.left, seed.bottom - seed.top) / 2;
+
+    const collapsedPose: Pose = {
+      ...seed,
+      radius: seedRadius,
+      elevation: 0,
+      menuOpacity: 0,
+      controlOpacity: 1,
+      controlScale: 1,
+      listOpacity: 0,
+      listScale: LIST_COLLAPSED_SCALE
     };
-    expanded ??= expandedBounds(collapsed, menu, list, elements.bottomBoundary?.());
-    const from = current ?? collapsed;
-    const to = open
-      ? { ...expanded, radius: MENU_RADIUS, elevation: 1, pillOpacity: 0, listOpacity: 1 }
-      : collapsed;
-    const fromColor = current ? getComputedStyle(menu).backgroundColor : style.backgroundColor;
-    const toColor = open ? 'var(--md-surface)' : style.getPropertyValue('--settings-select-control-surface').trim() || style.backgroundColor;
-    pill.style.width = `${rect.width}px`;
-    pill.style.height = `${rect.height}px`;
-    // WebKit 在部分字体栈下 getComputedStyle(el).font 会返回空串，逐项同步字体样式避免替身字号回退导致换行。
-    if (style.font) pill.style.font = style.font;
-    if (style.fontSize) pill.style.fontSize = style.fontSize;
-    if (style.fontFamily) pill.style.fontFamily = style.fontFamily;
-    if (style.fontWeight) pill.style.fontWeight = style.fontWeight;
-    if (style.lineHeight) pill.style.lineHeight = style.lineHeight;
-    if (style.letterSpacing) pill.style.letterSpacing = style.letterSpacing;
-    pill.style.top = expanded.opensUp ? 'auto' : '0px';
-    pill.style.bottom = expanded.opensUp ? '0px' : 'auto';
+    const expandedPose: Pose = {
+      ...expanded,
+      radius: MENU_RADIUS,
+      elevation: 1,
+      menuOpacity: 1,
+      controlOpacity: 0,
+      controlScale: CONTROL_OPEN_SCALE,
+      listOpacity: 1,
+      listScale: 1
+    };
+
+    const from = current ?? collapsedPose;
+    const to = open ? expandedPose : collapsedPose;
+    const origin = expanded.opensUp ? '100% 100%' : '100% 0%';
+
+    // 触发替身隐藏，由原位 control 直接承接无裁切的缩放淡入淡出。
+    pill.style.opacity = '0';
+    pill.style.filter = 'none';
+    pill.style.transform = '';
+    options.style.transformOrigin = origin;
+    control.style.transformOrigin = '50% 50%';
     list.style.height = `${expanded.bottom - expanded.top}px`;
     list.classList.remove('is-settled');
+    menu.style.backgroundColor = 'var(--md-surface)';
+
+    const startControlScale = open ? from.controlScale : Math.min(from.controlScale, CONTROL_REEMERGE_SCALE);
 
     const draw = (time: number) => {
-      // 收起首帧的斜率降到 1，靠近胶囊时仍逐步减速到零。
-      const progress = 1 - (1 - time) ** 3 * (open ? 1 : 1 + 2 * time);
-      const pose = {
-        left: mix(from.left, to.left, progress),
-        top: mix(from.top, to.top, progress),
-        right: mix(from.right, to.right, progress),
-        bottom: mix(from.bottom, to.bottom, progress),
-        radius: mix(from.radius, to.radius, progress),
-        elevation: mix(from.elevation, to.elevation, progress),
-        pillOpacity: mix(from.pillOpacity, to.pillOpacity, open ? fade(time, 0, 0.25) : fade(time, 0.45, 1)),
-        listOpacity: mix(from.listOpacity, to.listOpacity, open ? fade(time, 0.25, 0.75) : fade(time, 0, 0.3))
+      const settled = time === 1;
+      const geoProgress = open ? openSpring(time) : closeCurve(time);
+      const menuOpacityProgress = open ? fade(time, 0, 0.16) : fade(time, 0.54, 1);
+      const elevationProgress = open ? fade(time, 0, 0.45) : fade(time, 0.35, 0.92);
+      const listOpacityProgress = open ? fade(time, 0.08, 0.62) : fade(time, 0, 0.32);
+      const listScaleProgress = open ? geoProgress : fade(time, 0, 0.36);
+      const controlOpacityProgress = open ? fade(time, 0, 0.22) : fade(time, 0.30, 0.82);
+      const controlScaleProgress = open ? fade(time, 0, 0.24) : fade(time, 0.30, 0.88);
+
+      const left = mix(from.left, to.left, geoProgress);
+      const top = mix(from.top, to.top, geoProgress);
+      const right = mix(from.right, to.right, geoProgress);
+      const bottom = mix(from.bottom, to.bottom, geoProgress);
+      const width = Math.max(0, right - left);
+      const height = Math.max(0, bottom - top);
+      const radius = computeDropletRadius(width, height, time, open);
+      const elevation = mix(from.elevation, to.elevation, elevationProgress);
+      const menuOpacity = clamp01(mix(from.menuOpacity, to.menuOpacity, menuOpacityProgress));
+      const listOpacity = clamp01(mix(from.listOpacity, to.listOpacity, listOpacityProgress));
+      const listScale = mix(from.listScale, to.listScale, listScaleProgress);
+      const controlOpacity = clamp01(mix(from.controlOpacity, to.controlOpacity, controlOpacityProgress));
+      const controlScale = mix(startControlScale, to.controlScale, controlScaleProgress);
+
+      current = {
+        left, top, right, bottom, radius, elevation,
+        menuOpacity, controlOpacity, controlScale, listOpacity, listScale
       };
-      current = pose;
-      menu.style.left = `${pose.left}px`;
-      menu.style.top = `${pose.top}px`;
-      menu.style.width = `${pose.right - pose.left}px`;
-      menu.style.height = `${pose.bottom - pose.top}px`;
-      menu.style.borderRadius = `${pose.radius}px`;
-      menu.style.setProperty('--settings-select-menu-elevation', String(pose.elevation));
-      menu.style.backgroundColor = time === 0 ? fromColor : time === 1 ? toColor
-        : `color-mix(in oklab, ${fromColor} ${(1 - progress) * 100}%, ${toColor})`;
-      drawInk(pill, pose.pillOpacity, allowBlur);
-      drawInk(options, pose.listOpacity, allowBlur);
+
+      menu.style.left = `${left}px`;
+      menu.style.top = `${top}px`;
+      menu.style.width = `${width}px`;
+      menu.style.height = `${height}px`;
+      menu.style.borderRadius = `${radius.toFixed(2).replace(/\.00$/, '')}px`;
+      menu.style.opacity = String(menuOpacity);
+      menu.style.setProperty('--settings-select-menu-elevation', String(elevation));
+
+      drawBlurredLayer(options, listOpacity, listScale, settled && open);
+      if (settled && !open) {
+        resetControlStyle(control);
+      } else {
+        control.style.opacity = String(controlOpacity);
+        control.style.transform = controlOpacity > 0
+          ? `translate3d(0, 0, 0) scale(${controlScale.toFixed(4)})`
+          : '';
+      }
     };
 
     finish = () => {
@@ -203,18 +311,20 @@ export function createSettingsSelectMotion(elements: SelectMotionElements) {
     };
 
     draw(0);
-    control.style.opacity = '0';
-    menu.style.opacity = '1';
     if (immediate || motionQuery?.matches) {
       finish();
       return;
     }
 
-    // 反向时从当前四条边与内容透明度开始，缩短剩余路程的时长。
-    const duration = (open ? 280 : 220) * Math.max(0.4, Math.abs(to.elevation - from.elevation));
+    // 反向时按剩余进度缩短时长，保证中途打断自然衔接。
+    const remaining = Math.max(
+      Math.abs(to.elevation - from.elevation),
+      Math.abs(to.listOpacity - from.listOpacity)
+    );
+    const duration = (open ? OPEN_DURATION : CLOSE_DURATION) * Math.max(0.4, remaining);
     const start = performance.now();
     const tick = (now: number) => {
-      const time = Math.min(1, Math.max(0, (now - start) / duration));
+      const time = clamp01((now - start) / duration);
       if (time === 1) finish?.();
       else {
         draw(time);
@@ -232,8 +342,7 @@ export function createSettingsSelectMotion(elements: SelectMotionElements) {
   function dispose() {
     cancel();
     motionQuery?.removeEventListener('change', onMotionChange);
-    const control = elements.control();
-    if (control) control.style.opacity = '';
+    resetControlStyle(elements.control());
   }
 
   return { setOpen, dispose };

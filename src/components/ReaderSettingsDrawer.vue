@@ -164,7 +164,7 @@
       </template>
 
       <section class="reader-settings-card reader-settings-reset-card">
-        <button type="button" class="md-text-button reader-settings-reset" @click="resetDefaults">{{ t('恢复默认') }}</button>
+        <button type="button" class="md-text-button reader-settings-reset" :disabled="reader.isAtDefaultLayout" @click="resetDefaults">{{ t('恢复默认') }}</button>
       </section>
     </div>
 
@@ -240,15 +240,13 @@
 import { computed, nextTick, ref, shallowRef, watch, useTemplateRef, onBeforeUnmount } from 'vue';
 import { useReaderStore, WEBTOON_FIT_LABELS, NOVEL_FONT_MIN, NOVEL_FONT_MAX, NOVEL_FONT_STEP } from '../stores/reader.ts';
 import {
-  LATIN_FONT_FOLLOW,
   READER_LINE_HEIGHT_OPTIONS,
   READER_MARGIN_OPTIONS,
   extractInstalledFontName,
   resolveFontLabel
 } from '../services/readerLayout.ts';
 import { isAndroid } from '../services/platform.ts';
-import { DEFAULT_READER_SETTINGS, useSettingsStore } from '../stores/settings.ts';
-import { defaultReadingDirectionForBook } from '../services/shelfSections.ts';
+import { useSettingsStore } from '../stores/settings.ts';
 import { TRANSITION_OPTIONS } from '../stores/theme.ts';
 import { useUiStore } from '../stores/ui.ts';
 import { useViewport } from '../composables/useViewport.ts';
@@ -412,20 +410,9 @@ const selectedImageEnhance = computed(() => {
   return current === 'anime4k' && enhanceSupport.webgl2 ? 'cas' : 'off';
 });
 
-// 恢复默认：全部走 store 已有的公开动作，不改动 store API
 function resetDefaults() {
-  reader.setVerticalText(false);
-  reader.setDirection(defaultReadingDirectionForBook(reader.currentBook));
-  reader.setFollowBookLayout(DEFAULT_READER_SETTINGS.followBookLayout);
-  if (reader.layoutConfig.spread !== 2) reader.setSpreadCount(2);
-  if (!reader.layoutConfig.coverOffset) reader.toggleCoverOffset();
-  reader.setWebtoonFit('screen');
-  reader.setFontSize(DEFAULT_READER_SETTINGS.fontSize);
-  reader.setFontFamily(DEFAULT_READER_SETTINGS.fontFamily);
-  reader.setLatinFontFamily(LATIN_FONT_FOLLOW);
-  reader.setLineHeight('normal');
-  reader.setPageMargin('normal');
-  reader.setImageEnhance('off');
+  cancelPendingTransitionStyle();
+  reader.resetLayoutToDefaults();
 }
 
 type SettingsTab = 'layout' | 'appearance';
@@ -754,6 +741,7 @@ html[data-surface-material="frosted"] .reader-font-range {
 
 .reader-settings-reset-card { padding: 4px; border-radius: 16px; }
 .reader-settings-reset { width: 100%; min-height: 40px; border-radius: 12px; color: var(--md-on-surface-variant); font-size: 13px; }
+.reader-settings-reset:disabled { opacity: 0.42; cursor: default; }
 :global(.md-mobile-sheet-footer.reader-font-search-wrap) {
   padding: 10px 16px max(14px, var(--homura-safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
