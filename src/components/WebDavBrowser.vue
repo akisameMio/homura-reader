@@ -71,6 +71,7 @@ export interface WebDavBrowserPreview {
 const props = defineProps({
   url: { type: String, required: true }, username: { type: String, default: '' },
   password: { type: String, default: '' }, disabled: { type: Boolean, default: false }, trust: Object,
+  organizeFolders: { type: Boolean, default: true },
   preview: { type: Object as PropType<WebDavBrowserPreview | null>, default: null }
 });
 const emit = defineEmits(['busy']);
@@ -200,7 +201,9 @@ async function add(entry: DavEntry) {
       return;
     }
     saving.value = true;
-    await shelf.addRemoteBook(prepared.book, prepared.source, () => generation === token);
+    await shelf.addRemoteBook(prepared.book, prepared.source, () => generation === token, {
+      organizeByFolder: props.organizeFolders
+    });
     if (!unmounted) entryIds.value = new Map(entryIds.value).set(entry.href, prepared.book.id);
   } catch (failure) {
     if (prepared?.book.cover?.startsWith('blob:')) URL.revokeObjectURL(prepared.book.cover);

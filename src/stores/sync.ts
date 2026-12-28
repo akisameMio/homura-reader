@@ -34,6 +34,7 @@ interface SavedConfig {
   enabled: boolean;
   autoSync: boolean;
   syncRemoteBooks?: boolean;
+  organizeRemoteFolders?: boolean;
 }
 
 interface LegacySavedConfig extends Partial<SavedConfig> {
@@ -61,6 +62,7 @@ export const useSyncStore = defineStore('sync', () => {
   const enabled = ref(false);
   const autoSync = ref(true);
   const syncRemoteBooks = ref(false);
+  const organizeRemoteFolders = ref(true);
   const remoteCacheBudgetMb = ref(remoteRangeCache.getBudgetMb());
   const status = ref<'idle' | 'testing' | 'syncing' | 'error'>('idle');
   const activePhase = shallowRef<SyncPhase | null>(null);
@@ -234,7 +236,8 @@ export const useSyncStore = defineStore('sync', () => {
           username: config.value.username,
           enabled: enabled.value,
           autoSync: autoSync.value,
-          syncRemoteBooks: syncRemoteBooks.value
+          syncRemoteBooks: syncRemoteBooks.value,
+          organizeRemoteFolders: organizeRemoteFolders.value
         };
         localStorage.setItem(CONFIG_KEY, JSON.stringify(stripped));
         return;
@@ -263,6 +266,7 @@ export const useSyncStore = defineStore('sync', () => {
     enabled.value = false;
     autoSync.value = true;
     syncRemoteBooks.value = false;
+    organizeRemoteFolders.value = true;
     sessionReady = false;
     status.value = 'idle';
     error.value = '';
@@ -278,6 +282,7 @@ export const useSyncStore = defineStore('sync', () => {
           enabled.value = saved.enabled === true;
           autoSync.value = saved.autoSync !== false;
           syncRemoteBooks.value = saved.syncRemoteBooks === true;
+          organizeRemoteFolders.value = saved.organizeRemoteFolders !== false;
           const hasLegacyPassword = typeof saved.password === 'string';
           password.value = hasLegacyPassword ? saved.password as string : '';
           if (hasLegacyPassword && password.value) legacyPassword = password.value;
@@ -289,7 +294,8 @@ export const useSyncStore = defineStore('sync', () => {
               username: config.value.username,
               enabled: enabled.value,
               autoSync: autoSync.value,
-              syncRemoteBooks: syncRemoteBooks.value
+              syncRemoteBooks: syncRemoteBooks.value,
+              organizeRemoteFolders: organizeRemoteFolders.value
             };
             localStorage.setItem(CONFIG_KEY, JSON.stringify(stripped));
           }
@@ -362,7 +368,13 @@ export const useSyncStore = defineStore('sync', () => {
         return null;
       }
       const placeholders = await Promise.all(entries.map(entry => makeRemoteShelfPlaceholder({ url: activeRoot, username: activeUser }, entry)));
-      const result = await shelf.syncRemoteBooks(placeholders, activeRoot, activeUser, () => generation === current);
+      const result = await shelf.syncRemoteBooks(
+        placeholders,
+        activeRoot,
+        activeUser,
+        () => generation === current,
+        { organizeByFolder: organizeRemoteFolders.value }
+      );
       if (generation !== current) {
         if (isManual) toast.dismiss('webdav-remote-sync');
         return null;
@@ -419,6 +431,8 @@ export const useSyncStore = defineStore('sync', () => {
       if (next.enabled && !url) throw new Error('请输入完整的 WebDAV 文件夹地址');
       if (url) new WebDavClient({ url, username: next.username, password: next.password });
       const nextSyncRemoteBooks = next.syncRemoteBooks !== undefined ? next.syncRemoteBooks : syncRemoteBooks.value;
+      const wasOrganizeRemoteFolders = organizeRemoteFolders.value;
+      const nextOrganizeRemoteFolders = next.organizeRemoteFolders !== undefined ? next.organizeRemoteFolders : organizeRemoteFolders.value;
       let nextTrust = DEFAULT_TRUST;
       if (native) {
         const sameConnection = url === config.value.url && next.username === config.value.username;
@@ -437,7 +451,14 @@ export const useSyncStore = defineStore('sync', () => {
       }
       // 无论原生还是纯 Web 环境，localStorage 仅保存非敏感连接元数据，绝不明文持久化密码；
       // 纯 Web 环境密码仅保留在当前会话内存中。
-      const saved: SavedConfig = { url, username: next.username, enabled: next.enabled, autoSync: next.autoSync, syncRemoteBooks: nextSyncRemoteBooks };
+      const saved: SavedConfig = {
+        url,
+        username: next.username,
+        enabled: next.enabled,
+        autoSync: next.autoSync,
+        syncRemoteBooks: nextSyncRemoteBooks,
+        organizeRemoteFolders: nextOrganizeRemoteFolders
+      };
       localStorage.setItem(CONFIG_KEY, JSON.stringify(saved));
       resetTimers();
       config.value = { url, username: next.username };
@@ -446,6 +467,7 @@ export const useSyncStore = defineStore('sync', () => {
       enabled.value = next.enabled;
       autoSync.value = next.autoSync;
       syncRemoteBooks.value = nextSyncRemoteBooks;
+      organizeRemoteFolders.value = nextOrganizeRemoteFolders;
       sessionReady = true;
       buildEngine();
       retryFailedRemoteCovers();
@@ -454,6 +476,9 @@ export const useSyncStore = defineStore('sync', () => {
       scheduleNetwork();
       if (url && nextSyncRemoteBooks) {
         void syncRemoteLibrary({ source: 'background' }).catch(() => {});
+      } else if (url && nextOrganizeRemoteFolders && !wasOrganizeRemoteFolders) {
+        const current = generation;
+        void shelf.organizeRemoteShelfBooks(url, next.username, () => generation === current).catch(() => {});
       }
     } catch (failure) {
       error.value = message(failure);
@@ -574,6 +599,7 @@ export const useSyncStore = defineStore('sync', () => {
       trust.value = DEFAULT_TRUST;
       enabled.value = false;
       syncRemoteBooks.value = false;
+      organizeRemoteFolders.value = true;
       sessionReady = false;
       pendingCount.value = matchedCount.value = unmatchedCount.value = remoteOnlyCount.value = 0;
       lastSyncAt.value = null;
@@ -601,7 +627,7 @@ export const useSyncStore = defineStore('sync', () => {
   }
 
   return {
-    config, password, trust, enabled, autoSync, syncRemoteBooks, remoteCacheBudgetMb, status, syncPhase, error,
+    config, password, trust, enabled, autoSync, syncRemoteBooks, organizeRemoteFolders, remoteCacheBudgetMb, status, syncPhase, error,
     remoteSyncStatus, remoteSyncError, lastSyncAt,
     pendingCount, matchedCount, unmatchedCount, remoteOnlyCount,
     initialize, saveConfig, testConnection, syncNow, syncRemoteLibrary, clearConfig,

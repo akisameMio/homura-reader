@@ -4,16 +4,17 @@
    在线阅读创建内存中的 Book；云端书架仅保存引用与封面，原文件不入本地存档。
    关闭阅读器后中止网络并释放远程会话与位图。
    ========================================================================== */
-import type { Book, BookMetadata, BookSource } from '../types.ts';
+import type { Book, BookMetadata, BookSource, Collection } from '../types.ts';
 import { parseRangeBook } from './bookSourceOpen.ts';
-import { type DavEntry, WebDavBooksClient } from './webdavBooks.ts';
+import { assignImportedFolders, type ImportFolder } from './collections.ts';
+import { decodeSafePathSegments, scopedDavUrl, type DavEntry, WebDavBooksClient } from './webdavBooks.ts';
 import { parseTxtFile, parseMarkdownFile } from './parsers.ts';
 import { makeRemoteBookSource, normalizeRemoteBookSource, remoteBookId, resolveRemoteBookConfig, type RemoteBookSource } from './remoteBookSource.ts';
 import { createCoverThumbnail } from './coverThumb.ts';
 import { renderPdfCoverBlob } from './pdf.ts';
 import { releaseReadingResources } from './readingSession.ts';
 import { HomuraStore } from './storage.ts';
-import type { WebDavConfig } from './webdav.ts';
+import { normalizeWebDavUrl, type WebDavConfig } from './webdav.ts';
 
 export function canReadRemote(entry: DavEntry) {
   return !entry.directory && /\.(epub|cbz|zip|pdf|txt|md)$/i.test(entry.name);
@@ -163,6 +164,182 @@ export async function scanRemoteLibraryEntries(
     }
   }
   return { entries: found, limited };
+}
+
+export interface RemoteFolderPlan {
+  sourceKey: string;
+  folders: ImportFolder[];
+  booksByPath: Map<string, string[]>;
+  folderIds: Map<string, string>;
+}
+
+function sanitizeFolderTitle(raw: string, fallback: string): string {
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 70);
+  return cleaned || fallback;
+}
+
+export function remoteRootCollectionTitle(root: string): string {
+  const normalized = normalizeWebDavUrl(root, true);
+  const segments = decodeSafePathSegments(new URL(normalized).pathname);
+  const last = segments.length ? segments[segments.length - 1] : '';
+  return sanitizeFolderTitle(last, 'WebDAV');
+}
+
+export function remoteFolderSourceKey(root: string, username: string): string {
+  return JSON.stringify(['webdav', normalizeWebDavUrl(root, true), username]);
+}
+
+export async function remoteFolderCollectionId(root: string, username: string, folderPath: string): Promise<string> {
+  const identity = new TextEncoder().encode(JSON.stringify([
+    'webdav_collection',
+    normalizeWebDavUrl(root, true),
+    username,
+    folderPath
+  ]));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', identity));
+  const hex = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  return 'webdav_col_' + hex.slice(0, 32);
+}
+
+// 将 WebDAV 同步目标目录映射为顶级合集，其子目录映射为嵌套子合集；路径统一经安全解码段比对。
+export async function planRemoteFolderCollections(
+  root: string,
+  username: string,
+  entries: ReadonlyArray<{ id: string; href: string }>
+): Promise<RemoteFolderPlan> {
+  const normalizedRoot = normalizeWebDavUrl(root, true);
+  const rootSegments = decodeSafePathSegments(new URL(normalizedRoot).pathname);
+  const rootTitle = remoteRootCollectionTitle(normalizedRoot);
+  const sourceKey = remoteFolderSourceKey(normalizedRoot, username);
+  const foldersMap = new Map<string, ImportFolder>();
+  const booksByPath = new Map<string, string[]>();
+
+  for (const entry of entries) {
+    if (!entry.id) continue;
+    let scopedHref: string;
+    let hrefSegments: string[];
+    try {
+      scopedHref = scopedDavUrl(normalizedRoot, entry.href);
+      hrefSegments = decodeSafePathSegments(new URL(scopedHref).pathname);
+    } catch {
+      continue;
+    }
+    if (hrefSegments.length <= rootSegments.length) continue;
+    const relativeDirs = hrefSegments.slice(rootSegments.length, -1);
+
+    if (!foldersMap.has('/')) {
+      foldersMap.set('/', { path: '/', parentPath: '', title: rootTitle, depth: 0, bookCount: 0 });
+    }
+    let currentPath = '/';
+    for (let i = 0; i < relativeDirs.length; i++) {
+      const segment = relativeDirs[i];
+      const dirTitle = sanitizeFolderTitle(segment, '未命名目录');
+      const nextPath = currentPath === '/' ? `/${segment}` : `${currentPath}/${segment}`;
+      if (!foldersMap.has(nextPath)) {
+        foldersMap.set(nextPath, {
+          path: nextPath,
+          parentPath: currentPath,
+          title: dirTitle,
+          depth: i + 1,
+          bookCount: 0
+        });
+      }
+      currentPath = nextPath;
+    }
+
+    const folder = foldersMap.get(currentPath)!;
+    folder.bookCount++;
+    const ids = booksByPath.get(currentPath) ?? [];
+    if (!booksByPath.has(currentPath)) booksByPath.set(currentPath, ids);
+    if (!ids.includes(entry.id)) ids.push(entry.id);
+  }
+
+  // 按深度与父子顺序排列，确保父合集始终先于子合集创建。
+  const children = new Map<string, ImportFolder[]>();
+  for (const folder of foldersMap.values()) {
+    const siblings = children.get(folder.parentPath) ?? [];
+    siblings.push(folder);
+    children.set(folder.parentPath, siblings);
+  }
+  const ordered: ImportFolder[] = [];
+  const stack = [...(children.get('') ?? [])].reverse();
+  while (stack.length) {
+    const folder = stack.pop()!;
+    ordered.push(folder);
+    const sub = children.get(folder.path);
+    if (sub) {
+      for (let i = sub.length - 1; i >= 0; i--) stack.push(sub[i]);
+    }
+  }
+
+  const folderIds = new Map<string, string>();
+  for (const folder of ordered) {
+    folderIds.set(folder.path, await remoteFolderCollectionId(normalizedRoot, username, folder.path));
+  }
+
+  return { sourceKey, folders: ordered, booksByPath, folderIds };
+}
+
+function collectionsStructurallyEqual(left: Collection[], right: Collection[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    const a = left[i];
+    const b = right[i];
+    if (a.id !== b.id || a.title !== b.title || a.parentId !== b.parentId
+      || a.importFolderKey !== b.importFolderKey || a.bookIds.length !== b.bookIds.length) {
+      return false;
+    }
+    for (let j = 0; j < a.bookIds.length; j++) {
+      if (a.bookIds[j] !== b.bookIds[j]) return false;
+    }
+  }
+  return true;
+}
+
+// 将远程书籍按目录层级归入合集；尊重用户已手动移入其他自定义合集的归属，且无变化时不触发冗余写盘。
+export function organizeRemoteBooksCollections(
+  current: Collection[],
+  plan: RemoteFolderPlan,
+  createdAt = Date.now()
+): { collections: Collection[]; changed: boolean } {
+  if (!plan.folders.length || !plan.booksByPath.size) {
+    return { collections: current, changed: false };
+  }
+  const managedKeys = new Set(plan.folders.map(folder => JSON.stringify([plan.sourceKey, folder.path])));
+  const managedIds = new Set(plan.folderIds.values());
+  const currentOwner = new Map<string, Collection>();
+  for (const item of current) {
+    for (const bookId of item.bookIds) {
+      if (!currentOwner.has(bookId)) currentOwner.set(bookId, item);
+    }
+  }
+
+  const filteredBooksByPath = new Map<string, string[]>();
+  for (const [folderPath, ids] of plan.booksByPath) {
+    const eligible = ids.filter(id => {
+      const owner = currentOwner.get(id);
+      if (!owner) return true;
+      return managedIds.has(owner.id) || (!!owner.importFolderKey && managedKeys.has(owner.importFolderKey));
+    });
+    if (eligible.length) filteredBooksByPath.set(folderPath, eligible);
+  }
+  if (!filteredBooksByPath.size) {
+    return { collections: current, changed: false };
+  }
+
+  const next = assignImportedFolders(
+    current,
+    plan.folders,
+    filteredBooksByPath,
+    plan.sourceKey,
+    createdAt,
+    folder => plan.folderIds.get(folder.path)!,
+    { matchById: true }
+  );
+  return {
+    collections: next,
+    changed: !collectionsStructurallyEqual(current, next)
+  };
 }
 
 export async function fetchRemoteBookCover(id: string): Promise<{ coverBlob: Blob | null; meta: Partial<BookMetadata> } | null> {

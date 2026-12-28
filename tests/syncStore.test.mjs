@@ -209,3 +209,19 @@ test('局域网 HTTP 必须明确授权，切换地址后重新确认，偏好�
   await store.saveConfig(local, { allowHttp: false });
   assert.equal(store.trust.allowHttp, false);
 }));
+
+test('organizeRemoteFolders 默认开启并持久化至配置，清空连接后重置为默认开启', () => fixture(async ({ store, externalConfig }) => {
+  assert.equal(store.organizeRemoteFolders, true);
+  assert.equal(JSON.parse(localStorage.getItem(CONFIG_KEY)).organizeRemoteFolders, true);
+
+  await store.saveConfig({ ...config(), password: 'session-secret', organizeRemoteFolders: false });
+  assert.equal(store.organizeRemoteFolders, false);
+  assert.equal(JSON.parse(localStorage.getItem(CONFIG_KEY)).organizeRemoteFolders, false);
+
+  // 旧配置缺少 organizeRemoteFolders 字段时自动默认为 true
+  externalConfig({ ...config('https://legacy.example/dav/', 'reader') });
+  assert.equal(store.organizeRemoteFolders, true);
+
+  await store.clearConfig();
+  assert.equal(store.organizeRemoteFolders, true);
+}));
