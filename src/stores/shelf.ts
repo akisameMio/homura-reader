@@ -17,6 +17,7 @@ import { createDemoManga, createDemoNovel } from '../services/demo.ts';
 import { forgetBookCover, forgetBookCovers, hasPendingBookCovers, hasStoredBookCover, prepareBookCover, replaceBookCover, retireBookCover, subscribeBookCovers } from '../services/bookCover.ts';
 import { createCoverThumbnail } from '../services/coverThumb.ts';
 import { normalizeRemoteBookSource, remoteBookId } from '../services/remoteBookSource.ts';
+import { organizeRemoteBooksCollections, planRemoteFolderCollections } from '../services/remoteBooks.ts';
 import { runShelfMutation } from '../services/mutationQueue.ts';
 import type { Book, BookMetadata, BookSource, Collection, ImportEntry, ReadingProgress } from '../types.ts';
 
@@ -230,7 +231,66 @@ export const useShelfStore = defineStore('shelf', () => {
     }
   }
 
-  function addRemoteBook(book: BookMetadata, source: BookSource, isCurrent = () => true) {
+  async function organizeRemoteFolderEntries(
+    entries: Array<{ id: string; href: string }>,
+    root: string,
+    username: string,
+    isCurrent = () => true
+  ) {
+    if (!entries.length || !isCurrent()) return false;
+    const plan = await planRemoteFolderCollections(root, username, entries);
+    if (!plan.folders.length || !plan.booksByPath.size || !isCurrent()) return false;
+    let changed = false;
+    await runCollectionMutation(async () => {
+      if (!isCurrent()) return;
+      const validIds = new Set(library.value.map(book => book.id));
+      const filtered = new Map<string, string[]>();
+      for (const [folderPath, ids] of plan.booksByPath) {
+        const present = ids.filter(id => validIds.has(id));
+        if (present.length) filtered.set(folderPath, present);
+      }
+      if (!filtered.size) return;
+      const result = organizeRemoteBooksCollections(collections.value, { ...plan, booksByPath: filtered });
+      if (!result.changed) return;
+      collections.value = await bookRepository.saveCollections(result.collections);
+      error.value = '';
+      changed = true;
+    }).catch(err => {
+      error.value = err.message || t('合集保存失败，请重试');
+      console.warn('[HOMURA] 远程目录合集保存失败', err);
+      throw err;
+    });
+    return changed;
+  }
+
+  function organizeRemoteShelfBooks(root: string, username: string, isCurrent = () => true) {
+    return runShelfMutation(async () => {
+      if (!root || !isCurrent()) return false;
+      const entries: Array<{ id: string; href: string }> = [];
+      for (const book of library.value) {
+        if (!book.remote) continue;
+        const rawSource = await bookRepository.getSource(book.id).catch(() => null) as BookSource | null;
+        if (!rawSource || rawSource.kind !== 'webdav') continue;
+        try {
+          const reference = normalizeRemoteBookSource(rawSource);
+          if (reference.root === root && reference.username === username) {
+            entries.push({ id: book.id, href: reference.href });
+          }
+        } catch {
+          // 跳过已失效或格式不合规的远端引用
+        }
+      }
+      if (!entries.length || !isCurrent()) return false;
+      return organizeRemoteFolderEntries(entries, root, username, isCurrent);
+    });
+  }
+
+  function addRemoteBook(
+    book: BookMetadata,
+    source: BookSource,
+    isCurrent = () => true,
+    options: { organizeByFolder?: boolean } = {}
+  ) {
     return runShelfMutation(async () => {
       if (!isCurrent()) {
         if (book.cover?.startsWith('blob:')) URL.revokeObjectURL(book.cover);
@@ -242,10 +302,16 @@ export const useShelfStore = defineStore('shelf', () => {
       if (existing) {
         unhideRemoteBook(book.id);
         if (book.cover?.startsWith('blob:')) URL.revokeObjectURL(book.cover);
+        if (options.organizeByFolder) {
+          await organizeRemoteFolderEntries([{ id: existing.id, href: reference.href }], reference.root, reference.username, isCurrent);
+        }
         return existing;
       }
       await addBook(book, reference, { coverThumb: book.coverBlob || null });
       unhideRemoteBook(book.id);
+      if (options.organizeByFolder) {
+        await organizeRemoteFolderEntries([{ id: book.id, href: reference.href }], reference.root, reference.username, isCurrent);
+      }
       return book;
     });
   }
@@ -255,12 +321,14 @@ export const useShelfStore = defineStore('shelf', () => {
     items: Array<{ book: BookMetadata; source: BookSource }>,
     root: string,
     username: string,
-    isCurrent = () => true
+    isCurrent = () => true,
+    options: { organizeByFolder?: boolean } = {}
   ) {
     return runShelfMutation(async () => {
       const empty = { added: 0, total: 0, hidden: 0 };
       if (!isCurrent()) return empty;
       const activeIds = new Set<string>();
+      const activeEntries: Array<{ id: string; href: string }> = [];
       const hiddenSet = new Set(hiddenRemoteIds.value);
       const toAdd: ImportEntry[] = [];
       const existingIds = new Set(library.value.map(book => book.id));
@@ -275,6 +343,7 @@ export const useShelfStore = defineStore('shelf', () => {
           continue;
         }
         activeIds.add(item.book.id);
+        activeEntries.push({ id: item.book.id, href: reference.href });
         if (!existingIds.has(item.book.id)) {
           toAdd.push({ book: item.book, source: reference, coverThumb: item.book.coverBlob || null });
         }
@@ -291,6 +360,9 @@ export const useShelfStore = defineStore('shelf', () => {
           ];
         }
         if (result.failed.length) throw new Error(t('部分远程书籍未能加入书架，请重试'));
+      }
+      if (options.organizeByFolder && activeEntries.length && isCurrent()) {
+        await organizeRemoteFolderEntries(activeEntries, root, username, isCurrent);
       }
       return { added, total: activeIds.size, hidden };
     });
@@ -621,6 +693,7 @@ export const useShelfStore = defineStore('shelf', () => {
     addBook,
     addRemoteBook,
     syncRemoteBooks,
+    organizeRemoteShelfBooks,
     hiddenRemoteIds,
     hiddenRemoteCount,
     restoreHiddenRemoteBooks,

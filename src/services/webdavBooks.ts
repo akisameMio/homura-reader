@@ -47,7 +47,7 @@ function parseContentRange(raw: string | null | undefined) {
   return { start, end, total };
 }
 
-function decodeSafePathSegments(pathname: string): string[] {
+export function decodeSafePathSegments(pathname: string): string[] {
   if (!pathname.startsWith('/')) throw invalid();
   const trimmed = pathname.endsWith('/') ? pathname.slice(1, -1) : pathname.slice(1);
   if (!trimmed) return [];

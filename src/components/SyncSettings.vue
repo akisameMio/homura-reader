@@ -137,11 +137,16 @@
       </template>
     </MobileBottomSheet>
     <section class="sync-group" aria-labelledby="sync-options-title">
-      <h2 id="sync-options-title"><MdIcon name="tune" :size="16" class="sync-group-icon" />{{ t('同步偏好') }}<MdInfoHint :label="t('同步偏好')"><p>{{ t('开启后，允许向此服务器发送进度、收藏与合集信息。') }}</p><p>{{ t('应用运行且网络可用时，自动同步已保存的更改。') }}</p><p>{{ t('开启远程书籍同步后，WebDAV 目录中的书籍会自动显示在书架上，按需加载封面与正文。') }}</p></MdInfoHint></h2>
+      <h2 id="sync-options-title"><MdIcon name="tune" :size="16" class="sync-group-icon" />{{ t('同步偏好') }}<MdInfoHint :label="t('同步偏好')"><p>{{ t('开启后，允许向此服务器发送进度、收藏与合集信息。') }}</p><p>{{ t('应用运行且网络可用时，自动同步已保存的更改。') }}</p><p>{{ t('开启远程书籍同步后，WebDAV 目录中的书籍会自动显示在书架上，按需加载封面与正文。') }}</p><p>{{ t('开启按远程目录创建合集后，会将同步目标目录视为顶级合集，并按子目录层级自动归类云端书籍。') }}</p></MdInfoHint></h2>
       <div class="sync-card sync-options">
         <MdSwitch v-model="draft.syncRemoteBooks" :disabled="preferencesBusy || !sync.config.url" @update:model-value="savePreferences">
           <span class="sync-switch-copy">
             <b>{{ t('自动同步远程书籍到书架') }}</b>
+          </span>
+        </MdSwitch>
+        <MdSwitch v-model="draft.organizeRemoteFolders" :disabled="preferencesBusy || !sync.config.url" @update:model-value="savePreferences">
+          <span class="sync-switch-copy">
+            <b>{{ t('按远程目录创建合集') }}</b>
           </span>
         </MdSwitch>
         <MdSwitch v-model="draft.enabled" :disabled="preferencesBusy || !sync.config.url" @update:model-value="savePreferences">
@@ -206,7 +211,7 @@
     </section>
 
     <WebDavBrowser v-if="sync.config.url" :trust="sync.trust" :url="sync.config.url" :username="sync.config.username"
-      :password="sync.password" :disabled="dirty || editorBusy" />
+      :password="sync.password" :disabled="dirty || editorBusy" :organize-folders="sync.organizeRemoteFolders" />
 
     <section v-if="sync.config.url && sync.enabled" class="sync-group" aria-labelledby="sync-status-title">
       <h2 id="sync-status-title"><MdIcon name="sync" :size="16" class="sync-group-icon" />{{ t('同步状态') }}<MdInfoHint v-if="sync.remoteOnlyCount > 0" :label="t('同步状态')">{{ t('在本机导入对应作品后，才能应用远端记录。') }}</MdInfoHint></h2>
@@ -277,7 +282,7 @@ const connectionErrorLabel = computed(() => {
   const message = t(error.message);
   return error.status === undefined ? message : t('{0}（HTTP {1}）', { 0: message, 1: error.status });
 });
-const draft = reactive({ url: '', username: '', password: '', enabled: false, autoSync: false, syncRemoteBooks: false });
+const draft = reactive({ url: '', username: '', password: '', enabled: false, autoSync: false, syncRemoteBooks: false, organizeRemoteFolders: true });
 const nativeConnection = canUseNativeBridge();
 const allowHttp = ref(false);
 const certificate = shallowRef<File | null>();
@@ -391,7 +396,8 @@ const preferencesBusy = computed(() => editorBusy.value || syncBusy.value || edi
 const displayError = computed(() => localError.value || sync.error);
 const dirty = computed(() => draft.url !== sync.config.url || draft.username !== sync.config.username
   || draft.password !== sync.password || draft.enabled !== sync.enabled || draft.autoSync !== sync.autoSync
-  || draft.syncRemoteBooks !== sync.syncRemoteBooks || allowHttp.value !== sync.trust.allowHttp || certificate.value !== undefined);
+  || draft.syncRemoteBooks !== sync.syncRemoteBooks || draft.organizeRemoteFolders !== sync.organizeRemoteFolders
+  || allowHttp.value !== sync.trust.allowHttp || certificate.value !== undefined);
 const statusLabel = computed(() => {
   if (syncBusy.value) {
     const progress = sync.syncPhase;
@@ -412,7 +418,13 @@ const lastSyncLabel = computed(() => sync.lastSyncAt
   : t('尚未同步'));
 
 function hydrate() {
-  Object.assign(draft, sync.config, { password: sync.password, enabled: sync.enabled, autoSync: sync.autoSync, syncRemoteBooks: sync.syncRemoteBooks });
+  Object.assign(draft, sync.config, {
+    password: sync.password,
+    enabled: sync.enabled,
+    autoSync: sync.autoSync,
+    syncRemoteBooks: sync.syncRemoteBooks,
+    organizeRemoteFolders: sync.organizeRemoteFolders
+  });
   allowHttp.value = sync.trust.allowHttp;
   certificate.value = undefined;
 }
@@ -423,7 +435,7 @@ watch(() => [draftUrl.value, draft.username], () => {
   certificate.value = undefined;
 }, { flush: 'sync' });
 
-watch(() => [sync.config.url, sync.config.username, sync.password, sync.enabled, sync.autoSync, sync.syncRemoteBooks, sync.trust], () => {
+watch(() => [sync.config.url, sync.config.username, sync.password, sync.enabled, sync.autoSync, sync.syncRemoteBooks, sync.organizeRemoteFolders, sync.trust], () => {
   if (!edited.value && !editorOpen.value) hydrate();
 }, { immediate: true });
 
@@ -445,7 +457,14 @@ async function savePreferences() {
   if (preferencesBusy.value) { hydrate(); return; }
   saving.value = true;
   try {
-    await sync.saveConfig({ ...sync.config, password: sync.password, enabled: draft.enabled, autoSync: draft.autoSync, syncRemoteBooks: draft.syncRemoteBooks });
+    await sync.saveConfig({
+      ...sync.config,
+      password: sync.password,
+      enabled: draft.enabled,
+      autoSync: draft.autoSync,
+      syncRemoteBooks: draft.syncRemoteBooks,
+      organizeRemoteFolders: draft.organizeRemoteFolders
+    });
     if (!sync.error) localError.value = '';
   } catch (error) {
     hydrate();

@@ -193,7 +193,8 @@ export function assignImportedFolders(
   booksByPath: ReadonlyMap<string, string[]>,
   sourceKey: string,
   createdAt: number,
-  createId: () => string
+  createId: (folder: ImportFolder) => string,
+  options: { matchById?: boolean } = {}
 ) {
   const paths = new Map(folders.map(folder => [folder.path, folder]));
   const required = new Set<string>();
@@ -205,9 +206,11 @@ export function assignImportedFolders(
   }
   const next = [...collections];
   const foldersByKey = new Map<string, Collection>();
+  const foldersById = new Map<string, Collection>();
   const siblings = new Map<string | undefined, Collection[]>();
   for (const item of next) {
     if (item.importFolderKey) foldersByKey.set(item.importFolderKey, item);
+    foldersById.set(item.id, item);
     const items = siblings.get(item.parentId) ?? [];
     if (!siblings.has(item.parentId)) siblings.set(item.parentId, items);
     items.push(item);
@@ -218,25 +221,57 @@ export function assignImportedFolders(
     if (!required.has(folder.path)) continue;
     const parentId = idsByPath.get(folder.parentPath);
     const importFolderKey = JSON.stringify([sourceKey, folder.path]);
-    let item = foldersByKey.get(importFolderKey);
-    if (item && item.parentId !== parentId) {
-      const items = siblings.get(parentId) ?? [];
-      const title = availableCollectionName(item.title, items, parentId);
-      const restored = { ...item, parentId, title };
-      next[next.indexOf(item)] = restored;
-      items.push(restored);
-      siblings.set(parentId, items);
-      item = restored;
-    }
-    if (!item) {
+    const preferredId = options.matchById ? createId(folder) : null;
+    let item = foldersByKey.get(importFolderKey) ?? (preferredId ? foldersById.get(preferredId) : undefined);
+    if (item) {
+      const index = next.indexOf(item);
+      if (item.parentId !== parentId) {
+        const oldSiblings = siblings.get(item.parentId);
+        if (oldSiblings) {
+          const oldIndex = oldSiblings.indexOf(item);
+          if (oldIndex >= 0) oldSiblings.splice(oldIndex, 1);
+        }
+        const items = siblings.get(parentId) ?? [];
+        const title = availableCollectionName(item.title, items, parentId);
+        const { parentId: _oldParentId, ...base } = item;
+        const restored: Collection = {
+          ...base,
+          title,
+          ...(parentId ? { parentId } : {}),
+          importFolderKey
+        };
+        next[index] = restored;
+        items.push(restored);
+        siblings.set(parentId, items);
+        foldersByKey.set(importFolderKey, restored);
+        foldersById.set(restored.id, restored);
+        item = restored;
+      } else if (item.importFolderKey !== importFolderKey) {
+        const adopted: Collection = { ...item, importFolderKey };
+        next[index] = adopted;
+        const items = siblings.get(parentId);
+        if (items) {
+          const siblingIndex = items.indexOf(item);
+          if (siblingIndex >= 0) items[siblingIndex] = adopted;
+        }
+        foldersByKey.set(importFolderKey, adopted);
+        foldersById.set(adopted.id, adopted);
+        item = adopted;
+      }
+    } else {
       const items = siblings.get(parentId) ?? [];
       item = {
-        id: createId(), title: availableCollectionName(folder.title, items, parentId), createdAt, bookIds: [],
+        id: preferredId || createId(folder),
+        title: availableCollectionName(folder.title, items, parentId),
+        createdAt,
+        bookIds: [],
         ...(parentId ? { parentId } : {}),
         importFolderKey
       };
       items.push(item);
       siblings.set(parentId, items);
+      foldersByKey.set(importFolderKey, item);
+      foldersById.set(item.id, item);
       next.push(item);
     }
     idsByPath.set(folder.path, item.id);
@@ -244,8 +279,12 @@ export function assignImportedFolders(
     if (ids?.length) additions.set(item.id, ids);
   }
   const assigned = new Set([...additions.values()].flat());
-  return next.map(item => ({
-    ...item,
-    bookIds: [...item.bookIds.filter(id => !assigned.has(id)), ...(additions.get(item.id) ?? [])]
-  }));
+  return next.map(item => {
+    const added = additions.get(item.id);
+    if (!added?.length) return { ...item, bookIds: item.bookIds.filter(id => !assigned.has(id)) };
+    const addedSet = new Set(added);
+    const kept = item.bookIds.filter(id => !assigned.has(id) || addedSet.has(id));
+    const keptSet = new Set(kept);
+    return { ...item, bookIds: [...kept, ...added.filter(id => !keptSet.has(id))] };
+  });
 }
