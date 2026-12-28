@@ -18,6 +18,8 @@ export interface DavEntry {
   etag: string | null;
 }
 const MAX_RESPONSE = 8 * 1024 * 1024;
+const MAX_LOGICAL_READ = 64 * 1024 * 1024;
+const AUTO_CHUNK_BYTES = 2 * 1024 * 1024;
 const PROPFIND = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/></d:prop></d:propfind>';
 
 function directoryStatusError(status: number) {
@@ -435,37 +437,52 @@ export class WebDavBooksClient {
     const cacheBookId = cacheTag ? options.cacheBookId : undefined;
     const cacheVersion = `${size}:${cacheTag}`;
     const signal = this.controller.signal;
+    const readSingle = async (start: number, end: number): Promise<Uint8Array> => {
+      if (signal.aborted) throw new WebDavError('CANCELLED', '远程读取已取消');
+      if (cacheBookId) {
+        const cached = await remoteRangeCache.get(cacheBookId, cacheVersion, start, end);
+        if (signal.aborted) throw new WebDavError('CANCELLED', '远程读取已取消');
+        if (cached) return cached;
+      }
+      const response = await this.request(entry.href, 'GET', `bytes=${start}-${end - 1}`, etag, modified);
+      const parsed = parseContentRange(response.contentRange);
+      const rangeOk = parsed?.start === start && parsed.end === end - 1
+        && (parsed.total === null || parsed.total === size);
+      const responseEtag = response.etag ? response.etag.trim() : null;
+      const versionChanged = etag ? responseEtag && responseEtag !== etag : bareEtag && responseEtag !== bareEtag;
+      if (response.status !== 206 || !rangeOk || response.body.length !== end - start || versionChanged) {
+        console.warn('[HOMURA][webdav-books] 分块响应校验失败', {
+          status: response.status,
+          contentRange: response.contentRange,
+          expected: `bytes ${start}-${end - 1}/${size}`,
+          bodyLength: response.body.length
+        });
+        throw new WebDavError('CHANGED', '远端书籍已变化，请重新打开');
+      }
+      if (cacheBookId) {
+        void remoteRangeCache.put(cacheBookId, cacheVersion, start, end, response.body);
+      }
+      return response.body;
+    };
     return {
       size,
       get closed() { return signal.aborted; },
       read: async (start, end) => {
-        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > size || end - start > MAX_RESPONSE) {
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > size || end - start > MAX_LOGICAL_READ) {
           throw invalid('read_bounds_invalid', { start, end, size });
         }
-        if (cacheBookId) {
-          const cached = await remoteRangeCache.get(cacheBookId, cacheVersion, start, end);
-          if (signal.aborted) throw new WebDavError('CANCELLED', '远程读取已取消');
-          if (cached) return cached;
+        const length = end - start;
+        if (length <= MAX_RESPONSE) {
+          return readSingle(start, end);
         }
-        const response = await this.request(entry.href, 'GET', `bytes=${start}-${end - 1}`, etag, modified);
-        const parsed = parseContentRange(response.contentRange);
-        const rangeOk = parsed?.start === start && parsed.end === end - 1
-          && (parsed.total === null || parsed.total === size);
-        const responseEtag = response.etag ? response.etag.trim() : null;
-        const versionChanged = etag ? responseEtag && responseEtag !== etag : bareEtag && responseEtag !== bareEtag;
-        if (response.status !== 206 || !rangeOk || response.body.length !== end - start || versionChanged) {
-          console.warn('[HOMURA][webdav-books] 分块响应校验失败', {
-            status: response.status,
-            contentRange: response.contentRange,
-            expected: `bytes ${start}-${end - 1}/${size}`,
-            bodyLength: response.body.length
-          });
-          throw new WebDavError('CHANGED', '远端书籍已变化，请重新打开');
+        // 单次逻辑读取超出 8 MiB HTTP Range 上限时自动拆分为 2 MiB 缓存分片拼接，不突破原生命令安全限额。
+        const merged = new Uint8Array(length);
+        for (let offset = 0; offset < length; offset += AUTO_CHUNK_BYTES) {
+          const partLength = Math.min(AUTO_CHUNK_BYTES, length - offset);
+          const part = await readSingle(start + offset, start + offset + partLength);
+          merged.set(part, offset);
         }
-        if (cacheBookId) {
-          void remoteRangeCache.put(cacheBookId, cacheVersion, start, end, response.body);
-        }
-        return response.body;
+        return merged;
       }
     };
   }

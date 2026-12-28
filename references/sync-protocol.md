@@ -124,13 +124,13 @@ Tauri 应用使用 Rust 原生 HTTP 命令，不受浏览器 CORS 约束；原�
 
 - EPUB、CBZ、ZIP：先用 HTTP Range 读取 ZIP 中央目录，再读取正文、封面或当前页面所需的条目。兼容单卷 ZIP64、Store / Deflate，拒绝加密包、越界路径、超限目录和条目。EPUB 小说沿用现有分页，需要加载章节正文与排版所需的插图；漫画图片按页读取。
 - PDF：pdf.js 使用自定义 Range 传输，关闭自动预取和连续下载，页面仍使用现有按页渲染与 24 页位图缓存。
-- TXT / Markdown：正文完整载入内存进行分页，上限 8 MiB，不保存原文件。MOBI / PRC / AZW 暂不支持在线阅读。
+- TXT / Markdown：按 2 MiB 分片通过 HTTP Range 读取并分页，支持复用云端分块缓存（桌面端上限 128 MiB、Android 上限 64 MiB），不保存整本原文件。MOBI / PRC / AZW 暂不支持在线阅读。
 
 直接在线阅读创建临时会话；也可点「添加到书架」，在 `books` / `sources` 保存轻量书目、封面缩略图和云端引用，并在书本封面显示「云端」标签。两种方式都不写 AppData / OPFS / IndexedDB 原文件副本。阅读所需的字节和页面位图会进入内存，因此「无需下载」指无需先下载整本并存档，并非没有网络传输。云端引用不包含密码，重启后根据当前 WebDAV 设置与会话密码重新连接；连接不匹配或未填写密码时会提示到设置处理。移除云端书只移除本机引用，不会删除服务器文件。进度与排版使用连接目录、用户名和远端地址的稳定摘要在本机记忆；它们不参与基于原文件内容指纹的跨设备元数据匹配。关闭阅读器后清理会话及页面资源，重新打开需要网络和有效会话密码。
 
-服务器须支持 `206 Partial Content` 与正确的 `Content-Range`；忽略 Range 返回 `200` 时立即停止，不回退整本下载。每次读取上限 8 MiB、30 秒超时；ZIP 条目压缩后上限 64 MiB，图片解压后上限 256 MiB，单个文本条目上限 8 MiB，中央目录上限 16 MiB / 20,000 条。提供强 ETag 时用 `If-Match` 固定版本，否则在提供有效 Last-Modified 时使用 `If-Unmodified-Since`；缺少二者时只能核对范围与总长度，无法检测保持文件长度不变的远端改写。
+服务器须支持 `206 Partial Content` 与正确的 `Content-Range`；忽略 Range 返回 `200` 时立即停止，不回退整本下载。单次 HTTP Range 请求上限 8 MiB、30 秒超时（超出 8 MiB 的逻辑读取自动拆分为 2 MiB 分片）；ZIP 条目压缩后上限 64 MiB，图片解压后上限 256 MiB，单个文本条目上限 16 MiB（EPUB 文本总计上限 32 MiB），中央目录上限 16 MiB / 20,000 条。提供强 ETag 时用 `If-Match` 固定版本，否则在提供有效 Last-Modified 时使用 `If-Unmodified-Since`；缺少二者时只能核对范围与总长度，无法检测保持文件长度不变的远端改写。
 
-EPUB、CBZ、ZIP 和 PDF 使用 Range 响应中的强 ETag 或未加引号的版本标识（字母、数字、下划线或连字符）复用本机已读取的字节区间。使用未加引号的标识时，每个新下载的分块都必须返回与探针相同的标识。分块保存在内存和独立 IndexedDB 缓存中，持久缓存默认上限为 256 MiB，可在 WebDAV 设置中调整上限或清空。每次打开仍会向服务器核对版本。只有弱 ETag、修改时间或文件大小时按需重新读取。TXT / Markdown 的正文只进入内存。
+EPUB、CBZ、ZIP、PDF 及 TXT / Markdown 使用 Range 响应中的强 ETag 或未加引号的版本标识（字母、数字、下划线或连字符）复用本机已读取的字节区间。使用未加引号的标识时，每个新下载的分块都必须返回与探针相同的标识。分块保存在内存和独立 IndexedDB 缓存中，持久缓存默认上限为 256 MiB，可在 WebDAV 设置中调整上限或清空。每次打开仍会向服务器核对版本。只有弱 ETag、修改时间或文件大小时按需重新读取。
 
 浏览器服务端还须允许 `PROPFIND`、`Depth`、`Range`、`If-Match`、`If-Unmodified-Since`，并暴露 `Content-Range`、`ETag`、`Last-Modified`、`Content-Length`、`Retry-After`。返回 HTTP 429 或 503 时，读取会进行有限次数的退避重试。Tauri 通过只读原生命令访问，不放宽 WebView CSP。原生命令仍限制为同源配置目录内的 URL，禁止重定向、编码分隔符、双重编码和路径穿越。
 
