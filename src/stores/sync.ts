@@ -326,6 +326,10 @@ export const useSyncStore = defineStore('sync', () => {
       setInterval(scheduleNetwork, REFRESH_INTERVAL);
       await captureChanges();
       scheduleNetwork();
+      if (config.value.url && organizeRemoteFolders.value) {
+        const current = generation;
+        void shelf.migrateLegacyRemoteRootCollection(config.value.url, config.value.username, () => generation === current).catch(() => {});
+      }
       if (config.value.url && syncRemoteBooks.value && sessionReady && navigator.onLine !== false) {
         void syncRemoteLibrary({ source: 'background' }).catch(() => {});
       }
@@ -479,6 +483,9 @@ export const useSyncStore = defineStore('sync', () => {
       } else if (url && nextOrganizeRemoteFolders && !wasOrganizeRemoteFolders) {
         const current = generation;
         void shelf.organizeRemoteShelfBooks(url, next.username, () => generation === current).catch(() => {});
+      } else if (url && nextOrganizeRemoteFolders) {
+        const current = generation;
+        void shelf.migrateLegacyRemoteRootCollection(url, next.username, () => generation === current).catch(() => {});
       }
     } catch (failure) {
       error.value = message(failure);

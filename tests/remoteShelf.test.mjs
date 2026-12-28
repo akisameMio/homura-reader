@@ -16,7 +16,7 @@ const {
   openRemoteBook,
   makeRemoteShelfPlaceholder,
   scanRemoteLibraryEntries,
-  remoteRootCollectionTitle,
+  remoteFolderSourceKey,
   remoteFolderCollectionId,
   planRemoteFolderCollections,
   organizeRemoteBooksCollections,
@@ -198,10 +198,7 @@ test('远程扫描对目录数量和收录数量设限，并去重', async () =>
   assert.deepEqual(calls, [root, root + 'a/']);
 });
 
-test('WebDAV 同步目标目录映射为顶级合集并按子目录嵌套分类，兼容中文与方括号路径且根路径回退为 WebDAV', async () => {
-  assert.equal(remoteRootCollectionTitle('https://dav.jianguoyun.com/dav/%E6%88%91%E7%9A%84%E4%B9%A6%E5%BA%93/'), '我的书库');
-  assert.equal(remoteRootCollectionTitle('https://dav.example.com/'), 'WebDAV');
-
+test('WebDAV 同步目标目录对应书架首页，仅按子目录层级创建顶级与嵌套合集并兼容中文与方括号路径', async () => {
   const davRoot = 'https://dav.jianguoyun.com/dav/%E6%88%91%E7%9A%84%E4%B9%A6%E5%BA%93/';
   const plan = await planRemoteFolderCollections(davRoot, 'alice', [
     { id: 'b-root', href: davRoot + 'root.epub' },
@@ -211,23 +208,23 @@ test('WebDAV 同步目标目录映射为顶级合集并按子目录嵌套分类�
     { id: 'b-evil', href: 'https://evil.example/dav/hack.epub' }
   ]);
   assert.equal(plan.sourceKey.includes('session-only'), false);
+  assert.deepEqual(plan.rootBookIds, ['b-root']);
 
   const first = organizeRemoteBooksCollections([], plan, 1000);
   assert.equal(first.changed, true);
+  assert.equal(first.collections.length, 3, '目标目录本身不应创建为合集');
   const byTitle = new Map(first.collections.map(item => [item.title, item]));
-  const rootCol = byTitle.get('我的书库');
   const lnCol = byTitle.get('轻小说');
   const deepCol = byTitle.get('败北女角');
   const mangaCol = byTitle.get('漫画');
-  assert.ok(rootCol && lnCol && deepCol && mangaCol);
-  assert.equal(rootCol.parentId, undefined);
-  assert.deepEqual(rootCol.bookIds, ['b-root']);
-  assert.equal(lnCol.parentId, rootCol.id);
+  assert.ok(lnCol && deepCol && mangaCol);
+  assert.equal(lnCol.parentId, undefined);
   assert.deepEqual(lnCol.bookIds, ['b-ln']);
   assert.equal(deepCol.parentId, lnCol.id);
   assert.deepEqual(deepCol.bookIds, ['b-deep']);
-  assert.equal(mangaCol.parentId, rootCol.id);
+  assert.equal(mangaCol.parentId, undefined);
   assert.deepEqual(mangaCol.bookIds, ['b-manga']);
+  assert.equal(first.collections.some(item => item.bookIds.includes('b-root')), false, '目标目录直属书应保持在首页');
   assert.equal(first.collections.some(item => item.bookIds.includes('b-evil')), false);
 
   // 确定性合集 ID 必须通过元数据同步协议标识符校验
@@ -245,23 +242,22 @@ test('WebDAV 同步目标目录映射为顶级合集并按子目录嵌套分类�
   const second = organizeRemoteBooksCollections(first.collections, plan, 2000);
   assert.equal(second.changed, false);
 
-  // 用户重命名顶级合集、并把某本书手动移入自定义合集后，再次同步均保留用户整理
-  const custom = { id: 'col_custom', title: '正在追更', createdAt: 1500, bookIds: ['b-ln'] };
+  // 用户重命名顶级子合集、并把子目录书与根目录书手动移入自定义合集后，再次同步均保留用户整理
+  const custom = { id: 'col_custom', title: '正在追更', createdAt: 1500, bookIds: ['b-ln', 'b-root'] };
   const userEdited = [
     ...first.collections.map(item => {
-      if (item.id === rootCol.id) return { ...item, title: '坚果云藏书' };
-      if (item.id === lnCol.id) return { ...item, bookIds: [] };
+      if (item.id === lnCol.id) return { ...item, title: '轻小说精选', bookIds: [] };
       return item;
     }),
     custom
   ];
   const third = organizeRemoteBooksCollections(userEdited, plan, 3000);
   assert.equal(third.changed, false);
-  assert.equal(third.collections.find(item => item.id === rootCol.id).title, '坚果云藏书');
-  assert.deepEqual(third.collections.find(item => item.id === 'col_custom').bookIds, ['b-ln']);
+  assert.equal(third.collections.find(item => item.id === lnCol.id).title, '轻小说精选');
+  assert.deepEqual(third.collections.find(item => item.id === 'col_custom').bookIds, ['b-ln', 'b-root']);
 });
 
-test('跨设备同步先落盘确定性 WebDAV 合集后，再刷新远程目录会复用原 ID 与名称而不重复新建', async () => {
+test('跨设备同步先落盘确定性 WebDAV 子合集后，再刷新远程目录会复用原 ID 与名称而不重复新建', async () => {
   const rootId = await remoteFolderCollectionId(config.url, config.username, '/');
   const subId = await remoteFolderCollectionId(config.url, config.username, '/轻小说');
   // 模拟从 homura-sync-v1.json 同步来的合集（不携带 parentId 与 importFolderKey）
@@ -274,17 +270,98 @@ test('跨设备同步先落盘确定性 WebDAV 合集后，再刷新远程目录
   ]);
   const merged = organizeRemoteBooksCollections(syncedFromOtherDevice, plan, 900);
   assert.equal(merged.changed, true);
-  assert.equal(merged.collections.length, 2, '不应产生重复的 (2) 合集');
-  const adoptedRoot = merged.collections.find(item => item.id === rootId);
+  assert.equal(merged.collections.length, 1, '旧根合集为空后应移除，且子合集不应重复新建');
   const adoptedSub = merged.collections.find(item => item.id === subId);
-  assert.equal(adoptedRoot.title, '自定义云书库');
-  assert.equal(adoptedRoot.parentId, undefined);
-  assert.ok(adoptedRoot.importFolderKey);
-  assert.equal(adoptedSub.parentId, rootId);
+  assert.ok(adoptedSub);
+  assert.equal(adoptedSub.title, '轻小说');
+  assert.equal(adoptedSub.parentId, undefined);
+  assert.ok(adoptedSub.importFolderKey);
   assert.deepEqual(adoptedSub.bookIds, ['b-1']);
 });
 
-test('syncRemoteBooks 与 addRemoteBook 开启按目录归入后自动创建嵌套合集，关闭时保持平铺', async t => {
+test('旧版 WebDAV 根合集自动解包：纯根目录书释放并清空壳子、重置 activeCollectionId', async t => {
+  setActivePinia(createPinia());
+  const shelf = useShelfStore();
+  shelf.restoreHiddenRemoteBooks();
+  const rootItem = await makeRemoteShelfPlaceholder(config, { ...entry, href: config.url + 'root.epub', name: 'root.epub' });
+  const rootId = await remoteFolderCollectionId(config.url, config.username, '/');
+  const sourceKey = remoteFolderSourceKey(config.url, config.username);
+
+  let collectionWrites = 0;
+  stub(t, {
+    requestPersistence: async () => null,
+    saveBooks: async () => {},
+    getSource: async id => id === rootItem.book.id ? rootItem.source : null,
+    saveCollections: async items => {
+      collectionWrites++;
+      return structuredClone(items);
+    }
+  });
+  globalThis.fetch = () => { throw new Error('不应发起网络请求'); };
+
+  await shelf.syncRemoteBooks([rootItem], config.url, config.username, () => true, { organizeByFolder: false });
+  shelf.collections = [{
+    id: rootId,
+    title: 'dav',
+    createdAt: 100,
+    bookIds: [rootItem.book.id],
+    importFolderKey: JSON.stringify([sourceKey, '/'])
+  }];
+  shelf.activeCollectionId = rootId;
+
+  const changed = await shelf.migrateLegacyRemoteRootCollection(config.url, config.username);
+  assert.equal(changed, true);
+  assert.equal(collectionWrites, 1);
+  assert.equal(shelf.collections.length, 0);
+  assert.equal(shelf.activeCollectionId, null);
+});
+
+test('旧版 WebDAV 根合集混合受管子合集时提升至顶层并避让重名，保留手动放入的本地内容与普通子合集', async () => {
+  const davRoot = 'https://dav.jianguoyun.com/dav/';
+  const sourceKey = remoteFolderSourceKey(davRoot, 'alice');
+  const rootId = await remoteFolderCollectionId(davRoot, 'alice', '/');
+  const subId = await remoteFolderCollectionId(davRoot, 'alice', '/轻小说');
+  const orphanSubId = await remoteFolderCollectionId(davRoot, 'alice', '/旧空目录');
+
+  const plan = await planRemoteFolderCollections(davRoot, 'alice', [
+    { id: 'b-root', href: davRoot + 'root.epub' },
+    { id: 'b-ln', href: davRoot + '%E8%BD%BB%E5%B0%8F%E8%AF%B4/vol1.epub' }
+  ]);
+
+  // 场景一：仅含受管内容且顶层已有同名合集「旧空目录」
+  const onlyManaged = [
+    { id: rootId, title: 'dav', createdAt: 1, bookIds: ['b-root', 'b-ln'], importFolderKey: JSON.stringify([sourceKey, '/']) },
+    { id: subId, title: '轻小说', createdAt: 2, parentId: rootId, bookIds: [], importFolderKey: JSON.stringify([sourceKey, '/轻小说']) },
+    { id: orphanSubId, title: '旧空目录', createdAt: 3, parentId: rootId, bookIds: [], importFolderKey: JSON.stringify([sourceKey, '/旧空目录']) },
+    { id: 'col_existing', title: '旧空目录', createdAt: 4, bookIds: ['local-x'] }
+  ];
+  const migrated = organizeRemoteBooksCollections(onlyManaged, plan, 500);
+  assert.equal(migrated.changed, true);
+  assert.equal(migrated.collections.some(item => item.id === rootId), false, '彻底空壳的旧根合集应被删除');
+  const promotedLn = migrated.collections.find(item => item.id === subId);
+  assert.equal(promotedLn.parentId, undefined);
+  assert.deepEqual(promotedLn.bookIds, ['b-ln']);
+  const promotedOrphan = migrated.collections.find(item => item.id === orphanSubId);
+  assert.equal(promotedOrphan.parentId, undefined);
+  assert.equal(promotedOrphan.title, '旧空目录 (2)', '顶层同名时应自动避让重名');
+
+  // 场景二：旧根合集内混有用户手动放入的本地书与普通子合集
+  const withUserItems = [
+    { id: rootId, title: 'dav', createdAt: 1, bookIds: ['b-root', 'local-book'], importFolderKey: JSON.stringify([sourceKey, '/']) },
+    { id: subId, title: '轻小说', createdAt: 2, parentId: rootId, bookIds: ['b-ln'], importFolderKey: JSON.stringify([sourceKey, '/轻小说']) },
+    { id: 'col_manual_child', title: '我的备注合集', createdAt: 3, parentId: rootId, bookIds: ['local-2'] }
+  ];
+  const preserved = organizeRemoteBooksCollections(withUserItems, plan, 600);
+  assert.equal(preserved.changed, true);
+  const keptRoot = preserved.collections.find(item => item.id === rootId);
+  assert.ok(keptRoot, '仍有本地书或自定义子合集时必须保留旧根壳子');
+  assert.deepEqual(keptRoot.bookIds, ['local-book']);
+  assert.equal(preserved.collections.find(item => item.id === 'col_manual_child').parentId, rootId);
+  assert.equal(preserved.collections.find(item => item.id === subId).parentId, undefined);
+  assert.deepEqual(preserved.collections.find(item => item.id === subId).bookIds, ['b-ln']);
+});
+
+test('syncRemoteBooks 与 addRemoteBook 开启按目录归入后仅对子目录创建合集，根目录书籍保持平铺首页', async t => {
   setActivePinia(createPinia());
   const shelf = useShelfStore();
   shelf.restoreHiddenRemoteBooks();
@@ -315,14 +392,12 @@ test('syncRemoteBooks 与 addRemoteBook 开启按目录归入后自动创建嵌�
   assert.equal(savedCollectionWrites, 0);
   assert.equal(shelf.collections.length, 0);
 
-  // 开启目录整理后刷新，已有平铺云端书自动按目录层级归入 books -> series
+  // 开启目录整理后刷新：仅创建子目录 series 顶级合集，root.epub 留在书架首页
   await shelf.syncRemoteBooks([rootItem, subItem], config.url, config.username, () => true, { organizeByFolder: true });
   assert.equal(savedCollectionWrites, 1);
-  assert.equal(shelf.collections.length, 2);
-  const rootCol = shelf.collections.find(item => !item.parentId);
-  const subCol = shelf.collections.find(item => item.parentId === rootCol.id);
-  assert.equal(rootCol.title, 'books');
-  assert.deepEqual(rootCol.bookIds, [rootItem.book.id]);
+  assert.equal(shelf.collections.length, 1);
+  const subCol = shelf.collections[0];
+  assert.equal(subCol.parentId, undefined);
   assert.equal(subCol.title, 'series');
   assert.deepEqual(subCol.bookIds, [subItem.book.id]);
 
@@ -330,23 +405,27 @@ test('syncRemoteBooks 与 addRemoteBook 开启按目录归入后自动创建嵌�
   await shelf.syncRemoteBooks([rootItem, subItem], config.url, config.username, () => true, { organizeByFolder: true });
   assert.equal(savedCollectionWrites, 1);
 
-  // 手动从 WebDavBrowser 添加单本子目录书籍时自动归入已有的 series 子合集
+  // 手动从 WebDavBrowser 添加单本子目录书籍时自动归入已有的 series 顶级合集
   await shelf.addRemoteBook(manualItem.book, manualItem.source, () => true, { organizeByFolder: true });
   assert.equal(savedCollectionWrites, 2);
   const updatedSub = shelf.collections.find(item => item.id === subCol.id);
   assert.deepEqual(updatedSub.bookIds, [subItem.book.id, manualItem.book.id]);
 });
 
-test('organizeRemoteShelfBooks 可离线整理书架上已有平铺云端书且不发起网络请求', async t => {
+test('organizeRemoteShelfBooks 可离线整理书架上已有平铺云端书，migrateLegacyRemoteRootCollection 无旧根时零开销', async t => {
   setActivePinia(createPinia());
   const shelf = useShelfStore();
   shelf.restoreHiddenRemoteBooks();
   const item = await makeRemoteShelfPlaceholder(config, { ...entry, href: config.url + 'novels/ch1.epub', name: 'ch1.epub' });
   let collectionWrites = 0;
+  let sourceReads = 0;
   stub(t, {
     requestPersistence: async () => null,
     saveBooks: async () => {},
-    getSource: async id => id === item.book.id ? item.source : null,
+    getSource: async id => {
+      sourceReads++;
+      return id === item.book.id ? item.source : null;
+    },
     saveCollections: async items => {
       collectionWrites++;
       return structuredClone(items);
@@ -356,10 +435,16 @@ test('organizeRemoteShelfBooks 可离线整理书架上已有平铺云端书且�
   await shelf.syncRemoteBooks([item], config.url, config.username, () => true, { organizeByFolder: false });
   assert.equal(shelf.collections.length, 0);
 
+  const migrated = await shelf.migrateLegacyRemoteRootCollection(config.url, config.username);
+  assert.equal(migrated, false);
+  assert.equal(sourceReads, 0, '无旧根合集时不应读取 source');
+  assert.equal(collectionWrites, 0);
+
   const changed = await shelf.organizeRemoteShelfBooks(config.url, config.username);
   assert.equal(changed, true);
   assert.equal(collectionWrites, 1);
-  assert.deepEqual(shelf.collections.map(col => col.title), ['books', 'novels']);
+  assert.deepEqual(shelf.collections.map(col => col.title), ['novels']);
+  assert.equal(shelf.collections[0].parentId, undefined);
 });
 
 test('远程超过 8 MiB 的 TXT 按 2 MiB 分片读取并复用云端缓存，重开仅探针校验不重复下载正文', async () => {
@@ -454,4 +539,60 @@ test('超过平台安全上限的超大远程文本直接拒绝且不发分片�
     openRemoteBook(new WebDavBooksClient(config), mediumEntry, config.username, undefined, abortController.signal)
   );
   assert.ok(chunkCalls <= 2);
+});
+
+test('addRemoteBooks 批量秒入架会解除隐藏标记、去重并按子目录归类合集，根目录书保持平铺首页', async t => {
+  setActivePinia(createPinia());
+  const shelf = useShelfStore();
+  shelf.restoreHiddenRemoteBooks();
+
+  const rootItem = await makeRemoteShelfPlaceholder(config, { ...entry, href: config.url + 'root-pick.epub', name: 'root-pick.epub' });
+  const subItem1 = await makeRemoteShelfPlaceholder(config, { ...entry, href: config.url + 'manga/vol1.cbz', name: 'vol1.cbz' });
+  const subItem2 = await makeRemoteShelfPlaceholder(config, { ...entry, href: config.url + 'manga/vol2.cbz', name: 'vol2.cbz' });
+  const sources = new Map([
+    [rootItem.book.id, rootItem.source],
+    [subItem1.book.id, subItem1.source],
+    [subItem2.book.id, subItem2.source]
+  ]);
+  let persistCalls = 0;
+  let savedCount = 0;
+  stub(t, {
+    requestPersistence: async () => null,
+    saveBooks: async items => {
+      persistCalls++;
+      savedCount += items.length;
+    },
+    getSource: async id => sources.get(id) ?? null,
+    saveCollections: async items => structuredClone(items),
+    deleteBook: async () => {}
+  });
+
+  // 先把 subItem1 移出书架以模拟曾手动隐藏，手动批量添加应自动解除隐藏并重新加入
+  await shelf.syncRemoteBooks([subItem1], config.url, config.username);
+  await shelf.removeBook(subItem1.book.id);
+  assert.equal(shelf.hiddenRemoteCount, 1);
+  assert.equal(shelf.library.length, 0);
+  persistCalls = 0;
+  savedCount = 0;
+
+  const result = await shelf.addRemoteBooks(
+    [rootItem, subItem1, subItem1, subItem2],
+    config.url,
+    config.username,
+    () => true,
+    { organizeByFolder: true }
+  );
+  assert.deepEqual(result, { added: 3, total: 3 });
+  assert.equal(persistCalls, 1);
+  assert.equal(savedCount, 3);
+  assert.equal(shelf.hiddenRemoteCount, 0);
+  assert.equal(shelf.collections.length, 1);
+  assert.equal(shelf.collections[0].title, 'manga');
+  assert.equal(shelf.collections[0].parentId, undefined);
+  assert.deepEqual(shelf.collections[0].bookIds, [subItem1.book.id, subItem2.book.id]);
+
+  // 重复批量添加已存在的书不应重复写盘
+  const again = await shelf.addRemoteBooks([rootItem, subItem2], config.url, config.username);
+  assert.deepEqual(again, { added: 0, total: 2 });
+  assert.equal(persistCalls, 1);
 });

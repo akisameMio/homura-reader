@@ -16,11 +16,12 @@ export interface DavEntry {
   directory: boolean;
   size: number | null;
   etag: string | null;
+  lastModified?: number | null;
 }
 const MAX_RESPONSE = 8 * 1024 * 1024;
 const MAX_LOGICAL_READ = 64 * 1024 * 1024;
 const AUTO_CHUNK_BYTES = 2 * 1024 * 1024;
-const PROPFIND = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/></d:prop></d:propfind>';
+const PROPFIND = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/><d:getlastmodified/></d:prop></d:propfind>';
 
 function directoryStatusError(status: number) {
   if (status === 401) return new WebDavError('AUTH', 'WebDAV 认证失败，请检查账号和密码', status);
@@ -134,7 +135,10 @@ export function parseDavDirectory(xml: string, root: string, directory: string):
     if (!directory && !/\.(epub|cbz|zip|pdf|txt|md|mobi|prc|azw|azw3|kf8)$/i.test(name)) continue;
     const rawSize = props.map(prop => text(prop, 'getcontentlength')).find(Boolean) || '';
     const size = /^\d+$/.test(rawSize) && Number.isSafeInteger(Number(rawSize)) ? Number(rawSize) : null;
-    entries.set(href, { href, name, directory, size, etag: props.map(prop => text(prop, 'getetag')).find(Boolean) || null });
+    const rawModified = props.map(prop => text(prop, 'getlastmodified')).find(Boolean) || '';
+    const parsedModified = rawModified ? Date.parse(rawModified) : NaN;
+    const lastModified = Number.isFinite(parsedModified) ? parsedModified : null;
+    entries.set(href, { href, name, directory, size, etag: props.map(prop => text(prop, 'getetag')).find(Boolean) || null, lastModified });
   }
   return [...entries.values()].sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }

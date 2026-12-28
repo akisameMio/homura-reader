@@ -17,7 +17,15 @@ import { createDemoManga, createDemoNovel } from '../services/demo.ts';
 import { forgetBookCover, forgetBookCovers, hasPendingBookCovers, hasStoredBookCover, prepareBookCover, replaceBookCover, retireBookCover, subscribeBookCovers } from '../services/bookCover.ts';
 import { createCoverThumbnail } from '../services/coverThumb.ts';
 import { normalizeRemoteBookSource, remoteBookId } from '../services/remoteBookSource.ts';
-import { organizeRemoteBooksCollections, planRemoteFolderCollections } from '../services/remoteBooks.ts';
+import {
+  hasLegacyRemoteRootCollection,
+  isLegacyRemoteRootCollection,
+  organizeRemoteBooksCollections,
+  planRemoteFolderCollections,
+  remoteFolderCollectionId,
+  remoteFolderSourceKey
+} from '../services/remoteBooks.ts';
+import { normalizeWebDavUrl } from '../services/webdav.ts';
 import { runShelfMutation } from '../services/mutationQueue.ts';
 import type { Book, BookMetadata, BookSource, Collection, ImportEntry, ReadingProgress } from '../types.ts';
 
@@ -237,9 +245,38 @@ export const useShelfStore = defineStore('shelf', () => {
     username: string,
     isCurrent = () => true
   ) {
-    if (!entries.length || !isCurrent()) return false;
-    const plan = await planRemoteFolderCollections(root, username, entries);
-    if (!plan.folders.length || !plan.booksByPath.size || !isCurrent()) return false;
+    if (!root || !isCurrent()) return false;
+    const normalizedRoot = normalizeWebDavUrl(root, true);
+    const legacyRootId = await remoteFolderCollectionId(normalizedRoot, username, '/');
+    const legacyRootKey = JSON.stringify([remoteFolderSourceKey(normalizedRoot, username), '/']);
+    const legacyRoots = collections.value.filter(item => isLegacyRemoteRootCollection(item, legacyRootId, legacyRootKey));
+    const hasLegacyRoot = legacyRoots.length > 0;
+    if (!entries.length && !hasLegacyRoot) return false;
+    let effectiveEntries = entries;
+    if (hasLegacyRoot) {
+      const seenIds = new Set(entries.map(item => item.id));
+      const extras: Array<{ id: string; href: string }> = [];
+      for (const rootCol of legacyRoots) {
+        for (const bookId of rootCol.bookIds) {
+          if (seenIds.has(bookId)) continue;
+          seenIds.add(bookId);
+          const rawSource = await bookRepository.getSource(bookId).catch(() => null) as BookSource | null;
+          if (!rawSource || rawSource.kind !== 'webdav') continue;
+          try {
+            const reference = normalizeRemoteBookSource(rawSource);
+            if (normalizeWebDavUrl(reference.root, true) === normalizedRoot && reference.username === username) {
+              extras.push({ id: bookId, href: reference.href });
+            }
+          } catch {
+            // 跳过已失效或格式不合规的远端引用
+          }
+        }
+      }
+      if (extras.length) effectiveEntries = [...entries, ...extras];
+    }
+    if (!isCurrent()) return false;
+    const plan = await planRemoteFolderCollections(normalizedRoot, username, effectiveEntries);
+    if ((!plan.folders.length && !plan.rootBookIds.length && !hasLegacyRoot) || !isCurrent()) return false;
     let changed = false;
     await runCollectionMutation(async () => {
       if (!isCurrent()) return;
@@ -249,10 +286,19 @@ export const useShelfStore = defineStore('shelf', () => {
         const present = ids.filter(id => validIds.has(id));
         if (present.length) filtered.set(folderPath, present);
       }
-      if (!filtered.size) return;
-      const result = organizeRemoteBooksCollections(collections.value, { ...plan, booksByPath: filtered });
+      const filteredRootBookIds = plan.rootBookIds.filter(id => validIds.has(id));
+      const stillHasLegacyRoot = collections.value.some(item => isLegacyRemoteRootCollection(item, plan.legacyRootId, plan.legacyRootKey));
+      if (!filtered.size && !filteredRootBookIds.length && !stillHasLegacyRoot) return;
+      const result = organizeRemoteBooksCollections(collections.value, {
+        ...plan,
+        booksByPath: filtered,
+        rootBookIds: filteredRootBookIds
+      });
       if (!result.changed) return;
       collections.value = await bookRepository.saveCollections(result.collections);
+      if (activeCollectionId.value && !collections.value.some(item => item.id === activeCollectionId.value)) {
+        activeCollectionId.value = null;
+      }
       error.value = '';
       changed = true;
     }).catch(err => {
@@ -266,6 +312,7 @@ export const useShelfStore = defineStore('shelf', () => {
   function organizeRemoteShelfBooks(root: string, username: string, isCurrent = () => true) {
     return runShelfMutation(async () => {
       if (!root || !isCurrent()) return false;
+      const normalizedRoot = normalizeWebDavUrl(root, true);
       const entries: Array<{ id: string; href: string }> = [];
       for (const book of library.value) {
         if (!book.remote) continue;
@@ -273,16 +320,30 @@ export const useShelfStore = defineStore('shelf', () => {
         if (!rawSource || rawSource.kind !== 'webdav') continue;
         try {
           const reference = normalizeRemoteBookSource(rawSource);
-          if (reference.root === root && reference.username === username) {
+          if (normalizeWebDavUrl(reference.root, true) === normalizedRoot && reference.username === username) {
             entries.push({ id: book.id, href: reference.href });
           }
         } catch {
           // 跳过已失效或格式不合规的远端引用
         }
       }
-      if (!entries.length || !isCurrent()) return false;
-      return organizeRemoteFolderEntries(entries, root, username, isCurrent);
+      if (!isCurrent()) return false;
+      const hasLegacyRoot = await hasLegacyRemoteRootCollection(collections.value, normalizedRoot, username);
+      if (!entries.length && !hasLegacyRoot) return false;
+      return organizeRemoteFolderEntries(entries, normalizedRoot, username, isCurrent);
     });
+  }
+
+  async function migrateLegacyRemoteRootCollection(root: string, username: string, isCurrent = () => true) {
+    if (!root || !isCurrent()) return false;
+    let hasLegacyRoot = false;
+    try {
+      hasLegacyRoot = await hasLegacyRemoteRootCollection(collections.value, root, username);
+    } catch {
+      return false;
+    }
+    if (!hasLegacyRoot || !isCurrent()) return false;
+    return organizeRemoteShelfBooks(root, username, isCurrent);
   }
 
   function addRemoteBook(
@@ -313,6 +374,54 @@ export const useShelfStore = defineStore('shelf', () => {
         await organizeRemoteFolderEntries([{ id: book.id, href: reference.href }], reference.root, reference.username, isCurrent);
       }
       return book;
+    });
+  }
+
+  // 手动单本/批量秒入架：解除隐藏标记并批量落盘占位引用，不重复写入已在书架的条目。
+  function addRemoteBooks(
+    items: Array<{ book: BookMetadata; source: BookSource }>,
+    root: string,
+    username: string,
+    isCurrent = () => true,
+    options: { organizeByFolder?: boolean } = {}
+  ) {
+    return runShelfMutation(async () => {
+      const empty = { added: 0, total: 0 };
+      if (!isCurrent()) return empty;
+      const normalizedRoot = normalizeWebDavUrl(root, true);
+      const activeIds = new Set<string>();
+      const activeEntries: Array<{ id: string; href: string }> = [];
+      const toAdd: ImportEntry[] = [];
+      const existingIds = new Set(library.value.map(book => book.id));
+      for (const item of items) {
+        const reference = normalizeRemoteBookSource(item.source);
+        if (normalizeWebDavUrl(reference.root, true) !== normalizedRoot || reference.username !== username) continue;
+        if (!item.book.remote || !item.book.remoteShelf || item.book.id !== await remoteBookId(reference)
+          || activeIds.has(item.book.id)) continue;
+        unhideRemoteBook(item.book.id);
+        activeIds.add(item.book.id);
+        activeEntries.push({ id: item.book.id, href: reference.href });
+        if (!existingIds.has(item.book.id)) {
+          toAdd.push({ book: item.book, source: reference, coverThumb: item.book.coverBlob || null });
+        }
+      }
+      if (!isCurrent()) return empty;
+      let added = 0;
+      if (toAdd.length) {
+        const result = await bookRepository.persistBooks(toAdd);
+        if (result.saved.length) {
+          added = result.saved.length;
+          library.value = [
+            ...result.saved.slice().reverse().map(book => toBookMetadata({ ...book, restored: true })),
+            ...library.value
+          ];
+        }
+        if (result.failed.length) throw new Error(t('部分远程书籍未能加入书架，请重试'));
+      }
+      if (options.organizeByFolder && activeEntries.length && isCurrent()) {
+        await organizeRemoteFolderEntries(activeEntries, normalizedRoot, username, isCurrent);
+      }
+      return { added, total: activeIds.size };
     });
   }
 
@@ -692,8 +801,10 @@ export const useShelfStore = defineStore('shelf', () => {
     moveBooks,
     addBook,
     addRemoteBook,
+    addRemoteBooks,
     syncRemoteBooks,
     organizeRemoteShelfBooks,
+    migrateLegacyRemoteRootCollection,
     hiddenRemoteIds,
     hiddenRemoteCount,
     restoreHiddenRemoteBooks,

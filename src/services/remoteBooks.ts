@@ -6,7 +6,7 @@
    ========================================================================== */
 import type { Book, BookMetadata, BookSource, Collection, RangeSource } from '../types.ts';
 import { parseRangeBook } from './bookSourceOpen.ts';
-import { assignImportedFolders, type ImportFolder } from './collections.ts';
+import { assignImportedFolders, availableCollectionName, type ImportFolder } from './collections.ts';
 import { decodeSafePathSegments, scopedDavUrl, type DavEntry, WebDavBooksClient } from './webdavBooks.ts';
 import { parseTxtFile, parseMarkdownFile } from './parsers.ts';
 import { isAndroid } from './platform.ts';
@@ -237,6 +237,9 @@ export async function scanRemoteLibraryEntries(
 
 export interface RemoteFolderPlan {
   sourceKey: string;
+  legacyRootId: string;
+  legacyRootKey: string;
+  rootBookIds: string[];
   folders: ImportFolder[];
   booksByPath: Map<string, string[]>;
   folderIds: Map<string, string>;
@@ -245,13 +248,6 @@ export interface RemoteFolderPlan {
 function sanitizeFolderTitle(raw: string, fallback: string): string {
   const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 70);
   return cleaned || fallback;
-}
-
-export function remoteRootCollectionTitle(root: string): string {
-  const normalized = normalizeWebDavUrl(root, true);
-  const segments = decodeSafePathSegments(new URL(normalized).pathname);
-  const last = segments.length ? segments[segments.length - 1] : '';
-  return sanitizeFolderTitle(last, 'WebDAV');
 }
 
 export function remoteFolderSourceKey(root: string, username: string): string {
@@ -270,7 +266,36 @@ export async function remoteFolderCollectionId(root: string, username: string, f
   return 'webdav_col_' + hex.slice(0, 32);
 }
 
-// 将 WebDAV 同步目标目录映射为顶级合集，其子目录映射为嵌套子合集；路径统一经安全解码段比对。
+export function isLegacyRemoteRootCollection(item: Collection, legacyRootId: string, legacyRootKey: string): boolean {
+  return item.id === legacyRootId || item.importFolderKey === legacyRootKey;
+}
+
+export function isManagedRemoteSubCollection(item: Collection, sourceKey: string): boolean {
+  if (!item.importFolderKey) return false;
+  try {
+    const parsed = JSON.parse(item.importFolderKey);
+    return Array.isArray(parsed)
+      && parsed.length === 2
+      && parsed[0] === sourceKey
+      && typeof parsed[1] === 'string'
+      && parsed[1].startsWith('/')
+      && parsed[1] !== '/';
+  } catch {
+    return false;
+  }
+}
+
+export async function hasLegacyRemoteRootCollection(collections: Collection[], root: string, username: string): Promise<boolean> {
+  if (!root || !collections.length) return false;
+  const normalizedRoot = normalizeWebDavUrl(root, true);
+  const legacyRootKey = JSON.stringify([remoteFolderSourceKey(normalizedRoot, username), '/']);
+  if (collections.some(item => item.importFolderKey === legacyRootKey)) return true;
+  const legacyRootId = await remoteFolderCollectionId(normalizedRoot, username, '/');
+  return collections.some(item => item.id === legacyRootId);
+}
+
+// 同步目标目录对应书架首页（直属书籍平铺）；仅将目标目录内的子目录映射为顶级与嵌套合集。
+// 子目录路径保留 `/子目录` 前缀以无缝复用旧版确定性 ID 与跨设备同步记录。
 export async function planRemoteFolderCollections(
   root: string,
   username: string,
@@ -278,8 +303,11 @@ export async function planRemoteFolderCollections(
 ): Promise<RemoteFolderPlan> {
   const normalizedRoot = normalizeWebDavUrl(root, true);
   const rootSegments = decodeSafePathSegments(new URL(normalizedRoot).pathname);
-  const rootTitle = remoteRootCollectionTitle(normalizedRoot);
   const sourceKey = remoteFolderSourceKey(normalizedRoot, username);
+  const legacyRootId = await remoteFolderCollectionId(normalizedRoot, username, '/');
+  const legacyRootKey = JSON.stringify([sourceKey, '/']);
+  const rootBookIds: string[] = [];
+  const rootBookSet = new Set<string>();
   const foldersMap = new Map<string, ImportFolder>();
   const booksByPath = new Map<string, string[]>();
 
@@ -296,23 +324,30 @@ export async function planRemoteFolderCollections(
     if (hrefSegments.length <= rootSegments.length) continue;
     const relativeDirs = hrefSegments.slice(rootSegments.length, -1);
 
-    if (!foldersMap.has('/')) {
-      foldersMap.set('/', { path: '/', parentPath: '', title: rootTitle, depth: 0, bookCount: 0 });
+    if (relativeDirs.length === 0) {
+      if (!rootBookSet.has(entry.id)) {
+        rootBookSet.add(entry.id);
+        rootBookIds.push(entry.id);
+      }
+      continue;
     }
-    let currentPath = '/';
+
+    let parentPath = '';
+    let currentPath = '';
     for (let i = 0; i < relativeDirs.length; i++) {
       const segment = relativeDirs[i];
       const dirTitle = sanitizeFolderTitle(segment, '未命名目录');
-      const nextPath = currentPath === '/' ? `/${segment}` : `${currentPath}/${segment}`;
+      const nextPath = currentPath ? `${currentPath}/${segment}` : `/${segment}`;
       if (!foldersMap.has(nextPath)) {
         foldersMap.set(nextPath, {
           path: nextPath,
-          parentPath: currentPath,
+          parentPath,
           title: dirTitle,
-          depth: i + 1,
+          depth: i,
           bookCount: 0
         });
       }
+      parentPath = nextPath;
       currentPath = nextPath;
     }
 
@@ -346,7 +381,7 @@ export async function planRemoteFolderCollections(
     folderIds.set(folder.path, await remoteFolderCollectionId(normalizedRoot, username, folder.path));
   }
 
-  return { sourceKey, folders: ordered, booksByPath, folderIds };
+  return { sourceKey, legacyRootId, legacyRootKey, rootBookIds, folders: ordered, booksByPath, folderIds };
 }
 
 function collectionsStructurallyEqual(left: Collection[], right: Collection[]): boolean {
@@ -365,15 +400,18 @@ function collectionsStructurallyEqual(left: Collection[], right: Collection[]): 
   return true;
 }
 
-// 将远程书籍按目录层级归入合集；尊重用户已手动移入其他自定义合集的归属，且无变化时不触发冗余写盘。
+// 将远程书籍按子目录层级归入合集，并无感解包旧版 WebDAV 根合集；
+// 尊重用户已手动移入其他自定义合集的归属及旧根合集内手动保留的本地内容，无变化时不触发冗余写盘。
 export function organizeRemoteBooksCollections(
   current: Collection[],
   plan: RemoteFolderPlan,
   createdAt = Date.now()
 ): { collections: Collection[]; changed: boolean } {
-  if (!plan.folders.length || !plan.booksByPath.size) {
-    return { collections: current, changed: false };
-  }
+  const legacyRootIds = new Set(
+    current
+      .filter(item => isLegacyRemoteRootCollection(item, plan.legacyRootId, plan.legacyRootKey))
+      .map(item => item.id)
+  );
   const managedKeys = new Set(plan.folders.map(folder => JSON.stringify([plan.sourceKey, folder.path])));
   const managedIds = new Set(plan.folderIds.values());
   const currentOwner = new Map<string, Collection>();
@@ -388,23 +426,61 @@ export function organizeRemoteBooksCollections(
     const eligible = ids.filter(id => {
       const owner = currentOwner.get(id);
       if (!owner) return true;
-      return managedIds.has(owner.id) || (!!owner.importFolderKey && managedKeys.has(owner.importFolderKey));
+      return managedIds.has(owner.id)
+        || legacyRootIds.has(owner.id)
+        || (!!owner.importFolderKey && managedKeys.has(owner.importFolderKey));
     });
     if (eligible.length) filteredBooksByPath.set(folderPath, eligible);
   }
-  if (!filteredBooksByPath.size) {
+  if (!filteredBooksByPath.size && !legacyRootIds.size) {
     return { collections: current, changed: false };
   }
 
-  const next = assignImportedFolders(
-    current,
-    plan.folders,
-    filteredBooksByPath,
-    plan.sourceKey,
-    createdAt,
-    folder => plan.folderIds.get(folder.path)!,
-    { matchById: true }
-  );
+  let next = filteredBooksByPath.size
+    ? assignImportedFolders(
+      current,
+      plan.folders,
+      filteredBooksByPath,
+      plan.sourceKey,
+      createdAt,
+      folder => plan.folderIds.get(folder.path)!,
+      { matchById: true }
+    )
+    : current.map(item => ({ ...item, bookIds: [...item.bookIds] }));
+
+  if (legacyRootIds.size) {
+    const rootBookSet = new Set(plan.rootBookIds);
+    // 先释放旧根合集中直属目标目录的远程书籍回书架首页，保留其他手动放入的本地书籍。
+    if (rootBookSet.size) {
+      next = next.map(item => legacyRootIds.has(item.id)
+        ? { ...item, bookIds: item.bookIds.filter(id => !rootBookSet.has(id)) }
+        : item);
+    }
+
+    // 提升仍挂在旧根合集下的同连接受管子合集至顶层，并在重名时自动避让；保留用户手动新建的普通子合集。
+    const topLevelSiblings = next.filter(item => !item.parentId && !legacyRootIds.has(item.id));
+    next = next.map(item => {
+      if (!item.parentId || !legacyRootIds.has(item.parentId)) return item;
+      if (!managedIds.has(item.id) && !isManagedRemoteSubCollection(item, plan.sourceKey)) return item;
+      const { parentId: _parentId, ...rest } = item;
+      const title = availableCollectionName(item.title, topLevelSiblings, undefined);
+      const promoted: Collection = { ...rest, title };
+      topLevelSiblings.push(promoted);
+      return promoted;
+    });
+
+    // 仅当旧根合集彻底为空（无剩余书籍且无剩余子合集）时删除壳子。
+    const parentIdsInUse = new Set<string>();
+    for (const item of next) {
+      if (item.parentId) parentIdsInUse.add(item.parentId);
+    }
+    next = next.filter(item => !(
+      legacyRootIds.has(item.id)
+      && item.bookIds.length === 0
+      && !parentIdsInUse.has(item.id)
+    ));
+  }
+
   return {
     collections: next,
     changed: !collectionsStructurallyEqual(current, next)

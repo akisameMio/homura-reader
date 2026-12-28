@@ -8,10 +8,9 @@
           <strong>{{ sync.config.url ? (sync.config.username || 'WebDAV') : t('暂无信息') }}</strong>
           <div v-if="sync.config.url">
             <button type="button" class="connection-status-btn" :disabled="checkingConnection || editorBusy"
-              :aria-describedby="connectionErrorLabel ? 'webdav-connection-error' : undefined" @click="recheckConnection">
+              @click="recheckConnection">
               {{ t('连通性') }}：<span class="connection-dot" :class="{ 'is-connected': connectionResult === true, 'is-failed': !!connectionErrorLabel }"></span>{{ t(checkingConnection ? '正在检测…' : connectionResult === true ? '已连接' : connectionErrorLabel ? '连接失败' : '未检测') }}
             </button>
-            <div id="webdav-connection-error" class="connection-error" role="status">{{ connectionErrorLabel }}</div>
           </div>
           <span v-else>{{ t('请绑定 WebDAV') }}</span>
         </div>
@@ -105,10 +104,6 @@
           </div>
         </section>
       </form>
-      <div v-if="displayError" class="sync-feedback sync-sheet-feedback is-error" role="alert">
-        <MdIcon name="warning" :size="18" />
-        <span>{{ t(displayError) }}</span>
-      </div>
       <template #footer>
         <div class="md-sheet-icon-actions">
           <MdTooltip v-if="editingExistingConnection" :label="t('删除连接')" placement="top">
@@ -137,7 +132,7 @@
       </template>
     </MobileBottomSheet>
     <section class="sync-group" aria-labelledby="sync-options-title">
-      <h2 id="sync-options-title"><MdIcon name="tune" :size="16" class="sync-group-icon" />{{ t('同步偏好') }}<MdInfoHint :label="t('同步偏好')"><p>{{ t('开启后，允许向此服务器发送进度、收藏与合集信息。') }}</p><p>{{ t('应用运行且网络可用时，自动同步已保存的更改。') }}</p><p>{{ t('开启远程书籍同步后，WebDAV 目录中的书籍会自动显示在书架上，按需加载封面与正文。') }}</p><p>{{ t('开启按远程目录创建合集后，会将同步目标目录视为顶级合集，并按子目录层级自动归类云端书籍。') }}</p></MdInfoHint></h2>
+      <h2 id="sync-options-title"><MdIcon name="tune" :size="16" class="sync-group-icon" />{{ t('同步偏好') }}<MdInfoHint :label="t('同步偏好')"><p>{{ t('开启远程书籍同步后，WebDAV 目录中的书籍会自动显示在书架上，按需加载封面与正文。') }}</p><p>{{ t('开启按远程目录创建合集后，会按目标目录内的子目录层级自动归类云端书籍，目标目录本身对应书架首页。') }}</p><p>{{ t('进度与合集同步开启后，允许向此服务器发送进度、收藏与合集信息；选择手动仅在点击「立即同步」时同步，选择自动则在应用运行且网络可用时自动同步。') }}</p></MdInfoHint></h2>
       <div class="sync-card sync-options">
         <MdSwitch v-model="draft.syncRemoteBooks" :disabled="preferencesBusy || !sync.config.url" @update:model-value="savePreferences">
           <span class="sync-switch-copy">
@@ -149,16 +144,14 @@
             <b>{{ t('按远程目录创建合集') }}</b>
           </span>
         </MdSwitch>
-        <MdSwitch v-model="draft.enabled" :disabled="preferencesBusy || !sync.config.url" @update:model-value="savePreferences">
-          <span class="sync-switch-copy">
-            <b>{{ t('同步阅读进度与合集') }}</b>
-          </span>
-        </MdSwitch>
-        <MdSwitch v-if="draft.enabled" v-model="draft.autoSync" :disabled="preferencesBusy" @update:model-value="savePreferences">
-          <span class="sync-switch-copy">
-            <b>{{ t('自动同步') }}</b>
-          </span>
-        </MdSwitch>
+        <MdSegmentedRow
+          class="sync-mode-row"
+          label="进度与合集同步"
+          :model-value="metadataSyncMode"
+          :options="METADATA_SYNC_MODE_OPTIONS"
+          :disabled="preferencesBusy || !sync.config.url"
+          @update:model-value="setMetadataSyncMode"
+        />
       </div>
     </section>
     <section v-if="sync.config.url" class="sync-group" aria-labelledby="sync-remote-library-title">
@@ -168,12 +161,22 @@
           <div class="connection-copy">
             <strong>{{ t('书架已同步 {0} 本云端作品', { 0: remoteShelfCount }) }}</strong>
             <span v-if="remoteBusy">{{ t('正在扫描远程书目…') }}</span>
-            <span v-else-if="remoteNotice">{{ remoteNotice }}</span>
             <span v-else>{{ t('在书架直接点开即可按需阅读') }}</span>
           </div>
           <div class="remote-card-actions">
             <button v-if="shelf.hiddenRemoteCount > 0" type="button" class="md-text-button" :disabled="editorBusy || remoteBusy || dirty" @click="restoreHiddenRemote">
               {{ t('恢复已隐藏 ({0})', { 0: shelf.hiddenRemoteCount }) }}
+            </button>
+            <button
+              type="button"
+              class="md-text-button"
+              aria-haspopup="dialog"
+              aria-controls="webdav-browser-sheet"
+              :aria-expanded="browserOpen"
+              :disabled="editorBusy || dirty"
+              @click="openBrowser"
+            >
+              {{ t('浏览目录') }}
             </button>
             <button type="button" class="md-tonal-button" :class="{ 'is-loading-action': remoteBusy }" :disabled="editorBusy || remoteBusy || dirty" @click="refreshRemoteLibrary">
               <MdStableLabel
@@ -210,8 +213,19 @@
       </SettingsSliderCard>
     </section>
 
-    <WebDavBrowser v-if="sync.config.url" :trust="sync.trust" :url="sync.config.url" :username="sync.config.username"
-      :password="sync.password" :disabled="dirty || editorBusy" :organize-folders="sync.organizeRemoteFolders" />
+    <WebDavBrowser
+      v-if="sync.config.url"
+      :open="browserOpen"
+      :trust="sync.trust"
+      :url="sync.config.url"
+      :username="sync.config.username"
+      :password="sync.password"
+      :disabled="dirty || editorBusy"
+      :organize-folders="sync.organizeRemoteFolders"
+      @close="browserOpen = false"
+      @saving="browserSaving = $event"
+      @opened-book="browserOpen = false"
+    />
 
     <section v-if="sync.config.url && sync.enabled" class="sync-group" aria-labelledby="sync-status-title">
       <h2 id="sync-status-title"><MdIcon name="sync" :size="16" class="sync-group-icon" />{{ t('同步状态') }}<MdInfoHint v-if="sync.remoteOnlyCount > 0" :label="t('同步状态')">{{ t('在本机导入对应作品后，才能应用远端记录。') }}</MdInfoHint></h2>
@@ -228,7 +242,6 @@
           <div><dt>{{ t('待识别作品') }}</dt><dd>{{ sync.unmatchedCount }}</dd></div>
           <div><dt>{{ t('仅远端有记录') }}</dt><dd>{{ sync.remoteOnlyCount }}</dd></div>
         </dl>
-        <p v-if="displayError && !editorOpen" class="sync-feedback is-error" role="alert">{{ t(displayError) }}</p>
         <div class="sync-actions">
           <button type="button" class="md-filled-button" :class="{ 'is-loading-action': syncBusy }" :disabled="editorBusy || syncBusy || dirty" @click="synchronize">
             <MdStableLabel
@@ -253,6 +266,7 @@ import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
 import MdStableLabel from './MdStableLabel.vue';
+import MdSegmentedRow from './MdSegmentedRow.vue';
 import MdSwitch from './MdSwitch.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import SheetFieldRow from './SheetFieldRow.vue';
@@ -265,11 +279,19 @@ import { bytesToBase64, canUseNativeBridge } from '../services/nativeRuntime.ts'
 
 const REMOTE_CACHE_STOPS = [64, 128, 256, 512, 1024, 2048, 4096] as const;
 const URL_PLACEHOLDER = 'https://example.com/dav/';
+type MetadataSyncMode = 'off' | 'manual' | 'auto';
+const METADATA_SYNC_MODE_OPTIONS = [
+  { value: 'off', label: '停用' },
+  { value: 'manual', label: '手动' },
+  { value: 'auto', label: '自动' }
+] as const;
 
 const sync = useSyncStore();
 const shelf = useShelfStore();
 const reader = useReaderStore();
 const editorOpen = ref(false);
+const browserOpen = ref(false);
+const browserSaving = ref(false);
 const editingExistingConnection = ref(false);
 const connectionResult = shallowRef<true | WebDavError | null>(null);
 const checkingConnection = ref(false);
@@ -283,6 +305,9 @@ const connectionErrorLabel = computed(() => {
   return error.status === undefined ? message : t('{0}（HTTP {1}）', { 0: message, 1: error.status });
 });
 const draft = reactive({ url: '', username: '', password: '', enabled: false, autoSync: false, syncRemoteBooks: false, organizeRemoteFolders: true });
+const metadataSyncMode = computed<MetadataSyncMode>(() => (
+  !draft.enabled ? 'off' : draft.autoSync ? 'auto' : 'manual'
+));
 const nativeConnection = canUseNativeBridge();
 const allowHttp = ref(false);
 const certificate = shallowRef<File | null>();
@@ -301,7 +326,6 @@ const saving = ref(false);
 const performingSync = ref(false);
 const clearingRemoteCache = ref(false);
 const remoteCacheUsedBytes = ref(0);
-const remoteNotice = ref('');
 const localError = ref('');
 const remoteShelfCount = computed(() => shelf.library.filter(book => book.remote && book.remoteShelf).length);
 const remoteCacheBudgetMb = computed(() => sync.remoteCacheBudgetMb ?? 256);
@@ -382,9 +406,9 @@ async function clearRemoteCache() {
     await sync.clearRemoteCache();
     remoteCacheUsageRequest++;
     remoteCacheUsedBytes.value = 0;
-    remoteNotice.value = t('云端缓存已清空');
+    toast.success(t('云端缓存已清空'), { id: 'webdav-remote-cache' });
   } catch {
-    remoteNotice.value = t('清空失败，请重试');
+    toast.error(t('清空失败，请重试'), { id: 'webdav-remote-cache' });
   } finally {
     clearingRemoteCache.value = false;
   }
@@ -439,7 +463,12 @@ watch(() => [sync.config.url, sync.config.username, sync.password, sync.enabled,
   if (!edited.value && !editorOpen.value) hydrate();
 }, { immediate: true });
 
+function openBrowser() {
+  if (editorBusy.value || dirty.value || !sync.config.url) return;
+  browserOpen.value = true;
+}
 function openEditor() {
+  browserOpen.value = false;
   hydrate();
   edited.value = false;
   localError.value = '';
@@ -450,6 +479,7 @@ function openEditor() {
 function finishEditor() {
   hydrate();
   edited.value = false;
+  localError.value = '';
   passwordVisible.value = false;
   editingExistingConnection.value = false;
 }
@@ -465,7 +495,10 @@ async function savePreferences() {
       syncRemoteBooks: draft.syncRemoteBooks,
       organizeRemoteFolders: draft.organizeRemoteFolders
     });
-    if (!sync.error) localError.value = '';
+    if (!sync.error) {
+      localError.value = '';
+      toast.dismiss('webdav-prefs-error');
+    }
   } catch (error) {
     hydrate();
     const message = sync.error || (error instanceof Error ? error.message : '同步操作失败，请重试。');
@@ -475,9 +508,25 @@ async function savePreferences() {
     saving.value = false;
   }
 }
+function setMetadataSyncMode(value: string | number) {
+  if (preferencesBusy.value || !sync.config.url) return;
+  const mode = String(value) as MetadataSyncMode;
+  if (mode === metadataSyncMode.value) return;
+  if (mode === 'off') {
+    draft.enabled = false;
+  } else if (mode === 'manual') {
+    draft.enabled = true;
+    draft.autoSync = false;
+  } else if (mode === 'auto') {
+    draft.enabled = true;
+    draft.autoSync = true;
+  } else {
+    return;
+  }
+  void savePreferences();
+}
 async function refreshRemoteLibrary() {
   if (editorBusy.value || remoteBusy.value || dirty.value) return;
-  remoteNotice.value = '';
   try {
     await sync.syncRemoteLibrary({ source: 'manual' });
   } catch {
@@ -496,8 +545,13 @@ function cancelConnectionCheck() {
   checkingConnection.value = false;
   connectionResult.value = null;
 }
+watch(() => sync.config.url, url => {
+  if (!url) {
+    browserOpen.value = false;
+    browserSaving.value = false;
+  }
+});
 watch(() => [sync.config.url, sync.config.username, sync.password, sync.trust], (_config, _previous, onCleanup) => {
-  remoteNotice.value = '';
   cancelConnectionCheck();
   onCleanup(cancelConnectionCheck);
   if (sync.config.url) {
@@ -521,6 +575,7 @@ function selectCertificate(event: Event) {
   edit();
   if (!file.size || file.size > 16 * 1024) {
     localError.value = INVALID_CERTIFICATE;
+    toast.error(t(INVALID_CERTIFICATE), { id: 'webdav-config-error' });
     return;
   }
   certificate.value = file;
@@ -558,15 +613,22 @@ async function save() {
     const certificateData = certificate.value ? bytesToBase64(await certificate.value.arrayBuffer()) : certificate.value;
     if (certificate.value && !certificateData) throw new Error(INVALID_CERTIFICATE);
     await sync.saveConfig({ ...draft }, { allowHttp: allowHttp.value, certificate: certificateData });
-    if (!sync.error) editorOpen.value = false;
+    if (!sync.error) {
+      toast.dismiss('webdav-config-error');
+      editorOpen.value = false;
+    } else {
+      toast.error(t(sync.error), { id: 'webdav-config-error' });
+    }
   } catch (error) {
-    localError.value = sync.error ? '' : error instanceof Error ? error.message : '同步操作失败，请重试。';
+    const message = sync.error || (error instanceof Error ? error.message : '同步操作失败，请重试。');
+    localError.value = sync.error ? '' : message;
+    toast.error(t(message), { id: 'webdav-config-error' });
   } finally {
     saving.value = false;
   }
 }
 
-async function checkConnection() {
+async function checkConnection(options: { notifyError?: boolean } = {}) {
   cancelConnectionCheck();
   const id = connectionCheckId;
   checkingConnection.value = true;
@@ -577,9 +639,13 @@ async function checkConnection() {
     await client.list();
     if (id !== connectionCheckId) return;
     connectionResult.value = true;
+    toast.dismiss('webdav-connection-error');
   } catch (error) {
     if (id !== connectionCheckId) return;
     connectionResult.value = error instanceof WebDavError ? error : new WebDavError('NETWORK', 'WebDAV 连接检测失败，请重试');
+    if (options.notifyError) {
+      toast.error(connectionErrorLabel.value, { id: 'webdav-connection-error' });
+    }
   } finally {
     client?.close();
     if (id === connectionCheckId) {
@@ -590,7 +656,7 @@ async function checkConnection() {
 }
 function recheckConnection() {
   if (checkingConnection.value || editorBusy.value || !sync.config.url) return;
-  void checkConnection();
+  void checkConnection({ notifyError: true });
 }
 
 async function synchronize() {
@@ -600,7 +666,10 @@ async function synchronize() {
   try {
     await sync.syncNow({ source: 'manual' });
   } catch (error) {
-    localError.value = sync.error ? '' : error instanceof Error ? error.message : '同步操作失败，请重试。';
+    const message = sync.error || (error instanceof Error ? error.message : '同步操作失败，请重试。');
+    localError.value = sync.error ? '' : message;
+    // syncNow 内部失败已弹出 webdav-sync toast，仅在意外未写入 sync.error 时兜底。
+    if (!sync.error) toast.error(t(message), { id: 'webdav-sync' });
   } finally {
     performingSync.value = false;
   }
@@ -614,10 +683,15 @@ async function disconnect() {
   try {
     await sync.clearConfig();
     if (!sync.error) {
+      toast.dismiss('webdav-config-error');
       editorOpen.value = false;
+    } else {
+      toast.error(t(sync.error), { id: 'webdav-config-error' });
     }
   } catch (error) {
-    localError.value = sync.error ? '' : error instanceof Error ? error.message : '同步操作失败，请重试。';
+    const message = sync.error || (error instanceof Error ? error.message : '同步操作失败，请重试。');
+    localError.value = sync.error ? '' : message;
+    toast.error(t(message), { id: 'webdav-config-error' });
   } finally {
     saving.value = false;
   }
@@ -630,7 +704,6 @@ async function disconnect() {
 .connection-copy { display: grid; gap: 4px; flex: 1; min-width: 0; }
 .connection-copy strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .connection-copy > span { font-size: var(--settings-detail-row-desc-size, 12px); color: var(--md-on-surface-variant); }
-.connection-error { color: var(--md-error); font-size: 13px; overflow-wrap: anywhere; }
 .connection-status-btn { display: inline-flex; align-items: center; justify-self: start; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--md-on-surface-variant); font: inherit; font-size: 13px; cursor: pointer; }
 .connection-status-btn:hover:not(:disabled) { color: var(--md-on-surface); }
 .connection-status-btn:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 2px; }
@@ -680,8 +753,33 @@ async function disconnect() {
 .sync-password-toggle :deep(.md3-icon) { width: 19px; height: 19px; font-size: 19px; }
 .sync-note { margin: 0; color: var(--md-on-surface-variant); font-size: 12px; font-weight: 400; line-height: 1.7; overflow-wrap: anywhere; }
 .sync-note, .sync-pending { font-variant-numeric: tabular-nums; }
-.sync-options > :deep(.md-switch-row) { min-height: var(--settings-detail-row-min-height, 52px); padding: var(--settings-detail-row-padding-y, 10px) var(--settings-detail-row-padding-x, 18px); }
-.sync-options > :deep(.md-switch-row + .md-switch-row) { border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent); }
+.sync-options > :deep(.md-switch-row),
+.sync-options > :deep(.sync-mode-row) {
+  min-height: var(--settings-detail-row-min-height, 52px);
+  padding: var(--settings-detail-row-padding-y, 10px) var(--settings-detail-row-padding-x, 18px);
+}
+.sync-options > :deep(.md-switch-row + .md-switch-row),
+.sync-options > :deep(.md-switch-row + .sync-mode-row) {
+  border-top: 1px solid color-mix(in oklab, var(--md-outline-variant) 65%, transparent);
+}
+.sync-mode-row {
+  --md-segmented-bg: var(--md-surface-low);
+}
+.sync-mode-row :deep(.md-segmented-row-label) {
+  font-size: var(--settings-detail-row-title-size, 14px);
+  font-weight: 500;
+}
+.sync-mode-row :deep(.md-segmented-row-control) {
+  min-inline-size: min(192px, 100%);
+}
+.sync-mode-row :deep(.md-segmented-option) {
+  min-height: 34px;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+.sync-mode-row :deep(button.md-segmented-option::after) {
+  inset: -5px 0;
+}
 .sync-switch-copy { display: grid; gap: 4px; }
 .sync-switch-copy b { font-size: var(--settings-detail-row-title-size, 14px); font-weight: 500; }
 .sync-status { padding: var(--settings-detail-card-padding-y, 16px) var(--settings-detail-card-padding-x, 18px); }
@@ -692,14 +790,6 @@ async function disconnect() {
 .sync-stats div { min-width: 0; }
 .sync-stats dt { color: var(--md-on-surface-variant); font-size: 11px; line-height: 1.7; }
 .sync-stats dd { margin: 6px 0 0; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.sync-feedback { display: flex; align-items: flex-start; gap: 10px; margin: 14px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--md-surface-high); color: var(--md-on-surface); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
-.sync-feedback > .md3-icon { flex: none; margin-top: 1px; }
-.sync-feedback.is-error { color: var(--md-on-error-container); background: var(--md-error-container); }
-.sync-sheet-feedback { padding: 14px 16px; border-radius: 20px; }
-html[data-surface-material="frosted"] .sync-sheet-feedback.is-error {
-  background: color-mix(in oklab, var(--md-error-container) 78%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--md-error) 22%, transparent);
-}
 .sync-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
 .sync-actions > button { min-height: var(--settings-detail-action-height, 40px); }
 .sync-settings button.is-loading-action,
@@ -709,9 +799,7 @@ html[data-surface-material="frosted"] .sync-sheet-feedback.is-error {
   transition: opacity 160ms ease;
 }
 @media (max-width: 899px) {
-  .sync-trust,
-  .sync-sheet-feedback { border-radius: 18px; }
-  .sync-trust { margin-top: 12px; }
+  .sync-trust { border-radius: 18px; margin-top: 12px; }
 }
 @container settings (max-width: 599px) {
   .sync-stats { gap: 12px; }

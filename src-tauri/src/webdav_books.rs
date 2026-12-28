@@ -11,7 +11,7 @@ use std::{error::Error, io};
 use tauri::AppHandle;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
-const PROPFIND: &str = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/></d:prop></d:propfind>"#;
+const PROPFIND: &str = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/><d:getlastmodified/></d:prop></d:propfind>"#;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

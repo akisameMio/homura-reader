@@ -12,6 +12,10 @@ const workerHook = registerHooks({
   }
 });
 const { useSyncStore } = await import('../src/stores/sync.ts');
+const { useShelfStore } = await import('../src/stores/shelf.ts');
+const { HomuraStore } = await import('../src/services/storage.ts');
+const { makeRemoteBookSource, remoteBookId } = await import('../src/services/remoteBookSource.ts');
+const { remoteFolderCollectionId, remoteFolderSourceKey } = await import('../src/services/remoteBooks.ts');
 workerHook.deregister();
 
 const CONFIG_KEY = 'homura_webdav_sync';
@@ -225,3 +229,92 @@ test('organizeRemoteFolders 默认开启并持久化至配置，清空连接后�
   await store.clearConfig();
   assert.equal(store.organizeRemoteFolders, true);
 }));
+
+test('启动初始化在 syncRemoteBooks 关闭时仍会离线解包旧版 WebDAV 根合集且不发起网络请求', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', { url: 'http://localhost/' });
+  let fetchCalls = 0;
+  const replacements = {
+    window: dom.window,
+    document: dom.window.document,
+    localStorage: dom.window.localStorage,
+    navigator: dom.window.navigator,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    fetch: () => {
+      fetchCalls++;
+      throw new Error('离线解包不应发起网络请求');
+    }
+  };
+  const previous = new Map(Object.keys(replacements).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  const originalGetSource = HomuraStore.getSource;
+  const originalSaveCollections = HomuraStore.saveCollections;
+  for (const [name, value] of Object.entries(replacements)) {
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+  window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  try {
+    const davUrl = 'https://dav.example/dav/';
+    const username = 'alice';
+    const source = makeRemoteBookSource(
+      { url: davUrl, username, password: '' },
+      { href: davUrl + 'novel.epub', name: 'novel.epub', directory: false, size: 123, etag: null }
+    );
+    const id = await remoteBookId(source);
+    const rootId = await remoteFolderCollectionId(davUrl, username, '/');
+    const sourceKey = remoteFolderSourceKey(davUrl, username);
+    let saved = null;
+    let resolveSaved;
+    const savedPromise = new Promise(resolve => { resolveSaved = resolve; });
+    HomuraStore.getSource = async bookId => bookId === id ? source : null;
+    HomuraStore.saveCollections = async items => {
+      saved = structuredClone(items);
+      resolveSaved(saved);
+      return structuredClone(items);
+    };
+
+    localStorage.setItem(CONFIG_KEY, JSON.stringify({
+      url: davUrl,
+      username,
+      enabled: false,
+      autoSync: false,
+      syncRemoteBooks: false,
+      organizeRemoteFolders: true
+    }));
+
+    const shelf = useShelfStore();
+    shelf.library = [{ id, title: 'novel', type: 'epub', format: 'epub', remote: true, remoteShelf: true, restored: true }];
+    shelf.collections = [{
+      id: rootId,
+      title: 'dav',
+      createdAt: 100,
+      bookIds: [id],
+      importFolderKey: JSON.stringify([sourceKey, '/'])
+    }];
+
+    const store = useSyncStore();
+    await store.initialize();
+    await Promise.race([
+      savedPromise,
+      new Promise((_, reject) => realSetTimeout(() => reject(new Error('等待离线解包超时')), 2000))
+    ]);
+    assert.equal(fetchCalls, 0);
+    assert.deepEqual(saved, []);
+    assert.deepEqual(shelf.collections, []);
+  } finally {
+    HomuraStore.getSource = originalGetSource;
+    HomuraStore.saveCollections = originalSaveCollections;
+    disposePinia(pinia);
+    dom.window.close();
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
+});

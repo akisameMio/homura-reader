@@ -22,7 +22,27 @@ test('远程目录只列出直属子目录和支持的书籍，兼容命名空�
   assert.equal(entries[0].href, root + 'folder/');
   assert.equal(entries[1].size, 123);
   assert.equal(entries[1].etag, null);
+  assert.equal(entries[1].lastModified, null);
   assert.equal(parseDavDirectory(xml.replaceAll('multistatus', 'd:multistatus').replace('xmlns="DAV:"', 'xmlns="DAV:" xmlns:d="DAV:"'), root, root).length, 3);
+});
+
+test('远程目录解析 getlastmodified 时间戳，非法值回退为 null 且 PROPFIND 请求包含该字段', async () => {
+  const validDate = 'Mon, 28 Dec 2026 12:34:56 GMT';
+  const xml = `<multistatus xmlns="DAV:">
+    <response><href>/dav/a.epub</href><propstat><status>HTTP/1.1 200 OK</status><prop><resourcetype/><getcontentlength>10</getcontentlength><getlastmodified>${validDate}</getlastmodified></prop></propstat></response>
+    <response><href>/dav/b.epub</href><propstat><status>HTTP/1.1 200 OK</status><prop><resourcetype/><getcontentlength>20</getcontentlength><getlastmodified>not-a-date</getlastmodified></prop></propstat></response>
+  </multistatus>`;
+  const entries = parseDavDirectory(xml, root, root);
+  assert.equal(entries[0].lastModified, Date.parse(validDate));
+  assert.equal(entries[1].lastModified, null);
+
+  let sentBody = '';
+  globalThis.fetch = async (_url, options) => {
+    sentBody = String(options.body || '');
+    return new Response(xml, { status: 207 });
+  };
+  await new WebDavBooksClient(config).list();
+  assert.ok(sentBody.includes('getlastmodified'));
 });
 
 test('目录拒绝外部实体、HTML、损坏 XML；路径拒绝跨域、越界与编码分隔符', () => {
