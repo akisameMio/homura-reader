@@ -4,17 +4,70 @@
    在线阅读创建内存中的 Book；云端书架仅保存引用与封面，原文件不入本地存档。
    关闭阅读器后中止网络并释放远程会话与位图。
    ========================================================================== */
-import type { Book, BookMetadata, BookSource, Collection } from '../types.ts';
+import type { Book, BookMetadata, BookSource, Collection, RangeSource } from '../types.ts';
 import { parseRangeBook } from './bookSourceOpen.ts';
 import { assignImportedFolders, type ImportFolder } from './collections.ts';
 import { decodeSafePathSegments, scopedDavUrl, type DavEntry, WebDavBooksClient } from './webdavBooks.ts';
 import { parseTxtFile, parseMarkdownFile } from './parsers.ts';
+import { isAndroid } from './platform.ts';
 import { makeRemoteBookSource, normalizeRemoteBookSource, remoteBookId, resolveRemoteBookConfig, type RemoteBookSource } from './remoteBookSource.ts';
 import { createCoverThumbnail } from './coverThumb.ts';
 import { renderPdfCoverBlob } from './pdf.ts';
 import { releaseReadingResources } from './readingSession.ts';
 import { HomuraStore } from './storage.ts';
 import { normalizeWebDavUrl, type WebDavConfig } from './webdav.ts';
+
+export const REMOTE_TEXT_CHUNK_BYTES = 2 * 1024 * 1024;
+export const REMOTE_TEXT_MAX_BYTES_DESKTOP = 128 * 1024 * 1024;
+export const REMOTE_TEXT_MAX_BYTES_ANDROID = 64 * 1024 * 1024;
+const REMOTE_TEXT_CHUNK_CONCURRENCY = 2;
+
+export function remoteTextMaxBytes(android = isAndroid): number {
+  return android ? REMOTE_TEXT_MAX_BYTES_ANDROID : REMOTE_TEXT_MAX_BYTES_DESKTOP;
+}
+
+// 按有界分片读取远端连续字节，兼容 8 MiB 单次 Range 限制并逐片写入持久化分块缓存。
+export async function readRemoteBytesChunked(
+  source: RangeSource,
+  options: { chunkBytes?: number; concurrency?: number; signal?: AbortSignal } = {}
+): Promise<Uint8Array[]> {
+  const chunkBytes = Math.max(1, Math.min(options.chunkBytes ?? REMOTE_TEXT_CHUNK_BYTES, 8 * 1024 * 1024));
+  const total = source.size;
+  if (!Number.isSafeInteger(total) || total < 1) throw new Error('远程书籍大小无效');
+  const count = Math.ceil(total / chunkBytes);
+  const chunks = new Array<Uint8Array>(count);
+  const workers = Math.min(Math.max(1, options.concurrency ?? REMOTE_TEXT_CHUNK_CONCURRENCY), count);
+  let nextIndex = 0;
+  let firstError: unknown = null;
+
+  async function worker() {
+    while (!firstError) {
+      if (options.signal?.aborted || source.closed) {
+        if (!firstError) firstError = new DOMException('阅读已取消', 'AbortError');
+        return;
+      }
+      const index = nextIndex++;
+      if (index >= count) return;
+      const start = index * chunkBytes;
+      const end = Math.min(total, start + chunkBytes);
+      try {
+        const part = await source.read(start, end);
+        if (part.byteLength !== end - start) {
+          throw new Error('远端分片读取不完整，请重试');
+        }
+        chunks[index] = part;
+      } catch (err) {
+        if (!firstError) firstError = err;
+        return;
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: workers }, () => worker()));
+  if (firstError) throw firstError;
+  if (options.signal?.aborted || source.closed) throw new DOMException('阅读已取消', 'AbortError');
+  return chunks;
+}
 
 export function canReadRemote(entry: DavEntry) {
   return !entry.directory && /\.(epub|cbz|zip|pdf|txt|md)$/i.test(entry.name);
@@ -36,7 +89,7 @@ export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry,
     const id = await remoteBookId(sourceRef);
     if (!canReadRemote(entry)) throw new Error('此格式暂不支持远程阅读');
     const isText = /\.(txt|md)$/i.test(entry.name);
-    const original = await client.open(entry, { cacheBookId: isText ? undefined : id });
+    const original = await client.open(entry, { cacheBookId: id });
     const source: typeof original = {
       size: original.size,
       get closed() { return original.closed; },
@@ -48,10 +101,26 @@ export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry,
       }
     };
     if (isText) {
-      // 文本格式需完整正文才能分页，只进内存，不保存原文件；避免超大文本耗尽 WebView。
-      if (source.size > 8 * 1024 * 1024) throw new Error('远程文本超过 8 MiB 上限');
-      const bytes = await source.read(0, source.size);
-      const file = new File([bytes as BlobPart], entry.name);
+      // 文本格式按 2 MiB 分片读取并复用持久化分块缓存，打破单次 8 MiB 限制且不落盘整本原文件。
+      const maxBytes = remoteTextMaxBytes();
+      if (source.size > maxBytes) {
+        throw new Error(maxBytes === REMOTE_TEXT_MAX_BYTES_ANDROID ? '远程文本超过 64 MiB 上限' : '远程文本超过 128 MiB 上限');
+      }
+      if (metadataOnly) {
+        // TXT / Markdown 无内嵌封面，元信息探测无需下载整本正文。
+        return {
+          id,
+          type: 'novel',
+          format: /\.md$/i.test(entry.name) ? 'markdown' : 'txt',
+          title: titleFromRemoteName(entry.name),
+          cover: null,
+          coverBlob: null,
+          remote: true,
+          remoteDispose: closeClient
+        };
+      }
+      const chunks = await readRemoteBytesChunked(source, { signal });
+      const file = new File(chunks as BlobPart[], entry.name);
       book = await (/\.md$/i.test(entry.name) ? parseMarkdownFile(file) : parseTxtFile(file)) as Book | null;
     } else {
       book = await parseRangeBook(source, entry.name, id, {

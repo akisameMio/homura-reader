@@ -228,3 +228,37 @@ test('未加引号 ETag 在远程分块读取期间发生变化时能被检测�
   currentEtag = 'changed_etag_rev2';
   await assert.rejects(source.read(4, 8), error => error.code === 'CHANGED');
 });
+
+test('RangeSource.read 超出 8 MiB 时自动拆分为有界 2 MiB 分片读取，并限制单次逻辑上限为 64 MiB', async () => {
+  const totalSize = 10 * 1024 * 1024;
+  const requests = [];
+  globalThis.fetch = async (_url, options) => {
+    const match = options.headers.Range.match(/^bytes=(\d+)-(\d+)$/);
+    const start = Number(match[1]);
+    const end = Number(match[2]);
+    requests.push(end - start + 1);
+    assert.ok(end - start + 1 <= 8 * 1024 * 1024, '单次 HTTP Range 不应超过 8 MiB');
+    const out = new Uint8Array(end - start + 1);
+    out[0] = (start / (1024 * 1024)) & 0xff;
+    out[out.length - 1] = 0x5a;
+    return new Response(out, {
+      status: 206,
+      headers: { 'Content-Range': `bytes ${start}-${end}/${totalSize}`, ETag: '"big-bin-v1"' }
+    });
+  };
+  const source = await new WebDavBooksClient(config).open({
+    href: root + 'large.epub', name: 'large.epub', directory: false, size: totalSize, etag: null
+  });
+  const data = await source.read(0, totalSize);
+  assert.equal(data.byteLength, totalSize);
+  assert.equal(data[0], 0);
+  assert.equal(data[2 * 1024 * 1024], 2);
+  assert.equal(data[totalSize - 1], 0x5a);
+  // 1 次 1B 探针 + 5 次 2 MiB 分片
+  assert.deepEqual(requests, [1, 2 * 1024 * 1024, 2 * 1024 * 1024, 2 * 1024 * 1024, 2 * 1024 * 1024, 2 * 1024 * 1024]);
+
+  const huge = await new WebDavBooksClient(config).open({
+    href: root + 'huge.epub', name: 'huge.epub', directory: false, size: 80 * 1024 * 1024, etag: null
+  });
+  await assert.rejects(huge.read(0, 64 * 1024 * 1024 + 1), { code: 'INVALID_DATA' });
+});

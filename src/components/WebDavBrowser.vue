@@ -4,7 +4,7 @@
       <h2 id="dav-browser-title">{{ t('远程书籍') }}</h2>
       <button type="button" class="md-tonal-button" :disabled="disabled || busy || !url" @click="browse(directory || url)"><MdStableLabel :label="t(loaded ? '刷新目录' : '浏览远程书籍')" :candidates="[t('刷新目录'), t('浏览远程书籍')]" /></button>
     </div>
-    <p class="dav-note">{{ t('直接浏览服务器上的书籍。EPUB、CBZ、ZIP 和 PDF 按需读取，不保存原文件；TXT、Markdown 仅将正文载入内存。') }}</p>
+    <p class="dav-note">{{ t('直接浏览服务器上的书籍。EPUB、CBZ、ZIP 和 PDF 按需读取，TXT、Markdown 分片读取并复用云端缓存，均不保存整本原文件。') }}</p>
     <p class="dav-note">{{ t('添加到书架只保存云端引用和封面，阅读时仍从服务器按需读取。') }}</p>
     <p class="dav-note">{{ t('远程阅读需要网络和服务器的 HTTP Range 支持。MOBI 暂不支持远程阅读。') }}</p>
     <div v-if="busy" class="dav-loading" role="status">

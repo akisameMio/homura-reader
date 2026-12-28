@@ -13,16 +13,27 @@ const { HomuraStore } = await import('../src/services/storage.ts');
 const { createPinia, setActivePinia } = await import('pinia');
 const { useShelfStore } = await import('../src/stores/shelf.ts');
 const {
+  openRemoteBook,
   makeRemoteShelfPlaceholder,
   scanRemoteLibraryEntries,
   remoteRootCollectionTitle,
   remoteFolderCollectionId,
   planRemoteFolderCollections,
-  organizeRemoteBooksCollections
+  organizeRemoteBooksCollections,
+  REMOTE_TEXT_CHUNK_BYTES,
+  REMOTE_TEXT_MAX_BYTES_DESKTOP,
+  REMOTE_TEXT_MAX_BYTES_ANDROID,
+  remoteTextMaxBytes
 } = await import('../src/services/remoteBooks.ts');
+const { WebDavBooksClient } = await import('../src/services/webdavBooks.ts');
+const { remoteRangeCache } = await import('../src/services/remoteRangeCache.ts');
 const { validateSyncDocument } = await import('../src/services/syncModel.ts');
 const originalFetch = globalThis.fetch;
-afterEach(() => { globalThis.fetch = originalFetch; delete globalThis.window; });
+afterEach(async () => {
+  globalThis.fetch = originalFetch;
+  delete globalThis.window;
+  await remoteRangeCache.clear();
+});
 const config = { url: 'https://example.com/books/', username: 'reader', password: 'session-only' };
 const entry = { href: config.url + 'book.txt', name: 'book.txt', size: 42, directory: false, etag: null };
 function stub(t, values) {
@@ -85,7 +96,8 @@ test('重开云端书使用当前会话密码，并在关闭后恢复为可重�
   assert.equal('chapters' in book, false);
   const second = await readStoredBook(book);
   assert.notEqual(first.chapters, second.chapters);
-  assert.equal(calls.length, 4);
+  // 首次打开：1 次 0-0 探针 + 1 次正文分块；重开命中同 ETag 分块缓存：仅 1 次 0-0 探针校验会话与版本
+  assert.equal(calls.length, 3);
   assert.ok(calls.every(call => call.headers.Authorization === `Basic ${Buffer.from('reader:session-only').toString('base64')}`));
   await releaseReadingResources(second);
 });
@@ -348,4 +360,98 @@ test('organizeRemoteShelfBooks 可离线整理书架上已有平铺云端书且�
   assert.equal(changed, true);
   assert.equal(collectionWrites, 1);
   assert.deepEqual(shelf.collections.map(col => col.title), ['books', 'novels']);
+});
+
+test('远程超过 8 MiB 的 TXT 按 2 MiB 分片读取并复用云端缓存，重开仅探针校验不重复下载正文', async () => {
+  assert.equal(REMOTE_TEXT_CHUNK_BYTES, 2 * 1024 * 1024);
+  assert.equal(remoteTextMaxBytes(false), REMOTE_TEXT_MAX_BYTES_DESKTOP);
+  assert.equal(remoteTextMaxBytes(true), REMOTE_TEXT_MAX_BYTES_ANDROID);
+
+  const head = new TextEncoder().encode('第一章 序幕\n开头第一段正文。\n');
+  const tail = new TextEncoder().encode('\n第二章 终局\n超过 8 MiB 的远程小说正文。\n');
+  const totalSize = 9 * 1024 * 1024 + 1234; // ~9 MiB (> 8 MiB)
+  const payload = new Uint8Array(totalSize).fill(0x61); // 'a'
+  // 每隔 256 字节放入换行，避免整本单行触发超长行拆分耗时
+  for (let i = 255; i < totalSize - tail.length; i += 256) payload[i] = 0x0a;
+  payload.set(head, 0);
+  payload.set(tail, totalSize - tail.length);
+
+  const ranges = [];
+  globalThis.fetch = async (_url, init) => {
+    const m = init.headers.Range.match(/^bytes=(\d+)-(\d+)$/);
+    const start = Number(m[1]);
+    const end = Number(m[2]);
+    ranges.push([start, end]);
+    assert.ok(end - start + 1 <= REMOTE_TEXT_CHUNK_BYTES, '单次分片不应超过 2 MiB');
+    return new Response(payload.subarray(start, end + 1), {
+      status: 206,
+      headers: { 'Content-Range': `bytes ${start}-${end}/${totalSize}`, ETag: '"txt-9m-v1"' }
+    });
+  };
+
+  const bigEntry = { href: config.url + 'long-novel.txt', name: 'long-novel.txt', size: totalSize, directory: false, etag: null };
+  // metadataOnly 探测只发 1 次 bytes=0-0，不下载整本 9 MiB 正文
+  const metaBook = await openRemoteBook(new WebDavBooksClient(config), bigEntry, config.username, undefined, undefined, true);
+  assert.equal(metaBook.title, 'long-novel');
+  assert.equal(ranges.length, 1);
+  assert.deepEqual(ranges[0], [0, 0]);
+  await releaseReadingResources(metaBook);
+
+  // 正式打开：1 次探针 + 5 次 <= 2 MiB 分片读取
+  ranges.length = 0;
+  const opened = await openRemoteBook(new WebDavBooksClient(config), bigEntry, config.username);
+  assert.equal(opened.format, 'txt');
+  assert.ok(opened.chapters.length >= 2);
+  assert.ok(opened.chapters[opened.chapters.length - 1].htmlContent.includes('超过 8 MiB 的远程小说正文'));
+  assert.equal(ranges.length, 6);
+  await releaseReadingResources(opened);
+
+  // 再次打开同 ETag 版本：全部 5 个分片命中 remoteRangeCache，仅发 1 次探针校验
+  ranges.length = 0;
+  const reopened = await openRemoteBook(new WebDavBooksClient(config), bigEntry, config.username);
+  assert.equal(ranges.length, 1);
+  assert.deepEqual(ranges[0], [0, 0]);
+  assert.ok(reopened.chapters[reopened.chapters.length - 1].htmlContent.includes('超过 8 MiB 的远程小说正文'));
+  await releaseReadingResources(reopened);
+});
+
+test('超过平台安全上限的超大远程文本直接拒绝且不发分片请求，读取中途取消立即中止', async () => {
+  const hugeSize = REMOTE_TEXT_MAX_BYTES_DESKTOP + 1;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return new Response(new Uint8Array([0x41]), {
+      status: 206,
+      headers: { 'Content-Range': `bytes 0-0/${hugeSize}`, ETag: '"huge"' }
+    });
+  };
+  const hugeEntry = { href: config.url + 'huge.txt', name: 'huge.txt', size: hugeSize, directory: false, etag: null };
+  await assert.rejects(
+    openRemoteBook(new WebDavBooksClient(config), hugeEntry, config.username),
+    /远程文本超过 (64|128) MiB 上限/
+  );
+  assert.equal(calls, 1);
+
+  // 中途 Abort 立即中止后续分片
+  const abortController = new AbortController();
+  const mediumSize = 6 * 1024 * 1024;
+  let chunkCalls = 0;
+  globalThis.fetch = async (_url, init) => {
+    const m = init.headers.Range.match(/^bytes=(\d+)-(\d+)$/);
+    const start = Number(m[1]);
+    const end = Number(m[2]);
+    if (end > 0) {
+      chunkCalls++;
+      abortController.abort();
+    }
+    return new Response(new Uint8Array(end - start + 1).fill(0x61), {
+      status: 206,
+      headers: { 'Content-Range': `bytes ${start}-${end}/${mediumSize}`, ETag: '"abort-v1"' }
+    });
+  };
+  const mediumEntry = { href: config.url + 'cancel.txt', name: 'cancel.txt', size: mediumSize, directory: false, etag: null };
+  await assert.rejects(
+    openRemoteBook(new WebDavBooksClient(config), mediumEntry, config.username, undefined, abortController.signal)
+  );
+  assert.ok(chunkCalls <= 2);
 });
