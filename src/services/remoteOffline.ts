@@ -1,13 +1,14 @@
 /* ============================================================================
    HOMURA · 云端书籍离线副本下载与清理
    ----------------------------------------------------------------------------
-   将 WebDAV 或 Google Drive 云端书籍按 2 MiB 分片顺序下载到本地私有存储：
+   将 WebDAV、Google Drive 或 OneDrive 云端书籍按 2 MiB 分片顺序下载到本地私有存储：
    Tauri 端写入 AppData（homura-native-sources），Web 端写入 OPFS。
    中断或失败时立即回收未完成文件，保留原始云端引用与书籍 ID 不变。
    ========================================================================== */
 
 import type { BookSource, RangeSource } from '../types.ts';
 import { GDriveBooksClient } from './gdriveBooks.ts';
+import { OneDriveBooksClient } from './onedriveBooks.ts';
 import {
   canUseNativeStorage,
   nativeFilePath,
@@ -19,8 +20,10 @@ import { getFile, putFile, removeBookDir, removeFile } from './opfs.ts';
 import { canUseOPFS, isAndroid } from './platform.ts';
 import {
   normalizeGDriveBookSource,
+  normalizeOneDriveBookSource,
   normalizeRemoteBookSource,
   resolveGDriveAccount,
+  resolveOneDriveAccount,
   resolveRemoteBookConfig,
   type AnyRemoteBookSource
 } from './remoteBookSource.ts';
@@ -70,13 +73,15 @@ export async function downloadRemoteBookOffline(
   if (signal?.aborted) throw makeAbortError();
 
   const rawSource = (await HomuraStore.getSource(bookId)) as BookSource | null;
-  if (!rawSource || (rawSource.kind !== 'webdav' && rawSource.kind !== 'gdrive')) {
+  if (!rawSource || (rawSource.kind !== 'webdav' && rawSource.kind !== 'gdrive' && rawSource.kind !== 'onedrive')) {
     throw new Error('此书不是云端书籍，无法离线下载');
   }
 
   const remote: AnyRemoteBookSource = rawSource.kind === 'webdav'
     ? normalizeRemoteBookSource(rawSource)
-    : normalizeGDriveBookSource(rawSource);
+    : rawSource.kind === 'gdrive'
+      ? normalizeGDriveBookSource(rawSource)
+      : normalizeOneDriveBookSource(rawSource);
 
   const maxBytes = remoteOfflineMaxBytes();
   if (typeof remote.size === 'number' && remote.size > maxBytes) {
@@ -107,7 +112,7 @@ export async function downloadRemoteBookOffline(
         size: remote.size ?? null,
         etag: null
       }, { cacheBookId: bookId });
-    } else {
+    } else if (remote.kind === 'gdrive') {
       await resolveGDriveAccount(remote);
       const client = new GDriveBooksClient();
       closeClient = () => client.close();
@@ -117,6 +122,23 @@ export async function downloadRemoteBookOffline(
         name: remote.name,
         directory: false,
         size: remote.size ?? null
+      }, { cacheBookId: bookId });
+    } else {
+      await resolveOneDriveAccount(remote);
+      const client = new OneDriveBooksClient();
+      closeClient = () => client.close();
+      if (signal?.aborted) throw makeAbortError();
+      range = await client.open({
+        id: remote.itemId,
+        driveId: remote.driveId,
+        name: remote.name,
+        directory: false,
+        size: remote.size ?? null,
+        lastModified: null,
+        etag: null,
+        ctag: null,
+        hash: null,
+        isRemoteItem: false
       }, { cacheBookId: bookId });
     }
 
@@ -184,7 +206,9 @@ export async function downloadRemoteBookOffline(
 
     const source: AnyRemoteBookSource = updatedRaw.kind === 'webdav'
       ? normalizeRemoteBookSource(updatedRaw)
-      : normalizeGDriveBookSource(updatedRaw);
+      : updatedRaw.kind === 'gdrive'
+        ? normalizeGDriveBookSource(updatedRaw)
+        : normalizeOneDriveBookSource(updatedRaw);
 
     committed = true;
 

@@ -54,10 +54,12 @@ interface SyncObservation {
   references?: Map<string, { sourceKey: string; identity?: string; signature?: string; unavailable: boolean }>;
 }
 
+export type SyncCloudProvider = 'gdrive' | 'onedrive';
+
 export interface SyncEngineDependencies {
   profileId: string;
   deviceId: string;
-  syncCloudProvider?: 'gdrive';
+  syncCloudProvider?: SyncCloudProvider;
   loadState(): Promise<SyncEngineState | null>;
   saveState(state: SyncEngineState, previousRevision: number): Promise<void>;
   readSnapshot(): Promise<SyncLocalSnapshot>;
@@ -82,16 +84,32 @@ const emptyBaseline = (): Baseline => ({
   favorites: dictionary(), progress: dictionary(), memberships: dictionary(), collections: dictionary()
 });
 
-const GDRIVE_ID_SUFFIX = /^[a-f0-9]{64}$/;
+const CLOUD_ID_SUFFIX = /^[a-f0-9]{64}$/;
 const isCloudBook = (book: SyncLocalSnapshot['books'][number]) =>
-  book.remote === true || book.id.startsWith('webdav_') || book.id.startsWith('gdrive_');
+  book.remote === true || book.id.startsWith('webdav_') || book.id.startsWith('gdrive_') || book.id.startsWith('onedrive_');
 const isGDriveBook = (book: SyncLocalSnapshot['books'][number]) => book.id.startsWith('gdrive_');
-const isSyncableCloudBook = (book: SyncLocalSnapshot['books'][number], provider?: 'gdrive') =>
-  provider === 'gdrive' && isGDriveBook(book);
-const syncableBooks = (snapshot: SyncLocalSnapshot, provider?: 'gdrive') =>
+const isOneDriveBook = (book: SyncLocalSnapshot['books'][number]) => book.id.startsWith('onedrive_');
+// 向后兼容键域：WebDAV 仅 sha256；Google Drive 仅 sha256+gdrive；OneDrive 同步 sha256+onedrive+gdrive。
+const isSyncableCloudBook = (book: SyncLocalSnapshot['books'][number], provider?: SyncCloudProvider) => {
+  if (provider === 'gdrive') return isGDriveBook(book);
+  if (provider === 'onedrive') return isOneDriveBook(book) || isGDriveBook(book);
+  return false;
+};
+const cloudIdentityForBook = (book: SyncLocalSnapshot['books'][number]): string | null => {
+  if (isGDriveBook(book)) {
+    const suffix = book.id.slice('gdrive_'.length);
+    return CLOUD_ID_SUFFIX.test(suffix) ? `gdrive:${suffix}` : null;
+  }
+  if (isOneDriveBook(book)) {
+    const suffix = book.id.slice('onedrive_'.length);
+    return CLOUD_ID_SUFFIX.test(suffix) ? `onedrive:${suffix}` : null;
+  }
+  return null;
+};
+const syncableBooks = (snapshot: SyncLocalSnapshot, provider?: SyncCloudProvider) =>
   snapshot.books.filter(book => !isCloudBook(book) || isSyncableCloudBook(book, provider));
 
-function project(snapshot: SyncLocalSnapshot, provider?: 'gdrive'): Baseline {
+function project(snapshot: SyncLocalSnapshot, provider?: SyncCloudProvider): Baseline {
   const baseline = emptyBaseline();
   const memberships = new Map<string, string>();
   for (const item of snapshot.collections) {
@@ -107,7 +125,7 @@ function project(snapshot: SyncLocalSnapshot, provider?: 'gdrive'): Baseline {
   return baseline;
 }
 
-function stats(state: SyncEngineState, snapshot: SyncLocalSnapshot, unavailable: ReadonlySet<string>, provider?: 'gdrive'): SyncStats {
+function stats(state: SyncEngineState, snapshot: SyncLocalSnapshot, unavailable: ReadonlySet<string>, provider?: SyncCloudProvider): SyncStats {
   const books = syncableBooks(snapshot, provider);
   const currentIds = new Set(books.map(book => book.id));
   const fingerprints = new Set(Object.entries(state.identities).filter(([id]) => currentIds.has(id) && !unavailable.has(id)).map(([, key]) => key));
@@ -171,12 +189,11 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
     for (const [index, book] of books.entries()) {
       const { id } = book;
       if (isSyncableCloudBook(book, deps.syncCloudProvider)) {
-        const suffix = id.slice('gdrive_'.length);
-        if (GDRIVE_ID_SUFFIX.test(suffix)) {
-          const gdriveKey = `gdrive:${suffix}`;
+        const cloudKey = cloudIdentityForBook(book);
+        if (cloudKey) {
           const oldKey = state.identities[id];
-          if (oldKey && oldKey !== gdriveKey) changedIdentities.add(id);
-          state.identities[id] = gdriveKey;
+          if (oldKey && oldKey !== cloudKey) changedIdentities.add(id);
+          state.identities[id] = cloudKey;
           delete signatures[id];
         } else {
           unavailable.add(id);
@@ -325,7 +342,7 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
       const remote = await transport.read();
       let writeEtag = remote.etag;
       if (rejectedEtag !== undefined && rejectedEtag === remote.etag) {
-        if (deps.syncCloudProvider === 'gdrive') {
+        if (deps.syncCloudProvider === 'gdrive' || deps.syncCloudProvider === 'onedrive') {
           throw new Error('远端同步文档已变化，请稍后重试');
         }
         // 部分服务端 GET 返回未加引号的 ETag，但 PUT 的 If-Match 要求按 RFC 9110 加双引号；

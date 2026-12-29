@@ -10,18 +10,24 @@ import { assignImportedFolders, availableCollectionName, type ImportFolder } fro
 import { NATIVE_MOBI_MAX_BYTES } from './mobi.ts';
 import { decodeSafePathSegments, scopedDavUrl, type DavEntry, WebDavBooksClient } from './webdavBooks.ts';
 import { GDriveBooksClient, gdriveEffectiveFileId, type GDriveEntry } from './gdriveBooks.ts';
+import { OneDriveBooksClient, type OneDriveEntry } from './onedriveBooks.ts';
 import { parseTxtFile, parseMarkdownFile } from './parsers.ts';
 import { isAndroid } from './platform.ts';
 import {
   gdriveBookId,
   makeGDriveBookSource,
+  makeOneDriveBookSource,
   makeRemoteBookSource,
   normalizeGDriveBookSource,
+  normalizeOneDriveBookSource,
   normalizeRemoteBookSource,
+  onedriveBookId,
   remoteBookId,
   resolveGDriveAccount,
+  resolveOneDriveAccount,
   resolveRemoteBookConfig,
   type GDriveBookSource,
+  type OneDriveBookSource,
   type RemoteBookSource
 } from './remoteBookSource.ts';
 import { createCoverThumbnail } from './coverThumb.ts';
@@ -538,6 +544,42 @@ export async function fetchRemoteBookCover(id: string): Promise<{ coverBlob: Blo
       client.close();
     }
   }
+  if (rawSource.kind === 'onedrive') {
+    const source = normalizeOneDriveBookSource(rawSource);
+    const { accountId } = await resolveOneDriveAccount(source);
+    const client = new OneDriveBooksClient();
+    try {
+      const prepared = await prepareOneDriveShelfBook(client, {
+        id: source.itemId,
+        driveId: source.driveId,
+        name: source.name,
+        directory: false,
+        size: source.size ?? null,
+        lastModified: null,
+        etag: null,
+        ctag: null,
+        hash: null,
+        isRemoteItem: false
+      }, accountId, {
+        rootFolderId: source.rootFolderId,
+        rootFolderDriveId: source.rootFolderDriveId,
+        folderPath: source.folderPath
+      });
+      if (prepared.book.cover?.startsWith('blob:')) URL.revokeObjectURL(prepared.book.cover);
+      const coverBlob = prepared.book.coverBlob ?? null;
+      const patch: Partial<BookMetadata> = {
+        type: prepared.book.type,
+        format: prepared.book.format,
+        title: prepared.book.title,
+        author: prepared.book.author,
+        pageCount: prepared.book.pageCount,
+        ...(coverBlob ? { coverBlob, hasCover: true } : { hasCover: false })
+      };
+      return { coverBlob, meta: patch };
+    } finally {
+      client.close();
+    }
+  }
   if (rawSource.kind !== 'webdav') return null;
   const source = normalizeRemoteBookSource(rawSource);
   const config = await resolveRemoteBookConfig(source);
@@ -842,6 +884,304 @@ export async function planGDriveFolderCollections(
   const folderIds = new Map<string, string>();
   for (const folder of ordered) {
     folderIds.set(folder.path, await gdriveFolderCollectionId(accountSub, normalizedRoot, folder.path));
+  }
+
+  return { sourceKey, legacyRootId, legacyRootKey, rootBookIds, folders: ordered, booksByPath, folderIds };
+}
+
+export async function openOneDriveBook(
+  client: OneDriveBooksClient,
+  entry: OneDriveEntry,
+  accountId: string,
+  onError?: (message: string) => void,
+  signal?: AbortSignal,
+  metadataOnly = false
+): Promise<Book> {
+  let book: Book | null = null;
+  let closed = false;
+  const closeClient = () => {
+    if (closed) return;
+    closed = true;
+    signal?.removeEventListener('abort', closeClient);
+    client.close();
+  };
+  signal?.addEventListener('abort', closeClient, { once: true });
+  try {
+    if (signal?.aborted) throw new DOMException('阅读已取消', 'AbortError');
+    const sourceRef = makeOneDriveBookSource(accountId, entry);
+    const id = await onedriveBookId(sourceRef);
+    if (!canReadRemote(entry)) throw new Error('此格式暂不支持远程阅读');
+    const isText = /\.(txt|md)$/i.test(entry.name);
+    const isMobi = /\.(mobi|prc|azw|azw3|kf8)$/i.test(entry.name);
+    if (isMobi && typeof entry.size === 'number' && entry.size > NATIVE_MOBI_MAX_BYTES) {
+      throw new Error('远程 MOBI/AZW3 文件过大，请先离线下载到本地后再阅读');
+    }
+    const original = await client.open(entry, { cacheBookId: id });
+    const source: typeof original = {
+      size: original.size,
+      get closed() { return original.closed; },
+      async read(start, end) {
+        try { return await original.read(start, end); } catch (error) {
+          if (!original.closed) onError?.(error instanceof Error ? error.message : '无法读取 OneDrive');
+          throw error;
+        }
+      }
+    };
+    if (isText) {
+      const maxBytes = remoteTextMaxBytes();
+      if (source.size > maxBytes) {
+        throw new Error(maxBytes === REMOTE_TEXT_MAX_BYTES_ANDROID ? '远程文本超过 64 MiB 上限' : '远程文本超过 128 MiB 上限');
+      }
+      if (metadataOnly) {
+        return {
+          id,
+          type: 'novel',
+          format: /\.md$/i.test(entry.name) ? 'markdown' : 'txt',
+          title: titleFromRemoteName(entry.name),
+          cover: null,
+          coverBlob: null,
+          remote: true,
+          remoteDispose: closeClient
+        };
+      }
+      const chunks = await readRemoteBytesChunked(source, { signal });
+      const file = new File(chunks as BlobPart[], entry.name);
+      book = await (/\.md$/i.test(entry.name) ? parseMarkdownFile(file) : parseTxtFile(file)) as Book | null;
+    } else {
+      if (isMobi && source.size > NATIVE_MOBI_MAX_BYTES) {
+        throw new Error('远程 MOBI/AZW3 文件过大，请先离线下载到本地后再阅读');
+      }
+      book = await parseRangeBook(source, entry.name, id, {
+        metadataOnly,
+        signal,
+        skipCover: true,
+        pdfChunkSize: 128 * 1024
+      });
+    }
+    if (!book) throw new Error('无法解析远程书籍');
+    book.id = id;
+    book.remote = true;
+    book.remoteDispose = closeClient;
+    return book;
+  } catch (error) {
+    closeClient();
+    throw error;
+  }
+}
+
+export async function prepareOneDriveShelfBook(
+  client: OneDriveBooksClient,
+  entry: OneDriveEntry,
+  accountId: string,
+  options: { rootFolderId?: string | null; rootFolderDriveId?: string | null; folderPath?: string | null } = {}
+): Promise<{ book: BookMetadata; source: OneDriveBookSource }> {
+  let parsed: Book | null = null;
+  try {
+    const source = makeOneDriveBookSource(accountId, entry, options);
+    parsed = await openOneDriveBook(client, entry, accountId, undefined, undefined, true);
+    let cover = parsed.coverBlob;
+    if (!cover && parsed.format === 'pdf') cover = await renderPdfCoverBlob(parsed.pdfDoc as Parameters<typeof renderPdfCoverBlob>[0]);
+    if (!cover && parsed.type === 'manga') {
+      const first = parsed.pageItems?.[0] as { zipEntry?: { async(type: 'blob'): Promise<Blob> } } | undefined;
+      cover = await first?.zipEntry?.async('blob');
+    }
+    const coverBlob = cover ? await createCoverThumbnail(cover) : null;
+    return {
+      source,
+      book: {
+        id: parsed.id,
+        type: parsed.type,
+        format: parsed.format,
+        title: parsed.title,
+        author: parsed.author,
+        pageCount: parsed.pageCount,
+        remote: true,
+        remoteShelf: true,
+        restored: true,
+        coverBlob,
+        cover: coverBlob ? URL.createObjectURL(coverBlob) : null
+      }
+    };
+  } finally {
+    if (parsed) await releaseReadingResources(parsed);
+    else client.close();
+  }
+}
+
+export async function makeOneDriveShelfPlaceholder(
+  accountId: string,
+  entry: OneDriveEntry,
+  options: { rootFolderId?: string | null; rootFolderDriveId?: string | null; folderPath?: string | null } = {}
+): Promise<{ book: BookMetadata; source: OneDriveBookSource }> {
+  const source = makeOneDriveBookSource(accountId, entry, options);
+  const id = await onedriveBookId(source);
+  const { type, format } = inferRemoteFormat(entry.name);
+  return {
+    source,
+    book: {
+      id,
+      type,
+      format,
+      title: titleFromRemoteName(entry.name),
+      remote: true,
+      remoteShelf: true,
+      restored: true,
+      hasCover: false,
+      cover: null,
+      coverBlob: null
+    }
+  };
+}
+
+export interface ScannedOneDriveEntry {
+  entry: OneDriveEntry;
+  folderPath: string;
+}
+
+export async function scanOneDriveLibraryEntries(
+  client: OneDriveBooksClient,
+  rootFolderId = 'root',
+  rootFolderDriveId?: string | null,
+  { maxDepth = 4, maxEntries = 500, maxDirectories = 128 } = {}
+): Promise<{ entries: ScannedOneDriveEntry[]; limited: boolean }> {
+  const normalizedRoot = rootFolderId || 'root';
+  const normalizedRootDrive = normalizedRoot === 'root' || normalizedRoot === 'shared'
+    ? null
+    : (rootFolderDriveId || null);
+  const found: ScannedOneDriveEntry[] = [];
+  const seenFolders = new Set<string>([`${normalizedRootDrive || ''}:${normalizedRoot}`]);
+  const seenFiles = new Set<string>();
+  const queue: Array<{ folderId: string; driveId: string | null; depth: number; path: string }> = [
+    { folderId: normalizedRoot, driveId: normalizedRootDrive, depth: 0, path: '' }
+  ];
+  let limited = false;
+  for (const current of queue) {
+    const entries = await client.list(current.folderId, current.driveId);
+    for (const entry of entries) {
+      if (entry.directory) {
+        const folderKey = `${entry.driveId || ''}:${entry.id}`;
+        // 用真实 (driveId, id) 去重，防止跨盘共享目录成环导致无限 BFS。
+        if (seenFolders.has(folderKey)) continue;
+        if (current.depth >= maxDepth || queue.length >= maxDirectories) {
+          limited = true;
+          continue;
+        }
+        seenFolders.add(folderKey);
+        const dirName = sanitizeFolderTitle(entry.name, '未命名目录');
+        const nextPath = current.path ? `${current.path}/${dirName}` : `/${dirName}`;
+        queue.push({ folderId: entry.id, driveId: entry.driveId || null, depth: current.depth + 1, path: nextPath });
+      } else if (canReadRemote(entry)) {
+        const fileKey = `${entry.driveId || ''}:${entry.id}`;
+        if (seenFiles.has(fileKey)) continue;
+        if (found.length >= maxEntries) return { entries: found, limited: true };
+        seenFiles.add(fileKey);
+        found.push({ entry, folderPath: current.path });
+      }
+    }
+  }
+  return { entries: found, limited };
+}
+
+export function onedriveFolderSourceKey(
+  accountId: string,
+  rootFolderId = 'root',
+  rootFolderDriveId?: string | null
+): string {
+  return JSON.stringify(['onedrive', accountId, rootFolderDriveId || '', rootFolderId || 'root']);
+}
+
+export async function onedriveFolderCollectionId(
+  accountId: string,
+  rootFolderId: string,
+  folderPath: string,
+  rootFolderDriveId?: string | null
+): Promise<string> {
+  const identity = new TextEncoder().encode(JSON.stringify([
+    'onedrive_collection',
+    accountId,
+    rootFolderDriveId || '',
+    rootFolderId || 'root',
+    folderPath
+  ]));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', identity));
+  const hex = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  return 'onedrive_col_' + hex.slice(0, 32);
+}
+
+export async function planOneDriveFolderCollections(
+  accountId: string,
+  rootFolderId: string,
+  entries: ReadonlyArray<{ id: string; folderPath?: string }>,
+  rootFolderDriveId?: string | null
+): Promise<RemoteFolderPlan> {
+  const normalizedRoot = rootFolderId || 'root';
+  const normalizedDrive = rootFolderDriveId || '';
+  const sourceKey = onedriveFolderSourceKey(accountId, normalizedRoot, normalizedDrive);
+  const legacyRootId = await onedriveFolderCollectionId(accountId, normalizedRoot, '/', normalizedDrive);
+  const legacyRootKey = JSON.stringify([sourceKey, '/']);
+  const rootBookIds: string[] = [];
+  const rootBookSet = new Set<string>();
+  const foldersMap = new Map<string, ImportFolder>();
+  const booksByPath = new Map<string, string[]>();
+
+  for (const entry of entries) {
+    if (!entry.id) continue;
+    const rawPath = (entry.folderPath || '').trim();
+    const parts = rawPath.split('/').filter(Boolean);
+    if (!parts.length) {
+      if (!rootBookSet.has(entry.id)) {
+        rootBookSet.add(entry.id);
+        rootBookIds.push(entry.id);
+      }
+      continue;
+    }
+
+    let parentPath = '';
+    let currentPath = '';
+    for (let i = 0; i < parts.length; i++) {
+      const segment = parts[i];
+      const dirTitle = sanitizeFolderTitle(segment, '未命名目录');
+      const nextPath = currentPath ? `${currentPath}/${segment}` : `/${segment}`;
+      if (!foldersMap.has(nextPath)) {
+        foldersMap.set(nextPath, {
+          path: nextPath,
+          parentPath,
+          title: dirTitle,
+          depth: i,
+          bookCount: 0
+        });
+      }
+      parentPath = nextPath;
+      currentPath = nextPath;
+    }
+
+    const folder = foldersMap.get(currentPath)!;
+    folder.bookCount++;
+    const ids = booksByPath.get(currentPath) ?? [];
+    if (!booksByPath.has(currentPath)) booksByPath.set(currentPath, ids);
+    if (!ids.includes(entry.id)) ids.push(entry.id);
+  }
+
+  const children = new Map<string, ImportFolder[]>();
+  for (const folder of foldersMap.values()) {
+    const siblings = children.get(folder.parentPath) ?? [];
+    siblings.push(folder);
+    children.set(folder.parentPath, siblings);
+  }
+  const ordered: ImportFolder[] = [];
+  const stack = [...(children.get('') ?? [])].reverse();
+  while (stack.length) {
+    const folder = stack.pop()!;
+    ordered.push(folder);
+    const sub = children.get(folder.path);
+    if (sub) {
+      for (let i = sub.length - 1; i >= 0; i--) stack.push(sub[i]);
+    }
+  }
+
+  const folderIds = new Map<string, string>();
+  for (const folder of ordered) {
+    folderIds.set(folder.path, await onedriveFolderCollectionId(accountId, normalizedRoot, folder.path, normalizedDrive));
   }
 
   return { sourceKey, legacyRootId, legacyRootKey, rootBookIds, folders: ordered, booksByPath, folderIds };

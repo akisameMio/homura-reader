@@ -16,12 +16,13 @@ import { loadProgressMap } from '../services/progress.ts';
 import { createDemoManga, createDemoNovel } from '../services/demo.ts';
 import { forgetBookCover, forgetBookCovers, hasPendingBookCovers, hasStoredBookCover, prepareBookCover, replaceBookCover, retireBookCover, subscribeBookCovers } from '../services/bookCover.ts';
 import { createCoverThumbnail } from '../services/coverThumb.ts';
-import { gdriveBookId, normalizeGDriveBookSource, normalizeRemoteBookSource, remoteBookId, remoteBookProviderFromId, type RemoteProviderKind } from '../services/remoteBookSource.ts';
+import { gdriveBookId, normalizeGDriveBookSource, normalizeOneDriveBookSource, normalizeRemoteBookSource, onedriveBookId, remoteBookId, remoteBookProviderFromId, type RemoteProviderKind } from '../services/remoteBookSource.ts';
 import {
   hasLegacyRemoteRootCollection,
   isLegacyRemoteRootCollection,
   organizeRemoteBooksCollections,
   planGDriveFolderCollections,
+  planOneDriveFolderCollections,
   planRemoteFolderCollections,
   remoteFolderCollectionId,
   remoteFolderSourceKey
@@ -83,6 +84,7 @@ export const useShelfStore = defineStore('shelf', () => {
   const hiddenRemoteCount = computed(() => hiddenRemoteIds.value.length);
   const hiddenWebDavCount = computed(() => hiddenRemoteIds.value.filter(id => remoteBookProviderFromId(id) === 'webdav').length);
   const hiddenGDriveCount = computed(() => hiddenRemoteIds.value.filter(id => remoteBookProviderFromId(id) === 'gdrive').length);
+  const hiddenOneDriveCount = computed(() => hiddenRemoteIds.value.filter(id => remoteBookProviderFromId(id) === 'onedrive').length);
   const activeCollectionId = ref<string | null>(null);
   const typeFilter = storedShelfPreference('homura_shelf_type_filter', [...shelfCategoryFilters, ...shelfFormatFilters], 'all');
   const statusFilter = storedShelfPreference('homura_shelf_status_filter', shelfStatusFilters, 'all');
@@ -191,11 +193,13 @@ export const useShelfStore = defineStore('shelf', () => {
     try {
       await runShelfMutation(async () => {
         const current = (await bookRepository.getSource(bookId).catch(() => null)) as BookSource | null;
-        if (!current || (current.kind !== 'webdav' && current.kind !== 'gdrive')) return;
+        if (!current || (current.kind !== 'webdav' && current.kind !== 'gdrive' && current.kind !== 'onedrive')) return;
         const { offlineNativePath: _n, offlineOpfsPath: _o, offlineSize: _s, offlineSavedAt: _t, ...rest } = current;
         const cleaned = current.kind === 'webdav'
           ? normalizeRemoteBookSource(rest)
-          : normalizeGDriveBookSource(rest);
+          : current.kind === 'gdrive'
+            ? normalizeGDriveBookSource(rest)
+            : normalizeOneDriveBookSource(rest);
         await bookRepository.replaceBookSource(bookId, cleaned);
         await bookRepository.updateBookMeta(bookId, { offlineCached: false, offlineSize: undefined });
         const book = library.value.find(item => item.id === bookId);
@@ -835,6 +839,221 @@ export const useShelfStore = defineStore('shelf', () => {
     });
   }
 
+  async function organizeOneDriveFolderEntries(
+    entries: Array<{ id: string; folderPath?: string }>,
+    accountId: string,
+    rootFolderId: string,
+    rootFolderDriveId?: string | null,
+    isCurrent = () => true
+  ) {
+    if (!accountId || !entries.length || !isCurrent()) return false;
+    const plan = await planOneDriveFolderCollections(accountId, rootFolderId || 'root', entries, rootFolderDriveId);
+    if (!plan.folders.length || !isCurrent()) return false;
+    let changed = false;
+    await runCollectionMutation(async () => {
+      if (!isCurrent()) return;
+      const validIds = new Set(library.value.map(book => book.id));
+      const filtered = new Map<string, string[]>();
+      for (const [folderPath, ids] of plan.booksByPath) {
+        const present = ids.filter(id => validIds.has(id));
+        if (present.length) filtered.set(folderPath, present);
+      }
+      if (!filtered.size) return;
+      const result = organizeRemoteBooksCollections(collections.value, {
+        ...plan,
+        booksByPath: filtered,
+        rootBookIds: plan.rootBookIds.filter(id => validIds.has(id))
+      });
+      if (!result.changed) return;
+      collections.value = await bookRepository.saveCollections(result.collections);
+      if (activeCollectionId.value && !collections.value.some(item => item.id === activeCollectionId.value)) {
+        activeCollectionId.value = null;
+      }
+      error.value = '';
+      changed = true;
+    }).catch(err => {
+      error.value = err.message || t('合集保存失败，请重试');
+      console.warn('[HOMURA] OneDrive 目录合集保存失败', err);
+      throw err;
+    });
+    return changed;
+  }
+
+  function organizeOneDriveShelfBooks(
+    accountId: string,
+    rootFolderId: string,
+    rootFolderDriveId: string | null = null,
+    isCurrent = () => true
+  ) {
+    return runShelfMutation(async () => {
+      if (!accountId || !isCurrent()) return false;
+      const normalizedRoot = rootFolderId || 'root';
+      const normalizedDrive = rootFolderDriveId || '';
+      const entries: Array<{ id: string; folderPath?: string }> = [];
+      for (const book of library.value) {
+        if (!book.remote) continue;
+        const rawSource = await bookRepository.getSource(book.id).catch(() => null) as BookSource | null;
+        if (!rawSource || rawSource.kind !== 'onedrive') continue;
+        try {
+          const reference = normalizeOneDriveBookSource(rawSource);
+          if (
+            reference.accountId === accountId
+            && (reference.rootFolderId || 'root') === normalizedRoot
+            && (reference.rootFolderDriveId || '') === normalizedDrive
+          ) {
+            entries.push({ id: book.id, folderPath: reference.folderPath });
+          }
+        } catch {
+          // 跳过格式不合规的引用
+        }
+      }
+      if (!entries.length || !isCurrent()) return false;
+      return organizeOneDriveFolderEntries(entries, accountId, normalizedRoot, rootFolderDriveId, isCurrent);
+    });
+  }
+
+  function addOneDriveBook(
+    book: BookMetadata,
+    source: BookSource,
+    isCurrent = () => true,
+    options: { organizeByFolder?: boolean } = {}
+  ) {
+    return runShelfMutation(async () => {
+      if (!isCurrent()) {
+        if (book.cover?.startsWith('blob:')) URL.revokeObjectURL(book.cover);
+        return null;
+      }
+      const reference = normalizeOneDriveBookSource(source);
+      if (!book.remote || book.id !== await onedriveBookId(reference)) throw new Error('云端书籍引用无效');
+      const existing = library.value.find(item => item.id === book.id);
+      if (existing) {
+        unhideRemoteBook(book.id);
+        if (book.cover?.startsWith('blob:')) URL.revokeObjectURL(book.cover);
+        if (options.organizeByFolder && reference.folderPath) {
+          await organizeOneDriveFolderEntries(
+            [{ id: existing.id, folderPath: reference.folderPath }],
+            reference.accountId,
+            reference.rootFolderId || 'root',
+            reference.rootFolderDriveId,
+            isCurrent
+          );
+        }
+        return existing;
+      }
+      await addBook(book, reference, { coverThumb: book.coverBlob || null });
+      unhideRemoteBook(book.id);
+      if (options.organizeByFolder && reference.folderPath) {
+        await organizeOneDriveFolderEntries(
+          [{ id: book.id, folderPath: reference.folderPath }],
+          reference.accountId,
+          reference.rootFolderId || 'root',
+          reference.rootFolderDriveId,
+          isCurrent
+        );
+      }
+      return book;
+    });
+  }
+
+  function addOneDriveBooks(
+    items: Array<{ book: BookMetadata; source: BookSource }>,
+    accountId: string,
+    rootFolderId: string,
+    isCurrent = () => true,
+    options: { rootFolderDriveId?: string | null; organizeByFolder?: boolean } = {}
+  ) {
+    return runShelfMutation(async () => {
+      const empty = { added: 0, total: 0 };
+      if (!isCurrent()) return empty;
+      const normalizedRoot = rootFolderId || 'root';
+      const activeIds = new Set<string>();
+      const activeEntries: Array<{ id: string; folderPath?: string }> = [];
+      const toAdd: ImportEntry[] = [];
+      const existingIds = new Set(library.value.map(book => book.id));
+      for (const item of items) {
+        const reference = normalizeOneDriveBookSource(item.source);
+        if (reference.accountId !== accountId) continue;
+        if (!item.book.remote || !item.book.remoteShelf || item.book.id !== await onedriveBookId(reference)
+          || activeIds.has(item.book.id)) continue;
+        unhideRemoteBook(item.book.id);
+        activeIds.add(item.book.id);
+        activeEntries.push({ id: item.book.id, folderPath: reference.folderPath });
+        if (!existingIds.has(item.book.id)) {
+          toAdd.push({ book: item.book, source: reference, coverThumb: item.book.coverBlob || null });
+        }
+      }
+      if (!isCurrent()) return empty;
+      let added = 0;
+      if (toAdd.length) {
+        const result = await bookRepository.persistBooks(toAdd);
+        if (result.saved.length) {
+          added = result.saved.length;
+          library.value = [
+            ...result.saved.slice().reverse().map(book => toBookMetadata({ ...book, restored: true })),
+            ...library.value
+          ];
+        }
+        if (result.failed.length) throw new Error(t('部分远程书籍未能加入书架，请重试'));
+      }
+      if (options.organizeByFolder && activeEntries.length && isCurrent()) {
+        await organizeOneDriveFolderEntries(activeEntries, accountId, normalizedRoot, options.rootFolderDriveId, isCurrent);
+      }
+      return { added, total: activeIds.size };
+    });
+  }
+
+  function syncOneDriveBooks(
+    items: Array<{ book: BookMetadata; source: BookSource }>,
+    accountId: string,
+    rootFolderId: string,
+    isCurrent = () => true,
+    options: { rootFolderDriveId?: string | null; organizeByFolder?: boolean } = {}
+  ) {
+    return runShelfMutation(async () => {
+      const empty = { added: 0, total: 0, hidden: 0 };
+      if (!isCurrent()) return empty;
+      const normalizedRoot = rootFolderId || 'root';
+      const activeIds = new Set<string>();
+      const activeEntries: Array<{ id: string; folderPath?: string }> = [];
+      const hiddenSet = new Set(hiddenRemoteIds.value);
+      const toAdd: ImportEntry[] = [];
+      const existingIds = new Set(library.value.map(book => book.id));
+      let hidden = 0;
+      for (const item of items) {
+        const reference = normalizeOneDriveBookSource(item.source);
+        if (reference.accountId !== accountId) continue;
+        if (!item.book.remote || !item.book.remoteShelf || item.book.id !== await onedriveBookId(reference)
+          || activeIds.has(item.book.id)) continue;
+        if (hiddenSet.has(item.book.id)) {
+          hidden++;
+          continue;
+        }
+        activeIds.add(item.book.id);
+        activeEntries.push({ id: item.book.id, folderPath: reference.folderPath });
+        if (!existingIds.has(item.book.id)) {
+          toAdd.push({ book: item.book, source: reference, coverThumb: item.book.coverBlob || null });
+        }
+      }
+      if (!isCurrent()) return empty;
+      let added = 0;
+      if (toAdd.length) {
+        const result = await bookRepository.persistBooks(toAdd);
+        if (result.saved.length) {
+          added = result.saved.length;
+          library.value = [
+            ...result.saved.slice().reverse().map(book => toBookMetadata({ ...book, restored: true })),
+            ...library.value
+          ];
+        }
+        if (result.failed.length) throw new Error(t('部分远程书籍未能加入书架，请重试'));
+      }
+      if (options.organizeByFolder && activeEntries.length && isCurrent()) {
+        await organizeOneDriveFolderEntries(activeEntries, accountId, normalizedRoot, options.rootFolderDriveId, isCurrent);
+      }
+      return { added, total: activeIds.size, hidden };
+    });
+  }
+
   // 批量导入：整批落盘成功后只替换一次 library，避免每加一本就重排整架。
   async function addBooks(items: ImportEntry[], options: { onSaved?: (book: Book) => unknown | Promise<unknown>; [key: string]: unknown } = {}) {
     if (!items.length) return { saved: [], failed: [] };
@@ -868,7 +1087,7 @@ export const useShelfStore = defineStore('shelf', () => {
         runExclusive: action => runShelfMutation(() => runCollectionMutation(action)),
         onCommitted: ({ previous }) => {
           const existing = library.value.find(b => b.id === id);
-          if (previous?.kind === 'webdav' || previous?.kind === 'gdrive' || existing?.remote) {
+          if (previous?.kind === 'webdav' || previous?.kind === 'gdrive' || previous?.kind === 'onedrive' || existing?.remote) {
             hideRemoteBook(id);
           }
           sampleSources.delete(id);
@@ -1168,10 +1387,15 @@ export const useShelfStore = defineStore('shelf', () => {
     addGDriveBooks,
     syncGDriveBooks,
     organizeGDriveShelfBooks,
+    addOneDriveBook,
+    addOneDriveBooks,
+    syncOneDriveBooks,
+    organizeOneDriveShelfBooks,
     hiddenRemoteIds,
     hiddenRemoteCount,
     hiddenWebDavCount,
     hiddenGDriveCount,
+    hiddenOneDriveCount,
     restoreHiddenRemoteBooks,
     addBooks,
     addSampleBook,

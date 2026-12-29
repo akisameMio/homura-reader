@@ -643,6 +643,17 @@ export const useGDriveStore = defineStore('gdrive', () => {
     } catch {
       // 忽略跨 Store 切换异常，继续启用 Google Drive 同步
     }
+    try {
+      const { useOneDriveStore } = await import('./onedrive.ts');
+      const onedrive = useOneDriveStore();
+      await onedrive.initialize();
+      if (onedrive.syncEnabled) {
+        await onedrive.pauseMetadataSync();
+        toast.info(t('已暂停 OneDrive 元数据同步，改用 Google Drive 同步'), { id: 'sync-backend-switch' });
+      }
+    } catch {
+      // 忽略跨 Store 切换异常，继续启用 Google Drive 同步
+    }
     syncEnabled.value = true;
     syncAutoSync.value = nextAuto;
     persistPrefs();

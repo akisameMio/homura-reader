@@ -114,6 +114,22 @@ export const useSyncStore = defineStore('sync', () => {
       });
       return result.coverBlob;
     }
+    if (provider === 'onedrive') {
+      const { useOneDriveStore } = await import('./onedrive.ts');
+      const onedrive = useOneDriveStore();
+      await onedrive.initialize();
+      const { fetchRemoteBookCover } = await import('../services/remoteBooks.ts');
+      const result = await fetchRemoteBookCover(book.id);
+      if (!result) return null;
+      await runShelfMutation(async () => {
+        const current = shelf.library.find(item => item.id === book.id);
+        if (!current) return;
+        await HomuraStore.updateBookMeta(book.id, result.meta);
+        const latest = shelf.library.find(item => item.id === book.id);
+        if (latest) shelf.touchBook({ ...latest, ...result.meta, coverBlob: null });
+      });
+      return result.coverBlob;
+    }
     await initialize();
     const currentGeneration = generation;
     const { fetchRemoteBookCover } = await import('../services/remoteBooks.ts');
@@ -480,6 +496,17 @@ export const useSyncStore = defineStore('sync', () => {
           if (gdrive.syncEnabled) {
             await gdrive.pauseMetadataSync();
             toast.info(t('已暂停 Google Drive 元数据同步，改用 WebDAV 同步'), { id: 'sync-backend-switch' });
+          }
+        } catch {
+          // 忽略跨 Store 切换异常，继续保存 WebDAV 配置
+        }
+        try {
+          const { useOneDriveStore } = await import('./onedrive.ts');
+          const onedrive = useOneDriveStore();
+          await onedrive.initialize();
+          if (onedrive.syncEnabled) {
+            await onedrive.pauseMetadataSync();
+            toast.info(t('已暂停 OneDrive 元数据同步，改用 WebDAV 同步'), { id: 'sync-backend-switch' });
           }
         } catch {
           // 忽略跨 Store 切换异常，继续保存 WebDAV 配置

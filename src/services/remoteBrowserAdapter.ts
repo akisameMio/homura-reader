@@ -1,7 +1,7 @@
 /* ============================================================================
    HOMURA · 远程浏览器适配器
    ----------------------------------------------------------------------------
-   将 WebDAV 与 Google Drive 的目录浏览、面包屑导航、书目入架与按需打开统一
+   将 WebDAV、Google Drive 与 OneDrive 的目录浏览、面包屑导航、书目入架与按需打开统一
    抽象给 RemoteBrowser.vue，避免 UI 组件耦合具体协议细节。
    ========================================================================== */
 
@@ -9,16 +9,20 @@ import type { Book, BookMetadata, BookSource } from '../types.ts';
 import { decodeSafePathSegments, sameDavPath, WebDavBooksClient, type DavEntry } from './webdavBooks.ts';
 import { normalizeWebDavUrl } from './webdav.ts';
 import { GDriveBooksClient, gdriveEffectiveFileId, type GDriveAuthMode, type GDriveEntry } from './gdriveBooks.ts';
+import { OneDriveBooksClient, type OneDriveEntry } from './onedriveBooks.ts';
 import {
   gdriveBookId,
   makeRemoteBookSource,
+  onedriveBookId,
   remoteBookId,
   type RemoteProviderKind
 } from './remoteBookSource.ts';
 import {
   makeGDriveShelfPlaceholder,
+  makeOneDriveShelfPlaceholder,
   makeRemoteShelfPlaceholder,
   openGDriveBook,
+  openOneDriveBook,
   openRemoteBook
 } from './remoteBooks.ts';
 
@@ -30,7 +34,7 @@ export interface RemoteBrowserEntry {
   size: number | null;
   lastModified: number | null;
   shortcut?: boolean;
-  raw: DavEntry | GDriveEntry;
+  raw: DavEntry | GDriveEntry | OneDriveEntry;
 }
 
 export interface RemoteBrowserBreadcrumb {
@@ -280,6 +284,142 @@ export function createGDriveBrowserAdapter(config: GDriveAdapterConfig): RemoteB
     },
     errorMessage(error: unknown) {
       return defaultErrorMessage(error, '无法读取 Google Drive 目录');
+    }
+  };
+}
+
+// 使用 `::` 分隔编码后的 driveId 与 itemId；encodeURIComponent 会把 `:` 转义为 `%3A`，因此无歧义。
+export function encodeOneDriveBrowserKey(itemId: string, driveId?: string | null): string {
+  if (!itemId || itemId === 'root' || itemId === 'shared') return itemId || 'root';
+  if (!driveId) return itemId;
+  return `${encodeURIComponent(driveId)}::${encodeURIComponent(itemId)}`;
+}
+
+export function parseOneDriveBrowserKey(key: string): { driveId: string | null; itemId: string } {
+  const raw = key || 'root';
+  if (raw === 'root' || raw === 'shared') return { driveId: null, itemId: raw };
+  const sep = raw.indexOf('::');
+  if (sep < 0) return { driveId: null, itemId: raw };
+  try {
+    const driveId = decodeURIComponent(raw.slice(0, sep)) || null;
+    const itemId = decodeURIComponent(raw.slice(sep + 2));
+    return { driveId, itemId: itemId || 'root' };
+  } catch {
+    return { driveId: null, itemId: raw };
+  }
+}
+
+export interface OneDriveAdapterConfig {
+  accountId: string;
+  driveId: string;
+  rootFolderId: string;
+  rootFolderDriveId?: string | null;
+  rootLabel?: string;
+  defaultTitle?: string;
+  clientFactory?: () => OneDriveBooksClient;
+}
+
+function mapOneDriveEntry(entry: OneDriveEntry): RemoteBrowserEntry {
+  const key = encodeOneDriveBrowserKey(entry.id, entry.driveId || null);
+  return {
+    key,
+    folderId: entry.directory ? key : undefined,
+    name: entry.name,
+    directory: entry.directory,
+    size: entry.size,
+    lastModified: entry.lastModified ? Date.parse(entry.lastModified) || null : null,
+    shortcut: entry.isRemoteItem,
+    raw: entry
+  };
+}
+
+export function createOneDriveBrowserAdapter(config: OneDriveAdapterConfig): RemoteBrowserAdapter {
+  const rawRootId = config.rootFolderId || 'root';
+  const isVirtualRoot = rawRootId === 'root' || rawRootId === 'shared';
+  const rootKey = isVirtualRoot
+    ? rawRootId
+    : encodeOneDriveBrowserKey(rawRootId, config.rootFolderDriveId ?? config.driveId);
+  const rootLabel = config.rootLabel || (rawRootId === 'shared' ? '与我共享' : '我的文件');
+  const spaces: RemoteBrowserSpace[] = [
+    { id: 'my-files', label: '我的文件', rootKey: 'root' },
+    { id: 'shared-with-me', label: '与我共享', rootKey: 'shared' }
+  ];
+  const initialSpaceId = rawRootId === 'shared' ? 'shared-with-me' : 'my-files';
+  const makeClient = config.clientFactory ?? (() => new OneDriveBooksClient());
+
+  async function listWithClient(client: OneDriveBooksClient, dirKey: string): Promise<RemoteBrowserEntry[]> {
+    const parsed = parseOneDriveBrowserKey(dirKey || rootKey);
+    const list = parsed.itemId === 'root' || parsed.itemId === 'shared'
+      ? await client.list(parsed.itemId, null)
+      : await client.list(parsed.itemId, parsed.driveId ?? config.driveId ?? null);
+    return list.map(mapOneDriveEntry);
+  }
+
+  return {
+    provider: 'onedrive',
+    rootKey,
+    rootLabel,
+    defaultTitle: config.defaultTitle || 'OneDrive',
+    spaces,
+    initialSpaceId,
+    isAtRoot(dirKey: string) {
+      return !dirKey || dirKey === rootKey || spaces.some(space => space.rootKey === dirKey);
+    },
+    async listSpaceRoot(spaceId: string) {
+      const space = spaces.find(item => item.id === spaceId) ?? spaces[0];
+      const client = makeClient();
+      try {
+        return await listWithClient(client, space.rootKey);
+      } finally {
+        client.close();
+      }
+    },
+    async searchRemote(query: string) {
+      const trimmed = query.trim();
+      if (!trimmed) return [];
+      const client = makeClient();
+      try {
+        const results = await client.search(trimmed);
+        return results.map(mapOneDriveEntry);
+      } finally {
+        client.close();
+      }
+    },
+    breadcrumbs(trail: RemoteBrowserBreadcrumb[]) {
+      if (!trail.length) return [{ key: rootKey, label: rootLabel }];
+      return trail;
+    },
+    createClient(): RemoteBrowserClient {
+      const client = makeClient();
+      return {
+        list(dirKey: string) {
+          return listWithClient(client, dirKey);
+        },
+        openBook(entry, onError, signal) {
+          return openOneDriveBook(client, entry.raw as OneDriveEntry, config.accountId, onError, signal);
+        },
+        close() {
+          client.close();
+        }
+      };
+    },
+    computeEntryId(entry: RemoteBrowserEntry) {
+      const raw = entry.raw as OneDriveEntry;
+      return onedriveBookId({
+        accountId: config.accountId,
+        driveId: raw.driveId || config.driveId,
+        itemId: raw.id
+      });
+    },
+    createPlaceholder(entry: RemoteBrowserEntry, folderPath: string) {
+      return makeOneDriveShelfPlaceholder(config.accountId, entry.raw as OneDriveEntry, {
+        rootFolderId: rawRootId,
+        rootFolderDriveId: config.rootFolderDriveId ?? (isVirtualRoot ? null : config.driveId),
+        folderPath
+      });
+    },
+    errorMessage(error: unknown) {
+      return defaultErrorMessage(error, '无法读取 OneDrive 目录');
     }
   };
 }

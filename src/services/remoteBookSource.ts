@@ -1,14 +1,14 @@
 /* ============================================================================
    HOMURA · 云端书籍引用
    ----------------------------------------------------------------------------
-   统一描述 WebDAV 与 Google Drive 只读引用；仅持久化非敏感定位信息，
+   统一描述 WebDAV、Google Drive 与 OneDrive 只读引用；仅持久化非敏感定位信息，
    密码与 OAuth Token 由当前原生/会话层提供，永不进入书籍来源。
    ========================================================================== */
 import type { BookSource } from '../types.ts';
 import { normalizeWebDavUrl, WebDavClient, type WebDavConfig } from './webdav.ts';
 import { scopedDavUrl, type DavEntry } from './webdavBooks.ts';
 
-export type RemoteProviderKind = 'webdav' | 'gdrive';
+export type RemoteProviderKind = 'webdav' | 'gdrive' | 'onedrive';
 
 export interface RemoteBookSource extends BookSource {
   kind: 'webdav';
@@ -37,10 +37,34 @@ export interface GDriveBookSource extends BookSource {
   offlineSavedAt?: number;
 }
 
-export type AnyRemoteBookSource = RemoteBookSource | GDriveBookSource;
+export interface OneDriveBookSource extends BookSource {
+  kind: 'onedrive';
+  accountId: string;
+  driveId: string;
+  itemId: string;
+  name: string;
+  size?: number;
+  rootFolderId?: string;
+  rootFolderDriveId?: string;
+  folderPath?: string;
+  offlineNativePath?: string;
+  offlineOpfsPath?: string;
+  offlineSize?: number;
+  offlineSavedAt?: number;
+}
+
+export type AnyRemoteBookSource = RemoteBookSource | GDriveBookSource | OneDriveBookSource;
 
 const READABLE_REMOTE_EXT = /\.(epub|cbz|zip|pdf|txt|md|mobi|prc|azw|azw3|kf8)$/i;
 const VALID_DRIVE_ID = /^(?:root|shared|[A-Za-z0-9_-]{1,256})$/;
+const VALID_ONEDRIVE_ID = /^[A-Za-z0-9!._~-]{1,256}$/;
+
+function isValidOneDriveId(value: unknown, allowVirtual = false): value is string {
+  if (typeof value !== 'string' || !value || !VALID_ONEDRIVE_ID.test(value)) return false;
+  if (value === '.' || value === '..' || value.includes('..')) return false;
+  if (!allowVirtual && (value === 'root' || value === 'shared')) return false;
+  return true;
+}
 
 function sanitizeOfflinePath(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
@@ -82,6 +106,7 @@ export function hasOfflineRemoteCopy(source: BookSource | null | undefined): boo
 
 let credentialsProvider: (() => WebDavConfig | Promise<WebDavConfig>) | null = null;
 let gdriveAccountProvider: (() => { accountSub: string; authorized: boolean; tokenInvalid: boolean } | Promise<{ accountSub: string; authorized: boolean; tokenInvalid: boolean }>) | null = null;
+let onedriveAccountProvider: (() => { accountId: string; driveId: string; authorized: boolean; tokenInvalid: boolean } | Promise<{ accountId: string; driveId: string; authorized: boolean; tokenInvalid: boolean }>) | null = null;
 
 export function setRemoteBookCredentialsProvider(provider: () => WebDavConfig | Promise<WebDavConfig>) {
   credentialsProvider = provider;
@@ -93,10 +118,17 @@ export function setGDriveAccountProvider(
   gdriveAccountProvider = provider;
 }
 
+export function setOneDriveAccountProvider(
+  provider: () => { accountId: string; driveId: string; authorized: boolean; tokenInvalid: boolean } | Promise<{ accountId: string; driveId: string; authorized: boolean; tokenInvalid: boolean }>
+) {
+  onedriveAccountProvider = provider;
+}
+
 export function remoteBookProviderFromId(id: string | null | undefined): RemoteProviderKind | null {
   if (typeof id !== 'string') return null;
   if (id.startsWith('webdav_')) return 'webdav';
   if (id.startsWith('gdrive_')) return 'gdrive';
+  if (id.startsWith('onedrive_')) return 'onedrive';
   return null;
 }
 
@@ -105,7 +137,7 @@ export function isRemoteBookId(id: string | null | undefined): boolean {
 }
 
 export function isRemoteBookSource(source: BookSource | null | undefined): source is AnyRemoteBookSource {
-  return source?.kind === 'webdav' || source?.kind === 'gdrive';
+  return source?.kind === 'webdav' || source?.kind === 'gdrive' || source?.kind === 'onedrive';
 }
 
 export function makeRemoteBookSource(config: WebDavConfig, entry: DavEntry): RemoteBookSource {
@@ -215,4 +247,71 @@ export async function resolveGDriveAccount(source: GDriveBookSource): Promise<{ 
     throw new Error('当前登录的 Google 账号与此云端书籍不匹配');
   }
   return { accountSub: current.accountSub };
+}
+
+export function makeOneDriveBookSource(
+  accountId: string,
+  entry: { id: string; driveId: string; name: string; directory?: boolean; size?: number | null },
+  options: { rootFolderId?: string | null; rootFolderDriveId?: string | null; folderPath?: string | null } = {}
+): OneDriveBookSource {
+  const account = typeof accountId === 'string' ? accountId.trim() : '';
+  const itemId = typeof entry.id === 'string' ? entry.id.trim() : '';
+  const driveId = typeof entry.driveId === 'string' ? entry.driveId.trim() : '';
+  if (!account || account.length > 512 || !isValidOneDriveId(itemId, false) || !isValidOneDriveId(driveId, false)) {
+    throw new Error('云端书籍引用无效');
+  }
+  if (entry.directory || !entry.name || !READABLE_REMOTE_EXT.test(entry.name)
+    || /[\\/\u0000-\u001f]/.test(entry.name)) {
+    throw new Error('云端书籍引用无效');
+  }
+  const rootFolderId = isValidOneDriveId(options.rootFolderId, true) ? options.rootFolderId : undefined;
+  const rootFolderDriveId = isValidOneDriveId(options.rootFolderDriveId, false) ? options.rootFolderDriveId : undefined;
+  const folderPath = sanitizeFolderPath(options.folderPath);
+  return {
+    kind: 'onedrive',
+    accountId: account,
+    driveId,
+    itemId,
+    name: entry.name,
+    ...(Number.isSafeInteger(entry.size) && (entry.size as number) >= 0 ? { size: entry.size as number } : {}),
+    ...(rootFolderId ? { rootFolderId } : {}),
+    ...(rootFolderDriveId ? { rootFolderDriveId } : {}),
+    ...(folderPath ? { folderPath } : {})
+  };
+}
+
+export function normalizeOneDriveBookSource(source: BookSource): OneDriveBookSource {
+  if (source.kind !== 'onedrive' || typeof source.accountId !== 'string'
+    || typeof source.driveId !== 'string' || typeof source.itemId !== 'string'
+    || typeof source.name !== 'string') {
+    throw new Error('云端书籍引用无效');
+  }
+  const base = makeOneDriveBookSource(
+    source.accountId,
+    { id: source.itemId, driveId: source.driveId, name: source.name, directory: false, size: typeof source.size === 'number' ? source.size : null },
+    {
+      rootFolderId: typeof source.rootFolderId === 'string' ? source.rootFolderId : undefined,
+      rootFolderDriveId: typeof source.rootFolderDriveId === 'string' ? source.rootFolderDriveId : undefined,
+      folderPath: typeof source.folderPath === 'string' ? source.folderPath : undefined
+    }
+  );
+  return { ...base, ...extractOfflineCopyFields(source) };
+}
+
+// 身份依赖账号 ID、driveId 与 itemId，跨盘共享文件与目录移动均能保持阅读进度与收藏稳定。
+export async function onedriveBookId(source: Pick<OneDriveBookSource, 'accountId' | 'driveId' | 'itemId'>): Promise<string> {
+  const identity = new TextEncoder().encode(JSON.stringify(['onedrive', source.accountId, source.driveId, source.itemId]));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', identity));
+  return 'onedrive_' + Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export async function resolveOneDriveAccount(source: OneDriveBookSource): Promise<{ accountId: string; driveId: string }> {
+  if (!onedriveAccountProvider) throw new Error('请在云端与同步设置中登录此书籍对应的 Microsoft 账号');
+  const current = await onedriveAccountProvider();
+  if (!current.authorized) throw new Error('请在云端与同步设置中登录此书籍对应的 Microsoft 账号');
+  if (current.tokenInvalid) throw new Error('OneDrive 授权已失效，请重新登录');
+  if (!current.accountId || current.accountId !== source.accountId) {
+    throw new Error('当前登录的 Microsoft 账号与此云端书籍不匹配');
+  }
+  return { accountId: current.accountId, driveId: current.driveId };
 }

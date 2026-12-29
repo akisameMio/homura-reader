@@ -32,7 +32,7 @@ import {
 import { getFile, putFile, removeBookDir, removeFile } from './opfs.ts';
 import { canUseOPFS, isAndroid } from './platform.ts';
 import { readingStats } from './readingStats.ts';
-import { hasOfflineRemoteCopy, isRemoteBookId, isRemoteBookSource, normalizeGDriveBookSource, normalizeRemoteBookSource } from './remoteBookSource.ts';
+import { hasOfflineRemoteCopy, isRemoteBookId, isRemoteBookSource, normalizeGDriveBookSource, normalizeOneDriveBookSource, normalizeRemoteBookSource } from './remoteBookSource.ts';
 import { remoteRangeCache } from './remoteRangeCache.ts';
 import {
   forgetSmartArchive,
@@ -343,6 +343,7 @@ export function createBookRepository(overrides: Partial<BookRepositoryPorts> = {
   async function stageSource(bookId: string, source: StoredSource) {
     if (source.kind === 'webdav') return normalizeRemoteBookSource(source);
     if (source.kind === 'gdrive') return normalizeGDriveBookSource(source);
+    if (source.kind === 'onedrive') return normalizeOneDriveBookSource(source);
     if (source.nativeReference || source.kind === 'managed') return source;
     // 桌面端句柄是零拷贝引用，跨重启可用；Android 的 content:// 句柄不可靠。
     if (source.preStaged && source.nativePath) {
@@ -678,7 +679,7 @@ export function createBookRepository(overrides: Partial<BookRepositoryPorts> = {
       let replaced = false;
       try {
         const previous = await ports.store.getSource(book.id) as BookSource | null;
-        if (!previous || previous.kind === 'folder' || previous.kind === 'webdav' || previous.kind === 'gdrive') {
+        if (!previous || previous.kind === 'folder' || previous.kind === 'webdav' || previous.kind === 'gdrive' || previous.kind === 'onedrive') {
           throw new Error('此书不支持重新定位单个文件');
         }
         const expected = previous.contentFingerprint || await ports.fingerprintSource(previous);

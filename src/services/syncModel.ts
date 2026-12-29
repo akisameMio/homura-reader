@@ -29,7 +29,7 @@ export interface SyncDocument {
 
 export const MAX_SYNC_RECORDS = 50_000;
 const IDENTIFIER = /^[A-Za-z0-9_-]{1,200}$/;
-const FINGERPRINT = /^(?:sha256|gdrive):[a-f0-9]{64}$/;
+const FINGERPRINT = /^(?:sha256|gdrive|onedrive):[a-f0-9]{64}$/;
 const KINDS: readonly string[] = ['progress', 'favorite', 'collection', 'membership'];
 
 function invalid(): never {

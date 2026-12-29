@@ -155,9 +155,9 @@ export interface RangeSource {
   close?(): Promise<void> | void;
 }
 
-/** 原文件来源：File / FileSystemFileHandle / OPFS / Blob / 原生路径 / 文件夹 */
+/** 原文件来源：File / FileSystemFileHandle / OPFS / Blob / 原生路径 / 文件夹 / 云端引用 */
 export interface BookSource {
-  kind?: 'file' | 'folder' | string;
+  kind?: 'file' | 'folder' | 'webdav' | 'gdrive' | 'onedrive' | string;
   name?: string;
   size?: number;
   lastModified?: number;

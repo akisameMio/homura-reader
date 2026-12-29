@@ -18,18 +18,24 @@ const {
   gdriveBookId,
   hasOfflineRemoteCopy,
   makeGDriveBookSource,
+  makeOneDriveBookSource,
   makeRemoteBookSource,
   normalizeGDriveBookSource,
+  normalizeOneDriveBookSource,
   normalizeRemoteBookSource,
+  onedriveBookId,
   remoteBookId,
   setGDriveAccountProvider,
+  setOneDriveAccountProvider,
   setRemoteBookCredentialsProvider
 } = await import('../src/services/remoteBookSource.ts');
 const {
   canReadRemote,
   makeGDriveShelfPlaceholder,
+  makeOneDriveShelfPlaceholder,
   makeRemoteShelfPlaceholder,
   openGDriveBook,
+  openOneDriveBook,
   openRemoteBook
 } = await import('../src/services/remoteBooks.ts');
 const { NATIVE_MOBI_MAX_BYTES } = await import('../src/services/mobi.ts');
@@ -40,6 +46,7 @@ const { HomuraStore } = await import('../src/services/storage.ts');
 const { remoteRangeCache } = await import('../src/services/remoteRangeCache.ts');
 const { WebDavBooksClient } = await import('../src/services/webdavBooks.ts');
 const { GDriveBooksClient } = await import('../src/services/gdriveBooks.ts');
+const { OneDriveBooksClient } = await import('../src/services/onedriveBooks.ts');
 const { resetNativeRuntimeState } = await import('../src/services/nativeRuntime.ts');
 const {
   REMOTE_OFFLINE_MAX_BYTES_DESKTOP,
@@ -449,4 +456,69 @@ test('shelf store 支持离线下载与移除本地副本状态流转', async t 
   assert.equal(hasOfflineRemoteCopy(storedSource), false);
   assert.equal(storedMeta.offlineCached, false);
   assert.ok(deleted.length > 0);
+});
+
+test('OneDrive 离线副本支持占位构造、MOBI 上限拦截与断网严格本地打开', async t => {
+  const placeholder = await makeOneDriveShelfPlaceholder('od-sub', {
+    id: 'FILE!1',
+    driveId: 'b!drive',
+    name: 'novel.azw3',
+    directory: false,
+    size: 2048,
+    lastModified: null,
+    etag: null,
+    ctag: null,
+    hash: null,
+    isRemoteItem: false
+  });
+  assert.equal(placeholder.book.format, 'azw3');
+  assert.ok(placeholder.book.id.startsWith('onedrive_'));
+
+  const tooLarge = NATIVE_MOBI_MAX_BYTES + 1;
+  const odClient = new OneDriveBooksClient();
+  let openedOd = false;
+  odClient.open = async () => {
+    openedOd = true;
+    return { size: tooLarge, closed: false, read: async () => new Uint8Array(0) };
+  };
+  await assert.rejects(
+    openOneDriveBook(odClient, {
+      id: 'BIG!1', driveId: 'b!drive', name: 'big.mobi', directory: false, size: tooLarge,
+      lastModified: null, etag: null, ctag: null, hash: null, isRemoteItem: false
+    }, 'od-sub'),
+    /远程 MOBI\/AZW3 文件过大，请先离线下载到本地后再阅读/
+  );
+  assert.equal(openedOd, false);
+
+  const content = new TextEncoder().encode('第一章\nOneDrive 离线副本正文。');
+  const source = makeOneDriveBookSource('od-sub', { id: 'OD!OFFLINE', driveId: 'b!drive', name: 'od.txt', directory: false, size: content.byteLength });
+  const id = await onedriveBookId(source);
+  const opfsPath = `${id}/offline/od.txt`;
+  const opfsFiles = {
+    [`homura-sources/${opfsPath}`]: new File([content], 'od.txt')
+  };
+  installOpfsMock(opfsFiles);
+
+  const cachedSource = normalizeOneDriveBookSource({
+    ...source,
+    offlineOpfsPath: opfsPath,
+    offlineSize: content.byteLength,
+    offlineSavedAt: Date.now()
+  });
+  stubStore(t, { getSource: async key => key === id ? cachedSource : null });
+  setOneDriveAccountProvider(() => ({ accountId: 'od-sub', driveId: 'b!drive', authorized: false, tokenInvalid: true }));
+  globalThis.fetch = async () => { throw new Error('不应发起网络请求'); };
+
+  const opened = await readStoredBook({ id, title: 'OD 离线书', remote: true, remoteShelf: true, restored: true });
+  assert.equal(opened.id, id);
+  assert.equal(opened.offlineCached, true);
+  assert.equal(opened.offlineSize, content.byteLength);
+  assert.ok(opened.chapters.length > 0);
+  await releaseReadingResources(opened);
+
+  delete opfsFiles[`homura-sources/${opfsPath}`];
+  await assert.rejects(
+    readStoredBook({ id, title: 'OD 离线书', remote: true, remoteShelf: true, restored: true }),
+    /离线副本文件已丢失或损坏，请移除本地副本后重新下载/
+  );
 });

@@ -61,8 +61,9 @@ import {
 import { readPdfOutline } from './pdfOutline.ts';
 import { isAndroid } from './platform.ts';
 import { releaseReadingResources } from './readingSession.ts';
-import { normalizeGDriveBookSource, normalizeRemoteBookSource, resolveGDriveAccount, resolveRemoteBookConfig } from './remoteBookSource.ts';
+import { normalizeGDriveBookSource, normalizeOneDriveBookSource, normalizeRemoteBookSource, resolveGDriveAccount, resolveOneDriveAccount, resolveRemoteBookConfig } from './remoteBookSource.ts';
 import { GDriveBooksClient } from './gdriveBooks.ts';
+import { OneDriveBooksClient } from './onedriveBooks.ts';
 import { openRemoteZip, type RemoteZip, type RemoteZipEntry } from './remoteZip.ts';
 import { loadSmartArchive } from './smartStorageRuntime.ts';
 import { HomuraStore } from './storage.ts';
@@ -844,6 +845,40 @@ export async function readStoredBook(
       const parsed = await openGDriveBook(new GDriveBooksClient(), {
         id: remote.fileId, name: remote.name, directory: false, size: remote.size ?? null
       }, accountSub, onReadError, signal);
+      if (parsed.id !== book.id) {
+        await releaseReadingResources(parsed);
+        throw new Error('云端书籍引用无效');
+      }
+      Object.assign(book, parsed, {
+        cover: book.cover, coverBlob: book.coverBlob, customCoverBlob: book.customCoverBlob,
+        favorite: book.favorite, remote: true, remoteShelf: true, restored: false
+      });
+      releaseParsedCover(parsed);
+      return book;
+    }
+  } else if (source.kind === 'onedrive') {
+    const remote = normalizeOneDriveBookSource(source);
+    if (source.offlineNativePath || source.offlineOpfsPath) {
+      // 存在离线副本时严格走本地读取，绝不因授权过期或断网而发起网络请求。
+      const offline = makeOfflineLocalSource(remote);
+      offlineRemoteMeta = offline.meta;
+      source = offline.localSource;
+    } else {
+      const { accountId } = await resolveOneDriveAccount(remote);
+      const { openOneDriveBook } = await import('./remoteBooks.ts');
+      if (signal?.aborted) return null;
+      const parsed = await openOneDriveBook(new OneDriveBooksClient(), {
+        id: remote.itemId,
+        driveId: remote.driveId,
+        name: remote.name,
+        directory: false,
+        size: remote.size ?? null,
+        lastModified: null,
+        etag: null,
+        ctag: null,
+        hash: null,
+        isRemoteItem: false
+      }, accountId, onReadError, signal);
       if (parsed.id !== book.id) {
         await releaseReadingResources(parsed);
         throw new Error('云端书籍引用无效');
