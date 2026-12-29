@@ -1,5 +1,27 @@
 <template>
   <div class="sync-settings" :aria-busy="editorBusy || remoteBusy">
+    <div v-if="providerTabs.length > 1" class="provider-tabs-shell" :style="{ '--provider-tab-count': providerTabs.length }">
+      <MdSegmentedControl
+        class="provider-tabs"
+        :model-value="activeTab"
+        :options="providerTabs"
+        tab-id-prefix="sync-provider"
+        aria-label="云端服务"
+        @update:model-value="selectProviderTab"
+      />
+      <div class="provider-tab-dots" aria-hidden="true">
+        <span v-for="tab in providerTabs" :key="tab.value" class="provider-tab-dot-slot">
+          <i v-if="tab.dot !== 'idle'" class="provider-tab-dot" :class="`is-${tab.dot}`"></i>
+        </span>
+      </div>
+    </div>
+
+    <div
+      v-if="activeTab === 'webdav'"
+      id="sync-provider-panel-webdav"
+      role="tabpanel"
+      aria-labelledby="sync-provider-tab-webdav"
+    >
     <section class="sync-group">
       <h2><MdIcon name="cloud" :size="16" class="sync-group-icon" />{{ t('远程') }}<MdInfoHint :label="t('远程')">{{ t('移除连接不会删除本机作品或服务器上的同步记录。') }}</MdInfoHint></h2>
       <div class="sync-card connection-card">
@@ -201,12 +223,58 @@
       @opened-book="browserOpen = false"
     />
 
-    <GDriveSettingsSection
-      @gdrive-active-change="gdriveActive = $event"
-      @cache-changed="refreshRemoteCacheUsage"
-    />
+    <section v-if="sync.config.url && sync.enabled" class="sync-group" aria-labelledby="sync-status-title">
+      <h2 id="sync-status-title"><MdIcon name="sync" :size="16" class="sync-group-icon" />{{ t('同步状态') }}<MdInfoHint v-if="sync.remoteOnlyCount > 0" :label="t('同步状态')">{{ t('在本机导入对应作品后，才能应用远端记录。') }}</MdInfoHint></h2>
+      <div class="sync-card sync-status" aria-live="polite">
+        <div class="sync-status-heading">
+          <div>
+            <strong>{{ statusLabel }}</strong>
+            <p class="sync-note">{{ lastSyncLabel }}</p>
+          </div>
+          <span v-if="sync.pendingCount > 0" class="sync-pending">{{ t('待同步 {0} 项', { 0: sync.pendingCount }) }}</span>
+        </div>
+        <dl class="sync-stats">
+          <div><dt>{{ t('已识别作品') }}</dt><dd>{{ sync.matchedCount }}</dd></div>
+          <div><dt>{{ t('待识别作品') }}</dt><dd>{{ sync.unmatchedCount }}</dd></div>
+          <div><dt>{{ t('仅远端有记录') }}</dt><dd>{{ sync.remoteOnlyCount }}</dd></div>
+        </dl>
+        <div class="sync-actions">
+          <button type="button" class="md-filled-button" :class="{ 'is-loading-action': syncBusy }" :disabled="editorBusy || syncBusy || dirty" @click="synchronize">
+            <MdStableLabel
+              :label="syncBusy ? t('正在同步…') : t('立即同步')"
+              :candidates="[t('正在同步…'), t('立即同步')]"
+            />
+          </button>
+        </div>
+      </div>
+    </section>
+    </div>
 
-    <section v-if="sync.config.url || gdriveActive || remoteCacheUsedBytes > 0" class="sync-group" aria-labelledby="remote-cache-title">
+    <div
+      v-else-if="activeTab === 'gdrive' && gdrive.supported"
+      id="sync-provider-panel-gdrive"
+      role="tabpanel"
+      aria-labelledby="sync-provider-tab-gdrive"
+    >
+      <GDriveSettingsSection
+        @gdrive-active-change="gdriveActive = $event"
+        @cache-changed="refreshRemoteCacheUsage"
+      />
+    </div>
+
+    <div
+      v-else-if="activeTab === 'onedrive' && onedrive.supported"
+      id="sync-provider-panel-onedrive"
+      role="tabpanel"
+      aria-labelledby="sync-provider-tab-onedrive"
+    >
+      <OneDriveSettingsSection
+        @onedrive-active-change="onedriveActive = $event"
+        @cache-changed="refreshRemoteCacheUsage"
+      />
+    </div>
+
+    <section v-if="sync.config.url || gdriveActive || onedriveActive || remoteCacheUsedBytes > 0" class="sync-group" aria-labelledby="remote-cache-title">
       <h2 id="remote-cache-title"><MdIcon name="cloud" :size="16" class="sync-group-icon" />{{ t('云端缓存') }}</h2>
       <SettingsSliderCard
         icon="cloud"
@@ -233,45 +301,22 @@
         </template>
       </SettingsSliderCard>
     </section>
-
-    <section v-if="sync.config.url && sync.enabled" class="sync-group" aria-labelledby="sync-status-title">
-      <h2 id="sync-status-title"><MdIcon name="sync" :size="16" class="sync-group-icon" />{{ t('同步状态') }}<MdInfoHint v-if="sync.remoteOnlyCount > 0" :label="t('同步状态')">{{ t('在本机导入对应作品后，才能应用远端记录。') }}</MdInfoHint></h2>
-      <div class="sync-card sync-status" aria-live="polite">
-        <div class="sync-status-heading">
-          <div>
-            <strong>{{ statusLabel }}</strong>
-            <p class="sync-note">{{ lastSyncLabel }}</p>
-          </div>
-          <span v-if="sync.pendingCount > 0" class="sync-pending">{{ t('待同步 {0} 项', { 0: sync.pendingCount }) }}</span>
-        </div>
-        <dl class="sync-stats">
-          <div><dt>{{ t('已识别作品') }}</dt><dd>{{ sync.matchedCount }}</dd></div>
-          <div><dt>{{ t('待识别作品') }}</dt><dd>{{ sync.unmatchedCount }}</dd></div>
-          <div><dt>{{ t('仅远端有记录') }}</dt><dd>{{ sync.remoteOnlyCount }}</dd></div>
-        </dl>
-        <div class="sync-actions">
-          <button type="button" class="md-filled-button" :class="{ 'is-loading-action': syncBusy }" :disabled="editorBusy || syncBusy || dirty" @click="synchronize">
-            <MdStableLabel
-              :label="syncBusy ? t('正在同步…') : t('立即同步')"
-              :candidates="[t('正在同步…'), t('立即同步')]"
-            />
-          </button>
-        </div>
-      </div>
-    </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { useReaderStore } from '../stores/reader.ts';
 import { useSyncStore } from '../stores/sync.ts';
+import { useGDriveStore } from '../stores/gdrive.ts';
+import { useOneDriveStore } from '../stores/onedrive.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import { toast } from '../services/toast.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
+import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdStableLabel from './MdStableLabel.vue';
 import MdSegmentedRow from './MdSegmentedRow.vue';
 import MdSwitch from './MdSwitch.vue';
@@ -281,6 +326,7 @@ import MdTooltip from './MdTooltip.vue';
 import SettingsSliderCard from './SettingsSliderCard.vue';
 import RemoteBrowser from './RemoteBrowser.vue';
 import GDriveSettingsSection from './GDriveSettingsSection.vue';
+import OneDriveSettingsSection from './OneDriveSettingsSection.vue';
 import { createWebDavBrowserAdapter } from '../services/remoteBrowserAdapter.ts';
 import { needsWebDavHttpApproval, normalizeWebDavUrl, WebDavError } from '../services/webdav.ts';
 import { WebDavBooksClient } from '../services/webdavBooks.ts';
@@ -295,13 +341,89 @@ const METADATA_SYNC_MODE_OPTIONS = [
   { value: 'auto', label: '自动' }
 ] as const;
 
+type ProviderTab = 'webdav' | 'gdrive' | 'onedrive';
+type ProviderDot = 'idle' | 'connected' | 'error';
+
 const sync = useSyncStore();
+const gdrive = useGDriveStore();
+const onedrive = useOneDriveStore();
 const shelf = useShelfStore();
 const reader = useReaderStore();
 const editorOpen = ref(false);
 const browserOpen = ref(false);
 const browserSaving = ref(false);
-const gdriveActive = ref(false);
+const gdriveActive = ref(gdrive.authorized);
+const onedriveActive = ref(onedrive.authorized);
+const userPickedTab = ref(false);
+
+function pickDefaultTab(): ProviderTab {
+  if (sync.config.url && sync.enabled) return 'webdav';
+  if (gdrive.supported && gdrive.authorized && gdrive.syncEnabled) return 'gdrive';
+  if (onedrive.supported && onedrive.authorized && onedrive.syncEnabled) return 'onedrive';
+  if (sync.config.url) return 'webdav';
+  if (gdrive.supported && gdrive.authorized) return 'gdrive';
+  if (onedrive.supported && onedrive.authorized) return 'onedrive';
+  return 'webdav';
+}
+
+const activeTab = ref<ProviderTab>(pickDefaultTab());
+
+const providerTabs = computed<Array<{ value: ProviderTab; label: string; dot: ProviderDot }>>(() => {
+  const webdavDot: ProviderDot = sync.config.url
+    ? (sync.error || connectionErrorLabel.value ? 'error' : 'connected')
+    : 'idle';
+  const tabs: Array<{ value: ProviderTab; label: string; dot: ProviderDot }> = [
+    { value: 'webdav', label: 'WebDAV', dot: webdavDot }
+  ];
+  if (gdrive.supported) {
+    const dot: ProviderDot = gdrive.authorized
+      ? (gdrive.tokenInvalid || gdrive.connectionState === 'error' ? 'error' : 'connected')
+      : 'idle';
+    tabs.push({ value: 'gdrive', label: 'Google Drive', dot });
+  }
+  if (onedrive.supported) {
+    const dot: ProviderDot = onedrive.authorized
+      ? (onedrive.tokenInvalid || onedrive.connectionState === 'error' ? 'error' : 'connected')
+      : 'idle';
+    tabs.push({ value: 'onedrive', label: 'OneDrive', dot });
+  }
+  return tabs;
+});
+
+function selectProviderTab(value: string | number) {
+  const next = String(value) as ProviderTab;
+  if (providerTabs.value.some(tab => tab.value === next)) {
+    userPickedTab.value = true;
+    activeTab.value = next;
+  }
+}
+
+watch(providerTabs, tabs => {
+  if (!tabs.some(tab => tab.value === activeTab.value)) {
+    activeTab.value = tabs[0]?.value ?? 'webdav';
+  }
+});
+
+watch(() => gdrive.authorized, active => {
+  gdriveActive.value = active;
+});
+
+watch(() => onedrive.authorized, active => {
+  onedriveActive.value = active;
+});
+
+onMounted(async () => {
+  await Promise.allSettled([
+    gdrive.supported ? gdrive.initialize() : Promise.resolve(),
+    onedrive.supported ? onedrive.initialize() : Promise.resolve()
+  ]);
+  if (!userPickedTab.value) {
+    activeTab.value = pickDefaultTab();
+  }
+  if (sync.config.url || gdrive.authorized || onedrive.authorized) {
+    void refreshRemoteCacheUsage();
+  }
+});
 const editingExistingConnection = ref(false);
 const connectionResult = shallowRef<true | WebDavError | null>(null);
 const checkingConnection = ref(false);
@@ -717,6 +839,33 @@ async function disconnect() {
 </script>
 
 <style scoped>
+.provider-tabs-shell {
+  position: relative;
+  margin-bottom: var(--settings-detail-group-gap, 24px);
+}
+.provider-tab-dots {
+  position: absolute;
+  inset: 3px;
+  display: grid;
+  grid-template-columns: repeat(var(--provider-tab-count, 3), minmax(0, 1fr));
+  pointer-events: none;
+  z-index: 3;
+}
+.provider-tab-dot-slot {
+  position: relative;
+}
+.provider-tab-dot {
+  position: absolute;
+  top: 7px;
+  inset-inline-end: 10px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--md-primary);
+}
+.provider-tab-dot.is-error {
+  background: var(--md-error);
+}
 .connection-card { display: flex; align-items: center; gap: 16px; padding: var(--settings-detail-card-padding-y, 16px) var(--settings-detail-card-padding-x, 18px); }
 .connection-card > .md3-icon { width: 24px; height: 24px; font-size: 24px; color: var(--md-on-surface-variant); }
 .connection-copy { display: grid; gap: 4px; flex: 1; min-width: 0; }

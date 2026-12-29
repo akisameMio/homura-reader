@@ -755,10 +755,12 @@ const sourcePillLabel = computed(() => {
   const provider = remoteBookProviderFromId(item.id);
   if (item.offlineCached) {
     if (provider === 'gdrive') return t('已离线 · Google Drive');
+    if (provider === 'onedrive') return t('已离线 · OneDrive');
     if (provider === 'webdav') return t('已离线 · WebDAV');
     return t('已离线');
   }
   if (provider === 'gdrive') return t('云端卷 · Google Drive');
+  if (provider === 'onedrive') return t('云端卷 · OneDrive');
   if (provider === 'webdav') return t('云端卷 · WebDAV');
   return t('云端卷');
 });

@@ -1145,6 +1145,7 @@ import {
 import { useUpdateStore } from '../stores/updates.ts';
 import { useSyncStore } from '../stores/sync.ts';
 import { useGDriveStore } from '../stores/gdrive.ts';
+import { useOneDriveStore } from '../stores/onedrive.ts';
 import { useStatsStore } from '../stores/stats.ts';
 import { useViewport } from '../composables/useViewport.ts';
 import { buildSettingsSurroundClip, createSettingsTransition, measureSettingsTransition, scalePredictiveBackProgress, settingsSelectBackKey } from '../composables/useSettingsTransition.ts';
@@ -1185,6 +1186,7 @@ const { background: homeBackground } = useBackground(() => theme.homeBackground,
 const updates = useUpdateStore();
 const sync = useSyncStore();
 const gdrive = useGDriveStore();
+const onedrive = useOneDriveStore();
 const statsStore = useStatsStore();
 const runtimeLogs = useRuntimeLogStore();
 const statsDaysCount = computed(() => new Set([
@@ -1427,17 +1429,29 @@ const ttsCardSummary = computed(() => {
   return `${providerName} · ${rate}×`;
 });
 const activeSyncPendingCount = computed(() => {
+  if (onedrive.authorized && onedrive.syncEnabled) return onedrive.pendingCount;
   if (gdrive.authorized && gdrive.syncEnabled) return gdrive.pendingCount;
   if (sync.config.url && sync.enabled) return sync.pendingCount;
   return 0;
 });
-const syncCardConnected = computed(() => Boolean((sync.config.url && sync.enabled) || (gdrive.authorized && !gdrive.tokenInvalid)));
+const syncCardConnected = computed(() => Boolean(
+  (sync.config.url && sync.enabled)
+  || (gdrive.authorized && !gdrive.tokenInvalid)
+  || (onedrive.authorized && !onedrive.tokenInvalid)
+));
 const syncStatusBadge = computed(() => {
   const hasWebDav = Boolean(sync.config.url);
   const hasGDrive = Boolean(gdrive.authorized);
-  if (!hasWebDav && !hasGDrive) return t('暂无信息');
-  if (gdrive.tokenInvalid && !(hasWebDav && sync.enabled)) return t('授权已失效');
-  if (gdrive.authorized && gdrive.syncEnabled && gdrive.needsAppdataReauth && !(hasWebDav && sync.enabled)) {
+  const hasOneDrive = Boolean(onedrive.authorized);
+  if (!hasWebDav && !hasGDrive && !hasOneDrive) return t('暂无信息');
+  const anyOtherSyncHealthy = (hasWebDav && sync.enabled)
+    || (hasGDrive && gdrive.syncEnabled && !gdrive.tokenInvalid && !gdrive.needsAppdataReauth)
+    || (hasOneDrive && onedrive.syncEnabled && !onedrive.tokenInvalid && !onedrive.needsAppFolderReauth);
+  if (((hasGDrive && gdrive.tokenInvalid) || (hasOneDrive && onedrive.tokenInvalid)) && !syncCardConnected.value) {
+    return t('授权已失效');
+  }
+  if (((hasGDrive && gdrive.syncEnabled && gdrive.needsAppdataReauth)
+    || (hasOneDrive && onedrive.syncEnabled && onedrive.needsAppFolderReauth)) && !anyOtherSyncHealthy) {
     return t('待重新授权');
   }
   if (syncCardConnected.value) return t('已连接');
@@ -1446,7 +1460,7 @@ const syncStatusBadge = computed(() => {
 const hasSyncPending = computed(() => activeSyncPendingCount.value > 0);
 const syncCardNote = computed(() => {
   if (hasSyncPending.value) return t('待同步 {0} 项', { 0: activeSyncPendingCount.value });
-  return t('连接 WebDAV 或 Google Drive，在线阅读云端书籍或同步元数据。');
+  return t('连接 WebDAV、Google Drive 或 OneDrive，在线阅读云端书籍或同步元数据。');
 });
 const storageNativeText = computed(() =>
   diskStats.value ? formatBytes(diskStats.value.appBytes) : '0 B'

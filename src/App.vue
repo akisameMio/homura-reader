@@ -319,6 +319,7 @@ import { bookReadingStatus, bookShelfCategory, shelfFormatFilters } from './serv
 import { installProgressFlushHooks } from './services/progress.ts';
 import { useSyncStore } from './stores/sync.ts';
 import { useGDriveStore } from './stores/gdrive.ts';
+import { useOneDriveStore } from './stores/onedrive.ts';
 import { useImporter } from './composables/useImporter.ts';
 import { useDuplicateImport } from './composables/useDuplicateImport.ts';
 import { useShelfDialogs } from './composables/useShelfDialogs.ts';
@@ -1619,6 +1620,7 @@ onMounted(async () => {
   scheduleStartupUpdateCheck();
   void useSyncStore().initialize().catch(() => {});
   void useGDriveStore().initialize().catch(() => {});
+  void useOneDriveStore().initialize().catch(() => {});
 });
 
 onBeforeUnmount(() => {

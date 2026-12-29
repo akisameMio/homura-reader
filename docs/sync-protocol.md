@@ -154,9 +154,24 @@ EPUB、CBZ、ZIP、PDF 及 TXT / Markdown 使用 Range 响应中的强 ETag 或�
   - **并发创建去重与冲突检测**：读取按 `createdTime asc` 返回全部同名副本，前端使用 `mergeSyncDocuments` CRDT 确定性合并，保留最旧文件为规范 ID，写入时先核对 `headRevisionId` / `version` 与 `trashed`（不一致返回 `GDRIVE_SYNC_CONFLICT` 触发重读合并），规范写入成功后尽力清理多余重复副本 ID。
   - **双同步后端互斥**：同一时刻仅启用一个元数据同步后端（WebDAV 或 Google Drive）。开启其中一个时会自动暂停另一个（保留其服务器地址、凭据与已入架远程书目不受影响），并通过 `navigator.locks('homura-metadata-sync')` 协调多标签页。
 
+## OneDrive 远程书籍与元数据同步
+
+原生桌面端与 Android 端额外支持接入全球版 Microsoft OneDrive（纯 Web 端与 21Vianet 世纪互联暂不接入），与 WebDAV、Google Drive 书架条目**同时并存**、互不覆盖。
+
+- **两步最小权限授权（PKCE 公共客户端）**：仅支持 Microsoft Entra ID 公共客户端 + `127.0.0.1:<随机端口>/callback` 回环 + PKCE S256（无 `client_secret`，无服务账号，无本地 HTML 向导页）；Android 端通过系统浏览器授权并由 `com.homura.reader://oauth-done` 拉回前台。内置公共 Client ID 通过 `HOMURA_ONEDRIVE_CLIENT_ID` 环境变量或已 gitignore 的 `.homura-onedrive.json` 在 `src-tauri/build.rs` 编译期注入，未配置时也支持用户在「高级：自定义 Client ID」中自填 UUID。
+  1. **首次只读登录**：请求 `https://login.microsoftonline.com/common/oauth2/v2.0/...`，仅申请 `Files.Read User.Read offline_access` 权限，支持浏览并在线阅读「我的文件」与「与我共享」。
+  2. **按需增量升级（仅个人版）**：个人版账号启用进度与合集同步时，引导补充授权并跳转 `https://login.microsoftonline.com/consumers/oauth2/v2.0/...`（附带 `login_hint`），申请 `Files.Read Files.ReadWrite.AppFolder User.Read offline_access`，读写账号隔离的 `approot` 应用空间而不申请全盘写权限。
+- **`driveType` 区分与工作/学校账号边界**：登录后通过 `/me/drive` 识别 `driveType`（`personal` / `business` 等）。工作或学校（`business`）账号不支持独立 `approot` 应用空间，界面会禁用「进度与合集同步」并引导改用个人版 OneDrive、Google Drive 或 WebDAV，后端同步接口也会直接拒绝（`ONEDRIVE_BUSINESS_APPDATA_UNSUPPORTED`）。
+- **凭据、头像与 `@microsoft.graph.downloadUrl` 安全边界**：Refresh Token 仅保存于应用私有文件 `homura-onedrive-credentials.json`（Unix `0o600` 原子写，拒绝前端 `fs:scope` 直接读写），Access Token 仅驻留内存并提前 60 秒刷新。头像通过 `/me/photo/$value` 拉取并校验为非 SVG 图片（`<= 256 KiB`），以 `data:` URI 私有缓存至 `homura-onedrive-avatar.json`（同样拒绝前端 `fs:scope` 读写，解绑/换客户端清理）。远程读取与分片下载严格保持 `reqwest::redirect::Policy::none()`，绝不向预签名 `@microsoft.graph.downloadUrl` 发送 Microsoft Graph `Authorization` 请求头；下载 URL 须为 HTTPS、无 userinfo 且命中微软官方域名后缀白名单（`.1drv.com`、`.sharepoint.com`、`.sharepoint-df.com`、`.storage.live.com`、`.live.com`、`.microsoftpersonalcontent.com`、`.svc.ms`、`.onedrive.com`），按 `(driveId, itemId)` 在内存缓存 40 分钟，遇 `401`/`403`/`410` 时清缓存并刷新一次元数据后重试；严格要求 `HTTP 206 Partial Content` 与有效 `Content-Range`（拒绝 `200` 整包），单次请求上限 8 MiB、超时 30 秒，对 `429`/`503` 执行有限退避重试。
+- **双空间浏览、书目身份与共享缓存**：书籍引用使用 `kind: 'onedrive'`，以 `['onedrive', accountId, driveId, itemId]` 计算稳定的 `onedrive_<sha256>` ID；目录浏览器使用 `encodeOneDriveBrowserKey` / `parseOneDriveBrowserKey` 携带 `driveId` 以兼容跨盘共享文件夹，提供「我的文件（`root`）」「与我共享（`shared`）」双空间及防抖远端搜索。分块缓存共用 `homura_remote_cache`（使用 `onedrive_` 前缀，解绑时仅清理该前缀），保留书架条目与阅读进度。
+- **OneDrive 元数据同步（`approot`）与三端互斥**：
+  - 将 `homura-sync-v1.json` 读写于账号隔离的 `/me/drive/special/approot:/homura-sync-v1.json`（单文件上限 8 MiB），使用独立 `onedrive:<accountId>` 本地工作状态。读取时先获取元数据与 `eTag` / `@microsoft.graph.downloadUrl`（`404` 视作首次同步），写入使用 `If-Match: <etag>` 或 `If-None-Match: *`，遇 `409`/`412` 返回 `ONEDRIVE_SYNC_CONFLICT` 触发重读合并。
+  - **同步键兼容范围**：为保证旧版客户端完全兼容，三端键范围分层控制——WebDAV 仅同步 `sha256:`（本地文件）；Google Drive 同步 `sha256:` + `gdrive:`；OneDrive 同步 `sha256:` + `onedrive:` + `gdrive:`（同时覆盖本地、OneDrive 与 Google Drive 云端书）。
+  - **三端互斥**：同一时刻仅允许启用一个元数据同步后端（WebDAV / Google Drive / OneDrive）；开启任一后端会自动暂停另外两个（保留其配置、凭据与已入架书目），并继续通过 `navigator.locks('homura-metadata-sync')` 协调多标签页。
+
 ## 云端书籍一键离线下载与释放本地副本
 
-WebDAV 与 Google Drive 云端书架条目均支持在书本详情页或批量操作栏一键「离线下载」或「移除本地副本」：
+WebDAV、Google Drive 与 OneDrive 云端书架条目均支持在书本详情页或批量操作栏一键「离线下载」或「移除本地副本」：
 
 - **下载与限额**：按 2 MiB 分片顺序下载（支持实时进度与取消，取消或失败自动清理残留文件），单书上限桌面端 `2 GiB`、Android 端 `512 MiB`。原生端写入 AppData `offline/`（`offlineNativePath`），纯 Web 端写入 OPFS `offline/`（`offlineOpfsPath`），保留原云端书籍 ID、进度、收藏与合集归属。
 - **严格离线打开**：存在 `offlineNativePath` 或 `offlineOpfsPath` 时，打开书籍直接走本地文件管线（**零网络请求**，即使 WebDAV 未连接或 Google Drive 授权失效也可正常阅读）。若本地副本意外丢失或损坏，直接报错提示移除后重下，不静默回退联网。

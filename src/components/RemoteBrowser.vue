@@ -766,6 +766,23 @@ async function addEntries(targets: RemoteBrowserEntry[]) {
         { organizeByFolder: props.organizeFolders }
       );
       added = result.added;
+    } else if (activeAdapter.provider === 'onedrive') {
+      const sample = placeholders[0]?.source as {
+        accountId?: string;
+        rootFolderId?: string;
+        rootFolderDriveId?: string | null;
+      } | undefined;
+      const result = await shelf.addOneDriveBooks(
+        placeholders,
+        sample?.accountId || '',
+        sample?.rootFolderId || 'root',
+        () => generation === token,
+        {
+          rootFolderDriveId: sample?.rootFolderDriveId ?? null,
+          organizeByFolder: props.organizeFolders
+        }
+      );
+      added = result.added;
     } else {
       const sample = placeholders[0]?.source as { root?: string; username?: string } | undefined;
       const result = await shelf.addRemoteBooks(
