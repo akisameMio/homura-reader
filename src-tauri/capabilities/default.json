@@ -37,6 +37,13 @@
         "$APPDATA/.homura-gdrive-credentials.json.tmp",
         "$APPDATA/homura-gdrive-avatar.json",
         "$APPDATA/.homura-gdrive-avatar.json.tmp",
+        "$APPDATA/homura-tts-credentials.json",
+        "$APPDATA/.homura-tts-credentials.json.tmp",
+        "$APPDATA/homura-local-tts",
+        "$APPDATA/homura-local-tts/**",
+        "$APPDATA/homura-tts-cache",
+        "$APPDATA/homura-tts-cache/**",
+        "$APPDATA/homura-window-state.json",
         "$APPDATA/homura-metadata",
         "$APPDATA/homura-metadata/**"
       ]

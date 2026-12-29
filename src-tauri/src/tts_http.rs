@@ -169,6 +169,9 @@ fn is_allowed_redirect(prev: &Url, next: &Url) -> bool {
     if !matches!(next.scheme(), "http" | "https") {
         return false;
     }
+    if !next.username().is_empty() || next.password().is_some() {
+        return false;
+    }
     if prev.host_str() != next.host_str() {
         return false;
     }
@@ -191,7 +194,7 @@ fn build_client(
             if attempt.previous().len() >= MAX_REDIRECTS {
                 return attempt.error("TTS 重定向次数超过上限");
             }
-            if let Some(prev) = attempt.previous().first() {
+            if let Some(prev) = attempt.previous().last() {
                 if !is_allowed_redirect(prev, attempt.url()) {
                     return attempt.error("TTS 拒绝跨源或降级重定向以保护接口凭据");
                 }
@@ -284,7 +287,7 @@ async fn synthesize(
         } else if err.is_connect() {
             "TTS 无法连接到服务地址".to_string()
         } else {
-            format!("TTS 网络请求失败: {err}")
+            format!("TTS 网络请求失败: {}", err.without_url())
         }
     })?;
 
@@ -316,7 +319,7 @@ async fn synthesize(
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|err| format!("TTS 响应读取失败: {err}"))?
+        .map_err(|err| format!("TTS 响应读取失败: {}", err.without_url()))?
     {
         if bytes.len().saturating_add(chunk.len()) > MAX_AUDIO_BYTES {
             return Err("TTS 响应音频超过 20 MiB 上限".into());
@@ -559,6 +562,14 @@ mod tests {
         assert!(is_private_lan_host(
             &Url::parse("http://169.254.1.2:8080/").unwrap()
         ));
+
+        // 重定向策略应拒绝降级与带内嵌凭据目标
+        let http_url = Url::parse("http://tts.example.com/v1").unwrap();
+        let https_url = Url::parse("https://tts.example.com/v1").unwrap();
+        let creds_url = Url::parse("https://user:pass@tts.example.com/v1").unwrap();
+        assert!(is_allowed_redirect(&http_url, &https_url));
+        assert!(!is_allowed_redirect(&https_url, &http_url));
+        assert!(!is_allowed_redirect(&https_url, &creds_url));
         assert!(!is_private_lan_host(
             &Url::parse("http://127.0.0.1:8080/").unwrap()
         ));

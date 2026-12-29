@@ -139,15 +139,35 @@ test('SVG 反斜杠 CSS 转义、HTML 集成点 <title>、高危标签、反斜�
   assert.ok(!selfUse.includes('href="#loop"'), '自引用 <use> 应被移除');
 });
 
-test('Tauri fs:scope 明确拒绝前端直接读写原生 WebDAV 与 Google Drive 凭据文件', () => {
+test('Tauri fs:scope 明确拒绝前端直接读写原生 WebDAV、Google Drive、TTS 凭据及本地可执行运行时目录', () => {
   const cap = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/default.json', import.meta.url), 'utf8'));
   const scopeDeny = cap.permissions.find(item => typeof item === 'object' && item?.identifier === 'fs:scope');
-  assert.ok(scopeDeny?.deny?.includes('$APPDATA/homura-webdav-credentials.json'));
-  assert.ok(scopeDeny?.deny?.includes('$APPDATA/.homura-webdav-credentials.json.tmp'));
-  assert.ok(scopeDeny?.deny?.includes('$APPDATA/homura-gdrive-credentials.json'));
-  assert.ok(scopeDeny?.deny?.includes('$APPDATA/.homura-gdrive-credentials.json.tmp'));
-  assert.ok(scopeDeny?.deny?.includes('$APPDATA/homura-gdrive-avatar.json'));
-  assert.ok(scopeDeny?.deny?.includes('$APPDATA/.homura-gdrive-avatar.json.tmp'));
+  for (const required of [
+    '$APPDATA/homura-webdav-credentials.json',
+    '$APPDATA/.homura-webdav-credentials.json.tmp',
+    '$APPDATA/homura-gdrive-credentials.json',
+    '$APPDATA/.homura-gdrive-credentials.json.tmp',
+    '$APPDATA/homura-gdrive-avatar.json',
+    '$APPDATA/.homura-gdrive-avatar.json.tmp',
+    '$APPDATA/homura-tts-credentials.json',
+    '$APPDATA/.homura-tts-credentials.json.tmp',
+    '$APPDATA/homura-local-tts',
+    '$APPDATA/homura-local-tts/**',
+    '$APPDATA/homura-tts-cache',
+    '$APPDATA/homura-tts-cache/**',
+    '$APPDATA/homura-window-state.json'
+  ]) {
+    assert.ok(scopeDeny?.deny?.includes(required), `fs:scope deny 缺少 ${required}`);
+  }
+});
+
+test('运行日志自动脱敏 TTS API Key 请求头、火山分号 Bearer 与查询参数密钥', () => {
+  const raw = 'POST https://generativelanguage.googleapis.com/v1/tts?key=AIzaSecret123 x-goog-api-key: AIzaHeader456 xi-api-key: el_secret789 Authorization: Bearer;volc_tok_999 {"apiKey":"sk-abc123","accessToken":"at-xyz"}';
+  const cleaned = redactSensitiveText(raw);
+  for (const secret of ['AIzaSecret123', 'AIzaHeader456', 'el_secret789', 'volc_tok_999', 'sk-abc123', 'at-xyz']) {
+    assert.ok(!cleaned.includes(secret), `脱敏结果不应残留密钥 ${secret}: ${cleaned}`);
+  }
+  assert.ok(cleaned.includes('[REDACTED]'));
 });
 
 test('stripHtmlTags 彻底剥离嵌套与未闭合 HTML 标签且不残留尖括号', () => {
