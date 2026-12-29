@@ -12,7 +12,13 @@ const {
   remoteBookProviderFromId,
   isRemoteBookId
 } = await import('../src/services/remoteBookSource.ts');
-const { GDriveBooksClient, gdriveCacheVersion } = await import('../src/services/gdriveBooks.ts');
+const {
+  GDriveBooksClient,
+  gdriveCacheVersion,
+  gdriveErrorFromNative,
+  startGDriveGuide,
+  stopGDriveGuide
+} = await import('../src/services/gdriveBooks.ts');
 const { createRemoteRangeCache, remoteRangeCache } = await import('../src/services/remoteRangeCache.ts');
 const {
   scanGDriveLibraryEntries,
@@ -224,4 +230,41 @@ test('服务账号模式支持 shared 默认根目录、以 client_email 生成�
   const scan = await scanGDriveLibraryEntries(client, 'shared');
   assert.equal(scan.entries.length, 1);
   assert.equal(scan.entries[0].folderPath, '/Books');
+});
+
+test('startGDriveGuide / stopGDriveGuide 正确派发命令并映射绑定失败错误码', async () => {
+  const prevTauri = globalThis.window?.__TAURI__;
+  const calls = [];
+  globalThis.window = {
+    ...(globalThis.window || {}),
+    __TAURI__: {
+      core: {
+        async invoke(cmd, args) {
+          calls.push({ cmd, args });
+          if (cmd === 'gdrive_start_guide') {
+            return { guideUrl: 'http://127.0.0.1:43210/guide', sessionId: 7 };
+          }
+          return undefined;
+        },
+        convertFileSrc: p => p
+      }
+    }
+  };
+  try {
+    const theme = { locale: 'zh-CN', mode: 'dark', primary: '#6C4AB2' };
+    const started = await startGDriveGuide(theme);
+    assert.deepEqual(started, { guideUrl: 'http://127.0.0.1:43210/guide', sessionId: 7 });
+    await stopGDriveGuide();
+    assert.deepEqual(calls, [
+      { cmd: 'gdrive_start_guide', args: { theme } },
+      { cmd: 'gdrive_stop_guide', args: {} }
+    ]);
+    const err = gdriveErrorFromNative(new Error('GDRIVE_GUIDE_BIND_FAILED: 无法启动本地向导服务'));
+    assert.equal(err.code, 'NETWORK');
+  } finally {
+    if (globalThis.window) {
+      if (prevTauri === undefined) delete globalThis.window.__TAURI__;
+      else globalThis.window.__TAURI__ = prevTauri;
+    }
+  }
 });

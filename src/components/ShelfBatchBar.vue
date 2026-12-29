@@ -43,10 +43,13 @@ const props = defineProps({
   moveDisabled: { type: Boolean, default: false },
   deleteLabel: { type: String, required: true },
   deleteDisabled: { type: Boolean, default: false },
-  dangerDelete: { type: Boolean, default: false }
+  dangerDelete: { type: Boolean, default: false },
+  showOfflineDownload: { type: Boolean, default: false },
+  showOfflineRemove: { type: Boolean, default: false },
+  offlineDisabled: { type: Boolean, default: false }
 });
 
-const emit = defineEmits(['select-all', 'move', 'delete', 'cancel']);
+const emit = defineEmits(['offline-download', 'offline-remove', 'select-all', 'move', 'delete', 'cancel']);
 const countMessage = computed(() => props.includesCollections ? '已选 {0} 项' : '已选 {0} 本');
 const countParts = computed(() => t(countMessage.value).split('{0}'));
 const countText = shallowRef<HTMLElement | null>(null);
@@ -78,17 +81,32 @@ watch(() => props.count, async (count, previous, onCleanup) => {
   ], timing);
 });
 
-const actions = computed(() => [
-  { event: 'move', label: props.moveLabel, icon: 'folder_open', disabled: props.moveDisabled },
-  { event: 'delete', label: props.deleteLabel, icon: props.dangerDelete ? 'delete' : 'star', disabled: props.deleteDisabled },
-  {
-    event: 'select-all',
-    label: t(props.allSelected ? '取消全选' : '全选'),
-    icon: props.allSelected ? 'remove' : 'check_circle',
-    disabled: props.selectAllDisabled
-  },
-  { event: 'cancel', label: t('取消多选'), icon: 'close', disabled: false }
-] as const);
+const actions = computed(() => {
+  const list: Array<{
+    event: 'offline-download' | 'offline-remove' | 'move' | 'delete' | 'select-all' | 'cancel';
+    label: string;
+    icon: string;
+    disabled: boolean;
+  }> = [];
+  if (props.showOfflineDownload) {
+    list.push({ event: 'offline-download', label: t('离线下载'), icon: 'download', disabled: props.offlineDisabled });
+  }
+  if (props.showOfflineRemove) {
+    list.push({ event: 'offline-remove', label: t('移除本地副本'), icon: 'cloud', disabled: props.offlineDisabled });
+  }
+  list.push(
+    { event: 'move', label: props.moveLabel, icon: 'folder_open', disabled: props.moveDisabled },
+    { event: 'delete', label: props.deleteLabel, icon: props.dangerDelete ? 'delete' : 'star', disabled: props.deleteDisabled },
+    {
+      event: 'select-all',
+      label: t(props.allSelected ? '取消全选' : '全选'),
+      icon: props.allSelected ? 'remove' : 'check_circle',
+      disabled: props.selectAllDisabled
+    },
+    { event: 'cancel', label: t('取消多选'), icon: 'close', disabled: false }
+  );
+  return list;
+});
 </script>
 
 <style scoped>

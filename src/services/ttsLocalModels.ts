@@ -145,7 +145,7 @@ export const LOCAL_TTS_MODEL_CATALOG: readonly LocalTtsModelMeta[] = Object.free
     shortLabel: 'v1.1 中英',
     sub: '103 音色 · 中英混读顺滑',
     tags: ['中文', 'English', 'INT8'],
-    approxBytes: 132 * 1024 * 1024,
+    approxBytes: 147_082_503,
     defaultVoice: '3',
     voices: KOKORO_ZH_V1_1_VOICES
   },
@@ -158,7 +158,7 @@ export const LOCAL_TTS_MODEL_CATALOG: readonly LocalTtsModelMeta[] = Object.free
     shortLabel: 'v1.0 多语',
     sub: '53 音色 · 日语 / 中文 / 英语',
     tags: ['日本語', '中文', 'INT8'],
-    approxBytes: 128 * 1024 * 1024,
+    approxBytes: 132_371_493,
     defaultVoice: '37',
     voices: KOKORO_MULTI_V1_0_VOICES
   },

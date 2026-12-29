@@ -745,13 +745,12 @@ export async function readStoredBook(
 ): Promise<Book | null> {
   const book: Book = { ...metadata };
   requestBookCover(metadata);
-  let source: BookSource | null = null;
   let sourceError: unknown = null;
-  try {
-    source = (await HomuraStore.getSource(book.id)) as BookSource | null;
-  } catch (err) {
+  const sourceRaw = await HomuraStore.getSource(book.id).catch((err) => {
     sourceError = err;
-  }
+    return null;
+  });
+  let source = sourceRaw as BookSource | null;
   if (sourceError) {
     console.error('[HOMURA] 读取本地存档失败', sourceError);
     return null;
@@ -781,44 +780,81 @@ export async function readStoredBook(
     }
   }
 
+  let offlineRemoteMeta: { offlineSize?: number } | null = null;
+  const offlineMissingMessage = '离线副本文件已丢失或损坏，请移除本地副本后重新下载';
+  const failOfflineOrNull = () => {
+    if (offlineRemoteMeta && !signal?.aborted) throw new Error(offlineMissingMessage);
+    return null;
+  };
+  const makeOfflineLocalSource = (remote: BookSource): { localSource: BookSource; meta: { offlineSize?: number } } => {
+    const offlineSize = typeof remote.offlineSize === 'number' && Number.isSafeInteger(remote.offlineSize) && remote.offlineSize >= 0
+      ? remote.offlineSize
+      : (typeof remote.size === 'number' && Number.isSafeInteger(remote.size) && remote.size >= 0 ? remote.size : undefined);
+    if (!remote.offlineNativePath && !remote.offlineOpfsPath) {
+      throw new Error(offlineMissingMessage);
+    }
+    return {
+      meta: { offlineSize },
+      localSource: {
+        kind: 'file',
+        name: remote.name,
+        ...(offlineSize !== undefined ? { size: offlineSize } : {}),
+        ...(remote.offlineNativePath ? { nativePath: remote.offlineNativePath } : {}),
+        ...(remote.offlineOpfsPath ? { opfsPath: remote.offlineOpfsPath } : {})
+      }
+    };
+  };
+
   if (source.kind === 'webdav') {
     const remote = normalizeRemoteBookSource(source);
-    const config = await resolveRemoteBookConfig(remote);
-    const { openRemoteBook } = await import('./remoteBooks.ts');
-    if (signal?.aborted) return null;
-    const parsed = await openRemoteBook(new WebDavBooksClient(config), {
-      href: remote.href, name: remote.name, directory: false, size: remote.size ?? null, etag: null
-    }, remote.username, onReadError, signal);
-    if (parsed.id !== book.id) {
-      await releaseReadingResources(parsed);
-      throw new Error('云端书籍引用无效');
+    if (source.offlineNativePath || source.offlineOpfsPath) {
+      // 存在离线副本时严格走本地读取，绝不因网络断开或会话失效而静默回退远端。
+      const offline = makeOfflineLocalSource(remote);
+      offlineRemoteMeta = offline.meta;
+      source = offline.localSource;
+    } else {
+      const config = await resolveRemoteBookConfig(remote);
+      const { openRemoteBook } = await import('./remoteBooks.ts');
+      if (signal?.aborted) return null;
+      const parsed = await openRemoteBook(new WebDavBooksClient(config), {
+        href: remote.href, name: remote.name, directory: false, size: remote.size ?? null, etag: null
+      }, remote.username, onReadError, signal);
+      if (parsed.id !== book.id) {
+        await releaseReadingResources(parsed);
+        throw new Error('云端书籍引用无效');
+      }
+      Object.assign(book, parsed, {
+        cover: book.cover, coverBlob: book.coverBlob, customCoverBlob: book.customCoverBlob,
+        favorite: book.favorite, remote: true, remoteShelf: true, restored: false
+      });
+      releaseParsedCover(parsed);
+      return book;
     }
-    Object.assign(book, parsed, {
-      cover: book.cover, coverBlob: book.coverBlob, customCoverBlob: book.customCoverBlob,
-      favorite: book.favorite, remote: true, remoteShelf: true, restored: false
-    });
-    releaseParsedCover(parsed);
-    return book;
-  }
-
-  if (source.kind === 'gdrive') {
+  } else if (source.kind === 'gdrive') {
     const remote = normalizeGDriveBookSource(source);
-    const { accountSub } = await resolveGDriveAccount(remote);
-    const { openGDriveBook } = await import('./remoteBooks.ts');
-    if (signal?.aborted) return null;
-    const parsed = await openGDriveBook(new GDriveBooksClient(), {
-      id: remote.fileId, name: remote.name, directory: false, size: remote.size ?? null
-    }, accountSub, onReadError, signal);
-    if (parsed.id !== book.id) {
-      await releaseReadingResources(parsed);
-      throw new Error('云端书籍引用无效');
+    if (source.offlineNativePath || source.offlineOpfsPath) {
+      // 存在离线副本时严格走本地读取，绝不因授权过期或断网而发起网络请求。
+      const offline = makeOfflineLocalSource(remote);
+      offlineRemoteMeta = offline.meta;
+      source = offline.localSource;
+    } else {
+      const { accountSub } = await resolveGDriveAccount(remote);
+      const { openGDriveBook } = await import('./remoteBooks.ts');
+      if (signal?.aborted) return null;
+      const parsed = await openGDriveBook(new GDriveBooksClient(), {
+        id: remote.fileId, name: remote.name, directory: false, size: remote.size ?? null
+      }, accountSub, onReadError, signal);
+      if (parsed.id !== book.id) {
+        await releaseReadingResources(parsed);
+        throw new Error('云端书籍引用无效');
+      }
+      Object.assign(book, parsed, {
+        cover: book.cover, coverBlob: book.coverBlob, customCoverBlob: book.customCoverBlob,
+        favorite: book.favorite, remote: true, remoteShelf: true, restored: false
+      });
+      releaseParsedCover(parsed);
+      return book;
     }
-    Object.assign(book, parsed, {
-      cover: book.cover, coverBlob: book.coverBlob, customCoverBlob: book.customCoverBlob,
-      favorite: book.favorite, remote: true, remoteShelf: true, restored: false
-    });
-    releaseParsedCover(parsed);
-    return book;
   }
 
   let parsed: Book | null = null;
@@ -874,7 +910,7 @@ export async function readStoredBook(
         if (signal?.aborted) return null;
         if (!shouldFallbackNativeArchive(err)) {
           console.warn('[HOMURA] 原生 PDF 被安全或限额规则拒绝，不再回退', err);
-          return null;
+          return failOfflineOrNull();
         }
         console.warn('[HOMURA] 原生 PDF 打开失败，回退 pdf.js 解析', err);
       }
@@ -941,7 +977,7 @@ export async function readStoredBook(
             await closeNativeArchive(book.nativeArchiveId || book.id).catch(() => {});
             if (!shouldFallbackNativeArchive(err)) {
               console.warn('[HOMURA] 漫画页清单对应的原生会话被安全或限额规则拒绝', err);
-              return null;
+              return failOfflineOrNull();
             }
             console.warn('[HOMURA] 漫画页清单原生会话不可用，回退完整存档读取', err);
           }
@@ -955,7 +991,7 @@ export async function readStoredBook(
           } catch (err) {
             if (!shouldFallbackNativeArchive(err)) {
               console.warn('[HOMURA] 原生 EPUB 被安全或限额规则拒绝，不再回退', err);
-              return null;
+              return failOfflineOrNull();
             }
             console.warn('[HOMURA] 原生 EPUB 恢复失败，回退完整存档读取', err);
           }
@@ -980,7 +1016,7 @@ export async function readStoredBook(
             await closeNativeArchive(book.nativeArchiveId || book.id).catch(() => {});
             if (!shouldFallbackNativeArchive(err)) {
               console.warn('[HOMURA] CBZ 页清单对应的原生会话被安全或限额规则拒绝', err);
-              return null;
+              return failOfflineOrNull();
             }
             console.warn('[HOMURA] CBZ 页清单原生会话不可用，回退完整解析', err);
           }
@@ -994,7 +1030,7 @@ export async function readStoredBook(
           } catch (err) {
             if (!shouldFallbackNativeArchive(err)) {
               console.warn('[HOMURA] 原生压缩包被安全或限额规则拒绝，不再回退', err);
-              return null;
+              return failOfflineOrNull();
             }
             console.warn('[HOMURA] 原生压缩包恢复失败，回退完整存档读取', err);
           }
@@ -1020,7 +1056,7 @@ export async function readStoredBook(
       } catch (err) {
         if (!shouldFallbackNativeArchive(err)) {
           console.warn('[HOMURA] 原生 CHM 被安全或限额规则拒绝，不再回退', err);
-          return null;
+          return failOfflineOrNull();
         }
         console.warn('[HOMURA] 原生 CHM 恢复失败', err);
       }
@@ -1047,7 +1083,7 @@ export async function readStoredBook(
         if (signal?.aborted) return null;
         if ((source.size || 0) > 128 * 1024 * 1024) {
           console.warn('[HOMURA] 大型原生 PDF 分块打开失败，跳过整本回退', book.id, err);
-          return null;
+          return failOfflineOrNull();
         }
         console.warn('[HOMURA] 原生 PDF 分块打开失败，回退完整存档读取', err);
       }
@@ -1066,7 +1102,7 @@ export async function readStoredBook(
       } catch (err) {
         if ((source.size || 0) > 128 * 1024 * 1024) {
           console.warn('[HOMURA] 大型原生 MOBI 分块打开失败，跳过整本回退', book.id, err);
-          return null;
+          return failOfflineOrNull();
         }
         console.warn('[HOMURA] 原生 MOBI 分块打开失败，回退完整存档读取', err);
       }
@@ -1078,7 +1114,7 @@ export async function readStoredBook(
         const sizeError = archiveFallbackSizeError(source.size || 0, !!source.nativePath);
         if (sizeError) {
           console.warn('[HOMURA] 大型压缩包需要原生通道，跳过整包回退', book.id, sizeError.message);
-          return null;
+          return failOfflineOrNull();
         }
       }
       const { file, failures } = await resolveStoredFile(source, source.name || 'book');
@@ -1086,7 +1122,7 @@ export async function readStoredBook(
       logSourceFailures(book.id, failures);
       if (!file) {
         console.warn('[HOMURA] 原文件恢复失败', sourceFailureMessage(source, failures, false));
-        return null;
+        return failOfflineOrNull();
       }
       try {
         parsed = (await parseStoredFile(file, {
@@ -1096,22 +1132,23 @@ export async function readStoredBook(
         })) as unknown as Book;
       } catch (err) {
         console.error('[HOMURA] 本地存档解析失败', err);
-        return null;
+        return failOfflineOrNull();
       }
       if (!parsed) {
         if (!isStoredFileFormatSupported(file)) {
           console.warn('[HOMURA] 无法识别本地存档格式', file.name);
         }
-        return null;
+        return failOfflineOrNull();
       }
     }
   }
 
-  if (!parsed) return null;
+  if (!parsed) return failOfflineOrNull();
   const allowZipEntries = !!source.nativeReference && !parsed.nativeArchiveId;
   const nativePageManifest = createNativeMangaManifest(parsed, { allowZipEntries });
   if (
-    !signal?.aborted
+    !offlineRemoteMeta
+    && !signal?.aborted
     && nativePageManifest
     && (source.nativePath || source.nativeReference)
     && !isNativeMangaManifestValid(source.nativePageManifest, nativePageManifest.mode)
@@ -1164,6 +1201,12 @@ export async function readStoredBook(
     book.coverBlob = parsed.coverBlob;
   }
   if (!book.coverBlob && book.hasCover !== true && book.hasCustomCover !== true) book.coverBlob = parsed.coverBlob;
+  if (offlineRemoteMeta) {
+    book.remote = true;
+    book.remoteShelf = true;
+    book.offlineCached = true;
+    if (offlineRemoteMeta.offlineSize !== undefined) book.offlineSize = offlineRemoteMeta.offlineSize;
+  }
   book.restored = false;
   // 旧版本可能把带彩插的轻小说存成漫画；重新解析后把更正写回书架元数据。
   const metaNeedsRefresh = previousMeta.type !== book.type

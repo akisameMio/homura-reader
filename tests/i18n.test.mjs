@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { computed } from 'vue';
 import en from '../src/locales/en.ts';
 import ja from '../src/locales/ja.ts';
@@ -87,4 +89,41 @@ test('切换语言即时更新派生文案，持久化失败也能继续切换',
     else delete globalThis.localStorage;
     setLocale(previousLocale);
   }
+});
+
+test('英语和日语词典源码不包含重复键', () => {
+  const keyRe = /^\s*(['"])((?:\\.|(?!\1).)*)\1\s*:/gm;
+  for (const rel of ['../src/locales/en.ts', '../src/locales/ja.ts']) {
+    const source = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    const seen = new Set();
+    const duplicates = [];
+    for (const match of source.matchAll(keyRe)) {
+      const key = match[2];
+      if (seen.has(key)) duplicates.push(key);
+      seen.add(key);
+    }
+    assert.deepEqual(duplicates, [], `${rel} 存在重复词典键`);
+  }
+});
+
+test('src 中所有静态中文 t(\'...\') 文案均已收录于中英日词典', () => {
+  const srcDir = new URL('../src/', import.meta.url);
+  const walk = dir => readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === 'locales' ? [] : walk(full);
+    return /\.(ts|vue)$/.test(entry.name) ? [full] : [];
+  });
+  const callRe = /\bt\(\s*'([^'\\\n]+)'/g;
+  const missing = [];
+  for (const file of walk(srcDir.pathname)) {
+    const source = readFileSync(file, 'utf8');
+    for (const match of source.matchAll(callRe)) {
+      const key = match[1];
+      if (!/[\u4e00-\u9fff]/.test(key)) continue;
+      if (!(key in en) || !(key in ja)) {
+        missing.push(`${path.relative(srcDir.pathname, file)}: ${key}`);
+      }
+    }
+  }
+  assert.deepEqual(missing, [], `发现未收录词典的静态中文 t() 文案：\n${missing.join('\n')}`);
 });

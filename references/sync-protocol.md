@@ -124,7 +124,8 @@ Tauri 应用使用 Rust 原生 HTTP 命令，不受浏览器 CORS 约束；原�
 
 - EPUB、CBZ、ZIP：先用 HTTP Range 读取 ZIP 中央目录，再读取正文、封面或当前页面所需的条目。兼容单卷 ZIP64、Store / Deflate，拒绝加密包、越界路径、超限目录和条目。EPUB 小说沿用现有分页，需要加载章节正文与排版所需的插图；漫画图片按页读取。
 - PDF：pdf.js 使用自定义 Range 传输，关闭自动预取和连续下载，页面仍使用现有按页渲染与 24 页位图缓存。
-- TXT / Markdown：按 2 MiB 分片通过 HTTP Range 读取并分页，支持复用云端分块缓存（桌面端上限 128 MiB、Android 上限 64 MiB），不保存整本原文件。MOBI / PRC / AZW 暂不支持在线阅读。
+- TXT / Markdown：按 2 MiB 分片通过 HTTP Range 读取并分页，支持复用云端分块缓存（桌面端上限 128 MiB、Android 上限 64 MiB），不保存整本原文件。
+- MOBI / PRC / AZW / AZW3 / KF8：已开放远程按需读取（受 `NATIVE_MOBI_MAX_BYTES` 安全上限保护；超出上限的远程文件需先离线下载到本地后再阅读）。
 
 直接在线阅读创建临时会话；也可点「添加到书架」，在 `books` / `sources` 保存轻量书目、封面缩略图和云端引用，并在书本封面显示「云端」标签。两种方式都不写 AppData / OPFS / IndexedDB 原文件副本。阅读所需的字节和页面位图会进入内存，因此「无需下载」指无需先下载整本并存档，并非没有网络传输。云端引用不包含密码，重启后根据当前 WebDAV 设置与会话密码重新连接；连接不匹配或未填写密码时会提示到设置处理。移除云端书只移除本机引用，不会删除服务器文件。进度与排版使用连接目录、用户名和远端地址的稳定摘要在本机记忆；它们不参与基于原文件内容指纹的跨设备元数据匹配。关闭阅读器后清理会话及页面资源，重新打开需要网络和有效会话密码。
 
@@ -136,13 +137,27 @@ EPUB、CBZ、ZIP、PDF 及 TXT / Markdown 使用 Range 响应中的强 ETag 或�
 
 验证使用自动化用例和本机模拟 WebDAV；真实 NAS、真实大书和 Android 设备在线阅读仍需分别验证。
 
-## Google Drive 远程书籍（只读）
+## Google Drive 远程书籍与元数据同步
 
-原生桌面端与 Android 端额外支持接入 Google Drive（纯 Web 端暂不接入），与 WebDAV **同时并存**、互不覆盖；第一期仅提供只读目录浏览、在线阅读、云端书架入架与按目录建合集，不将元数据同步文档（`homura-sync-v1.json`）写入 Google Drive。
+原生桌面端与 Android 端额外支持接入 Google Drive（纯 Web 端暂不接入），与 WebDAV 书架条目**同时并存**、互不覆盖。除只读目录浏览、在线阅读、云端书架入架与按目录建合集外，第二期起还支持通过隐藏的 `appDataFolder` 空间同步阅读进度、收藏与合集，以及三空间导航与远端搜索。
 
-- **鉴权方式（BYO 与自用内置）**：同时支持两种方式（统一入口自动识别 JSON 文件或直接粘贴 JSON 文本），也可在个人自用构建中将凭据放到已 gitignore 的项目根目录 `.homura-gdrive.json`（或设置环境变量 `HOMURA_GDRIVE_CREDENTIALS_JSON`），由 `src-tauri/build.rs` 编译期注入实现「一键连接 / 登录 Google」（公开构建无该文件时自动回退引导态；本机装有 `gcloud` 时可运行 `npm run gdrive:setup` 一键生成服务账号密钥）：
-  1. **服务账号 JSON（推荐个人自用）**：导入 `"type": "service_account"` 密钥，由 Rust 端使用 `ring` 签发 RS256 JWT 直接换取短期 Access Token（`drive.readonly`），无需 OAuth 同意屏幕、浏览器回跳或 7 天续签；在 Google Drive 中将书库文件夹共享（查看者）给服务账号邮箱即可，默认根目录为「已共享目录（`shared`）」。
+- **鉴权方式（BYO 与自用内置）**：同时支持两种方式（统一入口自动识别 JSON 文件或直接粘贴 JSON 文本），也可在个人或自有构建中将凭据放到已 gitignore 的项目根目录 `.homura-gdrive.json`，或在 GitHub Actions 仓库 Secret 中配置可选的 `HOMURA_GDRIVE_CREDENTIALS_JSON`（未配置时自动安全降级，不影响公开 fork 构建），由 `src-tauri/build.rs` 编译期注入实现一键「登录 Google / 一键连接」。新授权统一申请 `drive.readonly` + `drive.appdata` 权限；旧版仅含 `drive.readonly` 的 OAuth 凭据仍可正常只读浏览与阅读，无需强制重新登录，仅在开启元数据同步时引导补充授权。**注意**：OAuth 桌面应用客户端仅标识应用本身，每位用户登录后仅访问各自账号的云盘且互不共享；服务账号 JSON 绑定具体机器人私钥，仅限个人私用，切勿打入公开发布包。
+  1. **服务账号 JSON（推荐个人自用）**：导入 `"type": "service_account"` 密钥，由 Rust 端使用 `ring` 签发 RS256 JWT 直接换取短期 Access Token，无需 OAuth 同意屏幕、浏览器回跳或 7 天续签；在 Google Drive 中将书库文件夹共享（查看者）给服务账号邮箱即可，默认根目录为「已共享目录（`shared`）」。
   2. **OAuth 桌面应用 JSON**：导入 `"installed"` 客户端或手填 Client ID / Secret，桌面与 Android 统一通过临时 `127.0.0.1:<随机端口>` 回环 + PKCE 完成授权；Android 端调用系统浏览器并附带轻量回跳 Scheme（`com.homura.reader://oauth-done`）拉回前台。
-- **凭据与网络边界**：OAuth 客户端配置、Refresh Token 与服务账号私钥仅保存于应用私有文件 `homura-gdrive-credentials.json`（Unix `0o600` 原子写，拒绝前端 `fs:scope` 直接读写，私钥绝不返回 WebView），Access Token 仅驻留内存并自动刷新。原生请求仅访问 Google 官方固定 HTTPS 域名，复用桌面/Android 系统代理，不放宽 WebView CSP。
+- **浏览器交互向导（可选）**：通过 `gdrive_start_guide` / `gdrive_stop_guide` 在临时 `127.0.0.1:0` 端口托管零外链交互向导页（复用 `CallbackTheme` 主题与中英日三语），支持中英对照步骤勾选、拖拽 / 选文件 / 粘贴 JSON 回传 HOMURA（`POST /import`）并一键续接 PKCE 登录（`POST /start-oauth`）。向导服务单实例运行、15 分钟无操作自动回收（最长 30 分钟），所有请求严格校验 `Host`，变更接口额外校验同源 `Origin` 与一次性 256-bit `X-Homura-Token` 请求头、请求体上限 `32 KiB`，且不返回任何私钥或 `client_secret`；导入与授权完成后通过 `gdrive-status-updated` 事件即时刷新前端状态，并在 OAuth 成功后自动关闭向导监听。
+- **凭据与网络边界**：OAuth 客户端配置、Refresh Token 与服务账号私钥仅保存于应用私有文件 `homura-gdrive-credentials.json`（Unix `0o600` 原子写，拒绝前端 `fs:scope` 直接读写，私钥绝不返回 WebView），Access Token 仅驻留内存并自动刷新。`about.get` 同步拉取 `photoLink` 与 `storageQuota(limit,usage)`（复用 `drive.readonly`，不新增 scope），Google 头像由 Rust 端经系统代理校验域名（仅 `*.googleusercontent.com` / `*.google.com`、非 SVG 图片、`<= 256 KiB`）后以 `data:` URI 私有缓存至 `homura-gdrive-avatar.json`（同样拒绝前端 `fs:scope` 直接读写，随解绑/换客户端清理），不放宽 WebView CSP `img-src`。原生请求仅访问 Google 官方固定 HTTPS 域名，复用桌面/Android 系统代理。
 - **书目身份与共享缓存**：书籍引用使用 `kind: 'gdrive'`，以 `(accountSub, fileId)` 计算稳定的 `gdrive_<sha256>` ID（网盘内改名或移动目录不丢本机进度与收藏）。读取走 `alt=media` + 严格 `HTTP 206` Range（拒绝 `200` 整包），以 `md5Checksum`（缺失回退 `version` + `size`）作为分块缓存版本键，与 WebDAV 共用 `homura_remote_cache` 缓存池；解绑时按 `webdav_` / `gdrive_` 前缀分别清理缓存，保留书架条目与阅读进度。
-- **目录与限制**：默认根目录为「我的云端硬盘」，可在设置中选择任意子目录作为书籍根目录；支持解析指向受支持书籍或文件夹的快捷方式，过滤 Google 在线文档；「与我共享」与「共享云端硬盘」暂未接入。扫描限额与按子目录建合集规则与 WebDAV 保持一致（128 个目录、4 层深度、500 本书）。若 OAuth 应用处于 Testing 状态，Refresh Token 可能每 7 天过期，重新登录即可恢复。
+- **三空间目录浏览与远端搜索**：OAuth 模式支持切换「我的云端硬盘（`root`）」「共享云端硬盘（`gdrive_list_drives`，全部目录查询统一携带 `supportsAllDrives=true` & `includeItemsFromAllDrives=true`）」「与我共享（`shared`）」三空间；服务账号模式支持「已共享目录」与「共享云端硬盘」。浏览抽屉支持 400 ms 防抖远端搜索（`gdrive_search_files`），直接在线阅读或加入书架；选目录模式下停留在虚拟共享盘列表时禁用确认，进入具体共享云端硬盘或其子目录即可设为书籍根目录。扫描限额与按子目录建合集规则与 WebDAV 保持一致（128 个目录、4 层深度、500 本书）。若 OAuth 应用处于 Testing 状态，Refresh Token 可能每 7 天过期，重新登录即可恢复。
+- **Google Drive 元数据同步（`appDataFolder`）与双端互斥**：
+  - 将 `homura-sync-v1.json` 读写于账号私有的 `appDataFolder` 空间（单文件上限 8 MiB，不污染用户可见云盘目录）；独立使用 `gdrive:<accountSub>` 本地工作状态。
+  - **云端书籍身份键**：Google Drive 模式下同步记录键同时兼容 `sha256:<64hex>`（本地文件）与 `gdrive:<64hex>`（Google Drive 云端书直接映射 `gdrive_<64hex>` ID，无需读取源文件或计算哈希，无论是否已离线缓存均可跨设备同步进度、收藏与合集归属）。WebDAV 模式继续排除全部云端书籍，确保 `homura-sync-v1.json` 对旧版 WebDAV 客户端 100% 向后兼容。
+  - **并发创建去重与冲突检测**：读取按 `createdTime asc` 返回全部同名副本，前端使用 `mergeSyncDocuments` CRDT 确定性合并，保留最旧文件为规范 ID，写入时先核对 `headRevisionId` / `version` 与 `trashed`（不一致返回 `GDRIVE_SYNC_CONFLICT` 触发重读合并），规范写入成功后尽力清理多余重复副本 ID。
+  - **双同步后端互斥**：同一时刻仅启用一个元数据同步后端（WebDAV 或 Google Drive）。开启其中一个时会自动暂停另一个（保留其服务器地址、凭据与已入架远程书目不受影响），并通过 `navigator.locks('homura-metadata-sync')` 协调多标签页。
+
+## 云端书籍一键离线下载与释放本地副本
+
+WebDAV 与 Google Drive 云端书架条目均支持在书本详情页或批量操作栏一键「离线下载」或「移除本地副本」：
+
+- **下载与限额**：按 2 MiB 分片顺序下载（支持实时进度与取消，取消或失败自动清理残留文件），单书上限桌面端 `2 GiB`、Android 端 `512 MiB`。原生端写入 AppData `offline/`（`offlineNativePath`），纯 Web 端写入 OPFS `offline/`（`offlineOpfsPath`），保留原云端书籍 ID、进度、收藏与合集归属。
+- **严格离线打开**：存在 `offlineNativePath` 或 `offlineOpfsPath` 时，打开书籍直接走本地文件管线（**零网络请求**，即使 WebDAV 未连接或 Google Drive 授权失效也可正常阅读）。若本地副本意外丢失或损坏，直接报错提示移除后重下，不静默回退联网。
+- **释放与删书清理**：移除本地副本仅删除本机离线文件并清除来源上的离线字段，书籍仍保留为云端条目；从书架删除云端书时会同时清理其本地离线副本（绝不删除远端服务器或云盘文件）。封面角标以实心云图标区分「已离线」与纯「云端」。

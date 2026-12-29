@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   LOCAL_TTS_MODEL_CATALOG,
   encodePcm16ChunksToWavBlob,
@@ -101,4 +102,26 @@ test('encodePcm16ChunksToWavBlob 生成合法 44 字节 WAV 头并完整拼接 P
   assert.equal(view.getUint16(34, true), 16);
   assert.equal(view.getUint32(40, true), 6);
   assert.deepEqual(Array.from(wav.slice(44)), [0x00, 0x00, 0xff, 0x7f, 0x00, 0x80]);
+});
+
+test('Kokoro 模型预估体积与 2026-12-26 上游资产及 Rust 规格保持一致', () => {
+  const zhBytes = getLocalTtsModelMeta('kokoro-zh-v1_1').approxBytes;
+  const multiBytes = getLocalTtsModelMeta('kokoro-multi-v1_0').approxBytes;
+  assert.equal(zhBytes, 147_082_503);
+  assert.equal(multiBytes, 132_371_493);
+
+  const rustSource = readFileSync(
+    new URL('../src-tauri/src/tts_local.rs', import.meta.url),
+    'utf8'
+  );
+  const parseApproxBytes = constName => {
+    const match = rustSource.match(
+      new RegExp(`const ${constName}: AssetSpec = AssetSpec \\{[\\s\\S]*?approx_bytes:\\s*([0-9_]+)\\s*,`)
+    );
+    assert.ok(match, `未在 tts_local.rs 中找到 ${constName}.approx_bytes`);
+    return Number(match[1].replaceAll('_', ''));
+  };
+
+  assert.equal(zhBytes, parseApproxBytes('MODEL_KOKORO_ZH_SPEC'));
+  assert.equal(multiBytes, parseApproxBytes('MODEL_KOKORO_MULTI_SPEC'));
 });

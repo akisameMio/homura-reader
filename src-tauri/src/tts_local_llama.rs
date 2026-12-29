@@ -44,16 +44,17 @@ pub struct LlamaAssetSpec {
     pub approx_bytes: u64,
 }
 
+// 固定到上游不可变 commit efeebc21（2026-12-18），避免 main 分支更新后导致 SHA-256 校验失效
 pub const QWEN3_TALKER_SPEC: LlamaAssetSpec = LlamaAssetSpec {
     file_name: "Qwen3-TTS-12Hz-0.6B-Base-Q4_K_M.gguf",
-    official_url: "https://huggingface.co/super-libre/Qwen3-TTS-12Hz-0.6B-Base-GGUF/resolve/main/Qwen3-TTS-12Hz-0.6B-Base-Q4_K_M.gguf",
+    official_url: "https://huggingface.co/super-libre/Qwen3-TTS-12Hz-0.6B-Base-GGUF/resolve/efeebc21542e1248b991b9716b91a5be228301df/Qwen3-TTS-12Hz-0.6B-Base-Q4_K_M.gguf",
     sha256: "f1767a8cb39928cc3012cfebd92ee2501b071a5aeaeae11903774d81aa331480",
     approx_bytes: 361_028_672,
 };
 
 pub const QWEN3_MMPROJ_SPEC: LlamaAssetSpec = LlamaAssetSpec {
     file_name: "mmproj-Qwen3-TTS-12Hz-0.6B-Base-bf16.gguf",
-    official_url: "https://huggingface.co/super-libre/Qwen3-TTS-12Hz-0.6B-Base-GGUF/resolve/main/mmproj-Qwen3-TTS-12Hz-0.6B-Base-bf16.gguf",
+    official_url: "https://huggingface.co/super-libre/Qwen3-TTS-12Hz-0.6B-Base-GGUF/resolve/efeebc21542e1248b991b9716b91a5be228301df/mmproj-Qwen3-TTS-12Hz-0.6B-Base-bf16.gguf",
     sha256: "c9064f17ad63b06db1ef8b94c4ef67b7985d38cb21a3f3c615b95da13eda73e9",
     approx_bytes: 760_588_192,
 };
@@ -762,5 +763,20 @@ mod tests {
         assert_eq!(parse_pcm_sample_rate(Some("audio/pcm; rate=16000")), 16_000);
         assert_eq!(parse_pcm_sample_rate(Some("audio/wav")), 24_000);
         assert_eq!(parse_pcm_sample_rate(None), 24_000);
+    }
+
+    #[test]
+    fn qwen3_weight_urls_are_pinned_to_immutable_hf_commit() {
+        assert!(!QWEN3_TALKER_SPEC.official_url.contains("/resolve/main/"));
+        assert!(!QWEN3_MMPROJ_SPEC.official_url.contains("/resolve/main/"));
+        assert_eq!(
+            QWEN3_TALKER_SPEC.official_url,
+            "https://huggingface.co/super-libre/Qwen3-TTS-12Hz-0.6B-Base-GGUF/resolve/efeebc21542e1248b991b9716b91a5be228301df/Qwen3-TTS-12Hz-0.6B-Base-Q4_K_M.gguf"
+        );
+        assert_eq!(
+            QWEN3_MMPROJ_SPEC.official_url,
+            "https://huggingface.co/super-libre/Qwen3-TTS-12Hz-0.6B-Base-GGUF/resolve/efeebc21542e1248b991b9716b91a5be228301df/mmproj-Qwen3-TTS-12Hz-0.6B-Base-bf16.gguf"
+        );
+        assert_eq!(QWEN3_TOTAL_APPROX_BYTES, 1_121_616_864);
     }
 }

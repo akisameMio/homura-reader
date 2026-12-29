@@ -1,6 +1,6 @@
 [[permission]]
 identifier = "allow-gdrive-commands"
-description = "允许主窗口调用 Google Drive 只读远程浏览与 OAuth 命令"
+description = "允许主窗口调用 Google Drive 远程浏览、OAuth 与 appDataFolder 同步命令"
 commands.allow = [
   "gdrive_load_status",
   "gdrive_save_client_config",
@@ -9,10 +9,16 @@ commands.allow = [
   "gdrive_start_oauth",
   "gdrive_wait_oauth",
   "gdrive_cancel_oauth",
+  "gdrive_start_guide",
+  "gdrive_stop_guide",
   "gdrive_set_root_folder",
   "gdrive_disconnect",
   "gdrive_check_connection",
   "gdrive_list_folder",
+  "gdrive_list_drives",
+  "gdrive_search_files",
   "gdrive_get_file_meta",
   "gdrive_read_range",
+  "gdrive_sync_read",
+  "gdrive_sync_write",
 ]

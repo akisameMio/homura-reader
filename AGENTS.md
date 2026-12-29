@@ -4,7 +4,8 @@
 
 ## 1. 验证与开发命令边界
 
-- CI（`.github/workflows/build.yml`）**不跑** `npm test` 与 `npm run typecheck`，仅做构建；交付前本机必须先跑 `npm run typecheck`、`npm test`（`tests/webdav.test.mjs` 含 1 条本机 loopback HTTP 用例）与 `npm run build:vite`（已串联 `check:dark-glow`、`check:auto-focus`、`check:arch`）。
+- 构建流水线（`.github/workflows/build.yml`）仅打安装包，PR / Push 门禁在 `.github/workflows/ci.yml`；交付前本机跑 `npm run typecheck`（含 `stories/`，删改组件须同步检查 `stories/`）、`npm test`（无 loopback 沙箱内可先跑 `npm run test:offline`）、`npm run test:rust`（无 loopback 沙箱内跑 `npm run test:rust:offline`）与 `npm run build:vite`（已串联 `check:dark-glow`、`check:auto-focus`、`check:native-title`、`check:arch`）。
+- Review / 审校阶段的跨模块判断清单见 [CODING_STANDARDS.md](CODING_STANDARDS.md)。
 - `npm run dev`（`tauri dev`）由 `beforeDevCommand` 自动拉起端口 5173 的 Vite，不要同时手起 `npm run dev:vite`。
 - `dist/index.html` 不能直接以 `file://` 打开（相对路径与 IndexedDB 受限），必须走开发或静态服务器。
 

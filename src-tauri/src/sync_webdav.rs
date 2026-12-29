@@ -824,6 +824,9 @@ mod tests {
 
     #[test]
     fn conditional_put_and_response_limits() {
+        if std::env::var_os("HOMURA_SKIP_LOOPBACK").is_some() {
+            return;
+        }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!(
             "http://{}/homura-sync-v1.json",
@@ -953,6 +956,9 @@ mod tests {
 
     #[test]
     fn response_size_is_bounded_and_redirect_is_not_followed() {
+        if std::env::var_os("HOMURA_SKIP_LOOPBACK").is_some() {
+            return;
+        }
         for raw in [
             format!("HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", MAX_BYTES + 1),
             "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
@@ -976,6 +982,9 @@ mod tests {
 
     #[test]
     fn routes_https_through_resolved_proxy_and_bypasses_loopback() {
+        if std::env::var_os("HOMURA_SKIP_LOOPBACK").is_some() {
+            return;
+        }
         let proxy_listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let proxy_port = proxy_listener.local_addr().unwrap().port();
         proxy_listener.set_nonblocking(true).unwrap();

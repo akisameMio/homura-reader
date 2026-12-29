@@ -19,7 +19,11 @@ test('目录地址只接受 HTTPS 或本机测试地址，不允许内嵌凭据'
   assert.throws(() => new WebDavClient({ url: 'https://example.com', username: 'a:b', password: '' }));
 });
 
-test('真实 HTTP 服务首次创建、条件更新与两个客户端竞争时不会无条件覆盖', async () => {
+const SKIP_LOOPBACK = process.env.HOMURA_SKIP_LOOPBACK === '1'
+  ? 'loopback HTTP skipped in offline mode'
+  : false;
+
+test('真实 HTTP 服务首次创建、条件更新与两个客户端竞争时不会无条件覆盖', { skip: SKIP_LOOPBACK }, async () => {
   let document = null;
   let revision = 0;
   const requests = [];
@@ -162,7 +166,7 @@ test('原生返回超限时保持超限分类，不泄露原始异常或尝试�
   assert.equal(fetched, false);
 });
 
-test('兼容坚果云等返回未加引号 ETag 的 WebDAV 服务并原样透传 If-Match', async () => {
+test('兼容坚果云等返回未加引号 ETag 的 WebDAV 服务并原样透传 If-Match', { skip: SKIP_LOOPBACK }, async () => {
   let document = null;
   let revision = 0;
   const seenIfMatch = [];

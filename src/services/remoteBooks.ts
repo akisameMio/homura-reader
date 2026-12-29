@@ -7,6 +7,7 @@
 import type { Book, BookMetadata, BookSource, Collection, RangeSource } from '../types.ts';
 import { parseRangeBook } from './bookSourceOpen.ts';
 import { assignImportedFolders, availableCollectionName, type ImportFolder } from './collections.ts';
+import { NATIVE_MOBI_MAX_BYTES } from './mobi.ts';
 import { decodeSafePathSegments, scopedDavUrl, type DavEntry, WebDavBooksClient } from './webdavBooks.ts';
 import { GDriveBooksClient, gdriveEffectiveFileId, type GDriveEntry } from './gdriveBooks.ts';
 import { parseTxtFile, parseMarkdownFile } from './parsers.ts';
@@ -82,7 +83,7 @@ export async function readRemoteBytesChunked(
 }
 
 export function canReadRemote(entry: { directory: boolean; name: string }) {
-  return !entry.directory && /\.(epub|cbz|zip|pdf|txt|md)$/i.test(entry.name);
+  return !entry.directory && /\.(epub|cbz|zip|pdf|txt|md|mobi|prc|azw|azw3|kf8)$/i.test(entry.name);
 }
 
 export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry, username: string, onError?: (message: string) => void, signal?: AbortSignal, metadataOnly = false): Promise<Book> {
@@ -101,6 +102,10 @@ export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry,
     const id = await remoteBookId(sourceRef);
     if (!canReadRemote(entry)) throw new Error('此格式暂不支持远程阅读');
     const isText = /\.(txt|md)$/i.test(entry.name);
+    const isMobi = /\.(mobi|prc|azw|azw3|kf8)$/i.test(entry.name);
+    if (isMobi && typeof entry.size === 'number' && entry.size > NATIVE_MOBI_MAX_BYTES) {
+      throw new Error('远程 MOBI/AZW3 文件过大，请先离线下载到本地后再阅读');
+    }
     const original = await client.open(entry, { cacheBookId: id });
     const source: typeof original = {
       size: original.size,
@@ -135,6 +140,9 @@ export async function openRemoteBook(client: WebDavBooksClient, entry: DavEntry,
       const file = new File(chunks as BlobPart[], entry.name);
       book = await (/\.md$/i.test(entry.name) ? parseMarkdownFile(file) : parseTxtFile(file)) as Book | null;
     } else {
+      if (isMobi && source.size > NATIVE_MOBI_MAX_BYTES) {
+        throw new Error('远程 MOBI/AZW3 文件过大，请先离线下载到本地后再阅读');
+      }
       book = await parseRangeBook(source, entry.name, id, {
         metadataOnly,
         signal,
@@ -184,13 +192,15 @@ export async function prepareRemoteShelfBook(client: WebDavBooksClient, entry: D
 function inferRemoteFormat(name: string): { type: 'manga' | 'epub' | 'novel'; format: string } {
   if (/\.pdf$/i.test(name)) return { type: 'manga', format: 'pdf' };
   if (/\.(cbz|zip)$/i.test(name)) return { type: 'manga', format: 'cbz' };
+  if (/\.(azw3|kf8)$/i.test(name)) return { type: 'novel', format: 'azw3' };
+  if (/\.(mobi|prc|azw)$/i.test(name)) return { type: 'novel', format: 'mobi' };
   if (/\.md$/i.test(name)) return { type: 'novel', format: 'markdown' };
   if (/\.txt$/i.test(name)) return { type: 'novel', format: 'txt' };
   return { type: 'epub', format: 'epub' };
 }
 
 function titleFromRemoteName(name: string) {
-  return name.replace(/(?:\.kepub\.epub|\.(?:epub|cbz|zip|pdf|txt|md))$/i, '') || name;
+  return name.replace(/(?:\.kepub\.epub|\.(?:epub|cbz|zip|pdf|txt|md|mobi|prc|azw|azw3|kf8))$/i, '') || name;
 }
 
 // 零额外网络请求：仅凭目录 PROPFIND 结果构造可立即入架的云端占位元数据，封面与完整信息在可视区或开书时按需补齐。
@@ -579,6 +589,10 @@ export async function openGDriveBook(
     const id = await gdriveBookId(sourceRef);
     if (!canReadRemote(entry)) throw new Error('此格式暂不支持远程阅读');
     const isText = /\.(txt|md)$/i.test(entry.name);
+    const isMobi = /\.(mobi|prc|azw|azw3|kf8)$/i.test(entry.name);
+    if (isMobi && typeof entry.size === 'number' && entry.size > NATIVE_MOBI_MAX_BYTES) {
+      throw new Error('远程 MOBI/AZW3 文件过大，请先离线下载到本地后再阅读');
+    }
     const original = await client.open(entry, { cacheBookId: id });
     const source: typeof original = {
       size: original.size,
@@ -611,6 +625,9 @@ export async function openGDriveBook(
       const file = new File(chunks as BlobPart[], entry.name);
       book = await (/\.md$/i.test(entry.name) ? parseMarkdownFile(file) : parseTxtFile(file)) as Book | null;
     } else {
+      if (isMobi && source.size > NATIVE_MOBI_MAX_BYTES) {
+        throw new Error('远程 MOBI/AZW3 文件过大，请先离线下载到本地后再阅读');
+      }
       book = await parseRangeBook(source, entry.name, id, {
         metadataOnly,
         signal,

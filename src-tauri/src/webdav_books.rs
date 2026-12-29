@@ -288,6 +288,9 @@ mod tests {
 
     #[test]
     fn classifies_connection_timeout_and_refusal() {
+        if std::env::var_os("HOMURA_SKIP_LOOPBACK").is_some() {
+            return;
+        }
         use std::{net::TcpListener, time::Duration};
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -358,6 +361,9 @@ mod tests {
     }
     #[test]
     fn read_requests_are_scoped_and_never_accept_whole_books() {
+        if std::env::var_os("HOMURA_SKIP_LOOPBACK").is_some() {
+            return;
+        }
         use std::io::{BufRead, BufReader, Write};
         use std::net::TcpListener;
         for (method, raw, expected) in [
@@ -397,6 +403,9 @@ mod tests {
 
     #[test]
     fn propfind_https_routes_through_resolved_proxy() {
+        if std::env::var_os("HOMURA_SKIP_LOOPBACK").is_some() {
+            return;
+        }
         use std::io::{BufRead, BufReader, Write};
         use std::net::TcpListener;
         let proxy_listener = TcpListener::bind("127.0.0.1:0").unwrap();

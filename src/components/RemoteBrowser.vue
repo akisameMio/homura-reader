@@ -28,7 +28,17 @@
       </MdIconButton>
     </template>
 
-    <div class="dav-browser" :aria-busy="busy">
+    <div class="dav-browser" :aria-busy="busy || searchingRemote">
+      <div v-if="spaceOptions.length > 1" class="dav-space-switcher">
+        <MdSegmentedControl
+          :model-value="activeSpaceId"
+          :options="spaceOptions"
+          :aria-label="t('云端空间')"
+          :disabled="busy || disabled"
+          @update:model-value="switchSpace"
+        />
+      </div>
+
       <nav v-if="!atRoot" ref="breadcrumbNavRef" class="dav-breadcrumbs" :aria-label="t('远程目录')">
         <button
           v-for="(crumb, index) in breadcrumbs"
@@ -45,15 +55,15 @@
         </button>
       </nav>
 
-      <div v-if="loaded && visibleEntries.length > 0" class="dav-toolbar">
+      <div v-if="loaded && (visibleEntries.length > 0 || hasRemoteSearch)" class="dav-toolbar">
         <label class="dav-search">
           <MdIcon name="search" :size="16" class="dav-search-icon" />
           <input
             v-model.trim="query"
             type="search"
             class="dav-search-input"
-            :placeholder="t('搜索当前目录…')"
-            :aria-label="t('搜索当前目录…')"
+            :placeholder="t(hasRemoteSearch ? '搜索远端书籍…' : '搜索当前目录…')"
+            :aria-label="t(hasRemoteSearch ? '搜索远端书籍…' : '搜索当前目录…')"
             :disabled="saving"
           />
           <button
@@ -104,7 +114,7 @@
         </div>
       </div>
 
-      <div v-if="loadingDir" class="md-mobile-sheet-card dav-skeleton-card" aria-hidden="true">
+      <div v-if="loadingDir || searchingRemote" class="md-mobile-sheet-card dav-skeleton-card" aria-hidden="true">
         <div v-for="n in 6" :key="n" class="dav-skeleton-row">
           <div class="dav-skeleton-icon"></div>
           <div class="dav-skeleton-copy">
@@ -116,7 +126,7 @@
 
       <div v-else-if="loaded && !filteredEntries.length" class="dav-empty-state">
         <MdIcon :name="query ? 'search' : 'folder_open'" :size="36" class="dav-empty-icon" />
-        <p>{{ query ? t('没有匹配的文件或文件夹。') : t(isFolderPicker ? '此目录下没有子文件夹。' : '此目录没有支持的书籍或子文件夹。') }}</p>
+        <p>{{ query ? t('没有匹配的文件或文件夹。') : t(isVirtualContainer ? '没有可访问的共享云端硬盘。' : isFolderPicker ? '此目录下没有子文件夹。' : '此目录没有支持的书籍或子文件夹。') }}</p>
         <button v-if="query" type="button" class="md-tonal-button" @click="query = ''">{{ t('清除搜索') }}</button>
       </div>
 
@@ -146,7 +156,7 @@
         </template>
 
         <template v-if="!isFolderPicker && bookEntries.length">
-          <h3 class="md-mobile-sheet-label">{{ t('书籍 · {0}', { 0: bookEntries.length }) }}</h3>
+          <h3 class="md-mobile-sheet-label">{{ remoteSearchActive ? t('远端搜索结果 · {0}', { 0: bookEntries.length }) : t('书籍 · {0}', { 0: bookEntries.length }) }}</h3>
           <div class="md-mobile-sheet-card md-sheet-card-stack">
             <div
               v-for="entry in bookEntries"
@@ -214,7 +224,7 @@
         <button
           type="button"
           class="md-filled-button dav-batch-add-btn"
-          :disabled="disabled || saving || !adapter"
+          :disabled="disabled || saving || !adapter || isVirtualContainer"
           @click="confirmFolderPick"
         >
           {{ t('选择此目录') }}
@@ -267,6 +277,7 @@ import { useReaderStore } from '../stores/reader.ts';
 import { formatBytes } from '../services/platform.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
+import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdStableLabel from './MdStableLabel.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import { toast } from '../services/toast.ts';
@@ -297,6 +308,10 @@ const shelf = useShelfStore();
 
 const breadcrumbNavRef = shallowRef<HTMLElement | null>(null);
 const entries = shallowRef<RemoteBrowserEntry[]>([]);
+const remoteSearchResults = shallowRef<RemoteBrowserEntry[] | null>(null);
+const remoteSearchActive = ref(false);
+const searchingRemote = ref(false);
+const activeSpaceId = ref('');
 const trail = shallowRef<RemoteBrowserBreadcrumb[]>([]);
 const loaded = ref(false);
 const busy = ref(false);
@@ -315,11 +330,18 @@ const shelfIds = computed(() => new Set(shelf.library.map(book => book.id)));
 
 let client: RemoteBrowserClient | null = null;
 let generation = 0;
+let searchGeneration = 0;
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let unmounted = false;
 
 const isFolderPicker = computed(() => props.mode === 'pick-folder');
+const spaceOptions = computed(() => (
+  (props.adapter?.spaces ?? []).map(space => ({ value: space.id, label: space.label }))
+));
+const hasRemoteSearch = computed(() => Boolean(props.adapter?.searchRemote && !isFolderPicker.value));
 const currentDirKey = computed(() => trail.value[trail.value.length - 1]?.key || props.adapter?.rootKey || '');
 const atRoot = computed(() => !props.adapter || trail.value.length <= 1 || props.adapter.isAtRoot(currentDirKey.value));
+const isVirtualContainer = computed(() => Boolean(props.adapter?.isVirtualContainer?.(currentDirKey.value)));
 const errorToastId = computed(() => `${props.panelId}-error`);
 
 const breadcrumbs = computed<RemoteBrowserBreadcrumb[]>(() => {
@@ -370,8 +392,20 @@ const visibleEntries = computed(() => (
 ));
 
 const filteredEntries = computed(() => {
+  if (remoteSearchActive.value && remoteSearchResults.value !== null) {
+    const dir = sortDir.value === 'asc' ? 1 : -1;
+    return [...remoteSearchResults.value].sort((a, b) => {
+      if (a.directory !== b.directory) return Number(b.directory) - Number(a.directory);
+      let diff = 0;
+      if (sortBy.value === 'size') diff = (a.size ?? -1) - (b.size ?? -1);
+      else if (sortBy.value === 'modified') diff = (a.lastModified ?? 0) - (b.lastModified ?? 0);
+      else diff = a.name.localeCompare(b.name, undefined, { numeric: true });
+      if (diff !== 0) return diff * dir;
+      return a.name.localeCompare(b.name, undefined, { numeric: true });
+    });
+  }
   const keyword = query.value.toLowerCase();
-  const base = keyword
+  const base = keyword && !hasRemoteSearch.value
     ? visibleEntries.value.filter(entry => entry.name.toLowerCase().includes(keyword))
     : visibleEntries.value;
   const dir = sortDir.value === 'asc' ? 1 : -1;
@@ -493,8 +527,20 @@ function onItemClick(entry: RemoteBrowserEntry) {
 function setBusy(value: boolean) { busy.value = value; if (!unmounted) emit('busy', value); }
 function setSaving(value: boolean) { saving.value = value; if (!unmounted) emit('saving', value); }
 
+function clearRemoteSearch() {
+  if (searchTimer) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+  searchGeneration++;
+  searchingRemote.value = false;
+  remoteSearchActive.value = false;
+  remoteSearchResults.value = null;
+}
+
 function cancel() {
   generation++;
+  clearRemoteSearch();
   client?.close();
   client = null;
   loadingDir.value = false;
@@ -504,12 +550,18 @@ function cancel() {
   adding.value = false;
 }
 
+function initActiveSpace() {
+  const adapter = props.adapter;
+  activeSpaceId.value = adapter?.initialSpaceId || adapter?.spaces?.[0]?.id || '';
+}
+
 function reset() {
   cancel();
   query.value = '';
   navDirection.value = '';
   clearSelection();
   entries.value = [];
+  initActiveSpace();
   trail.value = props.adapter ? [{ key: props.adapter.rootKey, label: props.adapter.rootLabel }] : [];
   loaded.value = false;
   entryIds.value = new Map();
@@ -517,8 +569,19 @@ function reset() {
 }
 
 function relativeFolderPath(): string {
+  if (remoteSearchActive.value) return '';
   const segs = trail.value.slice(1).map(item => item.label.trim()).filter(Boolean);
   return segs.length ? '/' + segs.join('/') : '';
+}
+
+function switchSpace(value: string | number) {
+  const activeAdapter = props.adapter;
+  if (!activeAdapter || busy.value || props.disabled) return;
+  const targetId = String(value);
+  const space = activeAdapter.spaces?.find(item => item.id === targetId);
+  if (!space || targetId === activeSpaceId.value) return;
+  activeSpaceId.value = space.id;
+  void browse(space.rootKey, '', [{ key: space.rootKey, label: space.label }]);
 }
 
 watch(() => props.adapter?.rootKey, () => {
@@ -526,9 +589,42 @@ watch(() => props.adapter?.rootKey, () => {
   if (props.open && props.adapter && !props.disabled) {
     void browse(props.adapter.rootKey, '', [{ key: props.adapter.rootKey, label: props.adapter.rootLabel }]);
   }
+}, { immediate: true });
+
+watch(query, raw => {
+  if (!hasRemoteSearch.value) return;
+  if (searchTimer) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+  const keyword = raw.trim();
+  if (!keyword) {
+    clearRemoteSearch();
+    return;
+  }
+  const activeAdapter = props.adapter;
+  if (!activeAdapter?.searchRemote) return;
+  const token = ++searchGeneration;
+  searchingRemote.value = true;
+  clearSelection();
+  searchTimer = setTimeout(async () => {
+    searchTimer = null;
+    try {
+      const results = await activeAdapter.searchRemote!(keyword);
+      if (searchGeneration !== token || unmounted) return;
+      remoteSearchResults.value = results;
+      remoteSearchActive.value = true;
+      toast.dismiss(errorToastId.value);
+    } catch (failure) {
+      if (searchGeneration !== token || unmounted) return;
+      toast.error(t(activeAdapter.errorMessage(failure)), { id: errorToastId.value });
+    } finally {
+      if (searchGeneration === token) searchingRemote.value = false;
+    }
+  }, 400);
 });
 
-watch(entries, async currentEntries => {
+watch(filteredEntries, async currentEntries => {
   const activeAdapter = props.adapter;
   if (!activeAdapter || isFolderPicker.value) return;
   const pairs = await Promise.all(
@@ -536,8 +632,10 @@ watch(entries, async currentEntries => {
       .filter(entry => !entry.directory && canReadRemote(entry))
       .map(async entry => [entry.key, await activeAdapter.computeEntryId(entry)] as const)
   );
-  if (entries.value === currentEntries && props.adapter === activeAdapter) {
-    entryIds.value = new Map(pairs);
+  if (filteredEntries.value === currentEntries && props.adapter === activeAdapter) {
+    const next = new Map(entryIds.value);
+    for (const [k, v] of pairs) next.set(k, v);
+    entryIds.value = next;
   }
 });
 
@@ -550,6 +648,7 @@ async function browse(key: string, direction: 'forward' | 'backward' | '' = '', 
   const activeAdapter = props.adapter;
   if (!activeAdapter || busy.value || props.disabled || !key) return;
   const token = ++generation;
+  clearRemoteSearch();
   query.value = '';
   clearSelection();
   setBusy(true);
@@ -592,9 +691,10 @@ function navigateToBreadcrumb(index: number) {
   const current = breadcrumbs.value;
   if (index < 0 || index >= current.length) return;
   const target = current[index];
+  const rootItem = trail.value[0] || { key: activeAdapter.rootKey, label: activeAdapter.rootLabel };
   const nextTrail = index === 0
-    ? [{ key: activeAdapter.rootKey, label: activeAdapter.rootLabel }]
-    : current.slice(0, index + 1);
+    ? [rootItem]
+    : [rootItem, ...current.slice(1, index + 1)];
   void browse(target.key, 'backward', nextTrail);
 }
 
@@ -772,6 +872,26 @@ html[data-surface-material="frosted"] .dav-header-action {
 .dav-browser {
   min-width: 0;
   color: var(--md-on-surface);
+}
+
+.dav-space-switcher {
+  margin-bottom: 12px;
+}
+
+.dav-space-switcher :deep(.md-segmented) {
+  --md-segmented-bg: var(--md-surface);
+  border-radius: 999px;
+}
+
+html[data-surface-material="frosted"] .dav-space-switcher :deep(.md-segmented) {
+  --md-segmented-bg: var(--md-glass-sheet-card);
+}
+
+.dav-space-switcher :deep(.md-segmented-option) {
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
 }
 
 .dav-breadcrumbs {

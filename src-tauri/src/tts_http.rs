@@ -569,6 +569,9 @@ mod tests {
 
     #[test]
     fn forwards_post_json_and_returns_audio_base64() {
+        if std::env::var_os("HOMURA_SKIP_LOOPBACK").is_some() {
+            return;
+        }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let audio = b"ID3-fake-mp3-payload".to_vec();
@@ -625,6 +628,9 @@ mod tests {
 
     #[test]
     fn returns_readable_error_on_non_2xx_and_truncates_to_1kib() {
+        if std::env::var_os("HOMURA_SKIP_LOOPBACK").is_some() {
+            return;
+        }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let long_err = "E".repeat(2048);
@@ -681,6 +687,10 @@ mod tests {
         ))
         .unwrap_err();
         assert!(scheme_err.contains("http://"));
+
+        if std::env::var_os("HOMURA_SKIP_LOOPBACK").is_some() {
+            return;
+        }
 
         // Content-Length 超过 20 MiB 直接拒绝
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

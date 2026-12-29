@@ -35,6 +35,8 @@
         "$APPDATA/.homura-webdav-credentials.json.tmp",
         "$APPDATA/homura-gdrive-credentials.json",
         "$APPDATA/.homura-gdrive-credentials.json.tmp",
+        "$APPDATA/homura-gdrive-avatar.json",
+        "$APPDATA/.homura-gdrive-avatar.json.tmp",
         "$APPDATA/homura-metadata",
         "$APPDATA/homura-metadata/**"
       ]

@@ -16,6 +16,8 @@ export type GDriveErrorCode =
   | 'AUTH'
   | 'AUTH_EXPIRED'
   | 'FORBIDDEN'
+  | 'SCOPE_MISSING'
+  | 'CONFLICT'
   | 'NOT_FOUND'
   | 'INVALID_CLIENT'
   | 'WEB_CLIENT_UNSUPPORTED'
@@ -51,16 +53,61 @@ export interface GDriveAuthStatus {
   accountSub: string | null;
   accountEmail: string | null;
   accountName: string | null;
+  accountAvatar?: string | null;
+  storageLimit?: number | null;
+  storageUsage?: number | null;
   rootFolderId: string | null;
   rootFolderName: string | null;
   tokenInvalid: boolean;
+  hasAppdataScope?: boolean;
   hasBuiltin: boolean;
   builtinMode: GDriveAuthMode | null;
+}
+
+export interface GDriveDriveItem {
+  id: string;
+  name: string;
+}
+
+export interface GDriveSyncFile {
+  id: string;
+  version?: string | null;
+  headRevisionId?: string | null;
+  body: string;
+}
+
+export interface GDriveSyncReadResponse {
+  files: GDriveSyncFile[];
+}
+
+export interface GDriveSyncWriteResponse {
+  id: string;
+  version?: string | null;
+  headRevisionId?: string | null;
+}
+
+export const GDRIVE_STATUS_UPDATED_EVENT = 'gdrive-status-updated';
+
+export interface GDriveGuideStart {
+  guideUrl: string;
+  sessionId: number;
 }
 
 export interface GDriveOAuthStart {
   authUrl: string;
   sessionId: number;
+}
+
+export interface GDriveCallbackTheme {
+  locale?: 'zh-CN' | 'en' | 'ja';
+  mode?: 'light' | 'dark' | 'pure-black';
+  primary?: string;
+  onPrimary?: string;
+  primaryContainer?: string;
+  onPrimaryContainer?: string;
+  secondaryContainer?: string;
+  tertiaryContainer?: string;
+  canvas?: string;
 }
 
 export interface GDriveEntry {
@@ -104,6 +151,8 @@ export function gdriveErrorFromNative(error: unknown): GDriveError {
       : String(error ?? '');
   if (/GDRIVE_AUTH_EXPIRED/.test(raw)) return new GDriveError('AUTH_EXPIRED', 'Google Drive 授权已失效，请重新登录');
   if (/GDRIVE_NOT_AUTHORIZED|GDRIVE_UNAUTHORIZED/.test(raw)) return new GDriveError('AUTH', '请先登录 Google Drive');
+  if (/GDRIVE_SCOPE_MISSING/.test(raw)) return new GDriveError('SCOPE_MISSING', '开启同步需要补充 Google 应用数据权限，请重新授权');
+  if (/GDRIVE_SYNC_CONFLICT/.test(raw)) return new GDriveError('CONFLICT', '远端同步文档已变化，正在重新合并');
   if (/GDRIVE_FORBIDDEN/.test(raw)) return new GDriveError('FORBIDDEN', 'Google Drive 拒绝访问，请检查账号权限或 API 是否已启用', 403);
   if (/GDRIVE_NOT_FOUND/.test(raw)) return new GDriveError('NOT_FOUND', '文件或目录不存在，可能已被移动或删除', 404);
   if (/GDRIVE_RATE_LIMIT/.test(raw)) return new GDriveError('RATE_LIMITED', 'Google Drive 请求过于频繁，请稍后重试', 429);
@@ -115,7 +164,7 @@ export function gdriveErrorFromNative(error: unknown): GDriveError {
   if (/GDRIVE_OAUTH_TIMEOUT/.test(raw)) return new GDriveError('TIMEOUT', '等待 Google 授权超时，请重试');
   if (/GDRIVE_TIMEOUT/.test(raw)) return new GDriveError('TIMEOUT', 'Google Drive 请求超时，请检查网络或代理');
   if (/GDRIVE_NO_REFRESH_TOKEN/.test(raw)) return new GDriveError('AUTH', '未收到刷新令牌，请撤销应用授权后重试');
-  if (/GDRIVE_NETWORK|GDRIVE_OAUTH_BIND_FAILED/.test(raw)) return new GDriveError('NETWORK', '无法连接 Google Drive，请检查网络或系统代理');
+  if (/GDRIVE_NETWORK|GDRIVE_OAUTH_BIND_FAILED|GDRIVE_GUIDE_BIND_FAILED/.test(raw)) return new GDriveError('NETWORK', '无法连接 Google Drive，请检查网络或系统代理');
   if (/NATIVE_LIMIT_EXCEEDED/.test(raw) || (error instanceof NativeBridgeError && error.code === NativeErrorCode.LIMIT_EXCEEDED)) {
     return new GDriveError('LIMIT_EXCEEDED', '单次远程读取超过 8 MiB 上限');
   }
@@ -193,19 +242,34 @@ export const importGDriveClientJson = (rawJson: string) =>
   invokeGDrive<GDriveAuthStatus>('gdrive_import_client_json', { rawJson });
 export const activateBuiltinGDrive = () =>
   invokeGDrive<GDriveAuthStatus>('gdrive_activate_builtin');
-export const startGDriveOAuth = () => invokeGDrive<GDriveOAuthStart>('gdrive_start_oauth');
+export const startGDriveOAuth = (theme?: GDriveCallbackTheme) =>
+  invokeGDrive<GDriveOAuthStart>('gdrive_start_oauth', { theme: theme ?? null });
 export const waitGDriveOAuth = (sessionId: number) =>
   invokeGDrive<GDriveAuthStatus>('gdrive_wait_oauth', { sessionId });
 export const cancelGDriveOAuth = () => invokeGDrive<void>('gdrive_cancel_oauth');
+export const startGDriveGuide = (theme?: GDriveCallbackTheme) =>
+  invokeGDrive<GDriveGuideStart>('gdrive_start_guide', { theme: theme ?? null });
+export const stopGDriveGuide = () => invokeGDrive<void>('gdrive_stop_guide');
 export const setGDriveRootFolder = (folderId: string | null, folderName: string | null) =>
   invokeGDrive<GDriveAuthStatus>('gdrive_set_root_folder', { folderId, folderName });
 export const disconnectGDrive = () => invokeGDrive<void>('gdrive_disconnect');
 export const checkGDriveConnection = () => invokeGDrive<GDriveAuthStatus>('gdrive_check_connection');
+export const listGDriveDrives = () => invokeGDrive<GDriveDriveItem[]>('gdrive_list_drives');
+export const searchGDriveFiles = (query: string) => invokeGDrive<GDriveEntry[]>('gdrive_search_files', { query });
+export const syncReadGDrive = () => invokeGDrive<GDriveSyncReadResponse>('gdrive_sync_read');
+export const syncWriteGDrive = (args: {
+  fileId: string | null;
+  expectedRevision: string | null;
+  body: string;
+  deleteDuplicateIds?: string[];
+}) => invokeGDrive<GDriveSyncWriteResponse>('gdrive_sync_write', args);
 
 export interface GDriveTransport {
   listFolder(folderId: string, pageToken?: string | null): Promise<GDriveListResponse>;
   getFileMeta(fileId: string): Promise<GDriveEntry>;
   readRange(fileId: string, range: string): Promise<GDriveRangeResponse>;
+  listDrives?(): Promise<GDriveDriveItem[]>;
+  searchFiles?(query: string): Promise<GDriveEntry[]>;
 }
 
 const nativeTransport: GDriveTransport = {
@@ -214,7 +278,9 @@ const nativeTransport: GDriveTransport = {
   getFileMeta: fileId =>
     invokeGDrive<GDriveEntry>('gdrive_get_file_meta', { fileId }),
   readRange: (fileId, range) =>
-    invokeGDrive<GDriveRangeResponse>('gdrive_read_range', { fileId, range })
+    invokeGDrive<GDriveRangeResponse>('gdrive_read_range', { fileId, range }),
+  listDrives: () => listGDriveDrives(),
+  searchFiles: query => searchGDriveFiles(query)
 };
 
 export class GDriveBooksClient {
@@ -306,6 +372,18 @@ export class GDriveBooksClient {
 
   getFileMeta(fileId: string): Promise<GDriveEntry> {
     return this.withRetry(() => this.transport.getFileMeta(fileId));
+  }
+
+  listDrives(): Promise<GDriveDriveItem[]> {
+    const list = this.transport.listDrives ?? listGDriveDrives;
+    return this.withRetry(() => list());
+  }
+
+  search(query: string): Promise<GDriveEntry[]> {
+    const trimmed = query.trim();
+    if (!trimmed) return Promise.resolve([]);
+    const runSearch = this.transport.searchFiles ?? searchGDriveFiles;
+    return this.withRetry(() => runSearch(trimmed));
   }
 
   private async requestRange(fileId: string, start: number, end: number): Promise<{ body: Uint8Array; contentRange: string | null }> {

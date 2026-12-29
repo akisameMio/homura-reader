@@ -146,6 +146,8 @@ test('Tauri fs:scope 明确拒绝前端直接读写原生 WebDAV 与 Google Driv
   assert.ok(scopeDeny?.deny?.includes('$APPDATA/.homura-webdav-credentials.json.tmp'));
   assert.ok(scopeDeny?.deny?.includes('$APPDATA/homura-gdrive-credentials.json'));
   assert.ok(scopeDeny?.deny?.includes('$APPDATA/.homura-gdrive-credentials.json.tmp'));
+  assert.ok(scopeDeny?.deny?.includes('$APPDATA/homura-gdrive-avatar.json'));
+  assert.ok(scopeDeny?.deny?.includes('$APPDATA/.homura-gdrive-avatar.json.tmp'));
 });
 
 test('stripHtmlTags 彻底剥离嵌套与未闭合 HTML 标签且不残留尖括号', () => {

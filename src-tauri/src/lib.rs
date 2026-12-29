@@ -13,7 +13,9 @@ mod cover_thumb;
 mod desktop_archive;
 mod dev_storybook;
 mod gdrive_books;
+mod gdrive_guide;
 mod gdrive_oauth;
+mod gdrive_sync;
 mod log_export;
 mod metadata_store;
 mod mobi_parser;
@@ -150,12 +152,18 @@ pub fn run() {
             gdrive_oauth::gdrive_start_oauth,
             gdrive_oauth::gdrive_wait_oauth,
             gdrive_oauth::gdrive_cancel_oauth,
+            gdrive_guide::gdrive_start_guide,
+            gdrive_guide::gdrive_stop_guide,
             gdrive_oauth::gdrive_set_root_folder,
             gdrive_oauth::gdrive_disconnect,
             gdrive_books::gdrive_check_connection,
             gdrive_books::gdrive_list_folder,
+            gdrive_books::gdrive_list_drives,
+            gdrive_books::gdrive_search_files,
             gdrive_books::gdrive_get_file_meta,
             gdrive_books::gdrive_read_range,
+            gdrive_sync::gdrive_sync_read,
+            gdrive_sync::gdrive_sync_write,
             sync_webdav::sync_webdav_request,
             sync_webdav::sync_fingerprint_source,
             sync_webdav::sync_webdav_save_credentials,
@@ -286,12 +294,14 @@ pub fn run() {
                 if let Some(window) = app.get_webview_window("main") {
                     window_state::save_current(&window);
                 }
+                app.state::<gdrive_oauth::GDriveState>().stop_guide();
                 app.state::<dev_storybook::StorybookDevState>().cleanup();
                 app.state::<tts_local::TtsLocalState>().unload();
                 app.state::<tts_native::TtsNativeState>().stop_all();
             }
             #[cfg(desktop)]
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<gdrive_oauth::GDriveState>().stop_guide();
                 app.state::<dev_storybook::StorybookDevState>().cleanup();
                 app.state::<tts_local::TtsLocalState>().unload();
                 app.state::<tts_native::TtsNativeState>().stop_all();

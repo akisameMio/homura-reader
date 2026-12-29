@@ -23,6 +23,11 @@
       :delete-label="favoritesOnly ? t('取消收藏') : t('删除')"
       :delete-disabled="(!selectedIds.length && !selectedCollectionIds.length) || busy"
       :danger-delete="!favoritesOnly"
+      :show-offline-download="selectedCloudOnlyIds.length > 0"
+      :show-offline-remove="selectedOfflineCachedIds.length > 0"
+      :offline-disabled="busy"
+      @offline-download="downloadSelectedOffline"
+      @offline-remove="removeSelectedOffline"
       @select-all="selectAll"
       @move="moveSelection"
       @delete="deleteSelected"
@@ -88,6 +93,16 @@ const selecting = ref(false);
 const selectedIds = ref<string[]>([]);
 const selectedCollectionIds = ref<string[]>([]);
 const busy = ref(false);
+const selectedBooks = computed(() => {
+  const idSet = new Set(selectedIds.value);
+  return shelf.library.filter(book => idSet.has(book.id));
+});
+const selectedCloudOnlyIds = computed(() => selectedBooks.value
+  .filter(book => book.remote && !book.offlineCached)
+  .map(book => book.id));
+const selectedOfflineCachedIds = computed(() => selectedBooks.value
+  .filter(book => book.remote && book.offlineCached)
+  .map(book => book.id));
 const currentCollection = computed(() => props.favoritesOnly ? null : shelf.collectionsById.get(shelf.activeCollectionId ?? '') ?? null);
 const backLabel = computed(() => currentCollection.value?.parentId ? t('返回上一级') : t('返回书架'));
 const groupedIds = computed(() => new Set(shelf.collections.flatMap(item => item.bookIds)));
@@ -291,6 +306,24 @@ async function chooseDestination() {
 
 function moveSelection() {
   return currentCollection.value ? moveSelected(null) : chooseDestination();
+}
+
+async function downloadSelectedOffline() {
+  const ids = [...selectedCloudOnlyIds.value];
+  if (!ids.length || busy.value) return;
+  await perform(async () => {
+    await shelf.downloadRemoteBooksOffline(ids);
+    closeSelection();
+  });
+}
+
+async function removeSelectedOffline() {
+  const ids = [...selectedOfflineCachedIds.value];
+  if (!ids.length || busy.value) return;
+  await perform(async () => {
+    await shelf.removeRemoteBooksOffline(ids);
+    closeSelection();
+  });
 }
 
 async function deleteSelected() {

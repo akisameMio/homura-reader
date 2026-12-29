@@ -73,7 +73,7 @@
                 <div class="book-detail-heading">
                   <div class="book-detail-eyebrow">
                     <span class="book-detail-source-pill">
-                      <MdIcon :name="book.remote ? 'cloud' : 'auto_stories'" :size="14" />
+                      <MdIcon :name="book.remote ? 'cloud' : 'auto_stories'" :filled="!!book.remote && !!book.offlineCached" :size="14" />
                       <span>{{ sourcePillLabel }}</span>
                     </span>
                     <template v-for="(item, index) in metaItems" :key="index">
@@ -116,6 +116,19 @@
                     >
                       <MdIcon name="headphones" :size="18" />
                       <span>{{ t('制作有声书') }}</span>
+                    </button>
+
+                    <button
+                      v-if="book.remote && book.remoteShelf"
+                      class="book-detail-tonal-btn"
+                      :class="{ 'is-offline-downloading': isOfflineDownloading }"
+                      type="button"
+                      :disabled="busy && !isOfflineDownloading"
+                      @click="onOfflineAction"
+                    >
+                      <MdIcon :name="isOfflineDownloading ? 'close' : book.offlineCached ? 'delete' : 'download'" :size="18" />
+                      <MdStableLabel :label="offlineActionLabel" :candidates="offlineActionCandidates" />
+                      <span v-if="offlineSizeHint && !isOfflineDownloading" class="book-detail-offline-size">{{ offlineSizeHint }}</span>
                     </button>
 
                     <button
@@ -740,10 +753,54 @@ const sourcePillLabel = computed(() => {
   const item = book.value;
   if (!item?.remote) return t('本地卷');
   const provider = remoteBookProviderFromId(item.id);
+  if (item.offlineCached) {
+    if (provider === 'gdrive') return t('已离线 · Google Drive');
+    if (provider === 'webdav') return t('已离线 · WebDAV');
+    return t('已离线');
+  }
   if (provider === 'gdrive') return t('云端卷 · Google Drive');
   if (provider === 'webdav') return t('云端卷 · WebDAV');
   return t('云端卷');
 });
+const offlineProgress = computed(() => book.value ? shelf.offlineDownloadProgress[book.value.id] ?? null : null);
+const isOfflineDownloading = computed(() => offlineProgress.value !== null);
+const offlinePercent = computed(() => {
+  const p = offlineProgress.value;
+  if (!p || !p.total) return null;
+  return Math.min(100, Math.max(0, Math.round((p.loaded / p.total) * 100)));
+});
+const offlineActionLabel = computed(() => {
+  if (isOfflineDownloading.value) {
+    return offlinePercent.value !== null
+      ? t('取消下载 {0}%', { 0: offlinePercent.value })
+      : t('取消下载');
+  }
+  if (book.value?.offlineCached) return t('移除本地副本');
+  return t('离线下载');
+});
+const offlineActionCandidates = computed(() => [
+  t('离线下载'),
+  t('取消下载'),
+  t('取消下载 {0}%', { 0: 100 }),
+  t('移除本地副本')
+]);
+const offlineSizeHint = computed(() => {
+  const size = book.value?.offlineSize;
+  return book.value?.offlineCached && typeof size === 'number' && size > 0 ? formatBytes(size) : '';
+});
+async function onOfflineAction() {
+  const item = book.value;
+  if (!item || !item.remote || !item.remoteShelf) return;
+  if (isOfflineDownloading.value) {
+    shelf.cancelRemoteBookOfflineDownload(item.id);
+    return;
+  }
+  if (item.offlineCached) {
+    await shelf.removeRemoteBookOffline(item.id);
+    return;
+  }
+  await shelf.downloadRemoteBookOffline(item.id);
+}
 const record = computed(() => book.value ? shelf.progressMap[book.value.id] : undefined);
 const format = computed(() => resolveBookFormat(book.value));
 const isManga = computed(() => book.value?.type === 'manga' || format.value === 'pdf');
@@ -2049,6 +2106,7 @@ defineExpose({
 
 .book-detail-secondary-group {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -2122,6 +2180,17 @@ defineExpose({
   padding-inline: 18px;
   white-space: nowrap;
   overflow: hidden;
+}
+
+.book-detail-tonal-btn.is-offline-downloading {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.book-detail-offline-size {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
 }
 
 /* 收藏切换态：从圆形丝滑形变为 M3 Expressive 圆角方块 */

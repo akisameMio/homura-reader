@@ -610,6 +610,9 @@ mod tests {
 
     #[test]
     fn streams_asset_to_cache() {
+        if std::env::var_os("HOMURA_SKIP_LOOPBACK").is_some() {
+            return;
+        }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let body = vec![0x5a; 128 * 1024];
@@ -678,6 +681,9 @@ mod tests {
 
     #[test]
     fn fetches_release_feed_text_from_http() {
+        if std::env::var_os("HOMURA_SKIP_LOOPBACK").is_some() {
+            return;
+        }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let xml = "<?xml version=\"1.0\"?><feed><title>HOMURA</title></feed>";

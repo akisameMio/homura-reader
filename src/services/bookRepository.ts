@@ -32,7 +32,7 @@ import {
 import { getFile, putFile, removeBookDir, removeFile } from './opfs.ts';
 import { canUseOPFS, isAndroid } from './platform.ts';
 import { readingStats } from './readingStats.ts';
-import { isRemoteBookId, isRemoteBookSource, normalizeGDriveBookSource, normalizeRemoteBookSource } from './remoteBookSource.ts';
+import { hasOfflineRemoteCopy, isRemoteBookId, isRemoteBookSource, normalizeGDriveBookSource, normalizeRemoteBookSource } from './remoteBookSource.ts';
 import { remoteRangeCache } from './remoteRangeCache.ts';
 import {
   forgetSmartArchive,
@@ -122,7 +122,7 @@ export interface BookRepositoryPorts {
 const METADATA_FIELDS = [
   'id', 'title', 'type', 'format', 'cover', 'coverBlob', 'customCoverBlob',
   'hasCover', 'hasCustomCover', 'author', 'path', 'name', 'size', 'pageCount',
-  'remote', 'remoteShelf', 'restored', 'collectionId', 'favorite', 'isFavorite',
+  'remote', 'remoteShelf', 'offlineCached', 'offlineSize', 'restored', 'collectionId', 'favorite', 'isFavorite',
   'addedAt', 'updatedAt', 'lastReadAt'
 ] as const satisfies readonly (keyof BookMetadata)[];
 
@@ -232,6 +232,8 @@ function createBookMeta(book: BookLike): BookMetadata {
   return {
     id: book.id,
     ...(book.remote ? { remote: true } : {}),
+    ...(book.offlineCached ? { offlineCached: true } : {}),
+    ...(typeof book.offlineSize === 'number' && Number.isSafeInteger(book.offlineSize) && book.offlineSize >= 0 ? { offlineSize: book.offlineSize } : {}),
     type: book.type,
     format: book.format || null,
     title: book.title,
@@ -564,14 +566,45 @@ export function createBookRepository(overrides: Partial<BookRepositoryPorts> = {
     }
     metas.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
     return Promise.all(metas.map(async meta => {
-      // SQLite 镜像不保存来源字段，从 IndexedDB 的云端引用恢复标记。
+      // SQLite 镜像不保存来源与离线副本字段，从 IndexedDB 的云端引用恢复标记。
       let remote = meta.remote === true;
+      let offlineCached = meta.offlineCached === true;
+      let offlineSize = typeof meta.offlineSize === 'number' && Number.isSafeInteger(meta.offlineSize) && meta.offlineSize >= 0
+        ? meta.offlineSize
+        : undefined;
+      let loadedSource: BookSource | null | undefined;
+      const loadSource = async () => {
+        if (loadedSource !== undefined) return loadedSource;
+        try {
+          loadedSource = (await ports.store.getSource(meta.id)) as BookSource | null;
+        } catch {
+          loadedSource = null;
+        }
+        return loadedSource;
+      };
       if (!remote && isRemoteBookId(meta.id)) {
-        try { remote = isRemoteBookSource((await ports.store.getSource(meta.id)) as BookSource | null); } catch { remote = true; }
+        try {
+          const src = (await ports.store.getSource(meta.id)) as BookSource | null;
+          loadedSource = src;
+          remote = isRemoteBookSource(src);
+        } catch {
+          remote = true;
+        }
+      }
+      if (remote && (!offlineCached || offlineSize === undefined)) {
+        const src = await loadSource();
+        if (hasOfflineRemoteCopy(src)) {
+          offlineCached = true;
+          if (typeof src?.offlineSize === 'number' && Number.isSafeInteger(src.offlineSize) && src.offlineSize >= 0) {
+            offlineSize = src.offlineSize;
+          }
+        }
       }
       return {
         id: meta.id,
         ...(remote ? { remote: true, remoteShelf: true } : {}),
+        ...(offlineCached ? { offlineCached: true } : {}),
+        ...(offlineSize !== undefined ? { offlineSize } : {}),
         type: meta.type,
         format: meta.format || null,
         title: meta.title,
@@ -610,7 +643,9 @@ export function createBookRepository(overrides: Partial<BookRepositoryPorts> = {
       await ports.store.deleteBook(id);
       options.onCommitted?.({ previous });
       emitLifecycle({ type: 'book-deleted', bookId: id });
+      const hasOfflineCopy = hasOfflineRemoteCopy(previous);
       await Promise.allSettled([
+        ...(hasOfflineCopy ? [ports.removeNativeBookDir(id), ports.removeBookDir(id)] : []),
         ports.forgetSmartReading(id),
         releaseUnusedReferences(ports.nativeReferencesOf(previous)),
         ports.evictRemoteRange(id)
@@ -713,6 +748,7 @@ export function createBookRepository(overrides: Partial<BookRepositoryPorts> = {
     readBookCovers: (id: string) => ports.store.readBookCovers(id),
     readSyncSnapshot: () => ports.store.readSyncSnapshot(),
     getSource: (id: string) => ports.store.getSource(id),
+    replaceBookSource: (id: string, source: BookSource) => ports.store.replaceBookSource(id, source),
     estimateStorage: () => ports.store.estimateStorage()
   };
 }

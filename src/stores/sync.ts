@@ -472,6 +472,19 @@ export const useSyncStore = defineStore('sync', () => {
       }
       // 无论原生还是纯 Web 环境，localStorage 仅保存非敏感连接元数据，绝不明文持久化密码；
       // 纯 Web 环境密码仅保留在当前会话内存中。
+      if (next.enabled) {
+        try {
+          const { useGDriveStore } = await import('./gdrive.ts');
+          const gdrive = useGDriveStore();
+          await gdrive.initialize();
+          if (gdrive.syncEnabled) {
+            await gdrive.pauseMetadataSync();
+            toast.info(t('已暂停 Google Drive 元数据同步，改用 WebDAV 同步'), { id: 'sync-backend-switch' });
+          }
+        } catch {
+          // 忽略跨 Store 切换异常，继续保存 WebDAV 配置
+        }
+      }
       const saved: SavedConfig = {
         url,
         username: next.username,
@@ -606,6 +619,29 @@ export const useSyncStore = defineStore('sync', () => {
     }
   }
 
+  async function pauseMetadataSync() {
+    await initialize();
+    if (!enabled.value) return;
+    const saved: SavedConfig = {
+      url: config.value.url,
+      username: config.value.username,
+      enabled: false,
+      autoSync: autoSync.value,
+      syncRemoteBooks: syncRemoteBooks.value,
+      organizeRemoteFolders: organizeRemoteFolders.value
+    };
+    try {
+      localStorage.setItem(CONFIG_KEY, JSON.stringify(saved));
+    } catch {
+      // 忽略受限存储错误
+    }
+    resetTimers();
+    enabled.value = false;
+    generation++;
+    buildEngine();
+    if (status.value === 'syncing') status.value = 'idle';
+  }
+
   async function clearConfig() {
     await initialize();
     if (status.value === 'syncing' || status.value === 'testing') throw new Error('请等待当前同步完成');
@@ -654,7 +690,7 @@ export const useSyncStore = defineStore('sync', () => {
     config, password, trust, enabled, autoSync, syncRemoteBooks, organizeRemoteFolders, remoteCacheBudgetMb, status, syncPhase, error,
     remoteSyncStatus, remoteSyncError, lastSyncAt,
     pendingCount, matchedCount, unmatchedCount, remoteOnlyCount,
-    initialize, saveConfig, testConnection, syncNow, syncRemoteLibrary, clearConfig,
+    initialize, saveConfig, pauseMetadataSync, testConnection, syncNow, syncRemoteLibrary, clearConfig,
     setRemoteCacheBudget, estimateRemoteCacheBytes, clearRemoteCache
   };
 });

@@ -17,6 +17,7 @@
    13. ChangelogSheet.vue 之外不得用 <component :is="...MobileBottomSheet...SystemDialog"> 跨断点卸载重挂外壳。
    14. 组件内 closeLabel / backLabel / cancelLabel 不得直接写死未经过 t(...) 的中文字符串字面量。
    15. 胶囊按钮（.md-filled-button / .md-tonal-button / .md-text-button）内不得直接写三元切换文案或相邻 v-if/v-else 切按钮，须改用 <MdStableLabel> 锁定宽度。
+   16. src-tauri/src/ 中下载的 Hugging Face 资产 URL 不得指向可变分支 /resolve/main/，须钉死到不可变 commit SHA。
    由 npm run build:vite 自动执行，也可单独运行 npm run check:arch。
    ========================================================================== */
 
@@ -32,6 +33,7 @@ const TESTS_DIR = path.join(ROOT, 'tests');
 
 const SRC_EXTENSIONS = new Set(['.ts', '.js', '.mjs', '.vue', '.css']);
 const TEST_EXTENSIONS = new Set(['.mjs', '.js', '.ts']);
+const RUST_EXTENSIONS = new Set(['.rs']);
 
 const LEGACY_ALIAS_ALLOWLIST = new Set([
   'src/assets/styles/tokens.css',
@@ -301,6 +303,71 @@ function lintPackageJson(source, file, issues) {
   }
 }
 
+function stripRustComments(source) {
+  const out = source.split('');
+  let i = 0;
+  let blockDepth = 0;
+  let inString = false;
+
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    if (blockDepth > 0) {
+      if (ch === '/' && next === '*') {
+        blockDepth++;
+        blankRange(out, i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (ch === '*' && next === '/') {
+        blockDepth--;
+        blankRange(out, i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (ch !== '\n') out[i] = ' ';
+      i++;
+      continue;
+    }
+
+    if (inString) {
+      if (ch === '\\' && i + 1 < source.length) {
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        inString = false;
+      }
+      i++;
+      continue;
+    }
+
+    // 保留 Rust 生命周期（如 &'static str）里的单引号，只识别双引号字符串与注释
+    if (ch === '"') {
+      inString = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      const start = i;
+      i += 2;
+      while (i < source.length && source[i] !== '\n') i++;
+      blankRange(out, start, i);
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      blockDepth = 1;
+      blankRange(out, i, i + 2);
+      i += 2;
+      continue;
+    }
+    i++;
+  }
+
+  return out.join('');
+}
+
 export function lintArchitectureSource(source, file = '<inline>', options = {}) {
   const normalized = normalizeRelPath(file);
   const ext = path.extname(normalized).toLowerCase();
@@ -309,6 +376,23 @@ export function lintArchitectureSource(source, file = '<inline>', options = {}) 
 
   if (baseName === 'package.json') {
     lintPackageJson(source, file, issues);
+    return issues;
+  }
+
+  // 16. src-tauri/src/ 中下载的 Hugging Face 资产 URL 不得指向可变分支 /resolve/main/
+  if (normalized.startsWith('src-tauri/src/') && ext === '.rs') {
+    const rustNoComments = stripRustComments(source);
+    const mutableHfUrlRe = /https:\/\/huggingface\.co\/[^\s"'`]+\/resolve\/main\//g;
+    for (const match of rustNoComments.matchAll(mutableHfUrlRe)) {
+      addIssue(
+        issues,
+        source,
+        file,
+        match.index,
+        'src-tauri/src/ 中的 Hugging Face 下载地址不得指向可变分支 /resolve/main/，请钉死到 40 位不可变 commit SHA。',
+        match[0]
+      );
+    }
     return issues;
   }
 
@@ -684,12 +768,15 @@ async function collectFiles(dir, extensions) {
 }
 
 export async function checkArchitecture(rootDir = ROOT) {
-  const [srcFiles, testFiles] = await Promise.all([
+  const [srcFiles, testFiles, rustFiles] = await Promise.all([
     collectFiles(path.join(rootDir, 'src'), SRC_EXTENSIONS),
-    collectFiles(path.join(rootDir, 'tests'), TEST_EXTENSIONS)
+    collectFiles(path.join(rootDir, 'tests'), TEST_EXTENSIONS),
+    collectFiles(path.join(rootDir, 'src-tauri', 'src'), RUST_EXTENSIONS)
   ]);
   const pkgPath = path.join(rootDir, 'package.json');
-  const allFiles = existsSync(pkgPath) ? [pkgPath, ...srcFiles, ...testFiles] : [...srcFiles, ...testFiles];
+  const allFiles = existsSync(pkgPath)
+    ? [pkgPath, ...srcFiles, ...testFiles, ...rustFiles]
+    : [...srcFiles, ...testFiles, ...rustFiles];
 
   const issues = [];
   for (const absFile of allFiles) {

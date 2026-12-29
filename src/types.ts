@@ -103,6 +103,8 @@ export type BookMetadata = {
   pageCount?: number;
   remote?: boolean;
   remoteShelf?: boolean;
+  offlineCached?: boolean;
+  offlineSize?: number;
   restored?: boolean;
   collectionId?: string | null;
   favorite?: boolean;
@@ -170,6 +172,10 @@ export interface BookSource {
   managedStorageVersion?: 1;
   managedArchive?: unknown;
   opfsPath?: string;
+  offlineNativePath?: string;
+  offlineOpfsPath?: string;
+  offlineSize?: number;
+  offlineSavedAt?: number;
   preStaged?: boolean;
   [key: string]: unknown;
 }

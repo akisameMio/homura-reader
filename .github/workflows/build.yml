@@ -76,6 +76,7 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMURA_GDRIVE_CREDENTIALS_JSON: ${{ secrets.HOMURA_GDRIVE_CREDENTIALS_JSON }}
         with:
           args: ${{ matrix.args }}
           # tauri-action 在有 tagName 时默认会把配好的草稿 Release 直接发布出去（draft 会被忽略），
@@ -237,6 +238,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          HOMURA_GDRIVE_CREDENTIALS_JSON: ${{ secrets.HOMURA_GDRIVE_CREDENTIALS_JSON }}
           CARGO_PROFILE_RELEASE_STRIP: debuginfo
         run: npx tauri android build --apk --split-per-abi -t aarch64 armv7
 

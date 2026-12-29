@@ -66,21 +66,38 @@ struct AssetSpec {
     file_name: &'static str,
     official_url: &'static str,
     sha256: &'static str,
+    legacy_sha256s: &'static [&'static str],
     approx_bytes: u64,
+    upstream_updated_at: &'static str,
+}
+
+impl AssetSpec {
+    fn matches_sha256(&self, actual_hex: &str) -> bool {
+        actual_hex.eq_ignore_ascii_case(self.sha256)
+            || self
+                .legacy_sha256s
+                .iter()
+                .any(|legacy| actual_hex.eq_ignore_ascii_case(legacy))
+    }
 }
 
 const MODEL_KOKORO_ZH_SPEC: AssetSpec = AssetSpec {
     file_name: "kokoro-int8-multi-lang-v1_1.tar.bz2",
     official_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2",
-    sha256: "259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c",
-    approx_bytes: 132 * 1024 * 1024,
+    sha256: "6ea79a9e7384721688b715d0fd4075a057559ca98e82b17760ead993918c777c",
+    // 保留旧版官方归档哈希，兼容缓存镜像及用户已下载的旧离线包手动导入
+    legacy_sha256s: &["259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c"],
+    approx_bytes: 147_082_503,
+    upstream_updated_at: "2026-12-26",
 };
 
 const MODEL_KOKORO_MULTI_SPEC: AssetSpec = AssetSpec {
     file_name: "kokoro-int8-multi-lang-v1_0.tar.bz2",
     official_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2",
-    sha256: "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653",
-    approx_bytes: 128 * 1024 * 1024,
+    sha256: "986f8279096a8feeba7debbb229c9d878cb52caed46ad53279b2a0557bf121d7",
+    legacy_sha256s: &["72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653"],
+    approx_bytes: 132_371_493,
+    upstream_updated_at: "2026-12-26",
 };
 
 #[cfg(target_os = "macos")]
@@ -88,7 +105,9 @@ const RUNTIME_SPEC: Option<AssetSpec> = Some(AssetSpec {
     file_name: "sherpa-onnx-v1.12.23-osx-universal2-shared.tar.bz2",
     official_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.23/sherpa-onnx-v1.12.23-osx-universal2-shared.tar.bz2",
     sha256: "396be5ea5bfd22c37f939f94bf3dbfcb5a953aa1cd13b4453c4f799eb128578d",
+    legacy_sha256s: &[],
     approx_bytes: 34 * 1024 * 1024,
+    upstream_updated_at: "v1.12.23",
 });
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
@@ -96,7 +115,9 @@ const RUNTIME_SPEC: Option<AssetSpec> = Some(AssetSpec {
     file_name: "sherpa-onnx-v1.12.23-win-x64-shared.tar.bz2",
     official_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.23/sherpa-onnx-v1.12.23-win-x64-shared.tar.bz2",
     sha256: "cff9ce91e5dde019d0dd37f7a2fa5b07ded7c920d9c7a78985ca3fa0ede69676",
+    legacy_sha256s: &[],
     approx_bytes: 28 * 1024 * 1024,
+    upstream_updated_at: "v1.12.23",
 });
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -104,7 +125,9 @@ const RUNTIME_SPEC: Option<AssetSpec> = Some(AssetSpec {
     file_name: "sherpa-onnx-v1.12.23-linux-x64-shared.tar.bz2",
     official_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.23/sherpa-onnx-v1.12.23-linux-x64-shared.tar.bz2",
     sha256: "db01ace06659c1adb6706c8bf26d2e51d2af20b87a560d1368458bfdbe3989a9",
+    legacy_sha256s: &[],
     approx_bytes: 26 * 1024 * 1024,
+    upstream_updated_at: "v1.12.23",
 });
 
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
@@ -112,7 +135,9 @@ const RUNTIME_SPEC: Option<AssetSpec> = Some(AssetSpec {
     file_name: "sherpa-onnx-v1.12.23-linux-aarch64-shared-cpu.tar.bz2",
     official_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.23/sherpa-onnx-v1.12.23-linux-aarch64-shared-cpu.tar.bz2",
     sha256: "6cfdc6d905cc2a3d972b433c103c937120f6d555c233f9660b71b63941456311",
+    legacy_sha256s: &[],
     approx_bytes: 24 * 1024 * 1024,
+    upstream_updated_at: "v1.12.23",
 });
 
 #[cfg(not(any(
@@ -476,6 +501,21 @@ fn resolve_download_url(
     Url::parse(&combined).map_err(|_| "拼接镜像下载地址失败".to_string())
 }
 
+fn is_allowed_mirror_host(host_lower: &str, allowed_raw: &str) -> bool {
+    let allowed_lower = allowed_raw.trim().trim_end_matches('.').to_ascii_lowercase();
+    if allowed_lower.is_empty() {
+        return false;
+    }
+    if host_lower == allowed_lower {
+        return true;
+    }
+    // 禁止裸标签或 IP 地址做后缀匹配，避免误放行非预期子域
+    if !allowed_lower.contains('.') || allowed_lower.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+    host_lower.ends_with(&format!(".{allowed_lower}"))
+}
+
 fn is_allowed_download_redirect(next: &Url, allowed_mirror_hosts: &[String]) -> bool {
     if next.scheme() != "https" || !next.username().is_empty() || next.password().is_some() {
         return false;
@@ -483,13 +523,13 @@ fn is_allowed_download_redirect(next: &Url, allowed_mirror_hosts: &[String]) -> 
     let Some(host) = next.host_str() else {
         return false;
     };
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
     if allowed_mirror_hosts
         .iter()
-        .any(|allowed| host.eq_ignore_ascii_case(allowed))
+        .any(|allowed| is_allowed_mirror_host(&lower, allowed))
     {
         return true;
     }
-    let lower = host.to_ascii_lowercase();
     if ALLOWED_OFFICIAL_HOST_EXACT.iter().any(|allowed| lower == *allowed) {
         return true;
     }
@@ -544,9 +584,17 @@ fn compute_file_sha256(path: &Path) -> Result<String, String> {
     Ok(hex_lower(&hasher.finalize()))
 }
 
-fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<(), String> {
+fn verify_file_sha256(
+    path: &Path,
+    expected_hex: &str,
+    legacy_hexes: &[&str],
+) -> Result<(), String> {
     let actual = compute_file_sha256(path)?;
-    if !actual.eq_ignore_ascii_case(expected_hex) {
+    let matches = actual.eq_ignore_ascii_case(expected_hex)
+        || legacy_hexes
+            .iter()
+            .any(|legacy| actual.eq_ignore_ascii_case(legacy));
+    if !matches {
         return Err("文件 SHA-256 校验未通过，已自动丢弃损坏或被篡改的归档".into());
     }
     Ok(())
@@ -972,6 +1020,7 @@ async fn download_asset_verified(
     dest_file: &Path,
     official_url: &str,
     expected_sha256: &'static str,
+    legacy_sha256s: &'static [&'static str],
     approx_bytes: u64,
     max_bytes: u64,
     progress_offset: u64,
@@ -1088,10 +1137,11 @@ async fn download_asset_verified(
         reported_total,
     );
     let verify_path = part_file.clone();
-    let verify_res =
-        tauri::async_runtime::spawn_blocking(move || verify_file_sha256(&verify_path, expected_sha256))
-            .await
-            .map_err(|_| "校验任务异常中止".to_string())?;
+    let verify_res = tauri::async_runtime::spawn_blocking(move || {
+        verify_file_sha256(&verify_path, expected_sha256, legacy_sha256s)
+    })
+    .await
+    .map_err(|_| "校验任务异常中止".to_string())?;
     if let Err(err) = verify_res {
         let _ = tokio::fs::remove_file(&part_file).await;
         return Err(err);
@@ -1609,6 +1659,7 @@ pub async fn tts_local_install(
                     &rt_archive,
                     llama_spec.official_url,
                     llama_spec.sha256,
+                    &[],
                     llama_spec.approx_bytes,
                     MAX_DOWNLOAD_BYTES,
                     offset,
@@ -1641,6 +1692,7 @@ pub async fn tts_local_install(
                     &talker_dest,
                     QWEN3_TALKER_SPEC.official_url,
                     QWEN3_TALKER_SPEC.sha256,
+                    &[],
                     QWEN3_TALKER_SPEC.approx_bytes,
                     MAX_GGUF_DOWNLOAD_BYTES,
                     offset,
@@ -1660,6 +1712,7 @@ pub async fn tts_local_install(
                     &mmproj_dest,
                     QWEN3_MMPROJ_SPEC.official_url,
                     QWEN3_MMPROJ_SPEC.sha256,
+                    &[],
                     QWEN3_MMPROJ_SPEC.approx_bytes,
                     MAX_GGUF_DOWNLOAD_BYTES,
                     offset,
@@ -1704,6 +1757,7 @@ pub async fn tts_local_install(
                 &rt_archive,
                 rt_spec.official_url,
                 rt_spec.sha256,
+                rt_spec.legacy_sha256s,
                 rt_spec.approx_bytes,
                 MAX_DOWNLOAD_BYTES,
                 offset,
@@ -1737,6 +1791,7 @@ pub async fn tts_local_install(
                 &m_archive,
                 m_spec.official_url,
                 m_spec.sha256,
+                m_spec.legacy_sha256s,
                 m_spec.approx_bytes,
                 MAX_DOWNLOAD_BYTES,
                 offset,
@@ -1831,6 +1886,70 @@ fn copy_file_atomic(src: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(any(desktop, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImportedAssetKind {
+    KokoroRuntime,
+    KokoroModel(&'static str),
+    LlamaRuntime,
+    Qwen3RawWeight {
+        model_id: &'static str,
+        file_name: &'static str,
+    },
+}
+
+#[cfg(any(desktop, test))]
+impl ImportedAssetKind {
+    fn target_id(&self) -> &'static str {
+        match self {
+            Self::KokoroRuntime => "runtime",
+            Self::KokoroModel(model_id) => model_id,
+            Self::LlamaRuntime => "llama-runtime",
+            Self::Qwen3RawWeight { model_id, .. } => model_id,
+        }
+    }
+}
+
+#[cfg(any(desktop, test))]
+fn classify_import_archive_sha256(
+    sha: &str,
+    target_check: &str,
+) -> Result<ImportedAssetKind, String> {
+    let matched = if RUNTIME_SPEC.as_ref().is_some_and(|s| s.matches_sha256(sha)) {
+        Some(ImportedAssetKind::KokoroRuntime)
+    } else if MODEL_KOKORO_ZH_SPEC.matches_sha256(sha) {
+        Some(ImportedAssetKind::KokoroModel(MODEL_ID_KOKORO_ZH))
+    } else if MODEL_KOKORO_MULTI_SPEC.matches_sha256(sha) {
+        Some(ImportedAssetKind::KokoroModel(MODEL_ID_KOKORO_MULTI))
+    } else if LLAMA_RUNTIME_SPEC
+        .as_ref()
+        .is_some_and(|s| sha.eq_ignore_ascii_case(s.sha256))
+    {
+        Some(ImportedAssetKind::LlamaRuntime)
+    } else if sha.eq_ignore_ascii_case(QWEN3_TALKER_SPEC.sha256) {
+        Some(ImportedAssetKind::Qwen3RawWeight {
+            model_id: MODEL_ID_QWEN3_0_6B_BASE,
+            file_name: QWEN3_TALKER_SPEC.file_name,
+        })
+    } else if sha.eq_ignore_ascii_case(QWEN3_MMPROJ_SPEC.sha256) {
+        Some(ImportedAssetKind::Qwen3RawWeight {
+            model_id: MODEL_ID_QWEN3_0_6B_BASE,
+            file_name: QWEN3_MMPROJ_SPEC.file_name,
+        })
+    } else {
+        None
+    };
+
+    let Some(kind) = matched else {
+        return Err("文件 SHA-256 与任何受支持的离线运行时或模型都不匹配".into());
+    };
+    let kind_id = kind.target_id();
+    if target_check != "auto" && target_check != kind_id {
+        return Err(format!("所选文件属于 {kind_id}，与目标 {target_check} 不匹配"));
+    }
+    Ok(kind)
+}
+
 #[tauri::command]
 pub async fn tts_local_import_archive(
     app: AppHandle,
@@ -1870,78 +1989,37 @@ pub async fn tts_local_import_archive(
 
         let matched_model_to_unload = tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, String> {
             let sha = compute_file_sha256(&archive_path)?;
+            let kind = classify_import_archive_sha256(&sha, &target_check)?;
 
-            let mut matched_id: Option<&'static str> = None;
-            let mut is_archive = true;
-            let mut is_llama_runtime = false;
-            let mut raw_dest: Option<PathBuf> = None;
-
-            if RUNTIME_SPEC
-                .as_ref()
-                .is_some_and(|s| sha.eq_ignore_ascii_case(s.sha256))
-            {
-                matched_id = Some("runtime");
-            } else if sha.eq_ignore_ascii_case(MODEL_KOKORO_ZH_SPEC.sha256) {
-                matched_id = Some(MODEL_ID_KOKORO_ZH);
-            } else if sha.eq_ignore_ascii_case(MODEL_KOKORO_MULTI_SPEC.sha256) {
-                matched_id = Some(MODEL_ID_KOKORO_MULTI);
-            } else if LLAMA_RUNTIME_SPEC
-                .as_ref()
-                .is_some_and(|s| sha.eq_ignore_ascii_case(s.sha256))
-            {
-                matched_id = Some("llama-runtime");
-                is_llama_runtime = true;
-            } else if sha.eq_ignore_ascii_case(QWEN3_TALKER_SPEC.sha256) {
-                matched_id = Some(MODEL_ID_QWEN3_0_6B_BASE);
-                is_archive = false;
-                raw_dest = Some(
-                    model_dir(&root, MODEL_ID_QWEN3_0_6B_BASE).join(QWEN3_TALKER_SPEC.file_name),
-                );
-            } else if sha.eq_ignore_ascii_case(QWEN3_MMPROJ_SPEC.sha256) {
-                matched_id = Some(MODEL_ID_QWEN3_0_6B_BASE);
-                is_archive = false;
-                raw_dest = Some(
-                    model_dir(&root, MODEL_ID_QWEN3_0_6B_BASE).join(QWEN3_MMPROJ_SPEC.file_name),
-                );
-            }
-
-            let Some(kind) = matched_id else {
-                return Err("文件 SHA-256 与任何受支持的离线运行时或模型都不匹配".into());
-            };
-            if target_check != "auto" && target_check != kind {
-                return Err(format!("所选文件属于 {kind}，与目标 {target_check} 不匹配"));
-            }
-
-            if !is_archive {
-                let dest = raw_dest.ok_or_else(|| "目标权重路径无效".to_string())?;
-                copy_file_atomic(&archive_path, &dest)?;
-                return Ok(Some(kind.to_string()));
-            }
-
-            let dest = match kind {
-                "runtime" => runtime_dir(&root),
-                "llama-runtime" => llama_runtime_dir(&root),
-                _ => model_dir(&root, kind),
-            };
-            extract_archive_safely(&archive_path, &dest, is_llama_runtime)?;
             match kind {
-                "runtime" => {
+                ImportedAssetKind::Qwen3RawWeight { model_id, file_name } => {
+                    let dest = model_dir(&root, model_id).join(file_name);
+                    copy_file_atomic(&archive_path, &dest)?;
+                    Ok(Some(model_id.to_string()))
+                }
+                ImportedAssetKind::KokoroRuntime => {
+                    let dest = runtime_dir(&root);
+                    extract_archive_safely(&archive_path, &dest, false)?;
                     if discover_runtime_library(&dest).is_none() {
                         return Err("导入的运行时归档缺少核心动态库".into());
                     }
                     Ok(None)
                 }
-                "llama-runtime" => {
+                ImportedAssetKind::LlamaRuntime => {
+                    let dest = llama_runtime_dir(&root);
+                    extract_archive_safely(&archive_path, &dest, true)?;
                     if discover_llama_server(&dest).is_none() {
                         return Err("导入的 llama.cpp 运行时缺少 llama-server".into());
                     }
                     Ok(None)
                 }
-                _ => {
+                ImportedAssetKind::KokoroModel(model_id) => {
+                    let dest = model_dir(&root, model_id);
+                    extract_archive_safely(&archive_path, &dest, false)?;
                     if discover_kokoro_files(&dest).is_none() {
                         return Err("导入的模型归档缺少必要权重或词典文件".into());
                     }
-                    Ok(Some(kind.to_string()))
+                    Ok(Some(model_id.to_string()))
                 }
             }
         })
@@ -2515,6 +2593,39 @@ mod tests {
     }
 
     #[test]
+    fn allows_mirror_subdomains_without_suffix_spoofing() {
+        let mirrors = vec!["hf-mirror.com".to_string()];
+        assert!(is_allowed_download_redirect(
+            &Url::parse("https://hf-mirror.com/file").unwrap(),
+            &mirrors
+        ));
+        assert!(is_allowed_download_redirect(
+            &Url::parse("https://cdn-lfs.hf-mirror.com/file").unwrap(),
+            &mirrors
+        ));
+        assert!(is_allowed_download_redirect(
+            &Url::parse("https://cas-bridge.xethub.hf-mirror.com/file").unwrap(),
+            &mirrors
+        ));
+        assert!(!is_allowed_download_redirect(
+            &Url::parse("https://evilhf-mirror.com/file").unwrap(),
+            &mirrors
+        ));
+        assert!(!is_allowed_download_redirect(
+            &Url::parse("https://hf-mirror.com.evil.example/file").unwrap(),
+            &mirrors
+        ));
+        assert!(!is_allowed_download_redirect(
+            &Url::parse("http://cdn-lfs.hf-mirror.com/file").unwrap(),
+            &mirrors
+        ));
+        assert!(!is_allowed_download_redirect(
+            &Url::parse("https://user:pass@cdn-lfs.hf-mirror.com/file").unwrap(),
+            &mirrors
+        ));
+    }
+
+    #[test]
     fn audits_tar_listing_and_blocks_traversal_or_links() {
         let ok_listing = "\
 drwxr-xr-x 0 user group 0 Dec 25 10:00 kokoro-int8-multi-lang-v1_1/
@@ -2585,5 +2696,99 @@ drwxr-xr-x 0 user group 0 Dec 25 10:00 kokoro-int8-multi-lang-v1_1/
             assert!(!state.take_cancelled_id("req_0"));
             assert!(state.take_cancelled_id(&format!("req_{}", MAX_CANCELLED_SYNTH_IDS + 4)));
         }
+    }
+
+    #[test]
+    fn kokoro_specs_pin_current_upstream_sha256_size_and_legacy_fallback() {
+        assert_eq!(
+            MODEL_KOKORO_ZH_SPEC.sha256,
+            "6ea79a9e7384721688b715d0fd4075a057559ca98e82b17760ead993918c777c"
+        );
+        assert_eq!(MODEL_KOKORO_ZH_SPEC.approx_bytes, 147_082_503);
+        assert_eq!(MODEL_KOKORO_ZH_SPEC.upstream_updated_at, "2026-12-26");
+        assert!(MODEL_KOKORO_ZH_SPEC
+            .matches_sha256("6ea79a9e7384721688b715d0fd4075a057559ca98e82b17760ead993918c777c"));
+        assert!(MODEL_KOKORO_ZH_SPEC
+            .matches_sha256("6EA79A9E7384721688B715D0FD4075A057559CA98E82B17760EAD993918C777C"));
+        assert!(MODEL_KOKORO_ZH_SPEC
+            .matches_sha256("259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c"));
+        assert!(!MODEL_KOKORO_ZH_SPEC
+            .matches_sha256("0000000000000000000000000000000000000000000000000000000000000000"));
+
+        assert_eq!(
+            MODEL_KOKORO_MULTI_SPEC.sha256,
+            "986f8279096a8feeba7debbb229c9d878cb52caed46ad53279b2a0557bf121d7"
+        );
+        assert_eq!(MODEL_KOKORO_MULTI_SPEC.approx_bytes, 132_371_493);
+        assert_eq!(MODEL_KOKORO_MULTI_SPEC.upstream_updated_at, "2026-12-26");
+        assert!(MODEL_KOKORO_MULTI_SPEC
+            .matches_sha256("986f8279096a8feeba7debbb229c9d878cb52caed46ad53279b2a0557bf121d7"));
+        assert!(MODEL_KOKORO_MULTI_SPEC
+            .matches_sha256("72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653"));
+        assert!(!MODEL_KOKORO_MULTI_SPEC
+            .matches_sha256("0000000000000000000000000000000000000000000000000000000000000000"));
+    }
+
+    #[test]
+    fn verifies_file_sha256_accepts_primary_or_legacy_and_rejects_mismatch() {
+        let temp = std::env::temp_dir().join(format!(
+            "homura_sha256_verify_{}",
+            std::process::id()
+        ));
+        std::fs::write(&temp, b"abc").unwrap();
+        let known_abc_sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+        assert!(verify_file_sha256(&temp, known_abc_sha, &[]).is_ok());
+        assert!(verify_file_sha256(&temp, &known_abc_sha.to_ascii_uppercase(), &[]).is_ok());
+        assert!(verify_file_sha256(
+            &temp,
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            &[known_abc_sha]
+        )
+        .is_ok());
+        assert!(verify_file_sha256(
+            &temp,
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            &["1111111111111111111111111111111111111111111111111111111111111111"]
+        )
+        .is_err());
+
+        let _ = std::fs::remove_file(&temp);
+    }
+
+    #[test]
+    fn classifies_import_archive_sha256_for_current_legacy_and_mismatched_targets() {
+        assert_eq!(
+            classify_import_archive_sha256(MODEL_KOKORO_ZH_SPEC.sha256, "auto"),
+            Ok(ImportedAssetKind::KokoroModel(MODEL_ID_KOKORO_ZH))
+        );
+        assert_eq!(
+            classify_import_archive_sha256(
+                "259C9C8BC906D6078E4E0570421885DABB68B539C2F970FCBB890A58EEAF3E9C",
+                MODEL_ID_KOKORO_ZH
+            ),
+            Ok(ImportedAssetKind::KokoroModel(MODEL_ID_KOKORO_ZH))
+        );
+        assert_eq!(
+            classify_import_archive_sha256(MODEL_KOKORO_MULTI_SPEC.sha256, "auto"),
+            Ok(ImportedAssetKind::KokoroModel(MODEL_ID_KOKORO_MULTI))
+        );
+        assert_eq!(
+            classify_import_archive_sha256(
+                "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653",
+                MODEL_ID_KOKORO_MULTI
+            ),
+            Ok(ImportedAssetKind::KokoroModel(MODEL_ID_KOKORO_MULTI))
+        );
+        let mismatch = classify_import_archive_sha256(
+            MODEL_KOKORO_ZH_SPEC.sha256,
+            MODEL_ID_KOKORO_MULTI,
+        )
+        .unwrap_err();
+        assert!(mismatch.contains("kokoro-zh-v1_1"));
+        assert!(mismatch.contains("kokoro-multi-v1_0"));
+
+        let unknown = classify_import_archive_sha256("deadbeef", "auto").unwrap_err();
+        assert!(unknown.contains("SHA-256"));
     }
 }

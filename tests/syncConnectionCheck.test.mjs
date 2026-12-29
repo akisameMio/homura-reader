@@ -20,10 +20,9 @@ compiled = compiled.replace(/import \{ useShelfStore \} from '[^']+';/, 'const u
 compiled = compiled.replace(/import \{ useReaderStore \} from '[^']+';/, 'const useReaderStore = () => globalThis.connectionTestReader;');
 compiled = compiled.replace(/import \{ useI18n \} from '[^']+';/, "const useI18n = () => ({ t: globalThis.connectionTestTranslate, locale: { value: 'zh-CN' } });");
 compiled = compiled.replace(/import \{ toast \} from '[^']+';/, "const toast = globalThis.connectionTestToast;");
-compiled = compiled.replace("from '../services/webdav.ts'", `from '${new URL('../src/services/webdav.ts', import.meta.url).href}'`);
-compiled = compiled.replace("from '../services/nativeRuntime.ts'", `from '${new URL('../src/services/nativeRuntime.ts', import.meta.url).href}'`);
 compiled = compiled.replace(/import \{ WebDavBooksClient \} from '[^']+';/, 'const WebDavBooksClient = globalThis.connectionTestClient;');
 compiled = compiled.replace(/import \{ createWebDavBrowserAdapter \} from '[^']+';/, 'const createWebDavBrowserAdapter = () => null;');
+compiled = compiled.replace(/from '\.\.\/services\/([^']+\.ts)'/g, (_, rel) => `from '${new URL(`../src/services/${rel}`, import.meta.url).href}'`);
 compiled = compiled.replace(/import (\w+) from '[^']+\.vue';/g, 'const $1 = {};');
 const { code } = await transform(compiled, { loader: 'ts', format: 'esm' });
 const requests = [];

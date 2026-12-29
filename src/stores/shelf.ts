@@ -28,6 +28,12 @@ import {
 } from '../services/remoteBooks.ts';
 import { normalizeWebDavUrl } from '../services/webdav.ts';
 import { runShelfMutation } from '../services/mutationQueue.ts';
+import {
+  cleanupRemoteOfflineFiles,
+  downloadRemoteBookOffline as fetchRemoteBookOffline,
+  type RemoteOfflineProgress
+} from '../services/remoteOffline.ts';
+import { toast } from '../services/toast.ts';
 import type { Book, BookMetadata, BookSource, Collection, ImportEntry, ReadingProgress } from '../types.ts';
 
 const HIDDEN_REMOTE_KEY = 'homura_hidden_remote_books';
@@ -113,6 +119,145 @@ export const useShelfStore = defineStore('shelf', () => {
   let collectionQueue: Promise<unknown> = Promise.resolve();
   let favoriteQueue: Promise<unknown> = Promise.resolve();
   let coverOptimizationQueued = false;
+  // AbortController 不进深度响应式，仅暴露轻量进度快照给 UI。
+  const offlineControllers = new Map<string, AbortController>();
+  const offlineDownloadProgress = ref<Record<string, RemoteOfflineProgress>>({});
+
+  function setOfflineProgress(bookId: string, progress: RemoteOfflineProgress | null) {
+    if (!progress) {
+      if (!(bookId in offlineDownloadProgress.value)) return;
+      const next = { ...offlineDownloadProgress.value };
+      delete next[bookId];
+      offlineDownloadProgress.value = next;
+      return;
+    }
+    offlineDownloadProgress.value = {
+      ...offlineDownloadProgress.value,
+      [bookId]: progress
+    };
+  }
+
+  function cancelRemoteBookOfflineDownload(bookId: string) {
+    const controller = offlineControllers.get(bookId);
+    if (controller) controller.abort();
+  }
+
+  async function downloadRemoteBookOffline(bookId: string, options: { silent?: boolean } = {}) {
+    if (offlineControllers.has(bookId)) return false;
+    const book = library.value.find(item => item.id === bookId);
+    if (!book || !book.remote) return false;
+    const controller = new AbortController();
+    offlineControllers.set(bookId, controller);
+    setOfflineProgress(bookId, { loaded: 0, total: typeof book.size === 'number' ? book.size : 0 });
+    try {
+      const { source, size } = await fetchRemoteBookOffline(bookId, {
+        signal: controller.signal,
+        onProgress: progress => setOfflineProgress(bookId, progress)
+      });
+      let committed = false;
+      await runShelfMutation(async () => {
+        const current = library.value.find(item => item.id === bookId);
+        if (!current) {
+          await cleanupRemoteOfflineFiles(bookId, source);
+          return;
+        }
+        await bookRepository.replaceBookSource(bookId, source);
+        await bookRepository.updateBookMeta(bookId, { offlineCached: true, offlineSize: size });
+        touchBook({ ...current, offlineCached: true, offlineSize: size });
+        committed = true;
+      });
+      if (committed && !options.silent) {
+        toast.success(t('已离线下载「{0}」', { 0: book.title || '' }), { id: `offline-dl-${bookId}` });
+      }
+      return committed;
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        if (!options.silent) toast.info(t('已取消离线下载'), { id: `offline-dl-${bookId}` });
+        return false;
+      }
+      const message = t((err as Error)?.message || '离线下载失败，请重试');
+      if (!options.silent) toast.error(message, { id: `offline-dl-${bookId}` });
+      console.warn('[HOMURA] 离线下载失败', bookId, err);
+      return false;
+    } finally {
+      offlineControllers.delete(bookId);
+      setOfflineProgress(bookId, null);
+    }
+  }
+
+  async function removeRemoteBookOffline(bookId: string, options: { silent?: boolean } = {}) {
+    cancelRemoteBookOfflineDownload(bookId);
+    let removed = false;
+    try {
+      await runShelfMutation(async () => {
+        const current = (await bookRepository.getSource(bookId).catch(() => null)) as BookSource | null;
+        if (!current || (current.kind !== 'webdav' && current.kind !== 'gdrive')) return;
+        const { offlineNativePath: _n, offlineOpfsPath: _o, offlineSize: _s, offlineSavedAt: _t, ...rest } = current;
+        const cleaned = current.kind === 'webdav'
+          ? normalizeRemoteBookSource(rest)
+          : normalizeGDriveBookSource(rest);
+        await bookRepository.replaceBookSource(bookId, cleaned);
+        await bookRepository.updateBookMeta(bookId, { offlineCached: false, offlineSize: undefined });
+        const book = library.value.find(item => item.id === bookId);
+        if (book) {
+          const next = { ...book, offlineCached: false };
+          delete next.offlineSize;
+          touchBook(next);
+        }
+        await cleanupRemoteOfflineFiles(bookId, current);
+        removed = true;
+      });
+      if (removed && !options.silent) {
+        toast.success(t('已移除本地副本'));
+      }
+      return removed;
+    } catch (err) {
+      const message = t((err as Error)?.message || '移除本地副本失败，请重试');
+      if (!options.silent) toast.error(message, { id: `offline-rm-${bookId}` });
+      console.warn('[HOMURA] 移除本地副本失败', bookId, err);
+      return false;
+    }
+  }
+
+  async function downloadRemoteBooksOffline(bookIds: string[]) {
+    const targets = [...new Set(bookIds)].filter(id => {
+      const book = library.value.find(item => item.id === id);
+      return !!book?.remote && !book.offlineCached && !offlineControllers.has(id);
+    });
+    if (!targets.length) return { succeeded: 0, failed: 0 };
+    let succeeded = 0;
+    let failed = 0;
+    for (const id of targets) {
+      const ok = await downloadRemoteBookOffline(id, { silent: targets.length > 1 });
+      if (ok) succeeded++;
+      else failed++;
+    }
+    if (targets.length > 1) {
+      if (failed === 0) toast.success(t('已离线下载 {0} 本云端书籍', { 0: succeeded }));
+      else toast.warning(t('已离线下载 {0} 本，{1} 本失败或已取消', { 0: succeeded, 1: failed }));
+    }
+    return { succeeded, failed };
+  }
+
+  async function removeRemoteBooksOffline(bookIds: string[]) {
+    const targets = [...new Set(bookIds)].filter(id => {
+      const book = library.value.find(item => item.id === id);
+      return !!book?.remote && !!book.offlineCached;
+    });
+    if (!targets.length) return { removed: 0, failed: 0 };
+    let removed = 0;
+    let failed = 0;
+    for (const id of targets) {
+      const ok = await removeRemoteBookOffline(id, { silent: targets.length > 1 });
+      if (ok) removed++;
+      else failed++;
+    }
+    if (targets.length > 1) {
+      if (failed === 0) toast.success(t('已移除 {0} 本本地副本', { 0: removed }));
+      else toast.warning(t('已移除 {0} 本本地副本，{1} 本失败', { 0: removed, 1: failed }));
+    }
+    return { removed, failed };
+  }
   const coverUrls = shallowReactive(new Map<string, string | null>());
   onScopeDispose(subscribeBookCovers((id, url) => {
     if (url === undefined) coverUrls.delete(id);
@@ -717,6 +862,7 @@ export const useShelfStore = defineStore('shelf', () => {
   }
 
   async function removeBook(id: string) {
+    cancelRemoteBookOfflineDownload(id);
     try {
       await bookRepository.deleteBook(id, {
         runExclusive: action => runShelfMutation(() => runCollectionMutation(action)),
@@ -1046,6 +1192,12 @@ export const useShelfStore = defineStore('shelf', () => {
     progressInfoFor,
     loadLibrary,
     scheduleCoverOptimization,
-    refreshSyncedMetadata
+    refreshSyncedMetadata,
+    offlineDownloadProgress,
+    downloadRemoteBookOffline,
+    cancelRemoteBookOfflineDownload,
+    removeRemoteBookOffline,
+    downloadRemoteBooksOffline,
+    removeRemoteBooksOffline
   };
 });

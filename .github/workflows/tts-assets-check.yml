@@ -1,0 +1,22 @@
+name: TTS Upstream Assets Check
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+jobs:
+  check-tts-assets:
+    name: Verify pinned TTS asset digests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Run upstream TTS asset drift check
+        run: node scripts/check-tts-assets.mjs

@@ -17,6 +17,10 @@ export interface RemoteBookSource extends BookSource {
   username: string;
   href: string;
   size?: number;
+  offlineNativePath?: string;
+  offlineOpfsPath?: string;
+  offlineSize?: number;
+  offlineSavedAt?: number;
 }
 
 export interface GDriveBookSource extends BookSource {
@@ -27,12 +31,54 @@ export interface GDriveBookSource extends BookSource {
   size?: number;
   rootFolderId?: string;
   folderPath?: string;
+  offlineNativePath?: string;
+  offlineOpfsPath?: string;
+  offlineSize?: number;
+  offlineSavedAt?: number;
 }
 
 export type AnyRemoteBookSource = RemoteBookSource | GDriveBookSource;
 
-const READABLE_REMOTE_EXT = /\.(epub|cbz|zip|pdf|txt|md)$/i;
+const READABLE_REMOTE_EXT = /\.(epub|cbz|zip|pdf|txt|md|mobi|prc|azw|azw3|kf8)$/i;
 const VALID_DRIVE_ID = /^(?:root|shared|[A-Za-z0-9_-]{1,256})$/;
+
+function sanitizeOfflinePath(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('/') || trimmed.endsWith('/') || /[\u0000-\u001f\u007f\\]/.test(trimmed)) {
+    return undefined;
+  }
+  const parts = trimmed.split('/');
+  if (parts.length < 2 || parts.some(p => !p || p === '.' || p === '..')) return undefined;
+  return trimmed;
+}
+
+function extractOfflineCopyFields(source: BookSource): {
+  offlineNativePath?: string;
+  offlineOpfsPath?: string;
+  offlineSize?: number;
+  offlineSavedAt?: number;
+} {
+  const offlineNativePath = sanitizeOfflinePath(source.offlineNativePath);
+  const offlineOpfsPath = sanitizeOfflinePath(source.offlineOpfsPath);
+  const offlineSize = typeof source.offlineSize === 'number' && Number.isSafeInteger(source.offlineSize) && source.offlineSize >= 0
+    ? source.offlineSize
+    : undefined;
+  const offlineSavedAt = typeof source.offlineSavedAt === 'number' && Number.isSafeInteger(source.offlineSavedAt) && source.offlineSavedAt >= 0
+    ? source.offlineSavedAt
+    : undefined;
+  return {
+    ...(offlineNativePath ? { offlineNativePath } : {}),
+    ...(offlineOpfsPath ? { offlineOpfsPath } : {}),
+    ...(offlineSize !== undefined ? { offlineSize } : {}),
+    ...(offlineSavedAt !== undefined ? { offlineSavedAt } : {})
+  };
+}
+
+export function hasOfflineRemoteCopy(source: BookSource | null | undefined): boolean {
+  if (!isRemoteBookSource(source)) return false;
+  return !!(sanitizeOfflinePath(source.offlineNativePath) || sanitizeOfflinePath(source.offlineOpfsPath));
+}
 
 let credentialsProvider: (() => WebDavConfig | Promise<WebDavConfig>) | null = null;
 let gdriveAccountProvider: (() => { accountSub: string; authorized: boolean; tokenInvalid: boolean } | Promise<{ accountSub: string; authorized: boolean; tokenInvalid: boolean }>) | null = null;
@@ -78,9 +124,10 @@ export function makeRemoteBookSource(config: WebDavConfig, entry: DavEntry): Rem
 export function normalizeRemoteBookSource(source: BookSource): RemoteBookSource {
   if (source.kind !== 'webdav' || typeof source.root !== 'string' || typeof source.username !== 'string'
     || typeof source.href !== 'string' || typeof source.name !== 'string') throw new Error('云端书籍引用无效');
-  return makeRemoteBookSource({ url: source.root, username: source.username, password: '' }, {
+  const base = makeRemoteBookSource({ url: source.root, username: source.username, password: '' }, {
     href: source.href, name: source.name, directory: false, size: source.size ?? null, etag: null
   });
+  return { ...base, ...extractOfflineCopyFields(source) };
 }
 
 export async function remoteBookId(source: Pick<RemoteBookSource, 'root' | 'username' | 'href'>): Promise<string> {
@@ -141,7 +188,7 @@ export function normalizeGDriveBookSource(source: BookSource): GDriveBookSource 
     || typeof source.fileId !== 'string' || typeof source.name !== 'string') {
     throw new Error('云端书籍引用无效');
   }
-  return makeGDriveBookSource(
+  const base = makeGDriveBookSource(
     source.accountSub,
     { id: source.fileId, name: source.name, directory: false, size: typeof source.size === 'number' ? source.size : null },
     {
@@ -149,6 +196,7 @@ export function normalizeGDriveBookSource(source: BookSource): GDriveBookSource 
       folderPath: typeof source.folderPath === 'string' ? source.folderPath : undefined
     }
   );
+  return { ...base, ...extractOfflineCopyFields(source) };
 }
 
 // 身份仅依赖账号唯一 ID 与文件 ID，网盘内重命名或移动目录不会丢失本机阅读进度与收藏。

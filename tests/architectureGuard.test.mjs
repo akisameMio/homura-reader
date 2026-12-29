@@ -206,6 +206,24 @@ test('规则 15：胶囊按钮动态文案须使用 MdStableLabel，满宽 #foot
   assert.equal(lintArchitectureSource(goodEqualActions, 'src/components/DemoSheet.vue').length, 0);
 });
 
+test('规则 16：src-tauri/src/ 中 Hugging Face /resolve/main/ 可变地址会被拦截，commit SHA 与注释不误报', () => {
+  const bad = [
+    'pub struct Spec { pub official_url: &\'static str }',
+    'pub const DEMO: Spec = Spec {',
+    '  official_url: "https://huggingface.co/super-libre/repo/resolve/main/model.gguf",',
+    '};'
+  ].join('\n');
+  const issues = lintArchitectureSource(bad, 'src-tauri/src/tts_local_llama.rs');
+  assert.equal(issues.length, 1);
+  assert.match(issues[0].rule, /commit SHA/);
+
+  const commented = '// https://huggingface.co/super-libre/repo/resolve/main/model.gguf\n';
+  assert.equal(lintArchitectureSource(commented, 'src-tauri/src/tts_local_llama.rs').length, 0);
+
+  const pinned = 'pub const DEMO: &\'static str = "https://huggingface.co/super-libre/repo/resolve/efeebc21542e1248b991b9716b91a5be228301df/model.gguf";';
+  assert.equal(lintArchitectureSource(pinned, 'src-tauri/src/tts_local_llama.rs').length, 0);
+});
+
 test('仓库现有源码与测试通过全部架构与样式守卫检查', async () => {
   assert.deepEqual(await checkArchitecture(), []);
 });

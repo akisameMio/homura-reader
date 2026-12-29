@@ -22,8 +22,8 @@
         </span>
       </Transition>
       <span v-if="!selecting" class="book-badges">
-        <span v-if="book.remote" class="md-cover-icon-badge" role="img" :aria-label="t('云端')">
-          <MdIcon name="cloud" />
+        <span v-if="book.remote" class="md-cover-icon-badge" role="img" :aria-label="t(book.offlineCached ? '已离线' : '云端')">
+          <MdIcon name="cloud" :filled="!!book.offlineCached" />
         </span>
         <span class="md-cover-icon-badge" role="img" :aria-label="badgeText">
           <MdIcon name="auto_stories" />

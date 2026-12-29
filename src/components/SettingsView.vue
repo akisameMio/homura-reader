@@ -1426,18 +1426,26 @@ const ttsCardSummary = computed(() => {
   const rate = Number(tts.settings.rate).toFixed(2).replace(/\.?0+$/, '');
   return `${providerName} · ${rate}×`;
 });
+const activeSyncPendingCount = computed(() => {
+  if (gdrive.authorized && gdrive.syncEnabled) return gdrive.pendingCount;
+  if (sync.config.url && sync.enabled) return sync.pendingCount;
+  return 0;
+});
 const syncCardConnected = computed(() => Boolean((sync.config.url && sync.enabled) || (gdrive.authorized && !gdrive.tokenInvalid)));
 const syncStatusBadge = computed(() => {
   const hasWebDav = Boolean(sync.config.url);
   const hasGDrive = Boolean(gdrive.authorized);
   if (!hasWebDav && !hasGDrive) return t('暂无信息');
   if (gdrive.tokenInvalid && !(hasWebDav && sync.enabled)) return t('授权已失效');
+  if (gdrive.authorized && gdrive.syncEnabled && gdrive.needsAppdataReauth && !(hasWebDav && sync.enabled)) {
+    return t('待重新授权');
+  }
   if (syncCardConnected.value) return t('已连接');
   return t('已暂停');
 });
-const hasSyncPending = computed(() => Boolean(sync.config.url && sync.pendingCount > 0));
+const hasSyncPending = computed(() => activeSyncPendingCount.value > 0);
 const syncCardNote = computed(() => {
-  if (hasSyncPending.value) return t('待同步 {0} 项', { 0: sync.pendingCount });
+  if (hasSyncPending.value) return t('待同步 {0} 项', { 0: activeSyncPendingCount.value });
   return t('连接 WebDAV 或 Google Drive，在线阅读云端书籍或同步元数据。');
 });
 const storageNativeText = computed(() =>

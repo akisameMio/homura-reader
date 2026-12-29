@@ -8,7 +8,7 @@
 import type { Book, BookMetadata, BookSource } from '../types.ts';
 import { decodeSafePathSegments, sameDavPath, WebDavBooksClient, type DavEntry } from './webdavBooks.ts';
 import { normalizeWebDavUrl } from './webdav.ts';
-import { GDriveBooksClient, gdriveEffectiveFileId, type GDriveEntry } from './gdriveBooks.ts';
+import { GDriveBooksClient, gdriveEffectiveFileId, type GDriveAuthMode, type GDriveEntry } from './gdriveBooks.ts';
 import {
   gdriveBookId,
   makeRemoteBookSource,
@@ -44,12 +44,25 @@ export interface RemoteBrowserClient {
   close(): void;
 }
 
+export const GDRIVE_SHARED_DRIVES_KEY = '__shared_drives__';
+
+export interface RemoteBrowserSpace {
+  id: string;
+  label: string;
+  rootKey: string;
+}
+
 export interface RemoteBrowserAdapter {
   provider: RemoteProviderKind;
   rootKey: string;
   rootLabel: string;
   defaultTitle: string;
+  spaces?: RemoteBrowserSpace[];
+  initialSpaceId?: string;
   isAtRoot(dirKey: string): boolean;
+  isVirtualContainer?(dirKey: string): boolean;
+  listSpaceRoot?(spaceId: string): Promise<RemoteBrowserEntry[]>;
+  searchRemote?(query: string): Promise<RemoteBrowserEntry[]>;
   breadcrumbs(trail: RemoteBrowserBreadcrumb[]): RemoteBrowserBreadcrumb[];
   createClient(): RemoteBrowserClient;
   computeEntryId(entry: RemoteBrowserEntry): Promise<string>;
@@ -147,38 +160,105 @@ export interface GDriveAdapterConfig {
   rootFolderId: string;
   rootLabel?: string;
   defaultTitle?: string;
+  authMode?: GDriveAuthMode;
+  clientFactory?: () => GDriveBooksClient;
+}
+
+function mapGDriveEntry(entry: GDriveEntry): RemoteBrowserEntry {
+  return {
+    key: entry.directory ? gdriveEffectiveFileId(entry) : entry.id,
+    folderId: entry.directory ? gdriveEffectiveFileId(entry) : undefined,
+    name: entry.name,
+    directory: entry.directory,
+    size: entry.size,
+    lastModified: entry.lastModified ? Date.parse(entry.lastModified) || null : null,
+    shortcut: entry.shortcut,
+    raw: entry
+  };
 }
 
 export function createGDriveBrowserAdapter(config: GDriveAdapterConfig): RemoteBrowserAdapter {
-  const rootKey = config.rootFolderId || 'root';
-  const rootLabel = config.rootLabel || '我的云端硬盘';
+  const isServiceAccount = config.authMode === 'service_account';
+  const rootKey = config.rootFolderId || (isServiceAccount ? 'shared' : 'root');
+  const rootLabel = config.rootLabel || (isServiceAccount ? '已共享目录' : '我的云端硬盘');
+  const spaces: RemoteBrowserSpace[] = isServiceAccount
+    ? [
+        { id: 'shared-with-me', label: '已共享目录', rootKey: 'shared' },
+        { id: 'shared-drives', label: '共享云端硬盘', rootKey: GDRIVE_SHARED_DRIVES_KEY }
+      ]
+    : [
+        { id: 'my-drive', label: '我的云端硬盘', rootKey: 'root' },
+        { id: 'shared-drives', label: '共享云端硬盘', rootKey: GDRIVE_SHARED_DRIVES_KEY },
+        { id: 'shared-with-me', label: '与我共享', rootKey: 'shared' }
+      ];
+  const initialSpaceId = spaces.find(space => space.rootKey === rootKey)?.id ?? spaces[0].id;
+  const makeClient = config.clientFactory ?? (() => new GDriveBooksClient());
+
+  async function listWithClient(client: GDriveBooksClient, dirKey: string): Promise<RemoteBrowserEntry[]> {
+    const target = dirKey || rootKey;
+    if (target === GDRIVE_SHARED_DRIVES_KEY) {
+      const drives = await client.listDrives();
+      return drives.map(drive => ({
+        key: drive.id,
+        folderId: drive.id,
+        name: drive.name,
+        directory: true,
+        size: null,
+        lastModified: null,
+        raw: {
+          id: drive.id,
+          name: drive.name,
+          directory: true,
+          size: null
+        }
+      }));
+    }
+    const list = await client.list(target);
+    return list.map(mapGDriveEntry);
+  }
+
   return {
     provider: 'gdrive',
     rootKey,
     rootLabel,
     defaultTitle: config.defaultTitle || 'Google Drive',
+    spaces,
+    initialSpaceId,
     isAtRoot(dirKey: string) {
-      return !dirKey || dirKey === rootKey;
+      return !dirKey || dirKey === rootKey || spaces.some(space => space.rootKey === dirKey);
+    },
+    isVirtualContainer(dirKey: string) {
+      return dirKey === GDRIVE_SHARED_DRIVES_KEY;
+    },
+    async listSpaceRoot(spaceId: string) {
+      const space = spaces.find(item => item.id === spaceId) ?? spaces[0];
+      const client = makeClient();
+      try {
+        return await listWithClient(client, space.rootKey);
+      } finally {
+        client.close();
+      }
+    },
+    async searchRemote(query: string) {
+      const trimmed = query.trim();
+      if (!trimmed) return [];
+      const client = makeClient();
+      try {
+        const results = await client.search(trimmed);
+        return results.map(mapGDriveEntry);
+      } finally {
+        client.close();
+      }
     },
     breadcrumbs(trail: RemoteBrowserBreadcrumb[]) {
       if (!trail.length) return [{ key: rootKey, label: rootLabel }];
       return trail;
     },
     createClient(): RemoteBrowserClient {
-      const client = new GDriveBooksClient();
+      const client = makeClient();
       return {
-        async list(dirKey: string) {
-          const list = await client.list(dirKey || rootKey);
-          return list.map(entry => ({
-            key: entry.directory ? gdriveEffectiveFileId(entry) : entry.id,
-            folderId: entry.directory ? gdriveEffectiveFileId(entry) : undefined,
-            name: entry.name,
-            directory: entry.directory,
-            size: entry.size,
-            lastModified: entry.lastModified ? Date.parse(entry.lastModified) || null : null,
-            shortcut: entry.shortcut,
-            raw: entry
-          }));
+        list(dirKey: string) {
+          return listWithClient(client, dirKey);
         },
         openBook(entry, onError, signal) {
           return openGDriveBook(client, entry.raw as GDriveEntry, config.accountSub, onError, signal);

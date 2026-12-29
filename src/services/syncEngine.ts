@@ -57,6 +57,7 @@ interface SyncObservation {
 export interface SyncEngineDependencies {
   profileId: string;
   deviceId: string;
+  syncCloudProvider?: 'gdrive';
   loadState(): Promise<SyncEngineState | null>;
   saveState(state: SyncEngineState, previousRevision: number): Promise<void>;
   readSnapshot(): Promise<SyncLocalSnapshot>;
@@ -69,7 +70,7 @@ export interface SyncEngineDependencies {
   now?(): number;
 }
 
-interface SyncTransport {
+export interface SyncTransport {
   read(): Promise<{ document: unknown | null; etag: string | null }>;
   write(document: SyncDocument, etag: string | null): Promise<void>;
 }
@@ -81,10 +82,16 @@ const emptyBaseline = (): Baseline => ({
   favorites: dictionary(), progress: dictionary(), memberships: dictionary(), collections: dictionary()
 });
 
-const isCloudBook = (book: SyncLocalSnapshot['books'][number]) => book.remote === true || book.id.startsWith('webdav_');
-const syncableBooks = (snapshot: SyncLocalSnapshot) => snapshot.books.filter(book => !isCloudBook(book));
+const GDRIVE_ID_SUFFIX = /^[a-f0-9]{64}$/;
+const isCloudBook = (book: SyncLocalSnapshot['books'][number]) =>
+  book.remote === true || book.id.startsWith('webdav_') || book.id.startsWith('gdrive_');
+const isGDriveBook = (book: SyncLocalSnapshot['books'][number]) => book.id.startsWith('gdrive_');
+const isSyncableCloudBook = (book: SyncLocalSnapshot['books'][number], provider?: 'gdrive') =>
+  provider === 'gdrive' && isGDriveBook(book);
+const syncableBooks = (snapshot: SyncLocalSnapshot, provider?: 'gdrive') =>
+  snapshot.books.filter(book => !isCloudBook(book) || isSyncableCloudBook(book, provider));
 
-function project(snapshot: SyncLocalSnapshot): Baseline {
+function project(snapshot: SyncLocalSnapshot, provider?: 'gdrive'): Baseline {
   const baseline = emptyBaseline();
   const memberships = new Map<string, string>();
   for (const item of snapshot.collections) {
@@ -92,7 +99,7 @@ function project(snapshot: SyncLocalSnapshot): Baseline {
     for (const id of item.bookIds) if (!memberships.has(id)) memberships.set(id, item.id);
   }
   const progress = new Map(snapshot.progress.map(item => [String(item.id), item]));
-  for (const book of syncableBooks(snapshot)) {
+  for (const book of syncableBooks(snapshot, provider)) {
     baseline.favorites[book.id] = !!book.favorite;
     baseline.progress[book.id] = portableProgress(progress.get(book.id));
     baseline.memberships[book.id] = memberships.get(book.id) || null;
@@ -100,8 +107,9 @@ function project(snapshot: SyncLocalSnapshot): Baseline {
   return baseline;
 }
 
-function stats(state: SyncEngineState, snapshot: SyncLocalSnapshot, unavailable: ReadonlySet<string>): SyncStats {
-  const currentIds = new Set(syncableBooks(snapshot).map(book => book.id));
+function stats(state: SyncEngineState, snapshot: SyncLocalSnapshot, unavailable: ReadonlySet<string>, provider?: 'gdrive'): SyncStats {
+  const books = syncableBooks(snapshot, provider);
+  const currentIds = new Set(books.map(book => book.id));
   const fingerprints = new Set(Object.entries(state.identities).filter(([id]) => currentIds.has(id) && !unavailable.has(id)).map(([, key]) => key));
   const remoteKeys = new Set(state.document.records.filter(record => record.kind !== 'collection' && !record.deleted).map(record => record.key));
   let uploaded: SyncDocument;
@@ -110,8 +118,8 @@ function stats(state: SyncEngineState, snapshot: SyncLocalSnapshot, unavailable:
   return {
     pendingCount: state.document.records.filter(record => !equal(prior.get(syncRecordKey(record)), record)).length
       + Object.values(state.unmatchedEdits || {}).reduce((sum, edits) => sum + Object.keys(edits).length, 0),
-    matchedCount: syncableBooks(snapshot).filter(book => !!state.identities[book.id] && !unavailable.has(book.id)).length,
-    unmatchedCount: syncableBooks(snapshot).filter(book => !state.identities[book.id] || unavailable.has(book.id)).length,
+    matchedCount: books.filter(book => !!state.identities[book.id] && !unavailable.has(book.id)).length,
+    unmatchedCount: books.filter(book => !state.identities[book.id] || unavailable.has(book.id)).length,
     remoteOnlyCount: [...remoteKeys].filter(key => !fingerprints.has(key)).length,
     lastSyncAt: state.lastSyncAt
   };
@@ -143,10 +151,10 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
   async function observe(state: SyncEngineState, snapshot: SyncLocalSnapshot, observation?: SyncObservation) {
     checkCurrent();
     const previous = state.baseline;
-    const baseline = project(snapshot);
+    const baseline = project(snapshot, deps.syncCloudProvider);
     const unmatchedEdits = state.unmatchedEdits ||= dictionary();
     const signatures = state.identitySignatures ||= dictionary();
-    const books = syncableBooks(snapshot);
+    const books = syncableBooks(snapshot, deps.syncCloudProvider);
     const currentIds = new Set(books.map(book => book.id));
     for (const id of Object.keys(unmatchedEdits)) {
       if (!currentIds.has(id)) delete unmatchedEdits[id];
@@ -160,7 +168,21 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
     unavailable.clear();
     const changedIdentities = new Set<string>();
     const references = observation?.references;
-    for (const [index, { id }] of books.entries()) {
+    for (const [index, book] of books.entries()) {
+      const { id } = book;
+      if (isSyncableCloudBook(book, deps.syncCloudProvider)) {
+        const suffix = id.slice('gdrive_'.length);
+        if (GDRIVE_ID_SUFFIX.test(suffix)) {
+          const gdriveKey = `gdrive:${suffix}`;
+          const oldKey = state.identities[id];
+          if (oldKey && oldKey !== gdriveKey) changedIdentities.add(id);
+          state.identities[id] = gdriveKey;
+          delete signatures[id];
+        } else {
+          unavailable.add(id);
+        }
+        continue;
+      }
       const oldKey = state.identities[id];
       if (oldKey && !deps.prepareIdentity) continue;
       let sourceKey: string | null = null;
@@ -262,7 +284,8 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
     }
     for (const book of books) {
       const record = records.get(`membership:${identityFor(state, book.id)}`);
-      const target = isCloudBook(book)
+      const keepLocalMembership = isCloudBook(book) && !isSyncableCloudBook(book, deps.syncCloudProvider);
+      const target = keepLocalMembership
         ? snapshot.collections.find(item => item.bookIds.includes(book.id))?.id
         : record ? (!record.deleted ? record.value : null) : state.baseline.memberships[book.id];
       if (typeof target === 'string') collections.get(target)?.bookIds.push(book.id);
@@ -283,7 +306,7 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
         const snapshot = await deps.readSnapshot();
         await observe(state, snapshot, observation);
         await save(state);
-        return stats(state, snapshot, unavailable);
+        return stats(state, snapshot, unavailable, deps.syncCloudProvider);
       } catch (error) {
         if ((error as Error).message !== 'SYNC_STATE_CHANGED' || attempt === 3) throw error;
       }
@@ -302,6 +325,9 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
       const remote = await transport.read();
       let writeEtag = remote.etag;
       if (rejectedEtag !== undefined && rejectedEtag === remote.etag) {
+        if (deps.syncCloudProvider === 'gdrive') {
+          throw new Error('远端同步文档已变化，请稍后重试');
+        }
         // 部分服务端 GET 返回未加引号的 ETag，但 PUT 的 If-Match 要求按 RFC 9110 加双引号；
         // 仅在版本未变化时改用加引号格式做一次有条件的 If-Match 重试，绝不降级为无条件覆盖。
         const canRetryQuoted = remote.etag !== null
@@ -336,7 +362,7 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
           const next = materialize(state, snapshot);
           try {
             if (localSnapshotSignature(next) !== localSnapshotSignature(snapshot)) await deps.applySnapshot(snapshot, next);
-            state.baseline = project(next);
+            state.baseline = project(next, deps.syncCloudProvider);
             await save(state);
             break;
           } catch (error) {
@@ -349,7 +375,7 @@ export function createSyncEngine(deps: SyncEngineDependencies) {
         state.uploaded = JSON.stringify(state.document);
         state.lastSyncAt = (deps.now || Date.now)();
         await save(state);
-        return stats(state, await deps.readSnapshot(), unavailable);
+        return stats(state, await deps.readSnapshot(), unavailable, deps.syncCloudProvider);
       } catch (error) {
         const detail = error as { message?: string; code?: string };
         if (detail.code === 'CONFLICT') rejectedEtag = remote.etag;
