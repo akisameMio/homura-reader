@@ -5,6 +5,9 @@ on:
     - cron: '0 3 * * 1'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   check-tts-assets:
     name: Verify pinned TTS asset digests
