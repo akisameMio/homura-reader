@@ -4,7 +4,7 @@
   <p><b>Локальная читалка манги и ранобэ (local-first)</b></p>
   <p>
     <a href="README.ru.md">Русский</a> ·
-    <a href="README.md">简体中文</a> ·
+    <a href="../../README.md">简体中文</a> ·
     <a href="README.en.md">English</a> ·
     <a href="README.ja.md">日本語</a> ·
     <a href="README.es.md">Español</a> ·
@@ -16,7 +16,7 @@
     <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/latest">
       <img alt="Последний релиз" src="https://img.shields.io/github/v/release/Leon-Ning-san/HomuraReader">
     </a>
-    <a href="LICENSE">
+    <a href="../../LICENSE">
       <img alt="Лицензия" src="https://img.shields.io/github/license/Leon-Ning-san/HomuraReader">
     </a>
     <a href="https://github.com/Leon-Ning-san/HomuraReader/releases">
@@ -63,17 +63,17 @@ HOMURA — это читалка с подходом **local-first**: импор
 ### Скриншоты Android
 
 <p align="center">
-  <a href=".github/assets/android-bookshelf.jpg"><img src=".github/assets/android-bookshelf.jpg" width="31%" alt="Книжная полка на Android" /></a>
-  <a href=".github/assets/android-book-detail.jpg"><img src=".github/assets/android-book-detail.jpg" width="31%" alt="Карточка книги и прогресс чтения на Android" /></a>
-  <a href=".github/assets/android-vertical-reading.jpg"><img src=".github/assets/android-vertical-reading.jpg" width="31%" alt="Вертикальное чтение ранобэ на Android" /></a>
+  <a href="../../.github/assets/android-bookshelf.jpg"><img src="../../.github/assets/android-bookshelf.jpg" width="31%" alt="Книжная полка на Android" /></a>
+  <a href="../../.github/assets/android-book-detail.jpg"><img src="../../.github/assets/android-book-detail.jpg" width="31%" alt="Карточка книги и прогресс чтения на Android" /></a>
+  <a href="../../.github/assets/android-vertical-reading.jpg"><img src="../../.github/assets/android-vertical-reading.jpg" width="31%" alt="Вертикальное чтение ранобэ на Android" /></a>
 </p>
 
 ### Скриншоты для ПК
 
 <p align="center">
-  <a href=".github/assets/desktop-bookshelf.jpg"><img src=".github/assets/desktop-bookshelf.jpg" width="31%" alt="Книжная полка на ПК" /></a>
-  <a href=".github/assets/desktop-reading-settings.jpg"><img src=".github/assets/desktop-reading-settings.jpg" width="31%" alt="Вертикальное чтение и настройки вёрстки на ПК" /></a>
-  <a href=".github/assets/desktop-series-detail.jpg"><img src=".github/assets/desktop-series-detail.jpg" width="31%" alt="Карточка серии на ПК" /></a>
+  <a href="../../.github/assets/desktop-bookshelf.jpg"><img src="../../.github/assets/desktop-bookshelf.jpg" width="31%" alt="Книжная полка на ПК" /></a>
+  <a href="../../.github/assets/desktop-reading-settings.jpg"><img src="../../.github/assets/desktop-reading-settings.jpg" width="31%" alt="Вертикальное чтение и настройки вёрстки на ПК" /></a>
+  <a href="../../.github/assets/desktop-series-detail.jpg"><img src="../../.github/assets/desktop-series-detail.jpg" width="31%" alt="Карточка серии на ПК" /></a>
 </p>
 
 <details>
@@ -81,7 +81,7 @@ HOMURA — это читалка с подходом **local-first**: импор
 
 <div align="center">
   <a href="https://leon-ning-san.github.io/HomuraReader/">
-    <img src=".github/assets/promo-mobile-v239-cover.jpg" width="760" alt="Промо-видео HOMURA 2.3.9 для Android (нажмите для просмотра онлайн)" />
+    <img src="../../.github/assets/promo-mobile-v239-cover.jpg" width="760" alt="Промо-видео HOMURA 2.3.9 для Android (нажмите для просмотра онлайн)" />
   </a>
   <p><sub>Нажмите на обложку, чтобы <a href="https://leon-ning-san.github.io/HomuraReader/"><strong>посмотреть 1080p промо-видео HOMURA 2.3.9 для Android онлайн</strong></a> (01:41) · <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">Скачать MP4</a></sub></p>
 </div>
@@ -132,13 +132,13 @@ npm run build      # tauri build, собирает фронтенд и упак�
 - Для синхронизации WebDAV требуются существующий каталог, строгие ETag и условная запись. На ПК и Android можно импортировать самоподписанный сертификат или явно разрешить локальный HTTP для текущего подключения; нативные сборки хранят пароли в приватном локальном файле учётных данных, а веб-сборка — только в памяти сессии и очищает их при удалении подключения (никогда не записываются в `localStorage`). Полный цикл синхронизации на реальных NAS и устройствах Android ещё требует полевого тестирования.
 - Есть модульные тесты и проверка типов, но пока нет E2E и ESLint — ключевые сценарии по-прежнему требуют ручной проверки.
 - Установщик для macOS не подписан, поэтому при первом запуске нужно ручное подтверждение.
-- Распространяется под лицензией **MIT License** — см. [`LICENSE`](LICENSE).
+- Распространяется под лицензией **MIT License** — см. [`LICENSE`](../../LICENSE).
 
 ## Дополнительная документация
 
-- Подробное описание возможностей (импорт и полка, читалка, локальное хранение и приватность, структура проекта, команды, разработка и релизы): [`docs/features.md`](docs/features.md) (на китайском)
-- Область синхронизации WebDAV, протокол и требования к серверу: [`references/sync-protocol.md`](references/sync-protocol.md) (на китайском)
-- Правила разработки и ограничения кода: [`AGENTS.md`](AGENTS.md)
+- Подробное описание возможностей (импорт и полка, читалка, локальное хранение и приватность, структура проекта, команды, разработка и релизы): [`docs/features.md`](../features.md) (на китайском)
+- Область синхронизации WebDAV, протокол и требования к серверу: [`docs/sync-protocol.md`](../sync-protocol.md) (на китайском)
+- Правила разработки и ограничения кода: [`AGENTS.md`](../../AGENTS.md)
 - Ошибки и предложения: [Issues](https://github.com/Leon-Ning-san/HomuraReader/issues)
 
 ## Участники
@@ -184,6 +184,6 @@ npm run build      # tauri build, собирает фронтенд и упак�
   <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="120" alt="Анимация HOMURA" />
 </div>
 
-*README актуализирован для v2.3.98; подробности см. в [`docs/features.md`](docs/features.md). Фактическое состояние функций определяется кодом — а эта рыбка пошла есть сушёных рыбок.* 🐋
+*README актуализирован для v2.3.98; подробности см. в [`docs/features.md`](../features.md). Фактическое состояние функций определяется кодом — а эта рыбка пошла есть сушёных рыбок.* 🐋
 
 *Звёздная неко-девочка Gemini-чан тоже здесь побывала! Половину сушёных рыбок забираю себе — приятного чтения и не засиживайтесь допоздна, мяу~* ✨🐾

@@ -4,7 +4,7 @@
   <p><b>قارئ محلي أولاً للمانجا والروايات الخفيفة</b></p>
   <p>
     <a href="README.ar.md">العربية</a> ·
-    <a href="README.md">简体中文</a> ·
+    <a href="../../README.md">简体中文</a> ·
     <a href="README.en.md">English</a> ·
     <a href="README.ja.md">日本語</a> ·
     <a href="README.es.md">Español</a> ·
@@ -16,7 +16,7 @@
     <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/latest">
       <img alt="أحدث إصدار" src="https://img.shields.io/github/v/release/Leon-Ning-san/HomuraReader">
     </a>
-    <a href="LICENSE">
+    <a href="../../LICENSE">
       <img alt="الترخيص" src="https://img.shields.io/github/license/Leon-Ning-san/HomuraReader">
     </a>
     <a href="https://github.com/Leon-Ning-san/HomuraReader/releases">
@@ -63,17 +63,17 @@ HOMURA هو قارئ يعمل بمبدأ **المحلي أولاً (Local-first)
 ### لقطات Android
 
 <p align="center">
-  <a href=".github/assets/android-bookshelf.jpg"><img src=".github/assets/android-bookshelf.jpg" width="31%" alt="رف الكتب على Android" /></a>
-  <a href=".github/assets/android-book-detail.jpg"><img src=".github/assets/android-book-detail.jpg" width="31%" alt="تفاصيل الكتاب وتقدّم القراءة على Android" /></a>
-  <a href=".github/assets/android-vertical-reading.jpg"><img src=".github/assets/android-vertical-reading.jpg" width="31%" alt="القراءة العمودية للروايات الخفيفة على Android" /></a>
+  <a href="../../.github/assets/android-bookshelf.jpg"><img src="../../.github/assets/android-bookshelf.jpg" width="31%" alt="رف الكتب على Android" /></a>
+  <a href="../../.github/assets/android-book-detail.jpg"><img src="../../.github/assets/android-book-detail.jpg" width="31%" alt="تفاصيل الكتاب وتقدّم القراءة على Android" /></a>
+  <a href="../../.github/assets/android-vertical-reading.jpg"><img src="../../.github/assets/android-vertical-reading.jpg" width="31%" alt="القراءة العمودية للروايات الخفيفة على Android" /></a>
 </p>
 
 ### لقطات سطح المكتب
 
 <p align="center">
-  <a href=".github/assets/desktop-bookshelf.jpg"><img src=".github/assets/desktop-bookshelf.jpg" width="31%" alt="رف الكتب على سطح المكتب" /></a>
-  <a href=".github/assets/desktop-reading-settings.jpg"><img src=".github/assets/desktop-reading-settings.jpg" width="31%" alt="القراءة العمودية وإعدادات التنسيق على سطح المكتب" /></a>
-  <a href=".github/assets/desktop-series-detail.jpg"><img src=".github/assets/desktop-series-detail.jpg" width="31%" alt="تفاصيل سلسلة الكتب على سطح المكتب" /></a>
+  <a href="../../.github/assets/desktop-bookshelf.jpg"><img src="../../.github/assets/desktop-bookshelf.jpg" width="31%" alt="رف الكتب على سطح المكتب" /></a>
+  <a href="../../.github/assets/desktop-reading-settings.jpg"><img src="../../.github/assets/desktop-reading-settings.jpg" width="31%" alt="القراءة العمودية وإعدادات التنسيق على سطح المكتب" /></a>
+  <a href="../../.github/assets/desktop-series-detail.jpg"><img src="../../.github/assets/desktop-series-detail.jpg" width="31%" alt="تفاصيل سلسلة الكتب على سطح المكتب" /></a>
 </p>
 
 <details>
@@ -81,7 +81,7 @@ HOMURA هو قارئ يعمل بمبدأ **المحلي أولاً (Local-first)
 
 <div align="center">
   <a href="https://leon-ning-san.github.io/HomuraReader/">
-    <img src=".github/assets/promo-mobile-v239-cover.jpg" width="760" alt="فيديو استعراض HOMURA 2.3.9 لنظام Android (اضغط للمشاهدة عبر الإنترنت)" />
+    <img src="../../.github/assets/promo-mobile-v239-cover.jpg" width="760" alt="فيديو استعراض HOMURA 2.3.9 لنظام Android (اضغط للمشاهدة عبر الإنترنت)" />
   </a>
   <p><sub>اضغط على الغلاف <a href="https://leon-ning-san.github.io/HomuraReader/"><strong>لمشاهدة فيديو استعراض HOMURA 2.3.9 لنظام Android بدقة 1080p عبر الإنترنت</strong></a> (01:41) · <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">تحميل ملف MP4</a></sub></p>
 </div>
@@ -132,13 +132,13 @@ npm run build      # tauri build، يبني الواجهة الأمامية ثم
 - تتطلب مزامنة WebDAV مجلداً موجوداً مسبقاً وETags قوية والكتابة الشرطية. يتيح إصدارا سطح المكتب وAndroid استيراد شهادة موقّعة ذاتياً أو السماح صراحةً بـ HTTP على الشبكة المحلية للاتصال الحالي؛ وتحفظ الإصدارات الأصلية كلمات المرور في ملف بيانات اعتماد محلي خاص، بينما تحتفظ بها نسخة الويب في ذاكرة الجلسة فقط وتمسحها عند إزالة الاتصال (ولا تُكتب أبداً في `localStorage`). لا يزال مسار المزامنة الكامل على خوادم NAS فعلية وأجهزة Android بحاجة إلى اختبار ميداني شامل.
 - يحتوي المشروع على اختبارات وحدة وفحص أنواع، لكنه لا يضم بعد اختبارات E2E أو ESLint — لذا ما تزال التدفقات الأساسية تتطلب تحققاً يدوياً.
 - مثبّت macOS غير موقّع، لذا يتطلب السماح اليدوي عند التشغيل الأول.
-- مرخّص بموجب **MIT License** — راجع [`LICENSE`](LICENSE).
+- مرخّص بموجب **MIT License** — راجع [`LICENSE`](../../LICENSE).
 
 ## مزيد من التوثيق
 
-- تفاصيل المزايا (الاستيراد والرف، القارئ، التخزين المحلي والخصوصية، بنية المشروع، الأوامر، التطوير والإصدار): [`docs/features.md`](docs/features.md) (بالصينية)
-- نطاق مزامنة WebDAV والبروتوكول ومتطلبات الخادم: [`references/sync-protocol.md`](references/sync-protocol.md) (بالصينية)
-- إرشادات التطوير وقيود الشيفرة: [`AGENTS.md`](AGENTS.md)
+- تفاصيل المزايا (الاستيراد والرف، القارئ، التخزين المحلي والخصوصية، بنية المشروع، الأوامر، التطوير والإصدار): [`docs/features.md`](../features.md) (بالصينية)
+- نطاق مزامنة WebDAV والبروتوكول ومتطلبات الخادم: [`docs/sync-protocol.md`](../sync-protocol.md) (بالصينية)
+- إرشادات التطوير وقيود الشيفرة: [`AGENTS.md`](../../AGENTS.md)
 - البلاغات والاقتراحات: [Issues](https://github.com/Leon-Ning-san/HomuraReader/issues)
 
 ## المساهمون
@@ -184,6 +184,6 @@ npm run build      # tauri build، يبني الواجهة الأمامية ثم
   <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="120" alt="رسوم HOMURA المتحركة" />
 </div>
 
-*تم إعداد ملف README للإصدار v2.3.98؛ راجع [`docs/features.md`](docs/features.md) لمزيد من التفاصيل. حالة المزايا تتبع الشيفرة الفعلية — أما هذه السمكة فستذهب الآن لتناول السمك المجفف.* 🐋
+*تم إعداد ملف README للإصدار v2.3.98؛ راجع [`docs/features.md`](../features.md) لمزيد من التفاصيل. حالة المزايا تتبع الشيفرة الفعلية — أما هذه السمكة فستذهب الآن لتناول السمك المجفف.* 🐋
 
 *القطة النجمية Gemini-chan مرت من هنا أيضاً! سآخذ نصف السمك المجفف أنا الأخرى — قراءة ممتعة ولا تسهروا كثيراً، مياو~* ✨🐾

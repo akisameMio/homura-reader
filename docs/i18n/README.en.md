@@ -4,7 +4,7 @@
   <p><b>A local-first ACGN reader</b></p>
   <p>
     <a href="README.en.md">English</a> ·
-    <a href="README.md">简体中文</a> ·
+    <a href="../../README.md">简体中文</a> ·
     <a href="README.ja.md">日本語</a> ·
     <a href="README.es.md">Español</a> ·
     <a href="README.pt.md">Português</a> ·
@@ -16,7 +16,7 @@
     <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/latest">
       <img alt="Latest release" src="https://img.shields.io/github/v/release/Leon-Ning-san/HomuraReader">
     </a>
-    <a href="LICENSE">
+    <a href="../../LICENSE">
       <img alt="License" src="https://img.shields.io/github/license/Leon-Ning-san/HomuraReader">
     </a>
     <a href="https://github.com/Leon-Ning-san/HomuraReader/releases">
@@ -63,17 +63,17 @@ If the app fails to open or the launch icon gets stuck in the top-left corner on
 ### Android Screenshots
 
 <p align="center">
-  <a href=".github/assets/android-bookshelf.jpg"><img src=".github/assets/android-bookshelf.jpg" width="31%" alt="Android bookshelf" /></a>
-  <a href=".github/assets/android-book-detail.jpg"><img src=".github/assets/android-book-detail.jpg" width="31%" alt="Android book details and reading progress" /></a>
-  <a href=".github/assets/android-vertical-reading.jpg"><img src=".github/assets/android-vertical-reading.jpg" width="31%" alt="Vertical light novel layout on Android" /></a>
+  <a href="../../.github/assets/android-bookshelf.jpg"><img src="../../.github/assets/android-bookshelf.jpg" width="31%" alt="Android bookshelf" /></a>
+  <a href="../../.github/assets/android-book-detail.jpg"><img src="../../.github/assets/android-book-detail.jpg" width="31%" alt="Android book details and reading progress" /></a>
+  <a href="../../.github/assets/android-vertical-reading.jpg"><img src="../../.github/assets/android-vertical-reading.jpg" width="31%" alt="Vertical light novel layout on Android" /></a>
 </p>
 
 ### Desktop Screenshots
 
 <p align="center">
-  <a href=".github/assets/desktop-bookshelf.jpg"><img src=".github/assets/desktop-bookshelf.jpg" width="31%" alt="Desktop bookshelf" /></a>
-  <a href=".github/assets/desktop-reading-settings.jpg"><img src=".github/assets/desktop-reading-settings.jpg" width="31%" alt="Vertical reading and layout settings on desktop" /></a>
-  <a href=".github/assets/desktop-series-detail.jpg"><img src=".github/assets/desktop-series-detail.jpg" width="31%" alt="Desktop series collection details" /></a>
+  <a href="../../.github/assets/desktop-bookshelf.jpg"><img src="../../.github/assets/desktop-bookshelf.jpg" width="31%" alt="Desktop bookshelf" /></a>
+  <a href="../../.github/assets/desktop-reading-settings.jpg"><img src="../../.github/assets/desktop-reading-settings.jpg" width="31%" alt="Vertical reading and layout settings on desktop" /></a>
+  <a href="../../.github/assets/desktop-series-detail.jpg"><img src="../../.github/assets/desktop-series-detail.jpg" width="31%" alt="Desktop series collection details" /></a>
 </p>
 
 <details>
@@ -81,7 +81,7 @@ If the app fails to open or the launch icon gets stuck in the top-left corner on
 
 <div align="center">
   <a href="https://leon-ning-san.github.io/HomuraReader/">
-    <img src=".github/assets/promo-mobile-v239-cover.jpg" width="760" alt="HOMURA 2.3.9 Mobile (Android) Showcase Video (Click to watch online)" />
+    <img src="../../.github/assets/promo-mobile-v239-cover.jpg" width="760" alt="HOMURA 2.3.9 Mobile (Android) Showcase Video (Click to watch online)" />
   </a>
   <p><sub>Click the cover to <a href="https://leon-ning-san.github.io/HomuraReader/"><strong>watch the HOMURA 2.3.9 Mobile (Android) 1080p Showcase Video online</strong></a> (01:41) · <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">Download MP4</a></sub></p>
 </div>
@@ -133,13 +133,13 @@ Before committing, run `npm test` (unit tests), `npm run typecheck`, and `npm ru
 - WebDAV sync requires an existing folder, strong ETags and conditional writes. Desktop and Android can import a self-signed certificate or explicitly allow local HTTP for the current connection; native builds store passwords in a private local credentials file while web builds keep them in session memory only, and passwords are cleared when the connection is removed (never written to `localStorage`). The full sync flow on real NAS servers and Android devices remains untested.
 - Unit tests plus type checking, but no E2E and no ESLint — key flows still need manual regression.
 - The macOS installer is unsigned, so first launch needs manual approval.
-- Licensed under the **MIT License** — see [`LICENSE`](LICENSE).
+- Licensed under the **MIT License** — see [`LICENSE`](../../LICENSE).
 
 ## More Docs
 
-- Detailed feature docs (import & shelf, reader, local storage & privacy, project structure, commands, dev & release): [`docs/features.md`](docs/features.md) (Chinese)
-- WebDAV sync scope, protocol and server requirements: [`references/sync-protocol.md`](references/sync-protocol.md) (Chinese)
-- Dev and code constraints: [`AGENTS.md`](AGENTS.md)
+- Detailed feature docs (import & shelf, reader, local storage & privacy, project structure, commands, dev & release): [`docs/features.md`](../features.md) (Chinese)
+- WebDAV sync scope, protocol and server requirements: [`docs/sync-protocol.md`](../sync-protocol.md) (Chinese)
+- Dev and code constraints: [`AGENTS.md`](../../AGENTS.md)
 - Bugs & suggestions: [Issues](https://github.com/Leon-Ning-san/HomuraReader/issues)
 
 ## Contributors
@@ -184,6 +184,6 @@ If you don't want this fish to go hungry, drop a Star 🐋
   <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="120" alt="HOMURA animation" />
 </div>
 
-*README organized for v2.3.98; see [`docs/features.md`](docs/features.md) for details. Feature status follows the code — this fish is off to grab some dried fish now.* 🐋
+*README organized for v2.3.98; see [`docs/features.md`](../features.md) for details. Feature status follows the code — this fish is off to grab some dried fish now.* 🐋
 
 *Starlight catgirl Gemini-chan was here! I'm claiming half of those dried fish too — enjoy your reading and don't stay up too late, meow~* ✨🐾

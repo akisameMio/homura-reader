@@ -114,7 +114,7 @@ Android 端可在「设置 → 阅读」里打开「用音量键翻页」：音�
 - 运行日志默认关闭。在设置中开启捕获后，最近 300 条记录保存在本机。日志页可搜索、筛选、折叠重复记录并复制诊断报告。
 - 每本书会记住阅读方向、单双页、首页单排、跟随原书排版、字号、字体、西文字体、行距、页边距和条漫尺寸；目录状态不会持久化。
 - 应用不上传原文件、书籍内容或封面。主动启用 WebDAV 后，进度、收藏、书库名称与归属及内容指纹会发送到你指定的服务器；各设备需自行导入相同原文件，排版设置仍保留在本机。
-- WebDAV 同步需要已存在的目录、强 ETag 与条件写入支持。桌面与 Android 可为当前连接导入自签证书，或显式允许局域网 HTTP；原生端密码保存在应用私有凭据文件中，纯 Web 端密码仅存于当前会话内存，移除连接时一并清除。真实 NAS 与 Android 完整同步链路仍未实测，服务器要求与协议见 [`references/sync-protocol.md`](../references/sync-protocol.md)。
+- WebDAV 同步需要已存在的目录、强 ETag 与条件写入支持。桌面与 Android 可为当前连接导入自签证书，或显式允许局域网 HTTP；原生端密码保存在应用私有凭据文件中，纯 Web 端密码仅存于当前会话内存，移除连接时一并清除。真实 NAS 与 Android 完整同步链路仍未实测，服务器要求与协议见 [`docs/sync-protocol.md`](sync-protocol.md)。
 - 清除应用本地数据会一起清掉书架记录；元数据同步不备份原文件，重要文件请保留原始副本。
 - Google Fonts 需要联网，完全断网时会回退到系统字体；Tailwind 运行时已随应用分发，PDF 资源也随包构建。
 
@@ -134,8 +134,8 @@ homura-reader/
 │   │   ├── homura.css          # 样式入口，10 行 @import
 │   │   └── styles/             # tokens / base / library / overlays / controls /
 │   │                           # canvas / legacy / theme-picker / content / mobile-sheets
-│   ├── stores/                 # 9 个 setup store：theme / shelf / reader / ui / settings / importProgress / updates / sync / runtimeLogs
-│   ├── services/               # 107 个：解析、存储、平台适配、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
+│   ├── stores/                 # 13 个 setup store：theme / shelf / reader / ui / settings / importProgress / updates / sync / runtimeLogs 等
+│   ├── services/               # 130 个：解析、存储、平台适配、原生桥接、更新、i18n、WebDAV 同步（不依赖 Vue / Pinia）
 │   │   ├── parsers.ts / epubParser.ts / epubType.ts / epubColumns.ts / epubCss.ts / epubLinks.ts
 │   │   ├── pagination.ts / readerLayout.ts / systemFonts.ts / pageTurn.ts / pageTurnWebGL.ts / pageSnapshot.ts / readerImagePreview.ts
 │   │   ├── pdf.ts / pdfOutline.ts / mobi.ts / markdown.ts / textEncoding.ts
@@ -146,22 +146,23 @@ homura-reader/
 │   │   ├── backgroundStorage.ts / backgroundEncoder.worker.ts
 │   │   ├── runtimeLogs.ts / runtimeLogExport.ts
 │   │   └── updates.ts / updateDownload.ts / external.ts / readerGestures.ts / archiveAccess.ts / sanitize.ts 等
-│   ├── locales/                # 界面文案：中文原文作 key，en / ja 覆盖
-│   ├── composables/            # 20 个：useImporter / useViewport / useShortcuts / useSheetDrag / useSheetSpring / useI18n /
+│   ├── locales/                # 界面文案：中文原文作 key，en / ja 等覆盖
+│   ├── composables/            # 22 个：useImporter / useViewport / useShortcuts / useSheetDrag / useSheetSpring / useI18n /
 │   │                           # useShelfDialogs / useScrollBounce / useDuplicateImport /
 │   │                           # useReaderBackDismiss / useAndroidBackExit / useSettingsTransition /
 │   │                           # useDetailSurface / useVolumeKeys / usePanelResizeTransition / useSpringExpand /
-│   │                           # useReaderChromeContrast / useVisibleBookCover / useBackground
-│   └── components/             # 65 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
+│   │                           # useReaderChromeContrast / useVisibleBookCover / useBackground 等
+│   └── components/             # 94 个 SFC：SideNav、LibraryHeader、BookShelf、BookCard、BookDetailView、MobileBottomSheet、SyncSettings、
 │                               # ReaderModal、PaginatedView、WebtoonView、ReaderImagePreview、DesktopIsland、SettingsView、BackgroundSettings 等
-├── tests/                      # 104 个 .test.mjs（node:test + jsdom）
-├── scripts/                    # check-dark-glow / check-auto-focus / check-architecture / free-dev-port /
-│                               # generate-icons / release-notes / sync-android-icons / patch-android-manifest
-├── references/                 # UI 与浮层指南（ui-guidelines.md）、WebDAV 同步协议（sync-protocol.md）
-├── src-tauri/                  # Tauri 2 壳、Rust 命令（含 sync_webdav、webdav_books、native_reference、page_snapshot、system_fonts、log_export）、6 个本地 Android 插件、权限与打包配置
+├── tests/                      # 131 个 .test.mjs（node:test + jsdom）
+├── scripts/                    # 11 个脚本：check-dark-glow / check-auto-focus / check-native-title / check-architecture /
+│                               # check-tts-assets / free-dev-port / generate-icons / release-notes / sync-android-icons /
+│                               # patch-android-manifest / setup-gdrive-service-account
+├── docs/                       # 项目文档：features.md / coding-standards.md / glossary.md / sync-protocol.md /
+│                               # ui-guidelines.md 及 i18n/（多语言 README）
+├── src-tauri/                  # Tauri 2 壳、Rust 命令（含 sync_webdav、webdav_books、native_reference、page_snapshot、system_fonts、log_export）、7 个本地 Android 插件、权限与打包配置
 ├── public/homura-boot.js       # 首帧前的同步引导脚本（CSP 禁内联，不能挪回 index.html）
 ├── public/vendor/              # 开发环境运行时 Tailwind；生产构建转静态 CSS
-├── design-preview/             # 设计原型与截图，不是生产代码
 └── .github/workflows/          # 三平台桌面与 Android 自动构建
 ```
 

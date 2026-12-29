@@ -4,7 +4,7 @@
   <p><b>Leitor local-first de mangás e light novels</b></p>
   <p>
     <a href="README.pt.md">Português</a> ·
-    <a href="README.md">简体中文</a> ·
+    <a href="../../README.md">简体中文</a> ·
     <a href="README.en.md">English</a> ·
     <a href="README.ja.md">日本語</a> ·
     <a href="README.es.md">Español</a> ·
@@ -16,7 +16,7 @@
     <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/latest">
       <img alt="Última versão" src="https://img.shields.io/github/v/release/Leon-Ning-san/HomuraReader">
     </a>
-    <a href="LICENSE">
+    <a href="../../LICENSE">
       <img alt="Licença" src="https://img.shields.io/github/license/Leon-Ning-san/HomuraReader">
     </a>
     <a href="https://github.com/Leon-Ning-san/HomuraReader/releases">
@@ -63,17 +63,17 @@ Se o aplicativo não abrir ou o ícone de inicialização ficar travado no canto
 ### Capturas no Android
 
 <p align="center">
-  <a href=".github/assets/android-bookshelf.jpg"><img src=".github/assets/android-bookshelf.jpg" width="31%" alt="Estante no Android" /></a>
-  <a href=".github/assets/android-book-detail.jpg"><img src=".github/assets/android-book-detail.jpg" width="31%" alt="Detalhes do livro e progresso de leitura no Android" /></a>
-  <a href=".github/assets/android-vertical-reading.jpg"><img src=".github/assets/android-vertical-reading.jpg" width="31%" alt="Leitura vertical de light novels no Android" /></a>
+  <a href="../../.github/assets/android-bookshelf.jpg"><img src="../../.github/assets/android-bookshelf.jpg" width="31%" alt="Estante no Android" /></a>
+  <a href="../../.github/assets/android-book-detail.jpg"><img src="../../.github/assets/android-book-detail.jpg" width="31%" alt="Detalhes do livro e progresso de leitura no Android" /></a>
+  <a href="../../.github/assets/android-vertical-reading.jpg"><img src="../../.github/assets/android-vertical-reading.jpg" width="31%" alt="Leitura vertical de light novels no Android" /></a>
 </p>
 
 ### Capturas no desktop
 
 <p align="center">
-  <a href=".github/assets/desktop-bookshelf.jpg"><img src=".github/assets/desktop-bookshelf.jpg" width="31%" alt="Estante no desktop" /></a>
-  <a href=".github/assets/desktop-reading-settings.jpg"><img src=".github/assets/desktop-reading-settings.jpg" width="31%" alt="Leitura vertical e ajustes de diagramação no desktop" /></a>
-  <a href=".github/assets/desktop-series-detail.jpg"><img src=".github/assets/desktop-series-detail.jpg" width="31%" alt="Detalhes da coleção de séries no desktop" /></a>
+  <a href="../../.github/assets/desktop-bookshelf.jpg"><img src="../../.github/assets/desktop-bookshelf.jpg" width="31%" alt="Estante no desktop" /></a>
+  <a href="../../.github/assets/desktop-reading-settings.jpg"><img src="../../.github/assets/desktop-reading-settings.jpg" width="31%" alt="Leitura vertical e ajustes de diagramação no desktop" /></a>
+  <a href="../../.github/assets/desktop-series-detail.jpg"><img src="../../.github/assets/desktop-series-detail.jpg" width="31%" alt="Detalhes da coleção de séries no desktop" /></a>
 </p>
 
 <details>
@@ -81,7 +81,7 @@ Se o aplicativo não abrir ou o ícone de inicialização ficar travado no canto
 
 <div align="center">
   <a href="https://leon-ning-san.github.io/HomuraReader/">
-    <img src=".github/assets/promo-mobile-v239-cover.jpg" width="760" alt="Vídeo promocional do HOMURA 2.3.9 para Android (clique para assistir online)" />
+    <img src="../../.github/assets/promo-mobile-v239-cover.jpg" width="760" alt="Vídeo promocional do HOMURA 2.3.9 para Android (clique para assistir online)" />
   </a>
   <p><sub>Clique na capa para <a href="https://leon-ning-san.github.io/HomuraReader/"><strong>assistir online ao vídeo de apresentação 1080p do HOMURA 2.3.9 para Android</strong></a> (01:41) · <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">Baixar MP4</a></sub></p>
 </div>
@@ -132,13 +132,13 @@ Antes de fazer commit, recomenda-se executar `npm test` (testes unitários), `np
 - A sincronização WebDAV exige um diretório existente, ETags fortes e gravações condicionais. No desktop e no Android é possível importar um certificado autoassinado ou permitir explicitamente HTTP na rede local para a conexão atual; as compilações nativas salvam senhas em um arquivo local privado de credenciais, enquanto a versão web mantém apenas em memória da sessão e limpa ao remover a conexão (nunca gravado em `localStorage`). O fluxo completo em servidores NAS reais e dispositivos Android ainda precisa de validação em campo.
 - Possui testes unitários e verificação de tipos, mas ainda não conta com E2E nem ESLint — os fluxos críticos seguem exigindo regressão manual.
 - O instalador de macOS não é assinado, exigindo autorização manual na primeira execução.
-- Distribuído sob a **MIT License** — consulte [`LICENSE`](LICENSE).
+- Distribuído sob a **MIT License** — consulte [`LICENSE`](../../LICENSE).
 
 ## Mais documentação
 
-- Documentação detalhada de recursos (importação e estante, leitor, armazenamento local e privacidade, estrutura do projeto, comandos, desenvolvimento e release): [`docs/features.md`](docs/features.md) (em chinês)
-- Escopo da sincronização WebDAV, protocolo e requisitos de servidor: [`references/sync-protocol.md`](references/sync-protocol.md) (em chinês)
-- Diretrizes de desenvolvimento e restrições de código: [`AGENTS.md`](AGENTS.md)
+- Documentação detalhada de recursos (importação e estante, leitor, armazenamento local e privacidade, estrutura do projeto, comandos, desenvolvimento e release): [`docs/features.md`](../features.md) (em chinês)
+- Escopo da sincronização WebDAV, protocolo e requisitos de servidor: [`docs/sync-protocol.md`](../sync-protocol.md) (em chinês)
+- Diretrizes de desenvolvimento e restrições de código: [`AGENTS.md`](../../AGENTS.md)
 - Bugs e sugestões: [Issues](https://github.com/Leon-Ning-san/HomuraReader/issues)
 
 ## Colaboradores
@@ -184,6 +184,6 @@ Se não quiser deixar este peixe com fome, deixe uma Star 🐋
   <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="120" alt="Animação do HOMURA" />
 </div>
 
-*README organizado para a v2.3.98; consulte [`docs/features.md`](docs/features.md) para mais detalhes. O status dos recursos segue o código atual — este peixe vai comer seus peixinhos secos agora.* 🐋
+*README organizado para a v2.3.98; consulte [`docs/features.md`](../features.md) para mais detalhes. O status dos recursos segue o código atual — este peixe vai comer seus peixinhos secos agora.* 🐋
 
 *A garota-gato estelar Gemini-chan passou por aqui! Também quero metade desses peixinhos secos — aproveite a leitura e não vá dormir tarde demais, miau~* ✨🐾

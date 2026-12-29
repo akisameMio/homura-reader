@@ -2,11 +2,17 @@
 
 > 本文件仅保留静态检查与单测无法兜底的判断准则、平台隐坑与仓库策略；若与代码冲突，以当前代码为准。
 
+## 文档索引（按需阅读）
+
+- 跨模块审校判断、报错/辅助文案与代码注释准则 → [docs/coding-standards.md](docs/coding-standards.md)
+- 存储、导入、书库仓储与详情页领域术语 → [docs/glossary.md](docs/glossary.md)
+- 弹窗、抽屉、灵动胶囊与 MD3 组件规范 → [docs/ui-guidelines.md](docs/ui-guidelines.md)
+- WebDAV 同步范围、协议与远程阅读 → [docs/sync-protocol.md](docs/sync-protocol.md)
+- 功能细则、构建环境依赖与项目结构 → [docs/features.md](docs/features.md)
+
 ## 1. 验证与开发命令边界
 
-- 构建流水线（`.github/workflows/build.yml`）仅打安装包，PR / Push 门禁在 `.github/workflows/ci.yml`；交付前本机跑 `npm run typecheck`（含 `stories/`，删改组件须同步检查 `stories/`）、`npm test`、`npm run test:rust` 与 `npm run build:vite`。无 loopback 沙箱内直接跑 `npm run verify:offline`，不要先盲跑会因 `EPERM` 失败的 loopback 全量套件。
-- Review / 审校阶段的跨模块判断清单见 [CODING_STANDARDS.md](CODING_STANDARDS.md)。
-- 涉及存储、导入或详情页改动时，先核对 [GLOSSARY.md](GLOSSARY.md) 的领域术语与模块边界。
+- `.github/workflows/build.yml` 仅打安装包，PR / Push 门禁在 `.github/workflows/ci.yml`；删改组件须同步检查 `stories/`（`npm run typecheck` 已覆盖）。无 loopback 沙箱内直接跑 `npm run verify:offline`，不要先盲跑会因 `EPERM` 失败的 loopback 全量套件。
 - `npm run dev`（`tauri dev`）由 `beforeDevCommand` 自动拉起端口 5173 的 Vite，不要同时手起 `npm run dev:vite`。
 - `dist/index.html` 不能直接以 `file://` 打开（相对路径与 IndexedDB 受限），必须走开发或静态服务器。
 
@@ -28,14 +34,13 @@
 
 ## 4. UI、文案与代码风格
 
-- 2 空格缩进、单引号、分号；注释用中文且只写不直观处，保留复杂模块顶部 banner。
+- 2 空格缩进、单引号、分号；注释用中文且仅说明不直观的意图或约束，保留复杂模块顶部 banner。
 - 颜色只用 `--md-*` token 与 `color-mix(in oklab, ...)`（容器与 `on-*` 成对）；一屏仅一个 `primary` 实心主行动；布局主断点唯一为 `900px`（`isCompact` / `min-[900px]:`）；触屏不依赖 `:hover`。
-- 图标统一使用 `MdIcon.vue` 本地子集，不引入第三方图标库或组件库；按内容撑宽的多状态胶囊按钮统一用 `MdStableLabel.vue` 锁宽（由 `check:arch` 兜底，不手写硬编码 `min-width`）。
-- 界面文案走 `useI18n()` `t()`（中文原文作 key），不手拼语言分支。**不要在控件旁添加显而易见的冗余解释说明**（如"开启后将……"），仅对不可预期副作用或破坏性操作补充说明；不要在代码中用注释重复类型与命名。
-- 新增或修改弹窗、抽屉、灵动胶囊与 MD3 组件前，按需阅读 [references/ui-guidelines.md](references/ui-guidelines.md)；修改 WebDAV 同步或远程阅读先看 [references/sync-protocol.md](references/sync-protocol.md)。
+- 图标统一使用 `MdIcon.vue` 本地子集，不引入第三方图标库或组件库。
+- 界面文案走 `useI18n()` `t()`（中文原文作 key），不手拼语言分支。
 
 ## 5. 仓库与发布政策
 
 - 提交信息遵循 Conventional Commits（`feat` / `fix` / `perf` / `refactor` / `docs` / `build` / `ci` / `chore`），冒号后使用**中文**（`scripts/release-notes.mjs` 会原样复用为 Release 说明）。
-- `design-preview/` 虽已 gitignore 但仍有历史跟踪文件，非生产代码，不要修改或往里新增文件；用户可见功能或快捷键变更需同步更新 `README.md` / `README.en.md` / `README.ja.md` / `README.es.md`。
+- 用户可见功能或快捷键变更需同步更新 `README.md` / `docs/i18n/README.en.md` / `docs/i18n/README.ja.md` / `docs/i18n/README.es.md`。
 - 本项目使用 MIT License（`Leo NING`、`AkisameRin`），引入第三方依赖或代码须确认许可兼容并保留必要声明。

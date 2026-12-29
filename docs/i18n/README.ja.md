@@ -3,7 +3,7 @@
   <h1>HOMURA</h1>
   <p><b>ローカルファーストの漫画・ライトノベルリーダー</b></p>
   <p>
-    <a href="README.md">简体中文</a> ·
+    <a href="../../README.md">简体中文</a> ·
     <a href="README.en.md">English</a> ·
     <a href="README.ja.md">日本語</a> ·
     <a href="README.es.md">Español</a> ·
@@ -16,7 +16,7 @@
     <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/latest">
       <img alt="最新リリース" src="https://img.shields.io/github/v/release/Leon-Ning-san/HomuraReader">
     </a>
-    <a href="LICENSE">
+    <a href="../../LICENSE">
       <img alt="ライセンス" src="https://img.shields.io/github/license/Leon-Ning-san/HomuraReader">
     </a>
     <a href="https://github.com/Leon-Ning-san/HomuraReader/releases">
@@ -63,17 +63,17 @@ Android 10 や EMUI 10 などを搭載した端末でアプリアイコンが左
 ### Android 実機スクリーンショット
 
 <p align="center">
-  <a href=".github/assets/android-bookshelf.jpg"><img src=".github/assets/android-bookshelf.jpg" width="31%" alt="Android 版の本棚" /></a>
-  <a href=".github/assets/android-book-detail.jpg"><img src=".github/assets/android-book-detail.jpg" width="31%" alt="Android 版の書籍詳細と読書の進捗" /></a>
-  <a href=".github/assets/android-vertical-reading.jpg"><img src=".github/assets/android-vertical-reading.jpg" width="31%" alt="Android 版でのライトノベルの縦書き表示" /></a>
+  <a href="../../.github/assets/android-bookshelf.jpg"><img src="../../.github/assets/android-bookshelf.jpg" width="31%" alt="Android 版の本棚" /></a>
+  <a href="../../.github/assets/android-book-detail.jpg"><img src="../../.github/assets/android-book-detail.jpg" width="31%" alt="Android 版の書籍詳細と読書の進捗" /></a>
+  <a href="../../.github/assets/android-vertical-reading.jpg"><img src="../../.github/assets/android-vertical-reading.jpg" width="31%" alt="Android 版でのライトノベルの縦書き表示" /></a>
 </p>
 
 ### デスクトップ版のスクリーンショット
 
 <p align="center">
-  <a href=".github/assets/desktop-bookshelf.jpg"><img src=".github/assets/desktop-bookshelf.jpg" width="31%" alt="デスクトップ版の本棚" /></a>
-  <a href=".github/assets/desktop-reading-settings.jpg"><img src=".github/assets/desktop-reading-settings.jpg" width="31%" alt="デスクトップ版の縦書き表示とレイアウト設定" /></a>
-  <a href=".github/assets/desktop-series-detail.jpg"><img src=".github/assets/desktop-series-detail.jpg" width="31%" alt="デスクトップ版のシリーズ書庫の詳細" /></a>
+  <a href="../../.github/assets/desktop-bookshelf.jpg"><img src="../../.github/assets/desktop-bookshelf.jpg" width="31%" alt="デスクトップ版の本棚" /></a>
+  <a href="../../.github/assets/desktop-reading-settings.jpg"><img src="../../.github/assets/desktop-reading-settings.jpg" width="31%" alt="デスクトップ版の縦書き表示とレイアウト設定" /></a>
+  <a href="../../.github/assets/desktop-series-detail.jpg"><img src="../../.github/assets/desktop-series-detail.jpg" width="31%" alt="デスクトップ版のシリーズ書庫の詳細" /></a>
 </p>
 
 <details>
@@ -81,7 +81,7 @@ Android 10 や EMUI 10 などを搭載した端末でアプリアイコンが左
 
 <div align="center">
   <a href="https://leon-ning-san.github.io/HomuraReader/">
-    <img src=".github/assets/promo-mobile-v239-cover.jpg" width="760" alt="HOMURA 2.3.9 モバイル版（Android）紹介動画（クリックしてオンライン視聴）" />
+    <img src="../../.github/assets/promo-mobile-v239-cover.jpg" width="760" alt="HOMURA 2.3.9 モバイル版（Android）紹介動画（クリックしてオンライン視聴）" />
   </a>
   <p><sub>カバーをクリックして <a href="https://leon-ning-san.github.io/HomuraReader/"><strong>HOMURA 2.3.9 モバイル版（Android）1080P 紹介動画をオンライン視聴</strong></a>（01:41） · <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.3.9/HOMURA_2.3.9_Mobile_Promo.mp4">MP4 をダウンロード</a></sub></p>
 </div>
@@ -133,13 +133,13 @@ npm run build      # tauri build、フロントエンドをビルドしてから
 - WebDAV 同期には作成済みのフォルダー、強い ETag、条件付き書き込みが必要です。デスクトップ版と Android 版では、接続ごとに自己署名証明書を取り込むか、ローカル HTTP を明示的に許可できます。ネイティブ版はパスワードを端末のプライベート資格情報ファイルに保存し、Web 版はセッションメモリ内のみに保持して接続削除時に消去します（`localStorage` には保存しません）。実際の NAS と Android 端末での同期全体は未検証です。
 - ユニットテストと型チェックがありますが、E2E と ESLint はなく、主要なフローは手動で確認する必要があります。
 - macOS インストーラーは未署名のため、初回起動時に手動で許可する必要があります。
-- **MIT License** で公開されています。条項は [`LICENSE`](LICENSE) を参照してください。
+- **MIT License** で公開されています。条項は [`LICENSE`](../../LICENSE) を参照してください。
 
 ## その他のドキュメント
 
-- 機能詳細（インポートと本棚、リーダー、ローカルストレージとプライバシー、プロジェクト構成、コマンド、開発とリリース）：[`docs/features.md`](docs/features.md)（中国語）
-- WebDAV 同期の範囲、プロトコル、サーバー要件：[`references/sync-protocol.md`](references/sync-protocol.md)（中国語）
-- 開発とコード規約：[`AGENTS.md`](AGENTS.md)
+- 機能詳細（インポートと本棚、リーダー、ローカルストレージとプライバシー、プロジェクト構成、コマンド、開発とリリース）：[`docs/features.md`](../features.md)（中国語）
+- WebDAV 同期の範囲、プロトコル、サーバー要件：[`docs/sync-protocol.md`](../sync-protocol.md)（中国語）
+- 開発とコード規約：[`AGENTS.md`](../../AGENTS.md)
 - バグ報告・提案：[Issues](https://github.com/Leon-Ning-san/HomuraReader/issues)
 
 ## コントリビューター
@@ -185,6 +185,6 @@ HOMURA をご支援いただいた皆さまに心より感謝します（時系�
   <img src="https://github.com/user-attachments/assets/049e7a11-e0af-4a94-a77e-8f8c72cb50e7" width="120" alt="HOMURA アニメーション" />
 </div>
 
-*README は v2.3.98 に合わせて整理しています。詳細は [`docs/features.md`](docs/features.md) を参照してください。機能の状態はコードに準拠します。この魚は小魚のおやつを食べに行きます。* 🐋
+*README は v2.3.98 に合わせて整理しています。詳細は [`docs/features.md`](../features.md) を参照してください。機能の状態はコードに準拠します。この魚は小魚のおやつを食べに行きます。* 🐋
 
 *星芒猫娘 Gemini ちゃんも参上！小魚のおやつは半分もらうからね、夜ふかししすぎず楽しく読書してにゃ〜* ✨🐾

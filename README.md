@@ -4,13 +4,13 @@
   <p><b>本地漫画与轻小说阅读器</b></p>
   <p>
     <a href="README.md">简体中文</a> ·
-    <a href="README.en.md">English</a> ·
-    <a href="README.ja.md">日本語</a> ·
-    <a href="README.es.md">Español</a> ·
-    <a href="README.pt.md">Português</a> ·
-    <a href="README.fr.md">Français</a> ·
-    <a href="README.ru.md">Русский</a> ·
-    <a href="README.ar.md">العربية</a>
+    <a href="docs/i18n/README.en.md">English</a> ·
+    <a href="docs/i18n/README.ja.md">日本語</a> ·
+    <a href="docs/i18n/README.es.md">Español</a> ·
+    <a href="docs/i18n/README.pt.md">Português</a> ·
+    <a href="docs/i18n/README.fr.md">Français</a> ·
+    <a href="docs/i18n/README.ru.md">Русский</a> ·
+    <a href="docs/i18n/README.ar.md">العربية</a>
   </p>
   <p>
     <a href="https://github.com/Leon-Ning-san/HomuraReader/releases/latest">
@@ -138,7 +138,7 @@ npm run build      # tauri build，先构建前端再打包安装包
 ## 更多文档
 
 - 功能细则（导入书架、阅读器、本地存储与隐私、项目结构、常用命令、开发发布等）：[`docs/features.md`](docs/features.md)
-- WebDAV 同步范围、协议与服务器要求：[`references/sync-protocol.md`](references/sync-protocol.md)
+- WebDAV 同步范围、协议与服务器要求：[`docs/sync-protocol.md`](docs/sync-protocol.md)
 - 开发与代码约束：[`AGENTS.md`](AGENTS.md)
 - Bug 与建议：[Issues](https://github.com/Leon-Ning-san/HomuraReader/issues)
 

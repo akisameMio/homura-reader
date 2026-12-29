@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { JSDOM } from 'jsdom';
 
@@ -135,6 +135,24 @@ export function validateComponentScriptLangTs(source, file) {
   assert.match(match[1], /\blang\s*=\s*["']ts["']/i, `${file} 的 <script setup> 必须声明 lang="ts"`);
 }
 
+export function validateMarkdownRelativeLinks(
+  markdown,
+  relFile,
+  fileExists = targetRel => existsSync(new URL(targetRel, ROOT))
+) {
+  const stripped = markdown.replace(/```[\s\S]*?```/g, '');
+  const dir = path.posix.dirname(relFile);
+  for (const match of stripped.matchAll(/(?:href|src)="([^"]+)"|\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+    const raw = match[1] ?? match[2];
+    if (!raw || /^(https?:|mailto:|data:|#)/i.test(raw)) continue;
+    const clean = raw.split('#')[0].split('?')[0];
+    if (!clean) continue;
+    const resolved = path.posix.normalize(dir === '.' ? clean : path.posix.join(dir, clean));
+    assert.ok(!resolved.startsWith('../') && resolved !== '..', `${relFile} 的相对链接越出仓库根目录：${raw}`);
+    assert.ok(fileExists(resolved), `${relFile} 存在失效的相对链接：${raw}（解析为 ${resolved}）`);
+  }
+}
+
 test('破坏性夹具测试：每项仓库不变量在真实违规时都会失败', () => {
   assert.throws(() => validateThreeWayVersionSync('{"version":"2.3.96"}', 'version = "2.3.95"', '{"version":"2.3.96"}'));
   assert.throws(() => validateStartupWindow('{"app":{"withGlobalTauri":true,"windows":[{"label":"main","visible":true,"minWidth":900}]}}', 'PageLoadEvent::Finished window.show()'));
@@ -183,9 +201,13 @@ test('破坏性夹具测试：每项仓库不变量在真实违规时都会失�
   assert.throws(() => validateThreeWayCanvasColors('#F2F1F5 #111112', '#F2F1F5 #111112 #000000', '#F2F1F5 #111112 #000000'));
   assert.throws(() => validateOfficialRepoLock("export const REPOSITORY_URL = 'https://github.com/evil/fork'", "const repositoryPath = '/Leon-Ning-san/HomuraReader'"));
   assert.throws(() => validateComponentScriptLangTs('<template><div/></template><script setup></script>', 'Broken.vue'));
+  assert.throws(() => validateMarkdownRelativeLinks('见 [指南](missing.md)', 'docs/features.md', () => false), /missing\.md/);
+  assert.throws(() => validateMarkdownRelativeLinks('<img src="../../.github/assets/nope.jpg" />', 'docs/i18n/README.en.md', () => false), /nope\.jpg/);
+  assert.throws(() => validateMarkdownRelativeLinks('见 [外逃](../../../etc/passwd)', 'docs/a.md', () => true), /越出仓库根目录/);
+  validateMarkdownRelativeLinks('```md\n[示例](not-exist.md)\n```\n[OK](../README.md#top)', 'docs/features.md', p => p === 'README.md');
 });
 
-test('仓库当前版本、启动、CSP、Cargo、PDF.js、画布底色、更新仓库与组件 TS 均满足不变量', () => {
+test('仓库当前版本、启动、CSP、Cargo、PDF.js、画布底色、更新仓库、组件 TS 与文档相对链接均满足不变量', () => {
   const pkgJson = readText('package.json');
   const cargoToml = readText('src-tauri/Cargo.toml');
   const tauriConf = readText('src-tauri/tauri.conf.json');
@@ -213,5 +235,15 @@ test('仓库当前版本、启动、CSP、Cargo、PDF.js、画布底色、更新
     if (!String(name).endsWith('.vue')) continue;
     const rel = path.posix.join('src/components', String(name).replace(/\\/g, '/'));
     validateComponentScriptLangTs(readText(rel), rel);
+  }
+
+  const docFiles = ['README.md', 'AGENTS.md'];
+  const docsRoot = new URL('docs/', ROOT);
+  for (const name of readdirSync(docsRoot, { recursive: true })) {
+    if (!String(name).endsWith('.md')) continue;
+    docFiles.push(path.posix.join('docs', String(name).replace(/\\/g, '/')));
+  }
+  for (const rel of docFiles) {
+    validateMarkdownRelativeLinks(readText(rel), rel);
   }
 });

@@ -1,4 +1,4 @@
-# CODING_STANDARDS.md — 审校判断准则
+# docs/coding-standards.md — 审校判断准则
 
 > 本文件供 Review / Verifier 阶段阅读，仅保留静态检查（`check:arch`、`typecheck`、`tests/i18n.test.mjs`、`tests/tauriNativePermissions.test.mjs`）无法兜底的跨文件语义判断。
 
@@ -26,5 +26,6 @@
 - 新增、重命名或修改 Tauri 命令时，核对 `src-tauri/src/lib.rs` 注册名、`permissions/*.toml`、`capabilities/default.json`、前端 `invoke*` 参数 camelCase 与错误码 1:1 对齐。
 - 删改或重命名组件/导出类型时，同步检查 `stories/` 与相关测试夹具。
 - 面向用户的报错文案在 Store 弹 Toast 时须经过 `t(...)`，不要把原始中文错误串绕过翻译层直接传给 `toast.error`。
+- 控件辅助文案保持克制：仅在存在不可预期副作用或破坏性后果时补充说明，省略显而易见的功能复述；代码注释仅解释非显而易见的意图、边界或取舍，省略对类型与命名的复述。
 - 更新本地离线可下载资产（`tts_local.rs` / `tts_local_llama.rs`）时，优先钉死不可变 tag 或 commit URL；若上游仅提供滚动 tag，须记录上游更新日期、保留旧版官方 SHA-256 兼容缓存镜像与本地手动导入，并核对镜像子域重定向边界（离线/在线机械检查见 `check:arch` 与 `check:tts-assets`）。
 - 新增或修改前端 `fetch()`、`Worker` 或媒体资源加载路径（含 `blob:`、`data:`、`asset:` 及站外域名）时，核对 `src-tauri/tauri.conf.json` 的 `csp` 与 `devCsp` 对应指令是否放行；避免对已持有的 `Blob` 经 `URL.createObjectURL` 后再 `fetch(blob:)` 回读，Node 单测须在边界模拟拒绝策略。
