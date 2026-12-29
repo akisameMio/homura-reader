@@ -28,5 +28,20 @@ fn main() {
         .unwrap_or_default();
     std::fs::write(builtin_path, builtin_json).expect("failed to write builtin gdrive json");
 
+    // OneDrive 公共客户端 ID 可通过本地 gitignore 的 .homura-onedrive.json 或环境变量注入；
+    // 无配置时写入空文件，确保 include_str! 始终可编译且不泄露个人配置。
+    let local_onedrive_path = std::path::Path::new(&manifest_dir).join("../.homura-onedrive.json");
+    println!("cargo:rerun-if-changed={}", local_onedrive_path.display());
+    println!("cargo:rerun-if-env-changed=HOMURA_ONEDRIVE_CLIENT_ID");
+    let onedrive_builtin_path =
+        std::path::Path::new(&out_dir).join("homura-onedrive-builtin.txt");
+    let onedrive_builtin = std::env::var("HOMURA_ONEDRIVE_CLIENT_ID")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| std::fs::read_to_string(&local_onedrive_path).ok())
+        .unwrap_or_default();
+    std::fs::write(onedrive_builtin_path, onedrive_builtin)
+        .expect("failed to write builtin onedrive client id");
+
     tauri_build::build()
 }

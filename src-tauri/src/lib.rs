@@ -21,6 +21,9 @@ mod metadata_store;
 mod mobi_parser;
 mod native_import;
 mod native_reference;
+mod onedrive_books;
+mod onedrive_oauth;
+mod onedrive_sync;
 mod page_snapshot;
 mod storage_stats;
 mod sync_webdav;
@@ -127,6 +130,7 @@ pub fn run() {
         .manage(metadata_store::MetadataState::default())
         .manage(dev_storybook::StorybookDevState::default())
         .manage(gdrive_oauth::GDriveState::default())
+        .manage(onedrive_oauth::OneDriveState::default())
         .manage(tts_audio_cache::TtsAudioCacheState::default())
         .manage(tts_local::TtsLocalState::default())
         .manage(tts_native::TtsNativeState::default())
@@ -164,6 +168,21 @@ pub fn run() {
             gdrive_books::gdrive_read_range,
             gdrive_sync::gdrive_sync_read,
             gdrive_sync::gdrive_sync_write,
+            onedrive_oauth::onedrive_load_status,
+            onedrive_oauth::onedrive_save_client_config,
+            onedrive_oauth::onedrive_activate_builtin,
+            onedrive_oauth::onedrive_start_oauth,
+            onedrive_oauth::onedrive_wait_oauth,
+            onedrive_oauth::onedrive_cancel_oauth,
+            onedrive_oauth::onedrive_set_root_folder,
+            onedrive_oauth::onedrive_disconnect,
+            onedrive_books::onedrive_check_connection,
+            onedrive_books::onedrive_list_folder,
+            onedrive_books::onedrive_search_files,
+            onedrive_books::onedrive_get_file_meta,
+            onedrive_books::onedrive_read_range,
+            onedrive_sync::onedrive_sync_read,
+            onedrive_sync::onedrive_sync_write,
             sync_webdav::sync_webdav_request,
             sync_webdav::sync_fingerprint_source,
             sync_webdav::sync_webdav_save_credentials,

@@ -1,0 +1,20 @@
+[[permission]]
+identifier = "allow-onedrive-commands"
+description = "允许主窗口调用 OneDrive 远程浏览、OAuth 与应用空间同步命令"
+commands.allow = [
+  "onedrive_load_status",
+  "onedrive_save_client_config",
+  "onedrive_activate_builtin",
+  "onedrive_start_oauth",
+  "onedrive_wait_oauth",
+  "onedrive_cancel_oauth",
+  "onedrive_set_root_folder",
+  "onedrive_disconnect",
+  "onedrive_check_connection",
+  "onedrive_list_folder",
+  "onedrive_search_files",
+  "onedrive_get_file_meta",
+  "onedrive_read_range",
+  "onedrive_sync_read",
+  "onedrive_sync_write",
+]

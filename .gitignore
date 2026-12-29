@@ -13,5 +13,6 @@ src-tauri/gen/
 /HOMURA-test.exe
 storybook-static/
 .homura-gdrive.json
+.homura-onedrive.json
 .env.local
 
