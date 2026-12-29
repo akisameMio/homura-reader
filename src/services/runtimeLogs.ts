@@ -50,13 +50,14 @@ function truncate(value: string, limit: number) {
   return value.length > limit ? `${value.slice(0, limit - 1)}…` : value;
 }
 
-// 运行日志会落盘到 localStorage 且可导出；统一脱敏认证头、URL 凭据与常见密码字段。
+// 运行日志会落盘到 localStorage 且可导出；统一脱敏认证头、API Key、URL 凭据与常见密码字段。
 export function redactSensitiveText(value: string): string {
   return value
-    .replace(/\b(Authorization\s*:\s*)(?:Basic|Bearer)\s+[^\s,'";]+/gi, '$1[REDACTED]')
+    .replace(/\b(Authorization\s*:\s*)(?:(?:Basic|Bearer)(?:\s+|;))?[^\s,'"]+/gi, '$1[REDACTED]')
+    .replace(/\b((?:x-api-key|xi-api-key|x-goog-api-key|api-key)\s*:\s*)[^\s,'";]+/gi, '$1[REDACTED]')
     .replace(/(https?:\/\/)([^/\s:@]+:[^/\s@]+)@/gi, '$1[REDACTED]@')
-    .replace(/("(?:password|passwd|secret|token|authorization)"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"')
-    .replace(/\b((?:password|passwd|secret|access_token|refresh_token)=)[^\s&;,'"]+/gi, '$1[REDACTED]');
+    .replace(/("(?:password|passwd|secret|token|authorization|apiKey|api_key|accessToken|access_token|refreshToken|refresh_token|x-api-key|xi-api-key|x-goog-api-key)"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"')
+    .replace(/([?&;,\s]|^)((?:password|passwd|secret|access_token|refresh_token|api_key|apikey|token|key)=)[^\s&;,'"]+/gi, '$1$2[REDACTED]');
 }
 
 function normalizeEntry(value: unknown): RuntimeLogEntry | null {
