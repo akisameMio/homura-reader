@@ -355,6 +355,18 @@ const browserSaving = ref(false);
 const gdriveActive = ref(gdrive.authorized);
 const onedriveActive = ref(onedrive.authorized);
 const userPickedTab = ref(false);
+const editingExistingConnection = ref(false);
+const connectionResult = shallowRef<true | WebDavError | null>(null);
+const checkingConnection = ref(false);
+let connectionCheckId = 0;
+let connectionClient: WebDavBooksClient | null = null;
+const { t, locale } = useI18n();
+const connectionErrorLabel = computed(() => {
+  const error = connectionResult.value;
+  if (!error || error === true) return '';
+  const message = t(error.message);
+  return error.status === undefined ? message : t('{0}（HTTP {1}）', { 0: message, 1: error.status });
+});
 
 function pickDefaultTab(): ProviderTab {
   if (sync.config.url && sync.enabled) return 'webdav';
@@ -423,18 +435,6 @@ onMounted(async () => {
   if (sync.config.url || gdrive.authorized || onedrive.authorized) {
     void refreshRemoteCacheUsage();
   }
-});
-const editingExistingConnection = ref(false);
-const connectionResult = shallowRef<true | WebDavError | null>(null);
-const checkingConnection = ref(false);
-let connectionCheckId = 0;
-let connectionClient: WebDavBooksClient | null = null;
-const { t, locale } = useI18n();
-const connectionErrorLabel = computed(() => {
-  const error = connectionResult.value;
-  if (!error || error === true) return '';
-  const message = t(error.message);
-  return error.status === undefined ? message : t('{0}（HTTP {1}）', { 0: message, 1: error.status });
 });
 const draft = reactive({ url: '', username: '', password: '', enabled: false, autoSync: false, syncRemoteBooks: false, organizeRemoteFolders: true });
 const metadataSyncMode = computed<MetadataSyncMode>(() => (

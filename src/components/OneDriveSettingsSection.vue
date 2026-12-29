@@ -519,7 +519,7 @@ const showClientForm = computed(() => (!onedrive.authorized && !onedrive.hasBuil
 const showAppFolderReauthNotice = computed(() => (
   onedrive.authorized
   && !onedrive.isBusinessAccount
-  && (onedrive.needsAppFolderReauth || onedrive.syncErrorCode === 'SCOPE_MISSING')
+  && (onedrive.needsAppFolderReauth || onedrive.syncErrorCode === 'APPFOLDER_SCOPE_REQUIRED')
   && (onedrive.syncEnabled || wantsMetadataSync.value)
 ));
 const syncStatusLabel = computed(() => {
@@ -596,9 +596,11 @@ const oneClickLabel = computed(() => {
   if (saving.value) return t('正在连接…');
   return t('登录 Microsoft');
 });
-const rootFolderDisplay = computed(() => (
-  !onedrive.rootFolderId ? t('我的文件') : (onedrive.rootFolderName || onedrive.rootFolderId)
-));
+const rootFolderDisplay = computed(() => {
+  if (!onedrive.rootFolderId) return t('我的文件');
+  if (onedrive.rootFolderId === 'shared') return t('与我共享');
+  return onedrive.rootFolderName || onedrive.rootFolderId;
+});
 const statusText = computed(() => {
   if (onedrive.connectionState === 'checking') return t('正在检测…');
   if (onedrive.tokenInvalid) return t('授权已失效');
@@ -609,12 +611,17 @@ const statusText = computed(() => {
 
 const browseAdapter = computed(() => {
   if (!onedrive.authorized || !onedrive.accountId) return null;
+  const rootLabel = !onedrive.rootFolderId
+    ? '我的文件'
+    : onedrive.rootFolderId === 'shared'
+      ? '与我共享'
+      : (onedrive.rootFolderName || onedrive.rootFolderId);
   return createOneDriveBrowserAdapter({
     accountId: onedrive.accountId,
     driveId: onedrive.driveId || '',
     rootFolderId: onedrive.rootFolderId || 'root',
     rootFolderDriveId: onedrive.rootFolderDriveId,
-    rootLabel: !onedrive.rootFolderId ? '我的文件' : (onedrive.rootFolderName || onedrive.rootFolderId),
+    rootLabel,
     defaultTitle: 'OneDrive'
   });
 });
@@ -791,11 +798,12 @@ async function onFolderPicked(payload: { id: string; name: string }) {
   saving.value = true;
   try {
     const parsed = parseOneDriveBrowserKey(payload.id);
-    const isDefault = !parsed.itemId || parsed.itemId === 'root' || parsed.itemId === 'shared';
+    const isDefault = !parsed.itemId || parsed.itemId === 'root';
+    const isSharedRoot = parsed.itemId === 'shared';
     await onedrive.setRootFolder(
       isDefault ? null : parsed.itemId,
-      isDefault ? null : payload.name,
-      isDefault ? null : parsed.driveId
+      isDefault ? null : (isSharedRoot ? '与我共享' : payload.name),
+      isDefault || isSharedRoot ? null : parsed.driveId
     );
     toast.success(t('已更新书籍根目录'), { id: 'onedrive-root' });
   } catch (err) {

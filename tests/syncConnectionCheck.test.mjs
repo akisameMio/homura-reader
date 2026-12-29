@@ -16,6 +16,8 @@ const source = await readFile(new URL('../src/components/SyncSettings.vue', impo
 let compiled = compileScript(parse(source).descriptor, { id: 'connection-check-test' }).content;
 compiled = compiled.replaceAll("from 'vue'", `from '${pathToFileURL(require.resolve('vue')).href}'`);
 compiled = compiled.replace(/import \{ useSyncStore \} from '[^']+';/, 'const useSyncStore = () => globalThis.connectionTestStore;');
+compiled = compiled.replace(/import \{ useGDriveStore \} from '[^']+';/, "const useGDriveStore = () => globalThis.connectionTestGDrive;");
+compiled = compiled.replace(/import \{ useOneDriveStore \} from '[^']+';/, "const useOneDriveStore = () => globalThis.connectionTestOneDrive;");
 compiled = compiled.replace(/import \{ useShelfStore \} from '[^']+';/, 'const useShelfStore = () => ({ library: [] });');
 compiled = compiled.replace(/import \{ useReaderStore \} from '[^']+';/, 'const useReaderStore = () => globalThis.connectionTestReader;');
 compiled = compiled.replace(/import \{ useI18n \} from '[^']+';/, "const useI18n = () => ({ t: globalThis.connectionTestTranslate, locale: { value: 'zh-CN' } });");
@@ -50,6 +52,8 @@ function fixture(url = 'https://dav.example/books/') {
   requests.length = 0;
   toastCalls.length = 0;
   const reader = globalThis.connectionTestReader = reactive({ currentBook: null });
+  globalThis.connectionTestGDrive = reactive({ supported: false, authorized: false, syncEnabled: false, tokenInvalid: false, connectionState: 'idle', initialize: async () => {} });
+  globalThis.connectionTestOneDrive = reactive({ supported: false, authorized: false, syncEnabled: false, tokenInvalid: false, connectionState: 'idle', initialize: async () => {} });
   globalThis.connectionTestStore = reactive({ config: { url, username: 'reader' }, password: 'test-only', enabled: false, autoSync: false, status: 'idle', error: '', lastSyncAt: null });
   globalThis.connectionTestStore.trust = { allowHttp: false, hasCertificate: false };
   const app = createApp(Component);
