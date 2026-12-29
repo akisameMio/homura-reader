@@ -194,8 +194,11 @@ export function onedriveErrorFromNative(error: unknown): OneDriveError {
   if (/NATIVE_UNAVAILABLE/.test(raw) || (error instanceof NativeBridgeError && error.code === NativeErrorCode.UNAVAILABLE)) {
     return new OneDriveError('UNAVAILABLE', 'OneDrive 仅在桌面与 Android 应用中可用');
   }
-  if (/ONEDRIVE_UNSUPPORTED/.test(raw)) {
+  if (/ONEDRIVE_UNSUPPORTED|ONEDRIVE_RANGE_REJECTED/.test(raw)) {
     return new OneDriveError('UNSUPPORTED', '服务器不支持按需读取（HTTP Range）');
+  }
+  if (/ONEDRIVE_DOWNLOAD_EXPIRED|ONEDRIVE_DOWNLOAD_URL_MISSING/.test(raw)) {
+    return new OneDriveError('NETWORK', '下载链接已失效，请重试');
   }
   if (/ONEDRIVE_INVALID_/.test(raw)) {
     return new OneDriveError('INVALID_DATA', 'OneDrive 响应或参数无效');

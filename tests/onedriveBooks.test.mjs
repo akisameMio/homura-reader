@@ -218,5 +218,11 @@ test('onedriveErrorFromNative 映射全部合同错误前缀', () => {
   assert.equal(onedriveErrorFromNative(new Error('ONEDRIVE_RATE_LIMIT')).code, 'RATE_LIMITED');
   assert.equal(onedriveErrorFromNative(new Error('ONEDRIVE_OAUTH_CANCELLED')).code, 'CANCELLED');
   assert.equal(onedriveErrorFromNative(new Error('ONEDRIVE_INVALID_CLIENT')).code, 'INVALID_CLIENT');
+  assert.equal(onedriveErrorFromNative(new Error('ONEDRIVE_RANGE_REJECTED: got 200')).code, 'UNSUPPORTED');
+  assert.equal(onedriveErrorFromNative(new Error('ONEDRIVE_RANGE_REJECTED: got 200')).message, '服务器不支持按需读取（HTTP Range）');
+  assert.equal(onedriveErrorFromNative(new Error('ONEDRIVE_DOWNLOAD_EXPIRED: 410')).code, 'NETWORK');
+  assert.equal(onedriveErrorFromNative(new Error('ONEDRIVE_DOWNLOAD_EXPIRED: 410')).message, '下载链接已失效，请重试');
+  assert.equal(onedriveErrorFromNative(new Error('ONEDRIVE_DOWNLOAD_URL_MISSING: empty')).code, 'NETWORK');
+  assert.equal(onedriveErrorFromNative(new Error('ONEDRIVE_DOWNLOAD_URL_MISSING: empty')).message, '下载链接已失效，请重试');
   assert.equal(onedriveErrorFromNative(new Error('NATIVE_UNAVAILABLE')).code, 'UNAVAILABLE');
 });
