@@ -62,9 +62,12 @@ export function validateBootIndexHtml(indexHtml) {
   assert.ok(document.getElementById('homura-splash'), 'index.html 必须保留 #homura-splash 启动层');
 }
 
-export function validateTauriSecurity(tauriConf) {
+export function validateTauriSecurity(tauriConf, updatesTs = '') {
   const sec = JSON.parse(tauriConf).app?.security;
   assert.ok(sec?.csp && sec?.devCsp, 'tauri.conf.json 必须同时配置 csp 与 devCsp');
+  const requiredConnectSources = ["'self'", 'blob:', 'ipc:', 'http://ipc.localhost', 'https://api.github.com'];
+  const releasesApiMatch = updatesTs.match(/const\s+RELEASES_API_URL\s*=\s*'([^']+)'/);
+  const releasesApiOrigin = releasesApiMatch ? new URL(releasesApiMatch[1]).origin : '';
   for (const [name, policy] of [['csp', sec.csp], ['devCsp', sec.devCsp]]) {
     const scriptSources = extractCspSources(policy, 'script-src');
     assert.ok(scriptSources.size > 0, `${name} 必须声明 script-src`);
@@ -74,6 +77,18 @@ export function validateTauriSecurity(tauriConf) {
     for (const dir of ['img-src', 'media-src']) {
       const sources = extractCspSources(policy, dir);
       assert.ok(sources.has('asset:') && sources.has('http://asset.localhost'), `${name} 的 ${dir} 必须保留 asset: 与 http://asset.localhost`);
+    }
+    const connectSources = extractCspSources(policy, 'connect-src');
+    for (const required of requiredConnectSources) {
+      assert.ok(connectSources.has(required), `${name} 的 connect-src 必须允许 ${required}`);
+    }
+    if (name === 'csp') {
+      assert.ok(!connectSources.has('ws://localhost:5173'), '生产 csp 的 connect-src 禁止包含 dev 专属的 ws://localhost:5173');
+    } else {
+      assert.ok(connectSources.has('ws://localhost:5173'), 'devCsp 的 connect-src 必须允许 ws://localhost:5173');
+    }
+    if (releasesApiOrigin) {
+      assert.ok(connectSources.has(releasesApiOrigin), `${name} 的 connect-src 必须允许更新源 ${releasesApiOrigin}`);
     }
     assert.equal(extractCspDirective(policy, 'object-src'), "object-src 'none'", `${name} 必须设置 object-src 'none'`);
     assert.equal(extractCspDirective(policy, 'frame-ancestors'), "frame-ancestors 'none'", `${name} 必须设置 frame-ancestors 'none'`);
@@ -130,8 +145,39 @@ test('破坏性夹具测试：每项仓库不变量在真实违规时都会失�
     app: { security: { csp: "script-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; object-src 'none'; frame-ancestors 'none'", devCsp: "script-src 'self' 'unsafe-eval'; img-src asset: http://asset.localhost; media-src asset: http://asset.localhost; object-src 'none'; frame-ancestors 'none'", assetProtocol: { enable: true, scope: ['$APPCACHE/**'] } } }
   })));
   assert.throws(() => validateTauriSecurity(JSON.stringify({
-    app: { security: { csp: "script-src 'self' 'unsafe-eval'; img-src asset: http://asset.localhost.evil.com; media-src asset: http://asset.localhost; object-src 'none'; frame-ancestors 'none'", devCsp: "script-src 'self' 'unsafe-eval'; img-src asset: http://asset.localhost; media-src asset: http://asset.localhost; object-src 'none'; frame-ancestors 'none'", assetProtocol: { enable: true, scope: ['$APPCACHE/**'] } } }
+    app: { security: { csp: "script-src 'self' 'unsafe-eval'; img-src asset: http://asset.localhost.evil.com; media-src asset: http://asset.localhost; connect-src 'self' blob:; object-src 'none'; frame-ancestors 'none'", devCsp: "script-src 'self' 'unsafe-eval'; img-src asset: http://asset.localhost; media-src asset: http://asset.localhost; connect-src 'self' blob:; object-src 'none'; frame-ancestors 'none'", assetProtocol: { enable: true, scope: ['$APPCACHE/**'] } } }
   })));
+  const validCspConnect = "connect-src 'self' blob: ipc: http://ipc.localhost https://api.github.com";
+  const validDevConnect = "connect-src 'self' blob: ipc: http://ipc.localhost ws://localhost:5173 https://api.github.com";
+  const makeSecurityConf = (cspConnect, devConnect) => JSON.stringify({
+    app: {
+      security: {
+        csp: `script-src 'self' 'unsafe-eval'; img-src asset: http://asset.localhost; media-src asset: http://asset.localhost; ${cspConnect}; object-src 'none'; frame-ancestors 'none'`,
+        devCsp: `script-src 'self' 'unsafe-eval'; img-src asset: http://asset.localhost; media-src asset: http://asset.localhost; ${devConnect}; object-src 'none'; frame-ancestors 'none'`,
+        assetProtocol: { enable: true, scope: ['$APPCACHE/**'] }
+      }
+    }
+  });
+  assert.throws(() => validateTauriSecurity(makeSecurityConf(
+    "connect-src 'self' ipc: http://ipc.localhost https://api.github.com",
+    validDevConnect
+  )), /blob:/);
+  assert.throws(() => validateTauriSecurity(makeSecurityConf(
+    validCspConnect,
+    "connect-src 'self' ipc: http://ipc.localhost ws://localhost:5173 https://api.github.com"
+  )), /blob:/);
+  assert.throws(() => validateTauriSecurity(makeSecurityConf(
+    `${validCspConnect} ws://localhost:5173`,
+    validDevConnect
+  )), /ws:\/\/localhost:5173/);
+  assert.throws(() => validateTauriSecurity(makeSecurityConf(
+    "connect-src 'self' blob: ipc: https://api.github.com",
+    validDevConnect
+  )), /http:\/\/ipc\.localhost/);
+  assert.throws(() => validateTauriSecurity(
+    makeSecurityConf(validCspConnect, validDevConnect),
+    "const RELEASES_API_URL = 'https://evil.example.com/releases';"
+  ), /https:\/\/evil\.example\.com/);
   assert.throws(() => validateCargoInvariants('rust-version = "1.86"\ntauri = { version = "2", features = [] }\nrusqlite = { features = ["bundled"] }\nimage = { version = "=0.25.5" }'));
   assert.throws(() => validatePdfjsAndGitignore("const PDFJS_ASSET_DIRS = ['cmaps'];", 'dist/\n'));
   assert.throws(() => validateThreeWayCanvasColors('#F2F1F5 #111112', '#F2F1F5 #111112 #000000', '#F2F1F5 #111112 #000000'));
@@ -155,7 +201,7 @@ test('仓库当前版本、启动、CSP、Cargo、PDF.js、画布底色、更新
   validateThreeWayVersionSync(pkgJson, cargoToml, tauriConf);
   validateStartupWindow(tauriConf, libRs);
   validateBootIndexHtml(indexHtml);
-  validateTauriSecurity(tauriConf);
+  validateTauriSecurity(tauriConf, updatesTs);
   validateCargoInvariants(cargoToml);
   validatePdfjsAndGitignore(viteConfig, gitignore);
   assert.ok(gitignore.split(/\r?\n/).includes('.homura-gdrive.json'), '.gitignore 必须忽略 .homura-gdrive.json 以防个人凭据误提交');

@@ -1294,7 +1294,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
     signal?: AbortSignal,
     priority: 'high' | 'prefetch' = 'high',
     context?: TtsProviderRequestContext
-  ): Promise<{ item: AudioCacheItem; speedAppliedInRequest: boolean }> {
+  ): Promise<{ item: AudioCacheItem; blob: Blob; speedAppliedInRequest: boolean }> {
     if (provider?.type === 'local-kokoro') {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       const speakerId = resolveKokoroSpeakerId(provider.model, provider.voice);
@@ -1312,6 +1312,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
       const url = URL.createObjectURL(blob);
       return {
         item: { url, size: blob.size, contentType: localRes.contentType || 'audio/wav' },
+        blob,
         speedAppliedInRequest: true
       };
     }
@@ -1341,6 +1342,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
       // llama-server 对不支持原生变速的 Qwen3-TTS 会拒绝 speed != 1.0，统一由播放端 playbackRate 控制语速
       return {
         item: { url, size: blob.size, contentType: localRes.contentType || 'audio/wav' },
+        blob,
         speedAppliedInRequest: false
       };
     }
@@ -1377,6 +1379,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
     const url = URL.createObjectURL(blob);
     return {
       item: { url, size: blob.size, contentType: finalMime },
+      blob,
       speedAppliedInRequest: req.speedAppliedInRequest
     };
   }
@@ -1423,7 +1426,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
               return null;
             }
             if (controller.signal.aborted) return null;
-            const { item, blob, speedAppliedInRequest } = await this.synthesizeAudioWithBlob(
+            const { item, blob, speedAppliedInRequest } = await this.synthesizeAudio(
               nextTask.text,
               nextTask.settings,
               nextTask.preset,
@@ -1545,26 +1548,6 @@ class HttpTtsEngine implements TtsEngineAdapter {
     await task;
   }
 
-  private async synthesizeAudioWithBlob(
-    text: string,
-    settings: TtsSettings,
-    preset?: TtsHttpPreset | null,
-    provider?: TtsProvider | null,
-    signal?: AbortSignal,
-    priority: 'high' | 'prefetch' = 'high',
-    context?: TtsProviderRequestContext
-  ): Promise<{ item: AudioCacheItem; blob: Blob; speedAppliedInRequest: boolean }> {
-    const res = await this.synthesizeAudio(text, settings, preset, provider, signal, priority, context);
-    try {
-      const fetched = await fetch(res.item.url);
-      const blob = await fetched.blob();
-      return { item: res.item, blob, speedAppliedInRequest: res.speedAppliedInRequest };
-    } catch (err) {
-      revokeBlobUrl(res.item.url);
-      throw err;
-    }
-  }
-
   async synthesizeChunkForCache(args: {
     cacheKey: string;
     text: string;
@@ -1586,7 +1569,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
       return { sizeBytes: hit.sizeBytes, fromCache: true };
     }
     if (args.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    const { item, blob, speedAppliedInRequest } = await this.synthesizeAudioWithBlob(
+    const { item, blob, speedAppliedInRequest } = await this.synthesizeAudio(
       args.text,
       args.settings,
       args.preset,
@@ -1833,7 +1816,7 @@ class HttpTtsEngine implements TtsEngineAdapter {
 
       this.speakingFetchCount++;
       try {
-        const synthesized = await this.synthesizeAudioWithBlob(
+        const synthesized = await this.synthesizeAudio(
           options.text,
           options.settings,
           preset,

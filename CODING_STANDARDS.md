@@ -27,3 +27,4 @@
 - 删改或重命名组件/导出类型时，同步检查 `stories/` 与相关测试夹具。
 - 面向用户的报错文案在 Store 弹 Toast 时须经过 `t(...)`，不要把原始中文错误串绕过翻译层直接传给 `toast.error`。
 - 更新本地离线可下载资产（`tts_local.rs` / `tts_local_llama.rs`）时，优先钉死不可变 tag 或 commit URL；若上游仅提供滚动 tag，须记录上游更新日期、保留旧版官方 SHA-256 兼容缓存镜像与本地手动导入，并核对镜像子域重定向边界（离线/在线机械检查见 `check:arch` 与 `check:tts-assets`）。
+- 新增或修改前端 `fetch()`、`Worker` 或媒体资源加载路径（含 `blob:`、`data:`、`asset:` 及站外域名）时，核对 `src-tauri/tauri.conf.json` 的 `csp` 与 `devCsp` 对应指令是否放行；避免对已持有的 `Blob` 经 `URL.createObjectURL` 后再 `fetch(blob:)` 回读，Node 单测须在边界模拟拒绝策略。

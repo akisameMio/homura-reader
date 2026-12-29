@@ -4,8 +4,9 @@
 
 ## 1. 验证与开发命令边界
 
-- 构建流水线（`.github/workflows/build.yml`）仅打安装包，PR / Push 门禁在 `.github/workflows/ci.yml`；交付前本机跑 `npm run typecheck`（含 `stories/`，删改组件须同步检查 `stories/`）、`npm test`（无 loopback 沙箱内可先跑 `npm run test:offline`）、`npm run test:rust`（无 loopback 沙箱内跑 `npm run test:rust:offline`）与 `npm run build:vite`（已串联 `check:dark-glow`、`check:auto-focus`、`check:native-title`、`check:arch`）。
+- 构建流水线（`.github/workflows/build.yml`）仅打安装包，PR / Push 门禁在 `.github/workflows/ci.yml`；交付前本机跑 `npm run typecheck`（含 `stories/`，删改组件须同步检查 `stories/`）、`npm test`、`npm run test:rust` 与 `npm run build:vite`。无 loopback 沙箱内直接跑 `npm run verify:offline`，不要先盲跑会因 `EPERM` 失败的 loopback 全量套件。
 - Review / 审校阶段的跨模块判断清单见 [CODING_STANDARDS.md](CODING_STANDARDS.md)。
+- 涉及存储、导入或详情页改动时，先核对 [GLOSSARY.md](GLOSSARY.md) 的领域术语与模块边界。
 - `npm run dev`（`tauri dev`）由 `beforeDevCommand` 自动拉起端口 5173 的 Vite，不要同时手起 `npm run dev:vite`。
 - `dist/index.html` 不能直接以 `file://` 打开（相对路径与 IndexedDB 受限），必须走开发或静态服务器。
 

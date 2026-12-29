@@ -50,6 +50,7 @@ import {
 } from '../src/services/ttsProviders.ts';
 import {
   createAudioBlobCache,
+  createTtsEngine,
   formatTtsError,
   resolveAudioPlaybackRate
 } from '../src/services/ttsEngines.ts';
@@ -1411,6 +1412,187 @@ test('ttsProviders: MiMo 演播导演指令、上文参考、OpenAI/Gemini 分�
     previousText: '阿黛尔本想抗议。'
   }).body);
   assert.equal(designOffWithCtx.messages[0].content, '清亮微甜的少女声');
+});
+
+test('HttpTtsEngine: 原生合成后直接复用 Blob 播放与落盘，不触发 fetch(blob:)', async () => {
+  const wavBytes = Buffer.from('RIFFdemo-wav');
+  const mp3Bytes = Buffer.from('ID3demo-mp3');
+  const wavBase64 = wavBytes.toString('base64');
+  const mp3Base64 = mp3Bytes.toString('base64');
+  const blobFetchUrls = [];
+  const putCalls = [];
+  const audioInstances = [];
+
+  class FakeAudio {
+    constructor() {
+      this.src = '';
+      this.preload = '';
+      this.volume = 1;
+      this.playbackRate = 1;
+      this.paused = true;
+      this.readyState = 4;
+      this.duration = 1;
+      this.currentTime = 0;
+      this.playCalls = 0;
+      this.listeners = new Map();
+      audioInstances.push(this);
+    }
+    addEventListener(type, listener) {
+      const list = this.listeners.get(type) ?? [];
+      list.push(listener);
+      this.listeners.set(type, list);
+    }
+    removeEventListener(type, listener) {
+      const list = this.listeners.get(type) ?? [];
+      this.listeners.set(type, list.filter(fn => fn !== listener));
+    }
+    pause() {
+      this.paused = true;
+    }
+    removeAttribute(name) {
+      if (name === 'src') this.src = '';
+    }
+    load() {}
+    async play() {
+      this.paused = false;
+      this.playCalls++;
+    }
+  }
+
+  const prevFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+  const prevAudio = Object.getOwnPropertyDescriptor(globalThis, 'Audio');
+  Object.defineProperty(globalThis, 'fetch', {
+    configurable: true,
+    writable: true,
+    value: async input => {
+      const url = String(input);
+      if (url.startsWith('blob:')) {
+        blobFetchUrls.push(url);
+        throw new TypeError('Failed to fetch');
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }
+  });
+  Object.defineProperty(globalThis, 'Audio', {
+    configurable: true,
+    writable: true,
+    value: FakeAudio
+  });
+
+  try {
+    await withMockBrowserEnv(async win => {
+      win.__TAURI__ = {
+        core: {
+          invoke: async (command, args) => {
+            if (command === 'tts_local_synthesize') {
+              return { audioBase64: wavBase64, contentType: 'audio/wav', sampleRate: 24000 };
+            }
+            if (command === 'tts_http_synthesize') {
+              return { audioBase64: mp3Base64, contentType: 'audio/mpeg', status: 200 };
+            }
+            if (command === 'tts_cache_get' || command === 'tts_cache_get_by_hash') {
+              return null;
+            }
+            if (command === 'tts_cache_put') {
+              putCalls.push(args?.args);
+              return {
+                tempBytes: wavBytes.byteLength,
+                pinnedBytes: 0,
+                totalBytes: wavBytes.byteLength,
+                tempCount: putCalls.length,
+                pinnedCount: 0,
+                totalCount: putCalls.length
+              };
+            }
+            return null;
+          }
+        }
+      };
+
+      const engine = createTtsEngine('http', { onEvent: () => {} });
+      try {
+        const baseSettings = normalizeTtsSettings({ engine: 'http', rate: 1.0, volume: 0.9 });
+        const kokoro = createDefaultProvider('local-kokoro', { id: 'k1', model: 'kokoro-zh-v1_1', voice: 'zf_001' });
+        const qwen3 = createDefaultProvider('local-qwen3', { id: 'q1', model: 'qwen3-tts-0_6b-base', voice: 'auto' });
+        const httpProv = createDefaultProvider('openai', { id: 'o1', apiKey: 'sk-test', voice: 'nova' });
+
+        await engine.speak({
+          utteranceId: 'utt_kokoro',
+          cacheKey: 'key_kokoro',
+          bookId: 'book_1',
+          bookTitle: '测试书',
+          chapterIndex: 0,
+          chunkId: 'chunk_kokoro',
+          text: '本地 Kokoro 播放测试',
+          settings: baseSettings,
+          provider: kokoro
+        });
+        await new Promise(resolve => setTimeout(resolve, 20));
+        assert.match(audioInstances[0]?.src || '', /^blob:/);
+        assert.equal(audioInstances[0]?.playCalls, 1);
+
+        await engine.speak({
+          utteranceId: 'utt_qwen3',
+          cacheKey: 'key_qwen3',
+          bookId: 'book_1',
+          bookTitle: '测试书',
+          chapterIndex: 0,
+          chunkId: 'chunk_qwen3',
+          text: '本地 Qwen3 非流式测试',
+          settings: { ...baseSettings, rate: 1.25 },
+          provider: qwen3
+        });
+        await new Promise(resolve => setTimeout(resolve, 20));
+        assert.match(audioInstances[0]?.src || '', /^blob:/);
+        assert.equal(audioInstances[0]?.playCalls, 2);
+
+        await engine.speak({
+          utteranceId: 'utt_http',
+          cacheKey: 'key_http',
+          bookId: 'book_1',
+          bookTitle: '测试书',
+          chapterIndex: 0,
+          chunkId: 'chunk_http',
+          text: 'HTTP 提供商测试',
+          settings: baseSettings,
+          provider: httpProv
+        });
+        await new Promise(resolve => setTimeout(resolve, 20));
+        assert.match(audioInstances[0]?.src || '', /^blob:/);
+        assert.equal(audioInstances[0]?.playCalls, 3);
+
+        const cached = await engine.synthesizeChunkForCache({
+          cacheKey: 'key_cache_maker',
+          text: '有声书缓存制作测试',
+          bookId: 'book_1',
+          bookTitle: '测试书',
+          chapterIndex: 0,
+          chunkId: 'chunk_1',
+          settings: baseSettings,
+          provider: httpProv
+        });
+        assert.deepEqual(cached, { sizeBytes: mp3Bytes.byteLength, fromCache: false });
+
+        assert.deepEqual(blobFetchUrls, [], 'TTS 播放与落盘不应发起任何 fetch(blob:)');
+        assert.deepEqual(
+          putCalls.map(c => ({ cacheKey: c.cacheKey, audioBase64: c.audioBase64, contentType: c.contentType })),
+          [
+            { cacheKey: 'key_kokoro', audioBase64: wavBase64, contentType: 'audio/wav' },
+            { cacheKey: 'key_qwen3', audioBase64: wavBase64, contentType: 'audio/wav' },
+            { cacheKey: 'key_http', audioBase64: mp3Base64, contentType: 'audio/mpeg' },
+            { cacheKey: 'key_cache_maker', audioBase64: mp3Base64, contentType: 'audio/mpeg' }
+          ]
+        );
+      } finally {
+        await engine.dispose();
+      }
+    });
+  } finally {
+    if (prevFetch) Object.defineProperty(globalThis, 'fetch', prevFetch);
+    else delete globalThis.fetch;
+    if (prevAudio) Object.defineProperty(globalThis, 'Audio', prevAudio);
+    else delete globalThis.Audio;
+  }
 });
 
 

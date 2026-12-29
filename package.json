@@ -5,10 +5,11 @@
   "license": "MIT",
   "description": "HOMURA — ACGN GO 本地漫画与轻小说阅读器",
   "scripts": {
-    "test": "node --experimental-strip-types --import ./tests/helpers/vite-url-loader.mjs --test tests/*.test.mjs",
-    "test:offline": "HOMURA_SKIP_LOOPBACK=1 node --experimental-strip-types --import ./tests/helpers/vite-url-loader.mjs --test tests/*.test.mjs",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --import ./tests/helpers/vite-url-loader.mjs --test tests/*.test.mjs",
+    "test:offline": "HOMURA_SKIP_LOOPBACK=1 node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --import ./tests/helpers/vite-url-loader.mjs --test tests/*.test.mjs",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --lib",
     "test:rust:offline": "HOMURA_SKIP_LOOPBACK=1 cargo test --manifest-path src-tauri/Cargo.toml --lib",
+    "verify:offline": "npm run typecheck && npm run test:offline && npm run test:rust:offline && npm run build:vite",
     "preview:gdrive-html": "cargo test --manifest-path src-tauri/Cargo.toml --lib dump_gdrive_html_previews -- --ignored --nocapture",
     "check:dark-glow": "node scripts/check-dark-glow.mjs",
     "check:auto-focus": "node scripts/check-auto-focus.mjs",

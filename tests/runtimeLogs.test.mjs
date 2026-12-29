@@ -149,3 +149,48 @@ test('日志搜索覆盖消息、来源与堆栈，导出文本保留时间与�
     dom.window.close();
   }
 });
+
+test('运行日志捕获 securitypolicyviolation 并脱敏 URI 凭据', async () => {
+  const dom = new JSDOM('', { url: 'http://localhost/' });
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  let stopCapture = null;
+  try {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: dom.window
+    });
+    const logs = await import('../src/services/runtimeLogs.ts');
+    logs.clearRuntimeLogs();
+    logs.configureRuntimeLogs({ capture: true, level: 'error' });
+    stopCapture = logs.installRuntimeLogCapture();
+
+    const makeViolation = (effectiveDirective, blockedURI, sourceFile, lineNumber) => {
+      const event = new dom.window.Event('securitypolicyviolation');
+      Object.assign(event, { effectiveDirective, blockedURI, sourceFile, lineNumber });
+      return event;
+    };
+
+    dom.window.dispatchEvent(makeViolation(
+      'connect-src',
+      'https://user:secret@blocked.example.com/audio',
+      'http://localhost/src/services/ttsEngines.ts',
+      1559
+    ));
+    const entry = logs.getRuntimeLogs().at(-1);
+    assert.equal(entry?.level, 'error');
+    assert.equal(entry?.source, 'csp');
+    assert.equal(entry?.message, 'CSP 拦截（connect-src）：https://[REDACTED]@blocked.example.com/audio');
+    assert.equal(entry?.detail, 'http://localhost/src/services/ttsEngines.ts:1559');
+
+    stopCapture();
+    stopCapture = null;
+    const countAfterStop = logs.getRuntimeLogs().length;
+    dom.window.dispatchEvent(makeViolation('connect-src', 'blob:http://localhost/demo', '', 0));
+    assert.equal(logs.getRuntimeLogs().length, countAfterStop);
+  } finally {
+    stopCapture?.();
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+    else delete globalThis.window;
+    dom.window.close();
+  }
+});

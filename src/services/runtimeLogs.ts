@@ -295,6 +295,16 @@ function reportUnhandledRejection(event: PromiseRejectionEvent) {
   logRuntime('error', `未处理的 Promise 拒绝：${formatConsoleValue(reason)}`, 'promise', reason instanceof Error ? reason.stack : undefined);
 }
 
+function reportSecurityPolicyViolation(event: Event) {
+  const violation = event as Partial<SecurityPolicyViolationEvent>;
+  const directive = violation.effectiveDirective || violation.violatedDirective || 'unknown';
+  const blocked = violation.blockedURI || '(inline)';
+  const sourceLoc = violation.sourceFile
+    ? `${violation.sourceFile}${violation.lineNumber ? `:${violation.lineNumber}` : ''}`
+    : undefined;
+  logRuntime('error', `CSP 拦截（${directive}）：${blocked}`, 'csp', sourceLoc);
+}
+
 function runtimeActionLabel(element: Element) {
   const ariaLabel = element.getAttribute('aria-label')?.trim();
   const title = element.getAttribute('title')?.trim();
@@ -411,6 +421,7 @@ export function installRuntimeLogCapture() {
   if (typeof window !== 'undefined') {
     window.addEventListener('error', reportWindowError);
     window.addEventListener('unhandledrejection', reportUnhandledRejection);
+    window.addEventListener('securitypolicyviolation', reportSecurityPolicyViolation);
     installUserOperationListeners();
   }
 
@@ -423,6 +434,7 @@ export function installRuntimeLogCapture() {
     if (typeof window !== 'undefined') {
       window.removeEventListener('error', reportWindowError);
       window.removeEventListener('unhandledrejection', reportUnhandledRejection);
+      window.removeEventListener('securitypolicyviolation', reportSecurityPolicyViolation);
       removeUserOperationListeners();
     }
     captureInstalled = false;
