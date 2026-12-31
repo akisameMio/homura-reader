@@ -232,6 +232,27 @@ export function formatReleaseDate(value: unknown) {
   return `${year}-${month}-${day}`;
 }
 
+export function buildReleaseFromUpdaterCheck(payload: {
+  version: string;
+  date?: string | null;
+  body?: string | null;
+}): NormalizedRelease {
+  const version = normalizeVersion(payload.version);
+  const tag = `v${version}`;
+  const publishedAt = typeof payload.date === 'string' ? payload.date : '';
+  return {
+    id: `updater:${tag}`,
+    version,
+    tag,
+    title: `HOMURA ${tag}`,
+    publishedAt,
+    dateLabel: publishedAt ? formatReleaseDate(publishedAt) : '',
+    htmlUrl: `${REPOSITORY_URL}/releases/tag/${encodeURIComponent(tag)}`,
+    notes: parseReleaseNotes(payload.body),
+    assets: []
+  };
+}
+
 function isAllowedReleaseUrl(value: unknown) {
   try {
     const url = new URL(String(value));

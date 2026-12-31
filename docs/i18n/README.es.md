@@ -43,7 +43,7 @@ Descarga el instalador correspondiente desde [GitHub Releases](https://github.co
 | Plataforma | Paquete |
 | --- | --- |
 | macOS | `.dmg`, Universal (Apple Silicon / Intel), mínimo 10.15 |
-| Windows | `.msi` o instalador NSIS `-setup.exe` |
+| Windows | instalador NSIS `-setup.exe` |
 | Linux | `.deb` y `.rpm` |
 | Android | `.apk`, arm64-v8a / armeabi-v7a, firmado con keystore de release |
 
@@ -94,7 +94,7 @@ Si la aplicación no abre o el icono de inicio se queda atascado en la esquina s
 - **Bibliotecas anidadas y favoritos**: crea, renombra o elimina bibliotecas, añade subbibliotecas, mueve libros por selección múltiple o entre colecciones; la vista de favoritos muestra todos tus favoritos en cuadrícula plana.
 - **Múltiples modos de lectura**: novelas con paginación automática (incluyendo texto vertical y diseño EPUB multicolumna) o desplazamiento continuo respetando el estilo original del libro, con selección independiente de fuentes CJK y latinas (incluyendo fuentes del sistema en escritorio); manga en página simple, doble página, portada simple o webtoon, con efecto de paso de página WebGL y barra de progreso vertical con ajuste por capítulos.
 - **Memoria local de progreso**: guarda por libro la página, dirección de lectura, vista simple/doble, seguimiento del diseño original, tamaño y tipo de fuente, interlineado, márgenes y escala webtoon para retomar automáticamente donde lo dejaste.
-- **Importación y actualizaciones**: importa archivos o carpetas en escritorio y Android, con importación en ubicación original (sin copiar), caché inteligente de almacenamiento, cancelación, reintento individual y aviso de duplicados; busca, descarga e instala nuevas versiones desde la app.
+- **Importación y actualizaciones**: importa archivos o carpetas en escritorio y Android, con importación en ubicación original (sin copiar), caché inteligente de almacenamiento, cancelación, reintento individual y aviso de duplicados; macOS y Windows admiten actualizaciones firmadas en segundo plano que se aplican al reiniciar (los usuarios antiguos de `.msi` en Windows deben instalar la versión NSIS una vez), mientras Linux y Android mantienen la descarga de instaladores.
 - **Material Design 3**: 19 temas de color, modo claro / oscuro (con negro puro OLED) / según sistema y modos de papel dedicados (pergamino, verde para el descanso visual y azul glaciar), adaptado para escritorio y pantallas móviles (barra inferior flotante tipo píldora o acoplada).
 - **Fondos personalizados** — Elige imágenes distintas para la pantalla de inicio y el lector. Puedes ajustar la opacidad, el desenfoque y la posición. Las imágenes solo se guardan en tu dispositivo.
 - **Biblioteca sin conexión**: la lectura y el almacenamiento son locales; los archivos originales, el texto y las portadas nunca se suben.

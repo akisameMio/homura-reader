@@ -35,7 +35,7 @@
           :title="surfaceTitle"
           title-id="desktop-island-title"
           :back-label="surface === 'shelf' && shelfDialogDisplay?.returnToImportMenu ? '返回添加内容' : ''"
-          :close-label="surface === 'import' && importStatus === 'running' ? '收起，继续导入' : '关闭'"
+          :close-label="surface === 'import' && importStatus === 'running' ? '收起，继续导入' : surface === 'update' && updates.isSeamlessDesktop && updateStatus === 'downloading' ? t('收起，后台继续下载') : '关闭'"
           :close-disabled="surface === 'duplicate' && !!duplicateDisplay?.busy || surface === 'update' && closingUpdate"
           :animate-title="surface === 'import'"
           @close="closeSurface"
@@ -82,6 +82,8 @@
             v-else-if="surface === 'update' && updateDisplay"
             ref="updatePanelRef"
             desktop
+            :seamless="updates.isSeamlessDesktop"
+            :installing="updates.isInstalling"
             v-bind="updateDisplay"
             @close="closeUpdate"
             @retry="updates.checkForUpdates"
@@ -127,7 +129,7 @@
               {{ t('查看详情') }}
             </button>
             <button v-if="updateStatus === 'downloaded'" type="button" class="md-surface-text-button" @click="closeUpdate">
-              {{ t('稍后安装') }}
+              {{ updates.isSeamlessDesktop ? t('稍后重启') : t('稍后安装') }}
             </button>
           </template>
           <template v-else-if="surface === 'tts'">
@@ -332,9 +334,12 @@ let actionFaceTimer = 0;
 let focusFrame = 0;
 
 const updatePending = computed(() => (
-  updates.hasNewRelease
-  || updates.hasPendingInstall
-  || ['available', 'downloading', 'downloaded', 'download-error'].includes(updates.updateStatus)
+  !updates.backgroundDownloading
+  && (
+    updates.hasNewRelease
+    || updates.hasPendingInstall
+    || ['available', 'downloading', 'downloaded', 'download-error'].includes(updates.updateStatus)
+  )
 ));
 const importSurfaceOpen = computed(() => (
   importProgress.status !== 'idle' && importProgress.expanded
@@ -428,7 +433,7 @@ const ringLength = 2 * Math.PI * 18;
 const ringOffset = computed(() => ringLength * (1 - importProgress.percent / 100));
 const updateOrbTitle = computed(() => (
   updates.hasPendingInstall
-    ? t('更新已下载，打开安装')
+    ? (updates.isSeamlessDesktop ? t('新版本已就绪，点击重启更新') : t('更新已下载，打开安装'))
     : updates.updateStatus === 'download-error'
       ? t('更新下载失败，打开重试')
       : updates.updateStatus === 'error'

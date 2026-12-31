@@ -69,6 +69,8 @@ interface UpdatePlaygroundArgs {
   status: UpdateStatus;
   progress: number;
   desktop: boolean;
+  seamless: boolean;
+  installing: boolean;
 }
 
 const meta: Meta<UpdatePlaygroundArgs> = {
@@ -87,7 +89,9 @@ export const Playground: Story = {
   args: {
     status: 'downloading',
     progress: 64,
-    desktop: true
+    desktop: true,
+    seamless: true,
+    installing: false
   },
   argTypes: {
     status: {
@@ -95,7 +99,9 @@ export const Playground: Story = {
       options: ['loading', 'latest', 'available', 'downloading', 'downloaded', 'error', 'download-error']
     },
     progress: { control: { type: 'range', min: 0, max: 100, step: 1 } },
-    desktop: { control: 'boolean' }
+    desktop: { control: 'boolean' },
+    seamless: { control: 'boolean' },
+    installing: { control: 'boolean' }
   },
   render: args => ({
     components: { StoryCard, UpdateIslandPanel },
@@ -119,6 +125,8 @@ export const Playground: Story = {
         <StoryCard title="UpdateIslandPanel" :badge="args.status">
           <UpdateIslandPanel
             :desktop="args.desktop"
+            :seamless="args.seamless"
+            :installing="args.installing"
             :status="args.status"
             :release="args.status === 'latest' || args.status === 'error' ? null : release"
             :current-version="currentVersion"

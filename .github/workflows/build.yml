@@ -25,14 +25,17 @@ jobs:
             platform: macos-latest
             args: --target universal-apple-darwin
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            updater_platform: darwin-universal
           - name: Linux
             platform: ubuntu-22.04
             args: --bundles deb,rpm
             rust_targets: ''
+            updater_platform: ''
           - name: Windows
             platform: windows-latest
-            args: ''
+            args: --bundles nsis
             rust_targets: ''
+            updater_platform: windows-x86_64
 
     steps:
       - name: Checkout
@@ -71,6 +74,25 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: node scripts/release-notes.mjs
 
+      # 仅在配置了签名私钥的 macOS / Windows 构建中启用 updater 产物，避免无私钥构建失败。
+      - name: Prepare Tauri updater config
+        id: updater_cfg
+        if: matrix.updater_platform != ''
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            printf '%s\n' '{"bundle":{"createUpdaterArtifacts":true}}' > src-tauri/tauri.updater.ci.json
+            echo "extra_args=--config src-tauri/tauri.updater.ci.json" >> "$GITHUB_OUTPUT"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not configured; skipping updater artifacts for ${{ matrix.updater_platform }}"
+            echo "extra_args=" >> "$GITHUB_OUTPUT"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # 有 tag 推送时自动创建草稿 Release；手动触发时只上传构建产物。
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0
@@ -78,8 +100,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMURA_GDRIVE_CREDENTIALS_JSON: ${{ secrets.HOMURA_GDRIVE_CREDENTIALS_JSON }}
           HOMURA_ONEDRIVE_CLIENT_ID: ${{ secrets.HOMURA_ONEDRIVE_CLIENT_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ steps.updater_cfg.outputs.extra_args }}
+          # 矩阵并发构建时禁用 tauri-action 自带的 latest.json 写入，避免各平台互相覆盖；
+          # 统一由后续 updater-manifest job 合并生成完整的 latest.json 并挂载到草稿 Release。
+          includeUpdaterJson: false
           # tauri-action 在有 tagName 时默认会把配好的草稿 Release 直接发布出去（draft 会被忽略），
           # 而要它「只传产物、不发布」必须显式给 releaseId；这里指定空字符串表示不指定 release，
           # 让动作返回它实际创建/命中的草稿 Release ID，后续 Android 的 gh release upload 才找得到对象。
@@ -89,6 +116,24 @@ jobs:
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           prerelease: false
+
+      - name: Collect updater metadata
+        if: ${{ startsWith(github.ref, 'refs/tags/') && matrix.updater_platform != '' && steps.updater_cfg.outputs.enabled == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/build-updater-manifest.mjs collect \
+            --platform "${{ matrix.updater_platform }}" \
+            --out "updater-meta-${{ matrix.updater_platform }}.json"
+
+      - name: Upload updater metadata
+        if: ${{ startsWith(github.ref, 'refs/tags/') && matrix.updater_platform != '' && steps.updater_cfg.outputs.enabled == 'true' }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: updater-meta-${{ matrix.updater_platform }}
+          path: updater-meta-${{ matrix.updater_platform }}.json
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Upload build artifacts
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -100,6 +145,51 @@ jobs:
             src-tauri/target/universal-apple-darwin/release/bundle/**
           if-no-files-found: error
           retention-days: 14
+
+  updater-manifest:
+    name: Publish Updater Manifest
+    runs-on: ubuntu-latest
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Download updater metadata
+        uses: actions/download-artifact@v5
+        with:
+          pattern: updater-meta-*
+          path: updater-meta
+          merge-multiple: true
+
+      - name: Generate release notes
+        run: node scripts/release-notes.mjs > release-notes.md
+
+      - name: Build latest.json
+        run: |
+          set -euo pipefail
+          node scripts/build-updater-manifest.mjs merge \
+            --meta-dir updater-meta \
+            --notes-file release-notes.md \
+            --out latest.json
+
+      - name: Upload latest.json to draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
+            echo "::error::draft release for ${GITHUB_REF_NAME} not found, cannot upload latest.json"
+            exit 1
+          fi
+          gh release upload "${GITHUB_REF_NAME}" latest.json --clobber
 
   android:
     name: Build (Android APK)

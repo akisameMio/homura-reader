@@ -5,21 +5,38 @@
    浏览器调试环境没有原生命令，调用方应回退到 GitHub Releases 页面。
    ========================================================================== */
 
-import { isAndroid } from './platform.ts';
+import { isAndroid, isMacOSTauri, isWindowsTauri } from './platform.ts';
 
 const PROGRESS_EVENT = 'update-download-progress';
+const DESKTOP_UPDATER_PROGRESS_EVENT = 'desktop-updater-progress';
 const PENDING_UPDATE_KEY = 'homura_pending_update_v1';
 
 /** Tauri 2 全局桥接对象；env.d.ts 已声明 window.__TAURI__。core 在运行时已校验存在。 */
 type TauriBridge = NonNullable<typeof window.__TAURI__> & { core: NonNullable<NonNullable<typeof window.__TAURI__>['core']> };
 
-/** 下载进度事件负载（Rust 侧 update-download-progress 事件）。 */
+/** 下载进度事件负载（Rust 侧 update-download-progress / desktop-updater-progress 事件）。 */
 interface DownloadProgressPayload {
   downloadId?: string;
   downloadedBytes?: number;
-  totalBytes?: number;
+  totalBytes?: number | null;
+  fraction?: number | null;
   progress?: number;
   [key: string]: unknown;
+}
+
+export interface DesktopUpdaterCheckResult {
+  available: boolean;
+  version: string | null;
+  currentVersion: string;
+  date: string | null;
+  body: string | null;
+  alreadyReady: boolean;
+}
+
+export interface DesktopUpdaterDownloaded {
+  downloadId: string;
+  version: string;
+  size: number;
 }
 
 function getTauriBridge(): TauriBridge | null {
@@ -31,6 +48,10 @@ function getTauriBridge(): TauriBridge | null {
 
 export function canDownloadUpdateInApp() {
   return !!getTauriBridge();
+}
+
+export function supportsSeamlessDesktopUpdate() {
+  return canDownloadUpdateInApp() && (isMacOSTauri || isWindowsTauri);
 }
 
 export function loadPendingUpdate() {
@@ -103,6 +124,12 @@ export function getDownloadErrorMessage(error: unknown) {
   if (normalized.code === 'DOWNLOAD_IN_PROGRESS') return '已有更新正在下载，请稍候。';
   if (normalized.code === 'NETWORK') return '网络连接中断，请检查网络后重试。';
   if (normalized.code === 'CHECKSUM_MISMATCH') return '安装包大小与 Release 信息不一致，已停止下载。';
+  if (normalized.code === 'SIGNATURE_INVALID') return '更新包签名校验未通过，已停止安装。';
+  if (normalized.code === 'INSTALL_PERMISSION_DENIED') {
+    return normalized.message || '当前应用位置不可写入，请前往 GitHub 手动下载更新。';
+  }
+  if (normalized.code === 'NO_READY_UPDATE') return normalized.message || '找不到已就绪的更新包。';
+  if (normalized.code === 'UNSUPPORTED_PLATFORM') return normalized.message || '当前平台不支持应用内重启更新。';
   if (normalized.code === 'INSTALL_FAILED') return normalized.message || '无法启动系统安装程序。';
   return normalized.message || '下载更新失败，请稍后重试。';
 }
@@ -154,4 +181,55 @@ export async function installDownloadedUpdate({ downloadId, path }: { downloadId
     return bridge.core.invoke('plugin:android-installer|install', { path });
   }
   return bridge.core.invoke('open_update_file', { downloadId, path });
+}
+
+export async function checkDesktopUpdater(): Promise<DesktopUpdaterCheckResult> {
+  const bridge = getTauriBridge();
+  if (!bridge) throw new Error('当前环境不支持应用内更新检查。');
+  try {
+    return await bridge.core.invoke('updater_check') as DesktopUpdaterCheckResult;
+  } catch (error) {
+    throw normalizeDownloadError(error);
+  }
+}
+
+export async function downloadDesktopUpdater({
+  downloadId,
+  onProgress
+}: { downloadId: string; onProgress?: (payload: DownloadProgressPayload) => void }): Promise<DesktopUpdaterDownloaded> {
+  const bridge = getTauriBridge();
+  if (!bridge) throw new Error('当前环境不支持应用内下载。');
+
+  let unlisten: (() => void) | null = null;
+  if (bridge.event && typeof bridge.event.listen === 'function') {
+    unlisten = await bridge.event.listen(DESKTOP_UPDATER_PROGRESS_EVENT, (event: { payload?: DownloadProgressPayload }) => {
+      const payload = event && event.payload;
+      if (!payload || payload.downloadId !== downloadId) return;
+      if (typeof onProgress === 'function') onProgress(payload);
+    });
+  }
+
+  try {
+    return await bridge.core.invoke('updater_download', { downloadId }) as DesktopUpdaterDownloaded;
+  } catch (error) {
+    throw normalizeDownloadError(error);
+  } finally {
+    if (typeof unlisten === 'function') unlisten();
+  }
+}
+
+export async function cancelDesktopUpdaterDownload(downloadId: string) {
+  const bridge = getTauriBridge();
+  if (!bridge || !downloadId) return false;
+  return bridge.core.invoke('updater_cancel', { downloadId });
+}
+
+export async function installDesktopUpdaterAndRestart() {
+  const bridge = getTauriBridge();
+  if (!bridge) throw new Error('当前环境不支持应用内重启更新。');
+  try {
+    return await bridge.core.invoke('updater_install_and_restart');
+  } catch (error) {
+    throw normalizeDownloadError(error);
+  }
 }

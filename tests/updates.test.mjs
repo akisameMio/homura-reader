@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import {
+  buildUpdaterManifest,
+  collectPlatformUpdaterMeta
+} from '../scripts/build-updater-manifest.mjs';
+import { createMutationQueue } from '../src/services/mutationQueue.ts';
+import {
+  buildReleaseFromUpdaterCheck,
   fetchStableReleases,
   formatReleaseDate,
   parseAtomReleases,
@@ -228,4 +237,113 @@ test('ETag 命中 304 与 localStorage 持久缓存复用', async (t) => {
   assert.equal(revalidated[0].version, '2.3.3');
   assert.equal(fetch.mock.callCount(), 2);
   assert.equal(seenHeaders[1]['If-None-Match'], 'W/"rel-233"');
+});
+
+test('buildReleaseFromUpdaterCheck 生成与 NormalizedRelease 同构的更新记录', () => {
+  const release = buildReleaseFromUpdaterCheck({
+    version: 'v2.4.0',
+    date: '2026-12-29T12:00:00Z',
+    body: '## 🔄 更新日志\n### ✨ 新功能\n- 支持重启直接更新（abcd123）'
+  });
+
+  assert.equal(release.version, '2.4.0');
+  assert.equal(release.tag, 'v2.4.0');
+  assert.equal(release.title, 'HOMURA v2.4.0');
+  assert.equal(release.dateLabel, formatReleaseDate('2026-12-29T12:00:00Z'));
+  assert.equal(release.htmlUrl, 'https://github.com/Leon-Ning-san/HomuraReader/releases/tag/v2.4.0');
+  assert.deepEqual(release.notes.groups, [{ title: '新增', items: ['支持重启直接更新'] }]);
+  assert.deepEqual(release.assets, []);
+});
+
+test('mutationQueue.waitForIdle 等待前置写盘任务串行排空且不受失败影响', async () => {
+  const queue = createMutationQueue();
+  const events = [];
+  let releaseFirst;
+  const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+
+  const first = queue(async () => {
+    events.push('first:start');
+    await firstGate;
+    events.push('first:end');
+  });
+  const second = queue(async () => {
+    events.push('second:throw');
+    throw new Error('boom');
+  }).catch(() => {});
+
+  const idlePromise = queue.waitForIdle().then(() => events.push('idle'));
+  await Promise.resolve();
+  assert.deepEqual(events, ['first:start']);
+
+  releaseFirst();
+  await Promise.all([first, second, idlePromise]);
+  assert.deepEqual(events, ['first:start', 'first:end', 'second:throw', 'idle']);
+});
+
+test('buildUpdaterManifest 合并双平台签名清单并正确映射 macOS 架构键', () => {
+  const manifest = buildUpdaterManifest({
+    version: '2.4.0',
+    notes: 'release notes',
+    pubDate: '2026-12-29T12:00:00.000Z',
+    repo: 'Leon-Ning-san/HomuraReader',
+    entries: [
+      {
+        platform: 'darwin-universal',
+        assetName: 'HOMURA universal.app.tar.gz',
+        signature: 'mac-sig'
+      },
+      {
+        platform: 'windows-x86_64',
+        assetName: 'HOMURA_2.4.0_x64-setup.exe',
+        signature: 'win-sig'
+      }
+    ]
+  });
+
+  assert.equal(manifest.version, '2.4.0');
+  assert.equal(manifest.notes, 'release notes');
+  assert.equal(manifest.pub_date, '2026-12-29T12:00:00.000Z');
+  const expectedMacUrl = 'https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.4.0/HOMURA%20universal.app.tar.gz';
+  assert.deepEqual(manifest.platforms['darwin-universal'], { url: expectedMacUrl, signature: 'mac-sig' });
+  assert.deepEqual(manifest.platforms['darwin-aarch64'], { url: expectedMacUrl, signature: 'mac-sig' });
+  assert.deepEqual(manifest.platforms['darwin-x86_64'], { url: expectedMacUrl, signature: 'mac-sig' });
+  assert.deepEqual(manifest.platforms['windows-x86_64'], {
+    url: 'https://github.com/Leon-Ning-san/HomuraReader/releases/download/v2.4.0/HOMURA_2.4.0_x64-setup.exe',
+    signature: 'win-sig'
+  });
+
+  assert.throws(() => buildUpdaterManifest({
+    version: '2.4.0',
+    entries: [{ platform: 'darwin-universal', assetName: 'HOMURA.app.tar.gz', signature: 'mac-sig' }]
+  }), /Missing updater metadata for required platform: windows-x86_64/);
+
+  assert.throws(() => buildUpdaterManifest({
+    version: '2.4.0',
+    entries: []
+  }), /TAURI_SIGNING_PRIVATE_KEY/);
+});
+
+test('collectPlatformUpdaterMeta 查找带签名的 macOS / Windows 更新包', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'homura-updater-meta-'));
+  try {
+    const macDir = path.join(dir, 'macos');
+    const nsisDir = path.join(dir, 'nsis');
+    mkdirSync(macDir, { recursive: true });
+    mkdirSync(nsisDir, { recursive: true });
+    writeFileSync(path.join(macDir, 'HOMURA.app.tar.gz'), 'archive');
+    writeFileSync(path.join(macDir, 'HOMURA.app.tar.gz.sig'), 'mac-sig\n');
+    writeFileSync(path.join(nsisDir, 'HOMURA_2.4.0_x64-setup.exe'), 'installer');
+    writeFileSync(path.join(nsisDir, 'HOMURA_2.4.0_x64-setup.exe.sig'), 'win-sig\n');
+
+    assert.deepEqual(
+      collectPlatformUpdaterMeta({ platform: 'darwin-universal', searchRoots: [dir] }),
+      { platform: 'darwin-universal', assetName: 'HOMURA.app.tar.gz', signature: 'mac-sig' }
+    );
+    assert.deepEqual(
+      collectPlatformUpdaterMeta({ platform: 'windows-x86_64', searchRoots: [dir] }),
+      { platform: 'windows-x86_64', assetName: 'HOMURA_2.4.0_x64-setup.exe', signature: 'win-sig' }
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

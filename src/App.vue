@@ -189,9 +189,9 @@
     :shape="settingsUpdateShape"
     :tone="settingsUpdateStatus === 'error' || settingsUpdateStatus === 'download-error' ? 'danger' : 'default'"
     :busy="settingsUpdateStatus === 'loading' || settingsUpdateStatus === 'downloading'"
-    :close-label="settingsUpdateStatus === 'downloading' ? t('取消下载') : t('关闭软件更新')"
+    :close-label="settingsUpdateStatus === 'downloading' ? (updates.isSeamlessDesktop ? t('收起，后台继续下载') : t('取消下载')) : t('关闭软件更新')"
     :close-disabled="closingSettingsUpdate"
-    :dismiss-on-backdrop="settingsUpdateStatus !== 'downloading'"
+    :dismiss-on-backdrop="updates.isSeamlessDesktop || settingsUpdateStatus !== 'downloading'"
     :cancel-label="settingsUpdateCancelLabel"
     :primary-action="settingsUpdateAction"
     @close="closeSettingsUpdate"
@@ -203,6 +203,8 @@
       v-if="settingsUpdateDisplay"
       ref="settingsUpdatePanelRef"
       desktop
+      :seamless="updates.isSeamlessDesktop"
+      :installing="updates.isInstalling"
       v-bind="settingsUpdateDisplay"
       @close="closeSettingsUpdate"
       @retry="updates.checkForUpdates"
@@ -1107,7 +1109,7 @@ const settingsUpdateShape = computed(() => {
 const settingsUpdateCancelLabel = computed(() => {
   const status = settingsUpdateStatus.value;
   if (status === 'available') return t('稍后提醒');
-  if (status === 'downloaded') return t('稍后安装');
+  if (status === 'downloaded') return updates.isSeamlessDesktop ? t('稍后重启') : t('稍后安装');
   if (status === 'loading' || status === 'latest' || status === 'error' || status === 'download-error') return t('关闭');
   return '';
 });
@@ -1129,7 +1131,7 @@ const desktopIslandVisible = computed(() => (
   (!isStandalonePage.value && !bookDetailOpen.value && !collectionDetailOpen.value)
   || importProgress.status !== 'idle'
   || tts.isActive
-  || (!isStandalonePage.value && (updates.updateDialogOpen || updates.hasNewRelease || updates.hasPendingInstall))
+  || (!isStandalonePage.value && (updates.updateDialogOpen || updates.hasPendingInstall || (!updates.backgroundDownloading && updates.hasNewRelease)))
   || !!pendingDuplicate.value
   || (!bookDetailOpen.value && !collectionDetailOpen.value && !!pendingShelfDialog.value)
 ));

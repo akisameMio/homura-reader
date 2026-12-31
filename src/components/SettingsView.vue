@@ -378,7 +378,7 @@
           <p class="settings-note settings-about-desc">{{ t('本地优先的 ACGN 阅读器') }}</p>
           <div class="settings-card-actions">
             <button type="button" class="settings-tonal-button" aria-haspopup="dialog"
-              :aria-expanded="updates.updateDialogOpen" @click="openUpdatePanel($event, updates.handlePrimaryUpdateAction)">{{ hasPendingInstall ? t('继续安装') : t('检查更新') }}</button>
+              :aria-expanded="updates.updateDialogOpen" @click="openUpdatePanel($event, updates.handlePrimaryUpdateAction)">{{ updateActionLabel }}</button>
             <button
               type="button"
               class="settings-text-button"
@@ -387,7 +387,7 @@
               @click="openUpdatePanel($event, updates.openChangelog)"
             >
               {{ t('更新日志') }}
-              <i v-if="hasNewRelease" class="about-log-new" :aria-label="t('有新版本')"></i>
+              <i v-if="showUpdateDot" class="about-log-new" :aria-label="t('有新版本')"></i>
             </button>
             <button type="button" class="settings-text-button" @click="openRepository">
               {{ t('开源仓库') }}
@@ -787,7 +787,7 @@
                   <div class="settings-list-row">
                     <span class="settings-value-copy">
                       <b>{{ t('检查更新') }}</b>
-                      <span>{{ hasPendingInstall ? t('安装包已就绪') : t('手动检查') }}</span>
+                      <span>{{ updateRowSubtitle }}</span>
                     </span>
                     <button
                       type="button"
@@ -796,9 +796,20 @@
                       :aria-expanded="updates.updateDialogOpen"
                       @click="openUpdatePanel($event, updates.handlePrimaryUpdateAction)"
                     >
-                      {{ hasPendingInstall ? t('继续安装') : t('立即检查') }}
+                      {{ updateDetailActionLabel }}
                     </button>
                   </div>
+                  <MdSwitch
+                    v-if="updates.isSeamlessDesktop"
+                    class="settings-list-row"
+                    :model-value="settings.autoDownloadUpdates"
+                    @update:model-value="settings.setAutoDownloadUpdates"
+                  >
+                    <span class="settings-value-copy">
+                      <b>{{ t('自动后台下载更新') }}</b>
+                      <span>{{ t('发现新版本时在后台静默下载，就绪后再提示重启') }}</span>
+                    </span>
+                  </MdSwitch>
                   <div class="settings-list-row">
                     <span class="settings-value-copy">
                       <b>{{ t('更新日志') }}</b>
@@ -811,7 +822,7 @@
                       @click="openUpdatePanel($event, updates.openChangelog)"
                     >
                       {{ t('查看') }}
-                      <i v-if="hasNewRelease" class="about-log-new" :aria-label="t('有新版本')"></i>
+                      <i v-if="showUpdateDot" class="about-log-new" :aria-label="t('有新版本')"></i>
                     </button>
                   </div>
                 </div>
@@ -1194,6 +1205,29 @@ const statsDaysCount = computed(() => new Set([
   ...statsStore.checkins.map(item => item.dateKey)
 ]).size);
 const { hasNewRelease, hasPendingInstall } = storeToRefs(updates);
+const updateActionLabel = computed(() => {
+  if (hasPendingInstall.value) return updates.isSeamlessDesktop ? t('重启更新') : t('继续安装');
+  if (updates.isSeamlessDesktop && updates.updateStatus === 'downloading' && !updates.backgroundDownloading) {
+    return t('查看进度');
+  }
+  return t('检查更新');
+});
+const updateDetailActionLabel = computed(() => {
+  if (hasPendingInstall.value) return updates.isSeamlessDesktop ? t('重启更新') : t('继续安装');
+  if (updates.isSeamlessDesktop && updates.updateStatus === 'downloading' && !updates.backgroundDownloading) {
+    return t('查看进度');
+  }
+  return t('立即检查');
+});
+const updateRowSubtitle = computed(() => {
+  if (hasPendingInstall.value) {
+    return updates.isSeamlessDesktop ? t('新版本已就绪，重启即可更新') : t('安装包已就绪');
+  }
+  return t('手动检查');
+});
+const showUpdateDot = computed(() => (
+  hasPendingInstall.value || (!updates.backgroundDownloading && hasNewRelease.value)
+));
 const appVersion = packageInfo.version;
 const { isCompact } = useViewport();
 const reader = useReaderStore();

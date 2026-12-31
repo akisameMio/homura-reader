@@ -11,6 +11,7 @@ mod backgrounds;
 mod chm_archive;
 mod cover_thumb;
 mod desktop_archive;
+mod desktop_updater;
 mod dev_storybook;
 mod gdrive_books;
 mod gdrive_guide;
@@ -122,8 +123,9 @@ fn window_titlebar_inset() -> f32 {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(update_downloader::UpdateDownloadState::default())
+        .manage(desktop_updater::DesktopUpdaterState::default())
         .manage(desktop_archive::DesktopArchiveState::default())
         .manage(chm_archive::ChmArchiveState::default())
         .manage(native_reference::NativeReferenceState::default())
@@ -136,7 +138,10 @@ pub fn run() {
         .manage(tts_native::TtsNativeState::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_opener::init());
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .plugin(tauri_plugin_android_toast::init())
         .plugin(tauri_plugin_android_predictive_back::init())
         .plugin(tauri_plugin_android_installer::init())
@@ -193,6 +198,10 @@ pub fn run() {
             update_downloader::open_update_file,
             update_downloader::fetch_release_feed,
             update_downloader::fetch_release_assets,
+            desktop_updater::updater_check,
+            desktop_updater::updater_download,
+            desktop_updater::updater_cancel,
+            desktop_updater::updater_install_and_restart,
             text_decoder::decode_text_bytes,
             mobi_parser::parse_mobi_container,
             mobi_parser::parse_mobi_file_metadata,

@@ -30,7 +30,7 @@
 - **模式切换动画**：WebKit 下 View Transitions API 不可靠，保留 `stores/theme.ts` 的 `.surface-reveal` 遮罩实现；切换期间 `html.surface-switching` 抑制过渡，组件勿加冲突全局 transition。
 - **Windows 全屏**：Windows WebView2 不接管 `F11`，保持 `stores/ui.ts` 优先走 Tauri 原生窗口全屏 API。
 - **Android 文件选择**：Android WebView 的 `showOpenFilePicker` 句柄跨重启失权，`platform.ts` 已强制关闭 FSA，目录导入走 `android-archive` 的 `pickImportFolder`。
-- **安全与更新口径**：新增站外请求域名须同步加入 `src-tauri/tauri.conf.json` 的 `connect-src`；应用内更新仅校验下载字节数与 `expected_size`，无签名或哈希校验，不要对外宣称更强保证。
+- **安全与更新口径**：新增站外请求域名须同步加入 `src-tauri/tauri.conf.json` 的 `connect-src`；macOS 与 Windows 应用内更新已接入 `tauri-plugin-updater` 并启用 Ed25519 签名校验（下载完成后重启生效），Linux 与 Android 维持原 `update_downloader.rs` 仅校验下载字节数与 `expected_size`，不要混用安全保证口径。
 
 ## 4. UI、文案与代码风格
 

@@ -167,7 +167,50 @@
           </div>
         </article>
 
-        <div v-if="download.path" class="update-card update-path-card">
+        <article v-if="seamless && downloadError" class="update-stage-card is-error" role="alert">
+          <div class="update-latest-top">
+            <span class="update-stage-emblem is-danger" aria-hidden="true">
+              <MdIcon name="error" :size="20" />
+            </span>
+            <div class="update-stage-copy">
+              <b class="update-stage-title">{{ t('重启更新失败') }}</b>
+              <p class="update-stage-sub">{{ t(downloadErrorMessage) }}</p>
+            </div>
+          </div>
+        </article>
+
+        <div v-if="seamless && downloadError" class="update-card update-package-card">
+          <button type="button" class="update-action-row is-standalone" @click="openReleasePage(release?.htmlUrl || RELEASES_PAGE_URL)">
+            <span>{{ t('前往 GitHub 手动下载') }}</span>
+            <MdIcon name="open_in_new" :size="16" />
+          </button>
+        </div>
+
+        <section v-if="seamless && highlightItems.length" class="update-card update-notes-card">
+          <header class="update-card-header">
+            <h3>{{ t('本次更新') }}</h3>
+            <span v-if="release && release.notes.itemCount > 0" class="update-card-count">{{ release.notes.itemCount }}</span>
+          </header>
+
+          <ul class="update-highlight-list">
+            <li v-for="(entry, index) in highlightItems" :key="`ready-${entry.group}-${index}`" class="update-highlight-item">
+              <span
+                class="update-highlight-icon"
+                :class="`is-${entry.tone}`"
+                aria-hidden="true"
+              >
+                <MdIcon :name="entry.icon" :size="13" />
+              </span>
+              <span class="update-highlight-text">{{ entry.text }}</span>
+            </li>
+          </ul>
+
+          <p v-if="remainingNotesCount > 0" class="update-notes-more">
+            {{ t('其余 {0} 项可在完整说明中查看', { 0: remainingNotesCount }) }}
+          </p>
+        </section>
+
+        <div v-if="!seamless && download.path" class="update-card update-path-card">
           <div class="update-path-head">
             <MdIcon name="folder_open" :size="15" />
             <span>{{ t('文件位置') }}</span>
@@ -193,6 +236,13 @@
         <div v-if="status === 'error'" class="update-card update-package-card">
           <button type="button" class="update-action-row is-standalone" @click="openReleasePage(RELEASES_PAGE_URL)">
             <span>{{ t('在 GitHub 查看全部发布') }}</span>
+            <MdIcon name="open_in_new" :size="16" />
+          </button>
+        </div>
+
+        <div v-else-if="status === 'download-error'" class="update-card update-package-card">
+          <button type="button" class="update-action-row is-standalone" @click="openReleasePage(release?.htmlUrl || RELEASES_PAGE_URL)">
+            <span>{{ t('前往 GitHub 手动下载') }}</span>
             <MdIcon name="open_in_new" :size="16" />
           </button>
         </div>
@@ -232,6 +282,8 @@ const MAX_HIGHLIGHTS = 4;
 
 const props = defineProps({
   desktop: { type: Boolean, default: false },
+  seamless: { type: Boolean, default: false },
+  installing: { type: Boolean, default: false },
   status: { type: String, default: 'idle' },
   release: { type: Object as PropType<NormalizedRelease | null>, default: null },
   currentVersion: { type: String, required: true },
@@ -338,6 +390,10 @@ const downloadSizeLabel = computed(() => {
 });
 const installWarning = computed(() => {
   const platform = props.download.platform || props.packageInfo.platform;
+  if (props.seamless) {
+    if (platform === 'windows') return t('重启后将自动安装并重新打开 HOMURA');
+    return t('重启后将自动完成更新，无需重新下载安装包');
+  }
   if (platform === 'android' || platform === 'windows') return t('安装过程中应用将会退出');
   if (platform === 'macos') return t('打开 DMG 后，将 HOMURA 拖入“应用程序”');
   if (platform === 'linux') return t('将交由系统软件中心处理安装包');
@@ -361,6 +417,14 @@ const primaryAction = computed(() => {
     };
   }
   if (props.status === 'downloaded') {
+    if (props.seamless) {
+      return {
+        label: props.installing ? t('正在重启更新') : t('立即重启更新'),
+        icon: 'update',
+        variant: 'primary',
+        disabled: props.installing
+      };
+    }
     return {
       label: t('立即安装'),
       icon: 'check',

@@ -55,5 +55,16 @@
       "minimumSystemVersion": "10.15",
       "signingIdentity": "-"
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDAxQTUzODgxRjNDRDkyNkEKUldScWtzM3pnVGlsQVZ6c216SXc2Y0hETk1vS014b1czMWVWT052cFFtQlpJdE9mOERXeXl6TisK",
+      "endpoints": [
+        "https://github.com/Leon-Ning-san/HomuraReader/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

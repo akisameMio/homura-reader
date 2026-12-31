@@ -20,6 +20,7 @@ const LEGACY_FAVORITE_FONTS_KEY = 'homura_favorite_fonts';
 const SHOW_FULLSCREEN_BUTTON_KEY = 'homura_show_fullscreen_button';
 const LEGACY_FORCE_FULLSCREEN_KEY = 'homura_debug_force_fullscreen';
 const BLOCK_STARTUP_UPDATE_CHECK_KEY = 'homura_block_startup_update_check';
+const AUTO_DOWNLOAD_UPDATES_KEY = 'homura_auto_download_updates';
 const LEGACY_DEBUG_AUTO_UPDATE_CHECK_KEY = 'homura_debug_auto_update_check';
 const IMPORT_COLLECTION_PROMPT_KEY = 'homura_import_collection_prompt';
 const IMPORT_IN_PLACE_KEY = 'homura_import_in_place';
@@ -135,6 +136,14 @@ function readBlockStartupUpdateCheck() {
   }
 }
 
+function readAutoDownloadUpdates() {
+  try {
+    return localStorage.getItem(AUTO_DOWNLOAD_UPDATES_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
 function readImportCollectionPrompt() {
   try {
     return localStorage.getItem(IMPORT_COLLECTION_PROMPT_KEY) === '1';
@@ -219,6 +228,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const transitionStyle = computed(() => readerDefaults.direction === 'vertical' ? 'scroll' : theme.transitionStyle);
   const showFullscreenButton = ref(readShowFullscreenButton());
   const blockStartupUpdateCheck = ref(readBlockStartupUpdateCheck());
+  const autoDownloadUpdates = ref(readAutoDownloadUpdates());
   const importCollectionPrompt = ref(readImportCollectionPrompt());
   const importInPlace = ref(readImportInPlace());
   // 默认关闭：不主动劫持 Android 硬件音量键，用户手动打开后才交给阅读器翻页
@@ -288,6 +298,16 @@ export const useSettingsStore = defineStore('settings', () => {
       localStorage.setItem(BLOCK_STARTUP_UPDATE_CHECK_KEY, value ? '1' : '0');
     } catch (err) {
       console.warn('[HOMURA] 启动更新检查偏好保存失败', err);
+    }
+  }
+
+  function setAutoDownloadUpdates(value: boolean) {
+    const next = !!value;
+    autoDownloadUpdates.value = next;
+    try {
+      localStorage.setItem(AUTO_DOWNLOAD_UPDATES_KEY, next ? '1' : '0');
+    } catch (err) {
+      console.warn('[HOMURA] 自动后台下载更新偏好保存失败', err);
     }
   }
 
@@ -380,6 +400,7 @@ export const useSettingsStore = defineStore('settings', () => {
     transitionStyle,
     showFullscreenButton,
     blockStartupUpdateCheck,
+    autoDownloadUpdates,
     importCollectionPrompt,
     importInPlace,
     volumeKeysTurnPage,
@@ -395,6 +416,7 @@ export const useSettingsStore = defineStore('settings', () => {
     togglePinnedFont,
     setShowFullscreenButton,
     setBlockStartupUpdateCheck,
+    setAutoDownloadUpdates,
     setImportCollectionPrompt,
     setImportInPlace,
     setVolumeKeysTurnPage,

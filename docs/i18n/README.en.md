@@ -43,7 +43,7 @@ Get the right installer from [GitHub Releases](https://github.com/Leon-Ning-san/
 | Platform | Artifact |
 | --- | --- |
 | macOS | `.dmg`, Universal (Apple Silicon / Intel), min 10.15 |
-| Windows | `.msi` or NSIS `-setup.exe` |
+| Windows | NSIS `-setup.exe` |
 | Linux | `.deb` and `.rpm` |
 | Android | `.apk`, arm64-v8a / armeabi-v7a, signed with release keystore |
 
@@ -94,7 +94,7 @@ If the app fails to open or the launch icon gets stuck in the top-left corner on
 - **Nested libraries & favorites**: create / rename / delete libraries, add sub-libraries, multi-select move and cross-library transfer; the favorites page lays out all favorites flat.
 - **Reading modes**: paginated novels (including vertical text and multi-column EPUB layout) or continuous scroll preserving book styles, with separate CJK and Latin font selection (including desktop system fonts); single-page / double-page / first-page-single / webtoon for manga, with WebGL page curl and a vertical progress bar with chapter tick snapping.
 - **Local progress memory**: per-book page, direction, single/double page, follow-book-layout toggle, font size, typeface, line spacing, page margins and webtoon size — resume automatically.
-- **Import & updates**: import files or folders on desktop and Android, with in-place import, smart storage caching, cancellation, per-book retry and duplicate-name prompts; check for, download and install updates in the app.
+- **Import & updates**: import files or folders on desktop and Android, with in-place import, smart storage caching, cancellation, per-book retry and duplicate-name prompts; macOS and Windows support signed background updates that apply on restart (legacy Windows `.msi` users should install the NSIS build once), while Linux and Android keep installer downloads.
 - **Material Design 3**: 19 theme colors, light / dark (with pure black) / system appearance plus dedicated parchment, eye-care green and glacier blue reader paper modes, adapted for desktop and narrow screens (floating pill or docked bottom bar on mobile).
 - **Custom backgrounds** — Choose separate images for the home screen and reader and adjust opacity, blur and placement. Images stay on your device.
 - **Offline library**: reading and storage stay local first; source files, book content and covers are never uploaded.
