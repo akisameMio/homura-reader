@@ -8,12 +8,12 @@
 - 存储、导入、书库仓储与详情页领域术语 → [docs/glossary.md](docs/glossary.md)
 - 弹窗、抽屉、灵动胶囊与 MD3 组件规范 → [docs/ui-guidelines.md](docs/ui-guidelines.md)
 - WebDAV 同步范围、协议与远程阅读 → [docs/sync-protocol.md](docs/sync-protocol.md)
-- 功能细则、构建环境依赖与项目结构 → [docs/features.md](docs/features.md)
+- 功能细则、构建依赖与 IndexedDB/SQLite 数据位置及故障排查 → [docs/features.md](docs/features.md)
 
 ## 1. 验证与开发命令边界
 
 - `.github/workflows/build.yml` 仅打安装包，PR / Push 门禁在 `.github/workflows/ci.yml`；删改组件须同步检查 `stories/`（`npm run typecheck` 已覆盖）。无 loopback 沙箱内直接跑 `npm run verify:offline`，不要先盲跑会因 `EPERM` 失败的 loopback 全量套件。
-- `npm run dev`（`tauri dev`）由 `beforeDevCommand` 自动拉起端口 5173 的 Vite，不要同时手起 `npm run dev:vite`。
+- `npm run dev`（`tauri dev`）由 `beforeDevCommand` 自动拉起端口 5173 的 Vite，不要同时手起 `npm run dev:vite`；已有 dev 在运行时直接复用 `http://localhost:5173` 验证，不要再起第二个 dev 或预览服务器。
 - `dist/index.html` 不能直接以 `file://` 打开（相对路径与 IndexedDB 受限），必须走开发或静态服务器。
 
 ## 2. 架构与性能红线

@@ -24,6 +24,7 @@
 ## 4. 跨层契约与重构连带检查
 
 - 新增、重命名或修改 Tauri 命令时，核对 `src-tauri/src/lib.rs` 注册名、`permissions/*.toml`、`capabilities/default.json`、前端 `invoke*` 参数 camelCase 与错误码 1:1 对齐。
+- 新增、修改 IndexedDB 对象仓库、索引或 `DB_VERSION` 时，`onupgradeneeded` 必须对每个旧版本幂等补建全部仓库与索引；缺失仓库时不得把写入静默降级为成功并仍向界面回报成功，且须补一条从旧版本升级的回归测试（`tests/helpers/fakeIndexedDb.mjs` 支持版本升级、缺仓库/缺索引与连接失效注入）。
 - 删改或重命名组件/导出类型时，同步检查 `stories/` 与相关测试夹具。
 - 面向用户的报错文案在 Store 弹 Toast 时须经过 `t(...)`，不要把原始中文错误串绕过翻译层直接传给 `toast.error`。
 - 控件辅助文案保持克制：仅在存在不可预期副作用或破坏性后果时补充说明，省略显而易见的功能复述；代码注释仅解释非显而易见的意图、边界或取舍，省略对类型与命名的复述。

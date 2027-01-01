@@ -118,6 +118,12 @@ Android 端可在「设置 → 阅读」里打开「用音量键翻页」：音�
 - 清除应用本地数据会一起清掉书架记录；元数据同步不备份原文件，重要文件请保留原始副本。
 - Google Fonts 需要联网，完全断网时会回退到系统字体；Tailwind 运行时已随应用分发，PDF 资源也随包构建。
 
+### 数据位置与故障排查（开发向）
+
+- macOS 桌面端（WKWebView）的 IndexedDB 数据位于 `~/Library/WebKit/<bundle 名>/WebsiteData/Default/<hash>/<hash>/IndexedDB/<hash>/IndexedDB.sqlite3`，包含 `homura_shelf`、`homura_sync`、`homura_smart_storage`、`homura_reading_stats` 等数据库；`IDBDatabaseInfo.DatabaseVersion` 记录各库版本，新增对象仓库或版本升级后应核对目标库是否已包含预期仓库。
+- 排查前先连同同目录的 `-wal`、`-shm` 文件一起复制到临时目录再查询（只读打开或 `immutable=1` 会忽略 WAL 中的最新记录）。`Records` 表使用自定义 `IDBKEY` 排序规则，直接 `select ... from Records` 会报 `no such collation sequence: IDBKEY`，改用 `select ... from Records not indexed` 或指定可读的 `IDBKEY` 编码即可查看记录。
+- `homura_reading_stats` 中 `daily` 以 `key` 为主键保存每日阅读日志，`checkins` 以 `dateKey` 为主键保存每日达标打卡；v3 起的升级逻辑会为缺 `checkins` 仓库的旧库补建仓库并在启动时重跑历史回填。
+
 ## 项目结构
 
 ```text
