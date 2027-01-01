@@ -12,138 +12,10 @@ import {
   reconcileReadingSession,
   serializeManagedNovelSource
 } from '../src/services/smartStorage.ts';
+import { createFakeIndexedDB } from './helpers/fakeIndexedDb.mjs';
 
 const NOW = new Date('2026-11-24T04:00:00.000Z').getTime();
 const DAY = 24 * 60 * 60 * 1000;
-
-function createFakeIndexedDB({ version: initialVersion = 0, initialStores = {} } = {}) {
-  const stores = new Map();
-  for (const [name, entries] of Object.entries(initialStores)) stores.set(name, new Map(entries));
-  const operations = [];
-  const transactions = [];
-  let version = initialVersion;
-  const database = {
-    objectStoreNames: {
-      contains: name => stores.has(name)
-    },
-    createObjectStore(name) {
-      stores.set(name, new Map());
-    },
-    transaction(names, mode) {
-      const storeNames = Array.isArray(names) ? names : [names];
-      transactions.push({ stores: [...storeNames], mode });
-      const tx = { oncomplete: null, onerror: null, onabort: null };
-      let pending = 1;
-      let completed = false;
-      const maybeComplete = () => {
-        if (completed || pending !== 0) return;
-        completed = true;
-        queueMicrotask(() => tx.oncomplete?.());
-      };
-      const request = operation => {
-        pending++;
-        const value = { result: undefined, error: null, onsuccess: null, onerror: null };
-        queueMicrotask(() => {
-          try {
-            value.result = operation();
-            value.onsuccess?.();
-          } catch (error) {
-            value.error = error;
-            tx.error = error;
-            value.onerror?.();
-            tx.onerror?.();
-          } finally {
-            pending--;
-            maybeComplete();
-          }
-        });
-        return value;
-      };
-      queueMicrotask(() => {
-        pending--;
-        maybeComplete();
-      });
-      tx.objectStore = name => {
-        const data = stores.get(name);
-        if (!data) throw new Error(`对象仓库不存在：${name}`);
-        return {
-          get: id => {
-            operations.push({ store: name, operation: 'get', value: id });
-            return request(() => data.get(id));
-          },
-          getAll: () => {
-            operations.push({ store: name, operation: 'getAll' });
-            return request(() => [...data.values()]);
-          },
-          put: value => {
-            operations.push({ store: name, operation: 'put', value: value.bookId });
-            return request(() => {
-              if (mode !== 'readonly') data.set(value.bookId, structuredClone(value));
-              return value.bookId;
-            });
-          },
-          delete: id => {
-            operations.push({ store: name, operation: 'delete', value: id });
-            return request(() => {
-              if (mode !== 'readonly') data.delete(id);
-            });
-          },
-          clear: () => {
-            operations.push({ store: name, operation: 'clear' });
-            return request(() => {
-              if (mode !== 'readonly') data.clear();
-            });
-          },
-          openCursor: () => {
-            operations.push({ store: name, operation: 'openCursor' });
-            pending++;
-            const entries = [...data.entries()];
-            let index = 0;
-            const cursorRequest = { result: null, error: null, onsuccess: null, onerror: null };
-            const advance = () => {
-              if (index >= entries.length) {
-                cursorRequest.result = null;
-                cursorRequest.onsuccess?.();
-                pending--;
-                maybeComplete();
-                return;
-              }
-              const [key, value] = entries[index++];
-              cursorRequest.result = {
-                key,
-                value: structuredClone(value),
-                continue: () => queueMicrotask(advance)
-              };
-              cursorRequest.onsuccess?.();
-            };
-            queueMicrotask(advance);
-            return cursorRequest;
-          }
-        };
-      };
-      return tx;
-    },
-    close() {}
-  };
-  return {
-    stores,
-    operations,
-    transactions,
-    get version() { return version; },
-    open(_name, nextVersion) {
-      const request = { result: database, error: null, onsuccess: null, onerror: null, onupgradeneeded: null, onblocked: null };
-      queueMicrotask(() => {
-        if (nextVersion > version) {
-          version = nextVersion;
-          request.transaction = database.transaction([], 'versionchange');
-          request.onupgradeneeded?.();
-        }
-        request.onsuccess?.();
-      });
-      return request;
-    }
-  };
-}
 
 function samples(values) {
   return values.map((durationMs, index) => ({ at: NOW - index * 1_000, durationMs }));
@@ -395,7 +267,7 @@ test('v1 完整存档升级到 v2 时用游标回填轻量摘要', async () => {
   };
   const indexedDB = createFakeIndexedDB({
     version: 1,
-    initialStores: { [SMART_STORAGE_LIMITS.archiveStoreName]: [['legacy', legacyRecord]] }
+    stores: { [SMART_STORAGE_LIMITS.archiveStoreName]: [['legacy', legacyRecord]] }
   });
   const repository = createSmartStorageRepository(indexedDB);
   const summaries = await repository.listAutoArchiveSummaries();

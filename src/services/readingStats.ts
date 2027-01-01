@@ -4,7 +4,7 @@
    收口每日阅读日志落盘、一次性历史打卡回填、每日目标联动打卡、冷启动精确
    连签计算、串行写队列与订阅通知：
    - 两个真实接缝（Seam）：
-     1. ReadingStatsBackend：IndexedDB（homura_reading_stats v2）| 内存单测，
+     1. ReadingStatsBackend：IndexedDB（homura_reading_stats v3）| 内存单测，
         核心原语 applyAtomic(scope, reducer) 在单次事务内同步计算补丁，
         类型层禁止删除单条 checkin，且移除永久 disabled 死锁以支持瞬态自愈；
      2. ReadingStatsPreferences：localStorage | 内存单测。
@@ -31,7 +31,7 @@ const DAILY_GOAL_STORAGE_KEY = 'homura-daily-reading-goal-minutes';
 const CHECKIN_BACKFILL_FLAG_KEY = 'homura-reading-checkins-backfilled-v1';
 
 const DB_NAME = 'homura_reading_stats';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_DAILY = 'daily';
 const STORE_CHECKINS = 'checkins';
 
@@ -63,14 +63,24 @@ export interface ReadingStatsBackendPatch {
 
 export type ReadingStatsAtomicScope = 'all' | { dateKeys: readonly string[] };
 
+/** 后端在本次事务中可用的存储能力；checkins=false 时禁止生成/上报打卡记录。 */
+export interface ReadingStatsBackendCapabilities {
+  readonly checkins: boolean;
+}
+
 /** Seam 1：统计持久化后端（单事务原子 reducer，避免微任务导致 WebKit 事务失效）。 */
 export interface ReadingStatsBackend {
   readAll(): Promise<ReadingStatsBackendState>;
   applyAtomic<T>(
     scope: ReadingStatsAtomicScope,
-    reducer: (current: ReadingStatsBackendState) => { patch: ReadingStatsBackendPatch; result: T }
+    reducer: (
+      current: ReadingStatsBackendState,
+      capabilities: ReadingStatsBackendCapabilities
+    ) => { patch: ReadingStatsBackendPatch; result: T }
   ): Promise<T>;
   clear(): Promise<void>;
+  /** 打开连接时补建了缺失的 checkins 存储区则返回 true（一次性消费），用于触发历史回填重算。 */
+  consumeCheckinsStoreRepair?(): boolean;
 }
 
 /** Seam 2：偏好存储（每日目标分钟数 + 历史回填标记）。 */
@@ -155,12 +165,14 @@ export interface ReadingStatsRepository {
 }
 
 /* ----------------------------------------------------------------------------
-   Adapter 1a：IndexedDB（homura_reading_stats v2，支持瞬态故障自愈）
+   Adapter 1a：IndexedDB（homura_reading_stats v3，支持瞬态故障自愈）
    -------------------------------------------------------------------------- */
 
 export function createIndexedDbReadingStatsBackend(): ReadingStatsBackend {
   let dbPromise: Promise<IDBDatabase> | null = null;
   let currentDb: IDBDatabase | null = null;
+  // v2 及更早的异常库可能只有 daily 而缺 checkins：v3 升级补建后置位，交由仓储重跑回填
+  let repairedCheckinsStore = false;
 
   function isClosedDbError(err: unknown): boolean {
     const visited = new Set<unknown>();
@@ -208,8 +220,13 @@ export function createIndexedDbReadingStatsBackend(): ReadingStatsBackend {
     dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
       try {
         const req = indexedDB.open(DB_NAME, DB_VERSION);
-        req.onupgradeneeded = () => {
+        req.onupgradeneeded = event => {
           const db = req.result;
+          const oldVersion = (event as IDBVersionChangeEvent | undefined)?.oldVersion ?? 0;
+          const missingCheckins = !db.objectStoreNames.contains(STORE_CHECKINS);
+          if (oldVersion > 0 && missingCheckins) {
+            repairedCheckinsStore = true;
+          }
           let dailyStore: IDBObjectStore | null = null;
           if (!db.objectStoreNames.contains(STORE_DAILY)) {
             dailyStore = db.createObjectStore(STORE_DAILY, { keyPath: 'key' });
@@ -224,7 +241,7 @@ export function createIndexedDbReadingStatsBackend(): ReadingStatsBackend {
               dailyStore.createIndex('byBookId', 'bookId', { unique: false });
             }
           }
-          if (!db.objectStoreNames.contains(STORE_CHECKINS)) {
+          if (missingCheckins) {
             db.createObjectStore(STORE_CHECKINS, { keyPath: 'dateKey' });
           }
         };
@@ -319,7 +336,10 @@ export function createIndexedDbReadingStatsBackend(): ReadingStatsBackend {
 
     applyAtomic<T>(
       scope: ReadingStatsAtomicScope,
-      reducer: (current: ReadingStatsBackendState) => { patch: ReadingStatsBackendPatch; result: T }
+      reducer: (
+        current: ReadingStatsBackendState,
+        capabilities: ReadingStatsBackendCapabilities
+      ) => { patch: ReadingStatsBackendPatch; result: T }
     ): Promise<T> {
       return withDbRetry(db => {
         const hasDaily = db.objectStoreNames.contains(STORE_DAILY);
@@ -328,6 +348,7 @@ export function createIndexedDbReadingStatsBackend(): ReadingStatsBackend {
           return Promise.reject(new ReadingStatsStorageError('io', '阅读统计库缺少 daily 存储区'));
         }
         const storeNames = hasCheckins ? [STORE_DAILY, STORE_CHECKINS] : [STORE_DAILY];
+        const capabilities: ReadingStatsBackendCapabilities = { checkins: hasCheckins };
 
         return new Promise<T>((resolve, reject) => {
           let settled = false;
@@ -349,12 +370,16 @@ export function createIndexedDbReadingStatsBackend(): ReadingStatsBackend {
               if (applied || settled) return;
               applied = true;
               try {
-                const { patch, result } = reducer(current);
+                const { patch, result } = reducer(current, capabilities);
                 outcome = result;
                 if (patch.putEntries) {
                   for (const entry of patch.putEntries) dailyStore.put(entry);
                 }
-                if (checkinsStore && patch.putCheckins) {
+                if (patch.putCheckins && patch.putCheckins.length) {
+                  // 缺 checkins 存储区时绝不能静默丢弃打卡写入并回报成功
+                  if (!checkinsStore) {
+                    throw new Error('阅读统计库缺少 checkins 存储区');
+                  }
                   for (const record of patch.putCheckins) checkinsStore.put(record);
                 }
               } catch (err) {
@@ -469,6 +494,12 @@ export function createIndexedDbReadingStatsBackend(): ReadingStatsBackend {
           }
         });
       });
+    },
+
+    consumeCheckinsStoreRepair() {
+      const repaired = repairedCheckinsStore;
+      repairedCheckinsStore = false;
+      return repaired;
     }
   };
 }
@@ -495,7 +526,10 @@ export function createMemoryReadingStatsBackend(
 
     async applyAtomic<T>(
       scope: ReadingStatsAtomicScope,
-      reducer: (current: ReadingStatsBackendState) => { patch: ReadingStatsBackendPatch; result: T }
+      reducer: (
+        current: ReadingStatsBackendState,
+        capabilities: ReadingStatsBackendCapabilities
+      ) => { patch: ReadingStatsBackendPatch; result: T }
     ): Promise<T> {
       let currentEntries: DailyReadingEntry[];
       let currentCheckins: DailyCheckinRecord[];
@@ -511,7 +545,10 @@ export function createMemoryReadingStatsBackend(
           .filter(c => dateSet.has(c.dateKey))
           .map(c => ({ ...c }));
       }
-      const { patch, result } = reducer({ entries: currentEntries, checkins: currentCheckins });
+      const { patch, result } = reducer(
+        { entries: currentEntries, checkins: currentCheckins },
+        { checkins: true }
+      );
       if (patch.putEntries) {
         for (const e of patch.putEntries) entries.set(e.key, { ...e });
       }
@@ -679,29 +716,35 @@ export function createReadingStatsRepository(
       const nowMs = now();
       const todayKey = formatLocalDateKey(nowMs);
       const goalMs = dailyGoalMsFromMinutes(dailyGoalMinutes);
-      const needBackfill = !preferences.isCheckinBackfilled();
 
       try {
+        const snapshot = await backend.readAll();
+        // 缺失 checkins 存储区的库已在建连升级时补建，必须重跑回填补回历史打卡
+        const repairedCheckinsStore = backend.consumeCheckinsStoreRepair?.() ?? false;
+        const needBackfill = !preferences.isCheckinBackfilled() || repairedCheckinsStore;
+
         if (needBackfill) {
-          const outcome = await backend.applyAtomic('all', current => {
-            const added = computeBackfillCheckins(current.entries, current.checkins, goalMs, nowMs);
+          const outcome = await backend.applyAtomic('all', (current, capabilities) => {
+            const added = capabilities.checkins
+              ? computeBackfillCheckins(current.entries, current.checkins, goalMs, nowMs)
+              : [];
             return {
               patch: added.length ? { putCheckins: added } : {},
               result: {
                 entries: current.entries,
-                checkins: added.length ? [...current.checkins, ...added] : current.checkins
+                checkins: added.length ? [...current.checkins, ...added] : current.checkins,
+                persistedCheckins: capabilities.checkins
               }
             };
           });
-          // 仅在回填事务提交成功后才标记已回填，杜绝瞬态故障永久跳过历史补录
-          preferences.markCheckinBackfilled();
+          // 仅在回填事务提交成功且 checkins 真实可写后才标记已回填
+          if (outcome.persistedCheckins) preferences.markCheckinBackfilled();
           replaceAllState(outcome.entries, outcome.checkins);
           loaded = true;
           const state = emit('loaded', null);
           return { ok: true, state };
         }
 
-        const snapshot = await backend.readAll();
         let finalCheckins = snapshot.checkins;
         let todayGoalAchieved: GoalAchievement | null = null;
 
@@ -711,7 +754,10 @@ export function createReadingStatsRepository(
         const alreadyCheckedIn = snapshot.checkins.some(c => c.dateKey === todayKey);
 
         if (!alreadyCheckedIn && todayTotalMs >= goalMs) {
-          const created = await backend.applyAtomic({ dateKeys: [todayKey] }, current => {
+          const created = await backend.applyAtomic({ dateKeys: [todayKey] }, (current, capabilities) => {
+            if (!capabilities.checkins) {
+              return { patch: {}, result: null as DailyCheckinRecord | null };
+            }
             const dayTotal = current.entries.reduce((sum, e) => sum + Math.max(0, e.durationMs || 0), 0);
             if (dayTotal < goalMs || current.checkins.some(c => c.dateKey === todayKey)) {
               return { patch: {}, result: null as DailyCheckinRecord | null };
@@ -784,7 +830,7 @@ export function createReadingStatsRepository(
       return runMutation(async (): Promise<RecordReadingResult> => {
         const goalMs = dailyGoalMsFromMinutes(dailyGoalMinutes);
         try {
-          const outcome = await backend.applyAtomic({ dateKeys: uniqueDateKeys }, current => {
+          const outcome = await backend.applyAtomic({ dateKeys: uniqueDateKeys }, (current, capabilities) => {
             const entryMap = new Map(current.entries.map(e => [e.key, e]));
             const checkinSet = new Set(current.checkins.map(c => c.dateKey));
             const written: DailyReadingEntry[] = [];
@@ -807,16 +853,19 @@ export function createReadingStatsRepository(
             });
 
             const achieved: DailyCheckinRecord[] = [];
-            for (const dateKey of uniqueDateKeys) {
-              if (checkinSet.has(dateKey)) continue;
-              let dayTotal = 0;
-              for (const entry of entryMap.values()) {
-                if (entry.dateKey === dateKey) dayTotal += Math.max(0, entry.durationMs || 0);
-              }
-              if (dayTotal >= goalMs) {
-                const record: DailyCheckinRecord = { dateKey, targetMs: goalMs, achievedAt: endMs };
-                checkinSet.add(dateKey);
-                achieved.push(record);
+            // 打卡存储不可写时不生成打卡，避免每次冲刷都误判为“今日首次达成”并重复弹 toast
+            if (capabilities.checkins) {
+              for (const dateKey of uniqueDateKeys) {
+                if (checkinSet.has(dateKey)) continue;
+                let dayTotal = 0;
+                for (const entry of entryMap.values()) {
+                  if (entry.dateKey === dateKey) dayTotal += Math.max(0, entry.durationMs || 0);
+                }
+                if (dayTotal >= goalMs) {
+                  const record: DailyCheckinRecord = { dateKey, targetMs: goalMs, achievedAt: endMs };
+                  checkinSet.add(dateKey);
+                  achieved.push(record);
+                }
               }
             }
 
@@ -854,7 +903,10 @@ export function createReadingStatsRepository(
         const todayKey = formatLocalDateKey(nowMs);
         const goalMs = dailyGoalMsFromMinutes(normalized);
         try {
-          const created = await backend.applyAtomic({ dateKeys: [todayKey] }, current => {
+          const created = await backend.applyAtomic({ dateKeys: [todayKey] }, (current, capabilities) => {
+            if (!capabilities.checkins) {
+              return { patch: {}, result: null as DailyCheckinRecord | null };
+            }
             const dayTotal = current.entries.reduce((sum, e) => sum + Math.max(0, e.durationMs || 0), 0);
             if (dayTotal < goalMs || current.checkins.some(c => c.dateKey === todayKey)) {
               return { patch: {}, result: null as DailyCheckinRecord | null };

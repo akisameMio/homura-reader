@@ -38,10 +38,13 @@ export const useStatsStore = defineStore('stats', () => {
     if (reason === 'cleared') {
       recentGoalAchievement.value = null;
     } else if (todayGoalAchieved) {
-      recentGoalAchievement.value = {
-        ...todayGoalAchieved,
-        seenInStats: false
-      };
+      // 同一自然日只广播一次达成，防止仓储重复上报导致阅读页 toast 反复弹出；跨天照常触发
+      if (recentGoalAchievement.value?.dateKey !== todayGoalAchieved.dateKey) {
+        recentGoalAchievement.value = {
+          ...todayGoalAchieved,
+          seenInStats: false
+        };
+      }
     }
   });
 

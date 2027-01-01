@@ -29,6 +29,7 @@ import {
   createMemoryReadingStatsPreferences,
   createReadingStatsRepository
 } from '../src/services/readingStats.ts';
+import { createFakeIndexedDB } from './helpers/fakeIndexedDb.mjs';
 
 function localTs(year, month, day, hour = 12, minute = 0, second = 0) {
   return new Date(year, month - 1, day, hour, minute, second, 0).getTime();
@@ -502,112 +503,42 @@ describe('readingStats 持久化仓储、回填与打卡状态机', () => {
   it('IndexedDB 连接失效时自动重置重连，且缺失 checkins store / byDateKey 索引时优雅降级', async () => {
     const prevIndexedDb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
     let openCount = 0;
-    let closeCount = 0;
     const sampleEntries = [
       makeEntry('2026-12-14', 'b1', 60_000),
       makeEntry('2026-12-13', 'b2', 120_000)
     ];
-
-    function makeFakeDb({ failFirstTransaction = false, hasCheckins = true, hasDateIndex = true } = {}) {
-      let txCount = 0;
-      const storeNames = hasCheckins ? ['daily', 'checkins'] : ['daily'];
-      const dailyIndexNames = hasDateIndex ? ['byDateKey', 'byBookId'] : ['byBookId'];
-      return {
-        objectStoreNames: { contains: name => storeNames.includes(name) },
-        onversionchange: null,
-        onclose: null,
-        close() {
-          closeCount += 1;
+    const healthyDb = createFakeIndexedDB({
+      version: 3,
+      stores: {
+        daily: {
+          keyPath: 'key',
+          indexes: { byDateKey: 'dateKey', byBookId: 'bookId' },
+          records: sampleEntries
         },
-        transaction(names) {
-          txCount += 1;
-          if (failFirstTransaction && txCount === 1) {
-            throw new DOMException('The database connection is closing.', 'InvalidStateError');
-          }
-          const pendingCallbacks = [];
-          let aborted = false;
-          const scheduleReq = value => {
-            const req = { result: value, onsuccess: null, onerror: null };
-            pendingCallbacks.push(() => {
-              if (!aborted) req.onsuccess?.();
-            });
-            return req;
-          };
-          const tx = {
-            error: null,
-            oncomplete: null,
-            onerror: null,
-            onabort: null,
-            abort() {
-              aborted = true;
-              this.onabort?.();
-            },
-            objectStore(name) {
-              if (!names.includes(name)) throw new DOMException(`Missing store ${name}`, 'NotFoundError');
-              if (name === 'daily') {
-                return {
-                  indexNames: { contains: idx => dailyIndexNames.includes(idx) },
-                  index(idx) {
-                    if (!dailyIndexNames.includes(idx)) {
-                      throw new DOMException(`Missing index ${idx}`, 'NotFoundError');
-                    }
-                    return {
-                      getAll: key => scheduleReq(sampleEntries.filter(e => e.dateKey === key))
-                    };
-                  },
-                  getAll: () => scheduleReq(sampleEntries.slice()),
-                  put(entry) {
-                    const existingIdx = sampleEntries.findIndex(e => e.key === entry.key);
-                    if (existingIdx >= 0) sampleEntries[existingIdx] = entry;
-                    else sampleEntries.push(entry);
-                    return scheduleReq(entry.key);
-                  },
-                  clear() {
-                    sampleEntries.length = 0;
-                    return scheduleReq(undefined);
-                  }
-                };
-              }
-              return {
-                getAll: () => scheduleReq([]),
-                get: () => scheduleReq(undefined),
-                put: rec => scheduleReq(rec.dateKey),
-                clear: () => scheduleReq(undefined)
-              };
-            }
-          };
-          queueMicrotask(() => {
-            while (pendingCallbacks.length > 0 && !aborted) {
-              pendingCallbacks.shift()();
-            }
-            if (!aborted) tx.oncomplete?.();
-          });
-          return tx;
+        checkins: { keyPath: 'dateKey', records: [] }
+      },
+      failFirstTransaction: 'InvalidStateError'
+    });
+    const degradedDb = createFakeIndexedDB({
+      version: 3,
+      stores: {
+        daily: {
+          keyPath: 'key',
+          indexes: { byBookId: 'bookId' },
+          records: sampleEntries
         }
-      };
-    }
-
-    const dbSequence = [
-      makeFakeDb({ failFirstTransaction: true, hasCheckins: true, hasDateIndex: true }),
-      makeFakeDb({ failFirstTransaction: false, hasCheckins: false, hasDateIndex: false })
-    ];
+      }
+    });
+    const dbSequence = [healthyDb, degradedDb];
 
     Object.defineProperty(globalThis, 'indexedDB', {
       configurable: true,
       writable: true,
       value: {
-        open() {
+        open(...args) {
           const db = dbSequence[Math.min(openCount, dbSequence.length - 1)];
           openCount += 1;
-          const req = {
-            result: db,
-            transaction: null,
-            onupgradeneeded: null,
-            onsuccess: null,
-            onerror: null
-          };
-          queueMicrotask(() => req.onsuccess?.());
-          return req;
+          return db.open(...args);
         }
       }
     });
@@ -616,25 +547,37 @@ describe('readingStats 持久化仓储、回填与打卡状态机', () => {
       const backend = createIndexedDbReadingStatsBackend();
       const first = await backend.readAll();
       assert.equal(openCount, 2, '首次 InvalidStateError 后必须重开连接');
-      assert.equal(closeCount, 1, '失效连接应被安全关闭');
+      assert.equal(healthyDb.closeCount, 1, '失效连接应被安全关闭');
       assert.equal(first.entries.length, 2);
       assert.deepEqual(first.checkins, []);
 
-      // 缺少 checkins store 且缺少 byDateKey 索引时，按 dateKeys 原子更新应降级成功
-      const updated = await backend.applyAtomic({ dateKeys: ['2026-12-14'] }, current => {
+      // 缺少 checkins store 且缺少 byDateKey 索引时：纯 daily 写入可降级成功，且 reducer 拿到 checkins 能力为 false
+      const updated = await backend.applyAtomic({ dateKeys: ['2026-12-14'] }, (current, capabilities) => {
+        assert.equal(capabilities.checkins, false);
         assert.equal(current.entries.length, 1);
         assert.equal(current.entries[0].dateKey, '2026-12-14');
         assert.deepEqual(current.checkins, []);
         const next = { ...current.entries[0], durationMs: current.entries[0].durationMs + 1000 };
         return {
-          patch: {
-            putEntries: [next],
-            putCheckins: [{ dateKey: '2026-12-14', targetMs: 60_000, achievedAt: 123 }]
-          },
+          patch: { putEntries: [next] },
           result: next
         };
       });
       assert.equal(updated.durationMs, 61_000);
+
+      // 缺 checkins store 时写入打卡绝不能静默丢弃并回报成功
+      await assert.rejects(
+        () => backend.applyAtomic({ dateKeys: ['2026-12-14'] }, (current, capabilities) => {
+          assert.equal(capabilities.checkins, false);
+          return {
+            patch: {
+              putCheckins: [{ dateKey: '2026-12-14', targetMs: 60_000, achievedAt: 123 }]
+            },
+            result: null
+          };
+        }),
+        err => err instanceof ReadingStatsStorageError && err.code === 'io'
+      );
     } finally {
       if (prevIndexedDb) Object.defineProperty(globalThis, 'indexedDB', prevIndexedDb);
       else delete globalThis.indexedDB;
@@ -711,6 +654,157 @@ describe('readingStats 持久化仓储、回填与打卡状态机', () => {
         if (desc) Object.defineProperty(globalThis, name, desc);
         else delete globalThis[name];
       }
+    }
+  });
+
+  it('缺少 checkins 写能力的后端：record 仍落盘时长但绝不虚报达成，也不 emit todayGoalAchieved', async () => {
+    const nowMs = localTs(2026, 12, 14, 20, 0);
+    const base = createMemoryReadingStatsBackend();
+    const degradedBackend = {
+      ...base,
+      applyAtomic(scope, reducer) {
+        return base.applyAtomic(scope, current => reducer(current, { checkins: false }));
+      }
+    };
+    const repo = createReadingStatsRepository({
+      backend: degradedBackend,
+      preferences: createMemoryReadingStatsPreferences({ dailyGoalMinutes: 15, backfilled: true }),
+      now: () => nowMs
+    });
+    const events = [];
+    repo.subscribe(evt => events.push(evt));
+
+    const loaded = await repo.load();
+    assert.equal(loaded.ok, true);
+
+    const first = await repo.record({ bookId: 'b1', bookType: 'novel', durationMs: 10 * 60 * 1000, timestampMs: nowMs });
+    const second = await repo.record({ bookId: 'b1', bookType: 'novel', durationMs: 10 * 60 * 1000, timestampMs: nowMs });
+    assert.equal(first.ok, true);
+    assert.equal(second.ok, true);
+    assert.equal(first.written[0].durationMs, 10 * 60 * 1000);
+    assert.equal(second.written[0].durationMs, 20 * 60 * 1000);
+    assert.equal(first.todayGoalAchieved, null);
+    assert.equal(second.todayGoalAchieved, null);
+    assert.equal(repo.getState().checkins.length, 0);
+
+    const lowered = await repo.setDailyGoalMinutes(15);
+    assert.equal(lowered.todayGoalAchieved, null);
+    const reloaded = await repo.load({ force: true });
+    assert.equal(reloaded.ok, true);
+    assert.equal(reloaded.state.entries.length, 1);
+    assert.equal(reloaded.state.checkins.length, 0);
+
+    assert.equal(events.filter(evt => evt.todayGoalAchieved).length, 0, '打卡无法落盘时不应上报 todayGoalAchieved');
+    assert.equal(events.some(evt => evt.reason === 'recorded'), true);
+  });
+
+  it('仅缺 checkins 存储区的 v2 旧库升级到 v3：补建存储区并在已回填标记下重跑历史回填', async () => {
+    const prevIndexedDb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    const nowMs = localTs(2026, 12, 14, 20, 0);
+    const indexedDB = createFakeIndexedDB({
+      version: 2,
+      stores: {
+        daily: {
+          keyPath: 'key',
+          indexes: { byDateKey: 'dateKey', byBookId: 'bookId' },
+          records: [
+            makeEntry('2026-12-13', 'b1', 20 * 60 * 1000),
+            makeEntry('2026-12-14', 'b1', 10 * 60 * 1000)
+          ]
+        }
+      }
+    });
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      writable: true,
+      value: indexedDB
+    });
+
+    try {
+      const backend = createIndexedDbReadingStatsBackend();
+      const prefs = createMemoryReadingStatsPreferences({ dailyGoalMinutes: 15, backfilled: true });
+      const repo = createReadingStatsRepository({ backend, preferences: prefs, now: () => nowMs });
+      const events = [];
+      repo.subscribe(evt => events.push(evt));
+
+      const loaded = await repo.load();
+      assert.equal(indexedDB.lastRequestedVersion, 3, '应以 v3 打开阅读统计库');
+      assert.equal(indexedDB.upgradeEvents, 1);
+      assert.equal(indexedDB.stores.has('checkins'), true, '升级回调必须补建 checkins 存储区');
+      assert.equal(loaded.ok, true);
+      assert.equal(loaded.state.loaded, true);
+      assert.deepEqual(loaded.state.checkins.map(c => c.dateKey), ['2026-12-13']);
+      assert.equal(prefs.isCheckinBackfilled(), true);
+      assert.equal(events.length, 1);
+      assert.equal(events[0].todayGoalAchieved, null, '修复回填不应触发庆祝提示');
+      assert.equal(backend.consumeCheckinsStoreRepair(), false, '修复信号只能消费一次');
+
+      // 修复后新的记录可正常落盘打卡，不再反复上报达成
+      const recorded = await repo.record({ bookId: 'b1', bookType: 'novel', durationMs: 5 * 60 * 1000, timestampMs: nowMs });
+      assert.equal(recorded.todayGoalAchieved?.dateKey, '2026-12-14');
+      const again = await repo.record({ bookId: 'b1', bookType: 'novel', durationMs: 60 * 1000, timestampMs: nowMs + 1000 });
+      assert.equal(again.todayGoalAchieved, null, '已落盘打卡后不应重复上报达成');
+      assert.deepEqual(
+        [...indexedDB.stores.get('checkins').values()].map(c => c.dateKey).sort(),
+        ['2026-12-13', '2026-12-14']
+      );
+    } finally {
+      if (prevIndexedDb) Object.defineProperty(globalThis, 'indexedDB', prevIndexedDb);
+      else delete globalThis.indexedDB;
+    }
+  });
+
+  it('statsStore 对同一 dateKey 的重复达成上报保持首次 achievedAt，新的一天照常更新', async () => {
+    const { readingStats } = await import('../src/services/readingStats.ts');
+    const prevSubscribe = readingStats.subscribe;
+    let emitChange = null;
+    readingStats.subscribe = listener => {
+      emitChange = listener;
+      return () => {};
+    };
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    try {
+      const { useStatsStore } = await import('../src/stores/stats.ts');
+      const statsStore = useStatsStore();
+      const state = {
+        entries: [],
+        checkins: [],
+        dailyGoalMinutes: 15,
+        dailyGoalMs: 15 * 60 * 1000,
+        loaded: true
+      };
+
+      emitChange({
+        state,
+        reason: 'recorded',
+        todayGoalAchieved: { dateKey: '2026-12-14', streakDays: 1, achievedAt: 1000 }
+      });
+      assert.equal(statsStore.recentGoalAchievement?.achievedAt, 1000);
+      statsStore.markAchievementSeenInStats();
+      assert.equal(statsStore.recentGoalAchievement?.seenInStats, true);
+
+      // 同一天重复上报（例如旧库缺 checkins 存储区时每次冲刷都报“今日首次达成”）不应改写达成状态
+      emitChange({
+        state,
+        reason: 'recorded',
+        todayGoalAchieved: { dateKey: '2026-12-14', streakDays: 1, achievedAt: 2000 }
+      });
+      assert.equal(statsStore.recentGoalAchievement?.achievedAt, 1000);
+      assert.equal(statsStore.recentGoalAchievement?.seenInStats, true);
+
+      // 新的一天照常重置并触发
+      emitChange({
+        state,
+        reason: 'recorded',
+        todayGoalAchieved: { dateKey: '2026-12-15', streakDays: 2, achievedAt: 3000 }
+      });
+      assert.equal(statsStore.recentGoalAchievement?.dateKey, '2026-12-15');
+      assert.equal(statsStore.recentGoalAchievement?.achievedAt, 3000);
+      assert.equal(statsStore.recentGoalAchievement?.seenInStats, false);
+    } finally {
+      readingStats.subscribe = prevSubscribe;
+      disposePinia(pinia);
     }
   });
 });
