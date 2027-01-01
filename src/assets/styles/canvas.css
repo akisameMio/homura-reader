@@ -53,6 +53,7 @@
       transform: translateZ(0);
       backface-visibility: hidden;
       -webkit-user-drag: none;
+      -webkit-touch-callout: none;
     }
 
     /* 安卓 WebView 给整屏大图加 color filter 会多一次离屏合成，

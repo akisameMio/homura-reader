@@ -150,7 +150,7 @@ import MdIcon from './MdIcon.vue';
 import ReaderTopBar from './ReaderTopBar.vue';
 import ReaderTocDrawer from './ReaderTocDrawer.vue';
 import { isAndroid } from '../services/platform.ts';
-import { readerImageAtPoint, shouldOpenPreviewOnTap } from '../services/readerImagePreview.ts';
+import { PREVIEW_LONG_PRESS_MS, PREVIEW_LONG_PRESS_SLOP, readerImageAtPoint, resolvePreviewGesture, shouldOpenPreviewOnTap } from '../services/readerImagePreview.ts';
 import ReaderSettingsDrawer from './ReaderSettingsDrawer.vue';
 import ReaderTtsDrawer from './ReaderTtsDrawer.vue';
 import ReaderFootnotePopover from './ReaderFootnotePopover.vue';
@@ -266,8 +266,59 @@ function onMouseMove(e: PointerEvent) {
 
 // 条漫保留原生纵向滚动，鼠标按住正文也可上下拖动，短点沿用四分区。
 const tapInfo = { active: false, pointerId: null as number | null, x: 0, y: 0, lastX: 0, lastY: 0, t: 0, maxDistance: 0, scrollTop: 0 };
+let previewLongPressTimer: ReturnType<typeof setTimeout> | null = null;
+let lastMouseTap = { time: 0, x: 0, y: 0, toggledChrome: false };
 
 const INTERACTIVE_SELECTOR = 'button, input, a, select, textarea, [role="dialog"]';
+
+function currentPreviewGesture(pointerType: string) {
+  return resolvePreviewGesture({ mangaBook: reader.currentBook?.type === 'manga', pointerType, isAndroid });
+}
+
+function clearPreviewLongPress() {
+  if (previewLongPressTimer !== null) {
+    clearTimeout(previewLongPressTimer);
+    previewLongPressTimer = null;
+  }
+}
+
+function findVerticalPreviewTarget(x: number, y: number) {
+  const scroller = viewportRef.value?.querySelector<HTMLElement>('[data-reader-scroll]');
+  const bounds = viewportRef.value?.getBoundingClientRect();
+  if (!scroller || !bounds || bounds.width <= 0) return null;
+  const target = readerImageAtPoint(scroller, x, y);
+  if (!target || !shouldOpenPreviewOnTap(target, x, y, bounds, { vertical: true })) return null;
+  return target;
+}
+
+function tryOpenVerticalImagePreview(x: number, y: number) {
+  const target = findVerticalPreviewTarget(x, y);
+  if (!target) return false;
+  ui.openImagePreview(target);
+  return true;
+}
+
+function schedulePreviewLongPress(e: PointerEvent) {
+  clearPreviewLongPress();
+  if (currentPreviewGesture(e.pointerType) !== 'long-press') return;
+  if (!findVerticalPreviewTarget(e.clientX, e.clientY)) return;
+  const pointerId = e.pointerId;
+  const startX = e.clientX;
+  const startY = e.clientY;
+  const startScrollTop = tapInfo.scrollTop;
+  previewLongPressTimer = setTimeout(() => {
+    previewLongPressTimer = null;
+    if (!tapInfo.active || tapInfo.pointerId !== pointerId) return;
+    if (tapInfo.maxDistance >= PREVIEW_LONG_PRESS_SLOP) return;
+    const scroller = viewportRef.value?.querySelector<HTMLElement>('[data-reader-scroll]');
+    if (!scroller || Math.abs(scroller.scrollTop - startScrollTop) >= 6) return;
+    const target = findVerticalPreviewTarget(startX, startY);
+    if (!target) return;
+    // 先结束本次按压，随后的 pointerup 不再触发翻页或工具栏切换
+    tapInfo.active = false;
+    ui.openImagePreview(target);
+  }, PREVIEW_LONG_PRESS_MS);
+}
 
 function hasInteractiveTarget(event: Event): boolean {
   if (typeof event.composedPath === 'function') {
@@ -285,6 +336,7 @@ function onTouchStart(e: PointerEvent) {
   if (reader.layoutConfig.direction !== 'vertical') return;
   if (ui.readerDrawerOpen || props.opening || reader.openingBook) return;
   if (e.isPrimary === false) {
+    clearPreviewLongPress();
     // 安卓条漫双指触控命中图片时直接进入图片预览，便于直接双指缩放。
     if (isAndroid && e.pointerType === 'touch' && tapInfo.active && tapInfo.pointerId !== null) {
       const target = readerImageAtPoint(viewportRef.value?.querySelector('[data-reader-scroll]'), e.clientX, e.clientY);
@@ -310,6 +362,7 @@ function onTouchStart(e: PointerEvent) {
   tapInfo.t = Date.now();
   tapInfo.maxDistance = 0;
   tapInfo.scrollTop = viewportRef.value!.querySelector('[data-reader-scroll]')?.scrollTop || 0;
+  schedulePreviewLongPress(e);
 }
 
 // 安卓条漫/长卷滚动由原生 touch-pan-y 接管后会触发 pointercancel，这里补一层 passive touch 监听确保滑动必收起工具栏。
@@ -390,6 +443,7 @@ function onViewportPointerMove(e: PointerEvent) {
   const dx = e.clientX - tapInfo.x;
   const dy = e.clientY - tapInfo.y;
   tapInfo.maxDistance = Math.max(tapInfo.maxDistance, Math.abs(dx), Math.abs(dy));
+  if (previewLongPressTimer !== null && tapInfo.maxDistance >= PREVIEW_LONG_PRESS_SLOP) clearPreviewLongPress();
   if (isAndroid && ui.readerChromeVisible && tapInfo.maxDistance >= 8) {
     ui.hideChrome();
   }
@@ -403,29 +457,51 @@ function onViewportPointerMove(e: PointerEvent) {
 
 function onTouchEnd(e: PointerEvent) {
   if (!tapInfo.active || tapInfo.pointerId !== e.pointerId) return;
+  clearPreviewLongPress();
   tapInfo.active = false;
   const bounds = viewportRef.value!.getBoundingClientRect();
   const result = classifyReaderGesture({ dx: e.clientX - tapInfo.x, dy: e.clientY - tapInfo.y, duration: Date.now() - tapInfo.t, maxDistance: tapInfo.maxDistance, width: bounds.width, x: e.clientX - bounds.left });
   if (ui.readerDrawerOpen || result.type === 'cancel') return;
+  const previewGesture = currentPreviewGesture(e.pointerType);
   if (result.type === 'tap') {
-    const target = readerImageAtPoint(viewportRef.value?.querySelector('[data-reader-scroll]'), e.clientX, e.clientY);
-    if (target && shouldOpenPreviewOnTap(target, e.clientX, e.clientY, bounds, { vertical: true })) {
-      ui.openImagePreview(target);
-      return;
+    if (previewGesture === 'tap') {
+      const target = readerImageAtPoint(viewportRef.value?.querySelector('[data-reader-scroll]'), e.clientX, e.clientY);
+      if (target && shouldOpenPreviewOnTap(target, e.clientX, e.clientY, bounds, { vertical: true })) {
+        ui.openImagePreview(target);
+        return;
+      }
+    } else if (previewGesture === 'double-click') {
+      const now = Date.now();
+      const isDoubleClick = now - lastMouseTap.time <= 360
+        && Math.hypot(e.clientX - lastMouseTap.x, e.clientY - lastMouseTap.y) <= 24;
+      if (isDoubleClick) {
+        const shouldRestoreChrome = lastMouseTap.toggledChrome;
+        lastMouseTap = { time: 0, x: 0, y: 0, toggledChrome: false };
+        if (tryOpenVerticalImagePreview(e.clientX, e.clientY)) {
+          if (shouldRestoreChrome) ui.toggleChrome();
+          return;
+        }
+      }
     }
   }
   if (result.zone === 'left') {
+    if (previewGesture === 'double-click') lastMouseTap = { time: 0, x: 0, y: 0, toggledChrome: false };
     if (isAndroid && ui.readerChromeVisible) ui.hideChrome();
     reader.onLeftButtonClick();
   } else if (result.zone === 'right') {
+    if (previewGesture === 'double-click') lastMouseTap = { time: 0, x: 0, y: 0, toggledChrome: false };
     if (isAndroid && ui.readerChromeVisible) ui.hideChrome();
     reader.onRightButtonClick();
   } else {
+    if (previewGesture === 'double-click') lastMouseTap = { time: Date.now(), x: e.clientX, y: e.clientY, toggledChrome: true };
     ui.toggleChrome();
   }
 }
 
-function cancelVerticalGesture() { tapInfo.active = false; }
+function cancelVerticalGesture() {
+  clearPreviewLongPress();
+  tapInfo.active = false;
+}
 
 // 阅读器隐藏 body 滚动前，记录页面滚动条宽度。部分 WebView 不支持
 // scrollbar-gutter，若只隐藏滚动条，返回结束时书架会被突然挤窄。

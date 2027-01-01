@@ -9,6 +9,7 @@ import {
   computeRenderedImageRect,
   computeSourceTransform,
   readerImageAtPoint,
+  resolvePreviewGesture,
   rubberBandRange,
   shouldDismissImagePreview,
   shouldOpenPreviewOnTap
@@ -224,4 +225,15 @@ test('readerImageAtPoint 穿透纵向滚动 .epub-shadow-host（无 .epub-viewpo
   } finally {
     window.close();
   }
+});
+
+
+test('漫画类书籍预览手势按平台区分：桌面鼠标双击，安卓触屏长按，其余维持轻点', () => {
+  assert.equal(resolvePreviewGesture({ mangaBook: true, pointerType: 'mouse', isAndroid: false }), 'double-click');
+  assert.equal(resolvePreviewGesture({ mangaBook: true, pointerType: 'mouse', isAndroid: true }), 'double-click');
+  assert.equal(resolvePreviewGesture({ mangaBook: true, pointerType: 'touch', isAndroid: true }), 'long-press');
+  assert.equal(resolvePreviewGesture({ mangaBook: true, pointerType: 'pen', isAndroid: true }), 'tap');
+  assert.equal(resolvePreviewGesture({ mangaBook: true, pointerType: 'touch', isAndroid: false }), 'tap');
+  assert.equal(resolvePreviewGesture({ mangaBook: false, pointerType: 'mouse', isAndroid: false }), 'tap');
+  assert.equal(resolvePreviewGesture({ mangaBook: false, pointerType: 'touch', isAndroid: true }), 'tap');
 });

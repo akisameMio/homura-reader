@@ -213,12 +213,34 @@ export interface TapPreviewBounds {
 
 const MANGA_TOP_CHROME_RATIO = 0.15;
 
+export type ReaderPreviewGesture = 'tap' | 'double-click' | 'long-press';
+
+/** 安卓长按判定时长与允许的抖动位移上限。 */
+export const PREVIEW_LONG_PRESS_MS = 500;
+export const PREVIEW_LONG_PRESS_SLOP = 10;
+
 /**
- * 单击图片是否应触发图片预览（安卓端与桌面端统一）：
- * - 翻页模式小说普通插图（< 78% 舞台宽度）：任意位置单击即开；
- * - 翻页模式小说宽幅/整页插图（>= 78% 舞台宽度）：保留左右各 20% 窄边给翻页，中间 60% 单击即开；
- * - 翻页模式漫画页：保留左右各 20% 窄边给翻页、顶部 15% 区域给唤出顶栏，其余中间区域单击即开；
- * - 纵向滚动/条漫模式：小说插图任意位置单击即开，漫画页保留顶部 15% 区域给唤出顶栏，其余区域单击即开。
+ * 预览触发方式按书籍类型与指针来源区分：
+ * - 漫画类书籍：桌面鼠标双击、安卓触屏长按；
+ * - 小说插图、非安卓触屏（如 iPad）与其余输入保持单击/轻点。
+ */
+export function resolvePreviewGesture(options: {
+  mangaBook: boolean;
+  pointerType: string;
+  isAndroid: boolean;
+}): ReaderPreviewGesture {
+  if (!options.mangaBook) return 'tap';
+  if (options.pointerType === 'mouse') return 'double-click';
+  if (options.isAndroid && options.pointerType === 'touch') return 'long-press';
+  return 'tap';
+}
+
+/**
+ * 点击 / 双击 / 长按位置是否落在图片预览热区（小说插图与漫画统一几何口径）：
+ * - 翻页模式小说普通插图（< 78% 舞台宽度）：任意位置即开；
+ * - 翻页模式小说宽幅/整页插图（>= 78% 舞台宽度）：保留左右各 20% 窄边给翻页，中间 60% 即开；
+ * - 翻页模式漫画页：保留左右各 20% 窄边给翻页、顶部 15% 区域给唤出顶栏，其余中间区域即开；
+ * - 纵向滚动/条漫模式：小说插图任意位置即开，漫画页保留顶部 15% 区域给唤出顶栏，其余区域即开。
  */
 export function shouldOpenPreviewOnTap(
   target: ReaderImagePreviewTarget,

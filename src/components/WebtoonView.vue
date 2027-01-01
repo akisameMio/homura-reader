@@ -6,8 +6,9 @@
       ref="scrollRoot"
       data-reader-scroll
       :data-webtoon-fit="reader.layoutConfig.webtoonFit"
-      class="no-scrollbar w-full h-full overscroll-contain touch-pan-y flex flex-col items-center"
+      class="no-scrollbar w-full h-full overscroll-contain touch-pan-y flex flex-col items-center select-none"
       style="overflow-y: auto; overflow-anchor: none; padding-block: 8px; scroll-padding-top: calc(3.5rem + env(safe-area-inset-top)); scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));"
+      @contextmenu.prevent
     >
       <div class="shrink-0" :style="{ height: `${mangaSpacers.top}px` }" aria-hidden="true"></div>
       <div

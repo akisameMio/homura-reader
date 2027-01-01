@@ -127,7 +127,7 @@ import { createPriorityQueue, type TaskPriority } from '../services/priorityQueu
 import { ensurePageUrlLoaded, decodePageImage, releaseDistantPageUrls, type MangaPageItem } from '../services/pagination.ts';
 import { resolveProseStyle, resolveReaderMetrics, resolveReaderFolios, type ReaderFolio } from '../services/readerLayout.ts';
 import { epubLinkAtPoint } from '../services/epubLinks.ts';
-import { readerImageAtPoint, shouldOpenPreviewOnTap } from '../services/readerImagePreview.ts';
+import { PREVIEW_LONG_PRESS_MS, PREVIEW_LONG_PRESS_SLOP, readerImageAtPoint, resolvePreviewGesture, shouldOpenPreviewOnTap } from '../services/readerImagePreview.ts';
 import { classifyReaderGesture } from '../services/readerGestures.ts';
 import { logRuntimeOperation } from '../services/runtimeLogs.ts';
 import { createPageTurn, type PageTurnController } from '../services/pageTurn.ts';
@@ -1780,12 +1780,50 @@ function turnFromCanvas(zone: 'left' | 'right', originY: number) {
   }
 }
 
-function tryOpenImagePreview(x: number, y: number, bounds: DOMRect) {
+let previewLongPressTimer: ReturnType<typeof setTimeout> | null = null;
+
+function currentPreviewGesture(pointerType: string) {
+  return resolvePreviewGesture({ mangaBook: !!isManga.value, pointerType, isAndroid });
+}
+
+function clearPreviewLongPress() {
+  if (previewLongPressTimer !== null) {
+    clearTimeout(previewLongPressTimer);
+    previewLongPressTimer = null;
+  }
+}
+
+function findPreviewTargetAt(x: number, y: number, bounds: DOMRect) {
   const target = readerImageAtPoint(activeStageEl(), x, y);
+  if (!target || !shouldOpenPreviewOnTap(target, x, y, bounds)) return null;
+  return target;
+}
+
+function tryOpenImagePreview(x: number, y: number, bounds: DOMRect) {
+  const target = findPreviewTargetAt(x, y, bounds);
   if (!target) return false;
-  if (!shouldOpenPreviewOnTap(target, x, y, bounds)) return false;
   ui.openImagePreview(target);
   return true;
+}
+
+function schedulePreviewLongPress(e: PointerEvent) {
+  clearPreviewLongPress();
+  if (currentPreviewGesture(e.pointerType) !== 'long-press') return;
+  const bounds = drag.bounds;
+  if (!bounds || !findPreviewTargetAt(e.clientX, e.clientY, bounds)) return;
+  const pointerId = e.pointerId;
+  const startX = e.clientX;
+  const startY = e.clientY;
+  previewLongPressTimer = setTimeout(() => {
+    previewLongPressTimer = null;
+    if (!drag.active || drag.pointerId !== pointerId) return;
+    if (drag.axis !== null || drag.maxDistance >= PREVIEW_LONG_PRESS_SLOP) return;
+    const target = findPreviewTargetAt(startX, startY, bounds);
+    if (!target) return;
+    // 先结束本次按压，随后的 pointerup 不再触发翻页或工具栏切换
+    endPointer();
+    ui.openImagePreview(target);
+  }, PREVIEW_LONG_PRESS_MS);
 }
 
 function setGestureCursor(cursor: string) {
@@ -1886,6 +1924,7 @@ function onPointerDown(e: PointerEvent) {
   if (gestureEl.value) {
     try { gestureEl.value.setPointerCapture(e.pointerId); } catch (err) {}
   }
+  schedulePreviewLongPress(e);
 }
 
 function samplePointer(event: PointerEvent) {
@@ -1910,6 +1949,7 @@ function pointerVelocity(event: PointerEvent) {
 }
 
 function endPointer() {
+  clearPreviewLongPress();
   const id = drag.pointerId;
   drag.active = false;
   drag.pointerId = null;
@@ -1929,6 +1969,7 @@ function onPointerMove(e: PointerEvent) {
   const absX = Math.abs(drag.dx);
   const absY = Math.abs(drag.dy);
   drag.maxDistance = Math.max(drag.maxDistance, absX, absY);
+  if (previewLongPressTimer !== null && drag.maxDistance >= PREVIEW_LONG_PRESS_SLOP) clearPreviewLongPress();
   if (isSlideLike(drag.style)) {
     if (!drag.axis && absX >= 7 && absX > absY) {
       drag.axis = 'x';
@@ -2018,7 +2059,7 @@ function onPointerUp(e: PointerEvent) {
       if (isAndroid && ui.readerChromeVisible) ui.hideChrome();
       return;
     }
-    if (result.type === 'tap' && tryOpenImagePreview(e.clientX, e.clientY, bounds)) return;
+    if (result.type === 'tap' && currentPreviewGesture(e.pointerType) === 'tap' && tryOpenImagePreview(e.clientX, e.clientY, bounds)) return;
     const isTouchTap = result.type === 'tap' && e.pointerType !== 'mouse';
     if (isTouchTap) {
       const now = Date.now();
@@ -2124,13 +2165,18 @@ function onClick(e: MouseEvent) {
   if (activateLink(e.clientX, e.clientY)) return;
   const bounds = gestureEl.value?.getBoundingClientRect();
   if (!bounds || bounds.width <= 0) return;
-  if (tryOpenImagePreview(e.clientX, e.clientY, bounds)) return;
+  const previewGesture = currentPreviewGesture('mouse');
+  if (previewGesture === 'tap' && tryOpenImagePreview(e.clientX, e.clientY, bounds)) return;
   const now = Date.now();
   const isDoubleClick = e.detail >= 2
     || (now - lastMouseTap.time <= 360 && Math.hypot(e.clientX - lastMouseTap.x, e.clientY - lastMouseTap.y) <= 24);
   if (isDoubleClick) {
     const shouldRestoreChrome = lastMouseTap.toggledChrome && now - lastMouseTap.time <= 360;
     lastMouseTap = { time: 0, x: 0, y: 0, toggledChrome: false };
+    if (previewGesture === 'double-click' && tryOpenImagePreview(e.clientX, e.clientY, bounds)) {
+      if (shouldRestoreChrome) ui.toggleChrome();
+      return;
+    }
     if (tryStartTtsAtPoint(e.clientX, e.clientY)) {
       if (shouldRestoreChrome) ui.toggleChrome();
       return;
