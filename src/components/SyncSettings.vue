@@ -1,20 +1,27 @@
 <template>
   <div class="sync-settings" :aria-busy="editorBusy || remoteBusy">
-    <div v-if="providerTabs.length > 1" class="provider-tabs-shell" :style="{ '--provider-tab-count': providerTabs.length }">
-      <MdSegmentedControl
-        class="provider-tabs"
-        :model-value="activeTab"
-        :options="providerTabs"
-        tab-id-prefix="sync-provider"
-        aria-label="云端服务"
-        @update:model-value="selectProviderTab"
-      />
-      <div class="provider-tab-dots" aria-hidden="true">
-        <span v-for="tab in providerTabs" :key="tab.value" class="provider-tab-dot-slot">
-          <i v-if="tab.dot !== 'idle'" class="provider-tab-dot" :class="`is-${tab.dot}`"></i>
-        </span>
+    <Teleport defer to="#settings-detail-topbar-actions">
+      <div v-if="providerTabs.length > 1" class="provider-tabs-shell is-topbar" :style="{ '--provider-tab-count': providerTabs.length }">
+        <MdSegmentedControl
+          class="provider-tabs"
+          :model-value="activeTab"
+          :options="providerTabs"
+          :icon-only="isCompact"
+          tab-id-prefix="sync-provider"
+          aria-label="云端服务"
+          @update:model-value="selectProviderTab"
+        >
+          <template #option-leading="{ option }">
+            <CloudProviderBadge :type="providerType(option.value)" size="sm" />
+          </template>
+        </MdSegmentedControl>
+        <div class="provider-tab-dots" aria-hidden="true">
+          <span v-for="tab in providerTabs" :key="tab.value" class="provider-tab-dot-slot">
+            <i v-if="tab.dot !== 'idle'" class="provider-tab-dot" :class="`is-${tab.dot}`"></i>
+          </span>
+        </div>
       </div>
-    </div>
+    </Teleport>
 
     <div
       v-if="activeTab === 'webdav'"
@@ -312,12 +319,14 @@ import { useGDriveStore } from '../stores/gdrive.ts';
 import { useOneDriveStore } from '../stores/onedrive.ts';
 import { useShelfStore } from '../stores/shelf.ts';
 import { useI18n } from '../composables/useI18n.ts';
+import { useViewport } from '../composables/useViewport.ts';
 import { toast } from '../services/toast.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdInfoHint from './MdInfoHint.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdStableLabel from './MdStableLabel.vue';
+import CloudProviderBadge from './CloudProviderBadge.vue';
 import MdSegmentedRow from './MdSegmentedRow.vue';
 import MdSwitch from './MdSwitch.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
@@ -361,6 +370,7 @@ const checkingConnection = ref(false);
 let connectionCheckId = 0;
 let connectionClient: WebDavBooksClient | null = null;
 const { t, locale } = useI18n();
+const { isCompact } = useViewport();
 const connectionErrorLabel = computed(() => {
   const error = connectionResult.value;
   if (!error || error === true) return '';
@@ -401,6 +411,11 @@ const providerTabs = computed<Array<{ value: ProviderTab; label: string; dot: Pr
   }
   return tabs;
 });
+
+// 分段控件插槽只给出 string | number，这里收敛回服务标识。
+function providerType(value: string | number): ProviderTab {
+  return value as ProviderTab;
+}
 
 function selectProviderTab(value: string | number) {
   const next = String(value) as ProviderTab;
@@ -843,6 +858,10 @@ async function disconnect() {
   position: relative;
   margin-bottom: var(--settings-detail-group-gap, 24px);
 }
+.provider-tabs-shell.is-topbar {
+  flex: none;
+  margin: 0;
+}
 .provider-tab-dots {
   position: absolute;
   inset: 3px;
@@ -865,6 +884,13 @@ async function disconnect() {
 }
 .provider-tab-dot.is-error {
   background: var(--md-error);
+}
+/* 窄屏胶囊只显示图标，段宽收窄到 44px，状态点贴到徽章右上角 */
+@media (max-width: 899px) {
+  .provider-tab-dot {
+    top: 6px;
+    inset-inline-end: 7px;
+  }
 }
 .connection-card { display: flex; align-items: center; gap: 16px; padding: var(--settings-detail-card-padding-y, 16px) var(--settings-detail-card-padding-x, 18px); }
 .connection-card > .md3-icon { width: 24px; height: 24px; font-size: 24px; color: var(--md-on-surface-variant); }

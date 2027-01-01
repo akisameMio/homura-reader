@@ -6,7 +6,7 @@
 
 - 优先复用既有组件与共享类：`MdIconButton`、`MdStableLabel`、`MdSegmentedControl`、`MdSwitch`、`MdRange`、`SettingsSelectRow`、`MobileBottomSheet`、`DesktopIsland`、`.md-menu`、`.md-shelf-grid` / `.md-featured-cell`、`.md-filled-button` / `.md-tonal-button` / `.md-text-button`。
 - 字号沿用现有档位（正文/输入 13、次要 12、标签 11、元信息 10–10.5、页面/prominent 标题 20–22）；**不要随手插入 `14/15/16px` 中间档**（手机 sheet 输入框 `.md-mobile-sheet-field` 用 `16px` 防 iOS 聚焦缩放除外）。
-- 新增图标统一从 `material-symbols@0.50.0` Rounded 选取，在 `MdIcon.vue` 的 `ICON_CODEPOINTS` 登记私用区码点，并用 FontTools 重建 `src/assets/fonts/homura-symbols-rounded.woff2`（保留可变字体轴）；选中态用 `:filled="true"`，不另画第二套几何。
+- 新增图标优先从 `material-symbols@0.50.0` Rounded 选取，在 `MdIcon.vue` 的 `ICON_CODEPOINTS` 登记私用区码点，并用 FontTools 重建 `src/assets/fonts/homura-symbols-rounded.woff2`（保留可变字体轴）；仅听书/音频等少量图标可改用 `SVG_ICONS` 内联 SVG 规避重建。`npm run check:icons`（已接入 `build:vite`）校验每个登记码点都存在于字体子集中；选中态用 `:filled="true"`，不另画第二套几何。
 - 数字类动态信息（页码、计数、百分比、版本、日期）使用 `font-mono` + `font-variant-numeric: tabular-nums`。
 
 ## 2. 双端浮层架构：内容同源 + 外壳分流

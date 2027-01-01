@@ -115,7 +115,7 @@ test('书库内长卷阅读在顶部和底部继续滚动时仍留在当前书',
 
 test('翻页方式包含平移与条漫，旧无动画偏好回退分页滑动', () => fixture(({ theme }) => {
   assert.deepEqual(TRANSITION_OPTIONS.map(option => [option.value, option.label]), [
-    ['slide', '滑动'], ['curl', '卷页'], ['fade', '淡入'], ['push', '平移'], ['scroll', '条漫']
+    ['slide', '滑动'], ['push', '平移'], ['fade', '淡入'], ['curl', '卷页'], ['scroll', '条漫']
   ]);
   assert.equal(theme.transitionStyle, 'slide');
 }, { homura_transition_style: 'none' }));

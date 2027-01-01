@@ -436,6 +436,7 @@
               <div class="settings-topbar-title">
                 <h1 class="md-topbar-title">{{ t(sectionTitles[activeSection]) }}</h1>
               </div>
+              <div id="settings-detail-topbar-actions" class="settings-topbar-actions"></div>
             </div>
           </header>
           <div
@@ -2754,7 +2755,7 @@ html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])
   line-height: 1.6;
 }
 
-.settings-text-button, .settings-tonal-button {
+:global(.settings-text-button), :global(.settings-tonal-button) {
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -2770,13 +2771,13 @@ html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])
   cursor: pointer;
 }
 
-.settings-text-button .md3-icon {
+:global(.settings-text-button .md3-icon) {
   width: 17px;
   height: 17px;
   font-size: 17px;
 }
 
-.settings-tonal-button {
+:global(.settings-tonal-button) {
   padding-inline: 18px;
   color: var(--md-on-secondary-container);
   background: var(--md-secondary-container);
@@ -3086,11 +3087,11 @@ html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .settings-text-button:not(:disabled):hover {
+  :global(.settings-text-button:not(:disabled):hover) {
     background: var(--md-surface-container);
   }
 
-  .settings-tonal-button:hover {
+  :global(.settings-tonal-button:hover) {
     background: color-mix(in oklab, var(--md-secondary-container) 85%, var(--md-primary));
   }
 }
@@ -3230,6 +3231,14 @@ html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])
   min-width: 0;
 }
 
+.settings-topbar-actions {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin-inline-start: auto;
+  pointer-events: auto;
+}
+
 
 .has-detail .settings-topbar-inner {
   justify-content: flex-start;
@@ -3278,8 +3287,9 @@ html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])
   margin-bottom: var(--settings-detail-group-gap);
 }
 
-.settings-tts-reset {
+:global(.settings-tts-reset) {
   margin-top: 0;
+  min-height: var(--settings-detail-action-height, 40px);
 }
 
 .settings-detail-group > :is(.settings-list, .settings-slider-card) + :is(.settings-list, .settings-slider-card) {

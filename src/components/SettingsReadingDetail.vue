@@ -182,7 +182,7 @@
       </div>
     </section>
 
-    <button type="button" class="settings-text-button" @click="settings.resetReaderDefaults()">
+    <button type="button" class="settings-text-button settings-tts-reset" @click="settings.resetReaderDefaults()">
       {{ t('恢复阅读默认值') }}
     </button>
   </div>

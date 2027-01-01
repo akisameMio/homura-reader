@@ -143,9 +143,9 @@ const SURFACE_REVEAL_DURATION = 720;
 const TRANSITION_ORDER = ['slide', 'curl', 'fade', 'push'];
 export const TRANSITION_OPTIONS = Object.freeze([
   { value: 'slide', label: '滑动', icon: 'chevron_right' },
-  { value: 'curl', label: '卷页', icon: 'auto_stories' },
-  { value: 'fade', label: '淡入', icon: 'radio_button_unchecked' },
   { value: 'push', label: '平移', icon: 'swap_horiz' },
+  { value: 'fade', label: '淡入', icon: 'radio_button_unchecked' },
+  { value: 'curl', label: '卷页', icon: 'auto_stories' },
   { value: 'scroll', label: '条漫', icon: 'expand_more' }
 ]);
 export const TRANSITION_LABELS = Object.fromEntries(

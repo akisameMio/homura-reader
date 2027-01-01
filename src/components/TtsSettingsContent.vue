@@ -807,14 +807,6 @@
               <MdIcon name="bedtime" :size="13" />
               <span class="tts-tabular">{{ sleepCountdownText }}</span>
             </span>
-            <MdIconButton
-              v-if="tts.isActive"
-              class="tts-stop-btn"
-              :aria-label="t('停止听书')"
-              @click="tts.stop()"
-            >
-              <MdIcon name="stop" :size="18" />
-            </MdIconButton>
           </div>
         </div>
 
@@ -2796,13 +2788,6 @@ defineExpose({
   color: var(--md-on-secondary-container);
   font-size: 11px;
   font-weight: 600;
-}
-
-.tts-stop-btn {
-  width: 32px;
-  height: 32px;
-  color: var(--md-error);
-  background: color-mix(in oklab, var(--md-error-container) 65%, transparent);
 }
 
 .tts-excerpt {

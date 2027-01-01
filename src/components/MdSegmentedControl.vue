@@ -33,7 +33,9 @@
         @click="onClick(index, $event)"
         @keydown="onKeydown(index, $event)"
       >
-        <span v-if="option.icon" class="md-segmented-icon"><MdIcon :name="option.icon" :size="iconSize" /></span>
+        <slot name="option-leading" :option="option" :index="index">
+          <span v-if="option.icon" class="md-segmented-icon"><MdIcon :name="option.icon" :size="iconSize" /></span>
+        </slot>
         <span v-if="!iconOnly" class="md-segmented-label">{{ labels[index] }}</span>
       </button>
     </div>
@@ -46,7 +48,9 @@
           class="md-segmented-option"
           :class="{ 'is-selected': index === activeIndex }"
         >
-          <span v-if="option.icon" class="md-segmented-icon"><MdIcon :name="option.icon" :size="iconSize" /></span>
+          <slot name="option-leading" :option="option" :index="index">
+            <span v-if="option.icon" class="md-segmented-icon"><MdIcon :name="option.icon" :size="iconSize" /></span>
+          </slot>
           <span v-if="!iconOnly" class="md-segmented-label">{{ labels[index] }}</span>
         </span>
       </div>

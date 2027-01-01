@@ -21,6 +21,7 @@ compiled = compiled.replace(/import \{ useOneDriveStore \} from '[^']+';/, "cons
 compiled = compiled.replace(/import \{ useShelfStore \} from '[^']+';/, 'const useShelfStore = () => ({ library: [] });');
 compiled = compiled.replace(/import \{ useReaderStore \} from '[^']+';/, 'const useReaderStore = () => globalThis.connectionTestReader;');
 compiled = compiled.replace(/import \{ useI18n \} from '[^']+';/, "const useI18n = () => ({ t: globalThis.connectionTestTranslate, locale: { value: 'zh-CN' } });");
+compiled = compiled.replace(/import \{ useViewport \} from '[^']+';/, 'const useViewport = () => ({ isCompact: ref(false) });');
 compiled = compiled.replace(/import \{ toast \} from '[^']+';/, "const toast = globalThis.connectionTestToast;");
 compiled = compiled.replace(/import \{ WebDavBooksClient \} from '[^']+';/, 'const WebDavBooksClient = globalThis.connectionTestClient;');
 compiled = compiled.replace(/import \{ createWebDavBrowserAdapter \} from '[^']+';/, 'const createWebDavBrowserAdapter = () => null;');

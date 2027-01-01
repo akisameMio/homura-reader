@@ -20,6 +20,18 @@
     @cancel="handleCancel"
     @opened="onOpened"
   >
+    <template #status>
+      <button
+        v-if="page === 'main' && tts.isActive"
+        type="button"
+        class="tts-header-stop md-filled-button"
+        :aria-label="t('停止听书')"
+        @click="tts.stop()"
+      >
+        <MdIcon name="stop" :size="17" />
+        <span>{{ t('停止听书') }}</span>
+      </button>
+    </template>
     <TtsAudiobookContent
       v-if="page === 'audiobook'"
       :controller="audiobook"
@@ -204,6 +216,46 @@ function onOpened() {
   font-size: 18px;
 }
 
+:global(#reader-tts-drawer .tts-header-stop) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--md-error);
+  color: var(--md-on-error);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 3px 12px -4px color-mix(in oklab, var(--md-shadow-color-soft) 45%, transparent);
+  cursor: pointer;
+  transition: background-color var(--md-duration-short) var(--md-ease-emphasized),
+    box-shadow var(--md-duration-short) var(--md-ease-emphasized),
+    transform var(--md-duration-short) var(--md-ease-emphasized);
+}
+
+:global(#reader-tts-drawer .tts-header-stop:focus-visible) {
+  outline: 2px solid var(--md-error);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :global(#reader-tts-drawer .tts-header-stop:hover:not(:disabled)) {
+    background: color-mix(in oklab, var(--md-error) 90%, var(--md-on-error));
+    box-shadow: 0 4px 14px -4px color-mix(in oklab, var(--md-error) 40%, transparent);
+  }
+}
+
+:global(#reader-tts-drawer .tts-header-stop:active:not(:disabled)) {
+  background: color-mix(in oklab, var(--md-error) 82%, var(--md-on-error));
+  transform: scale(0.97);
+}
+
 @media (max-width: 899px) {
   :global(#reader-tts-drawer .has-inline-tabs) {
     min-height: 52px;
@@ -224,6 +276,18 @@ function onOpened() {
     width: 17px;
     height: 17px;
     font-size: 17px;
+  }
+
+  :global(#reader-tts-drawer .tts-header-stop) {
+    min-height: 34px;
+    padding-inline: 12px;
+    font-size: 11.5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global(#reader-tts-drawer .tts-header-stop) {
+    transition: none;
   }
 }
 </style>
