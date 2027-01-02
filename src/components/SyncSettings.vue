@@ -905,6 +905,23 @@ async function disconnect() {
 .connection-dot.is-connected { background: var(--md-primary); }
 .connection-dot.is-failed { background: var(--md-error); }
 .remote-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
+/* 窄屏下「远程书籍」卡片改为上下结构：文案占满整行，按钮区落到下方避免挤压标题；
+   辅助文字按钮靠左，主按钮「刷新远程书目」靠右，放不下时自然换行 */
+@media (max-width: 899px) {
+  .remote-library-card .connection-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .remote-library-card .remote-card-actions {
+    width: 100%;
+    flex-shrink: 1;
+    justify-content: flex-start;
+  }
+  .remote-library-card .remote-card-actions .md-tonal-button {
+    margin-inline-start: auto;
+  }
+}
 .remote-library-card { overflow: hidden; }
 .remote-cache-usage {
   display: inline-flex;
@@ -972,6 +989,24 @@ async function disconnect() {
 }
 .sync-mode-row :deep(button.md-segmented-option::after) {
   inset: -5px 0;
+}
+
+/* 窄屏下保持「标签 + 胶囊控件」同一行：控件按内容自适应并收紧内边距，
+   空间不足时仅让左侧标签自身换行，控件不再被整行折到下一行 */
+@media (max-width: 899px) {
+  .sync-mode-row {
+    flex-wrap: nowrap;
+  }
+  .sync-mode-row :deep(.md-segmented-row-label) {
+    flex: 1 1 auto;
+  }
+  .sync-mode-row :deep(.md-segmented-row-control) {
+    flex: none;
+    min-inline-size: 0;
+  }
+  .sync-mode-row :deep(.md-segmented-option) {
+    padding: 4px 10px;
+  }
 }
 .sync-switch-copy { display: grid; gap: 4px; }
 .sync-switch-copy b { font-size: var(--settings-detail-row-title-size, 14px); font-weight: 500; }

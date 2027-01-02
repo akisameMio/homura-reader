@@ -907,6 +907,24 @@ async function disconnect() {
 .sync-mode-row :deep(button.md-segmented-option::after) {
   inset: -5px 0;
 }
+
+/* 窄屏下保持「标签 + 胶囊控件」同一行：控件按内容自适应并收紧内边距，
+   空间不足时仅让左侧标签自身换行，控件不再被整行折到下一行 */
+@media (max-width: 899px) {
+  .sync-mode-row {
+    flex-wrap: nowrap;
+  }
+  .sync-mode-row :deep(.md-segmented-row-label) {
+    flex: 1 1 auto;
+  }
+  .sync-mode-row :deep(.md-segmented-row-control) {
+    flex: none;
+    min-inline-size: 0;
+  }
+  .sync-mode-row :deep(.md-segmented-option) {
+    padding: 4px 10px;
+  }
+}
 .onedrive-scope-notice {
   display: flex;
   flex-wrap: wrap;

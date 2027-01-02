@@ -44,7 +44,7 @@
                 <MdIcon :name="ui.fullscreen ? 'fullscreen_exit' : 'fullscreen'" :size="20" />
               </MdIconButton>
             </MdTooltip>
-            <div v-if="$slots.actions">
+            <div v-if="$slots.actions" class="library-pill-actions">
               <slot name="actions" />
             </div>
             <MdTooltip :label="t('筛选与排序')" :disabled="pillMorphing">
@@ -543,8 +543,9 @@ html:not([data-surface-material="frosted"]) .library-toolbar.is-pill-expanded .l
   color: var(--md-on-surface-variant);
   transition: color var(--md-duration-short) var(--md-ease-emphasized);
 }
+/* 与「导入作品」悬浮底色保持同款圆角方形（36px 悬浮层、12px 圆角） */
 .library-tool::before {
-  border-radius: 999px;
+  border-radius: calc(var(--icon-button-hover-size, 36px) / 3);
 }
 @media (hover: hover) and (pointer: fine) {
   .library-tool:not(:disabled, .is-active):hover {
@@ -590,6 +591,12 @@ html:not([data-surface-material="frosted"]) .library-toolbar.is-pill-expanded .l
   right: 0;
   width: var(--library-pill-rest);
   padding-inline: 4px;
+}
+/* 插槽包裹层默认是块级行盒，会把行内图标按钮按基线抬高；显式收紧为与按钮同高并居中 */
+.library-pill-actions {
+  display: flex;
+  align-items: center;
+  height: var(--library-action-size);
 }
 .library-toolbar-title:not([inert]) > button,
 .library-pill-buttons:not([inert]),
