@@ -174,7 +174,7 @@
       </div>
 
       <div v-if="voiceRefreshBusy && activeVoiceOptions.length === 0 && !canApplyVoiceQueryAsCustom" class="md-mobile-sheet-card tts-voice-empty" role="status">
-        {{ t('正在加载音色…') }}
+        {{ t('正在加载音色') }}
       </div>
       <div v-else-if="displayedVoiceOptions.length > 0" class="md-mobile-sheet-card" role="listbox" :aria-label="sheetTitle">
         <button
@@ -359,8 +359,8 @@
             @click="installSelectedLocalModel"
           >
             <MdStableLabel
-              :label="tts.localTtsInstallingId === draft.model ? t('下载中…') : t('下载安装')"
-              :candidates="[t('下载中…'), t('下载安装')]"
+              :label="tts.localTtsInstallingId === draft.model ? t('下载中') : t('下载安装')"
+              :candidates="[t('下载中'), t('下载安装')]"
             />
           </button>
         </div>
@@ -446,8 +446,8 @@
             @click="installSelectedLocalModel"
           >
             <MdStableLabel
-              :label="tts.localTtsInstallingId === draft.model ? t('下载中…') : t('下载安装')"
-              :candidates="[t('下载中…'), t('下载安装')]"
+              :label="tts.localTtsInstallingId === draft.model ? t('下载中') : t('下载安装')"
+              :candidates="[t('下载中'), t('下载安装')]"
             />
           </button>
         </div>
@@ -1036,12 +1036,12 @@
 
     <template #footer>
       <div v-if="page === 'form'" class="md-sheet-icon-actions">
-        <MdTooltip :label="previewBusy ? t('试听中…') : t('测试语音')" placement="top">
+        <MdTooltip :label="previewBusy ? t('试听中') : t('测试语音')" placement="top">
           <MdIconButton
             type="button"
             class="md-sheet-icon-action is-surface"
             :disabled="previewBusy"
-            :aria-label="previewBusy ? t('试听中…') : t('测试语音')"
+            :aria-label="previewBusy ? t('试听中') : t('测试语音')"
             @click="runTest"
           >
             <MdIcon name="volume_up" :size="19" />
@@ -1754,7 +1754,7 @@ async function installSelectedLocalModel() {
 }
 
 const selectedVoiceSummary = computed(() => {
-  if (remoteVoicesLoading.value) return t('正在拉取音色…');
+  if (remoteVoicesLoading.value) return t('正在拉取音色');
   const currentVoice = draft.value.voice;
   if (currentVoice) {
     const matchedPreset = currentMeta.value.suggestedVoices?.find(opt => opt.value === currentVoice);

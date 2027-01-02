@@ -58,11 +58,11 @@
           </span>
         </div>
         <div class="move-context-copy">
-          <b class="move-context-title">{{ moveContextTitle }}</b>
-          <small class="move-context-sub">{{ moveContextSubtitle }}</small>
+          <MdFadeText tag="b" class="move-context-title">{{ moveContextTitle }}</MdFadeText>
+          <MdFadeText tag="small" class="move-context-sub">{{ moveContextSubtitle }}</MdFadeText>
         </div>
       </div>
-      <p v-else class="md-mobile-sheet-label shelf-dialog-move-label">{{ request.message || t('选择目标合集') }}</p>
+      <MdFadeText v-else tag="p" :lines="2" class="md-mobile-sheet-label shelf-dialog-move-label">{{ request.message || t('选择目标合集') }}</MdFadeText>
 
       <!-- 目标书库富信息列表 -->
       <div v-if="request.options?.length" class="md-mobile-sheet-card move-target-list">
@@ -145,7 +145,7 @@
               :disabled="creatingBusy || !inlineName.trim() || !!liveInlineError"
               @click="submitInlineCreate"
             >
-              <MdIcon name="check" :size="18" /><MdStableLabel :label="creatingBusy ? t('正在创建…') : t('创建并移入')" :candidates="[t('正在创建…'), t('创建并移入')]" />
+              <MdIcon name="check" :size="18" /><MdStableLabel :label="creatingBusy ? t('创建中') : t('创建并移入')" :candidates="[t('创建中'), t('创建并移入')]" />
             </button>
           </div>
         </div>
@@ -188,6 +188,7 @@ import { availableCollectionName, collectionNameError } from '../services/collec
 import { useShelfDialogs, type ShelfDialogOptions, type ShelfMoveOption } from '../composables/useShelfDialogs.ts';
 import type { Book } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const { t } = useI18n();
 const shelf = useShelfStore();
@@ -260,7 +261,7 @@ const moveContextSubtitle = computed(() => {
       : t('选择目标合集');
   }
   const first = moveBooks.value[0]?.title;
-  return first ? `${first}…` : t('选择目标合集');
+  return first ? `${first}` : t('选择目标合集');
 });
 
 function leadBookForCollection(collectionId?: string) {
@@ -452,12 +453,6 @@ defineExpose({ focusInitial, primaryAction, runPrimaryAction });
 .shelf-dialog-content .md-mobile-sheet-field-meta { justify-content: flex-end; }
 .shelf-dialog-content .md-mobile-sheet-notice p { margin: 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .shelf-dialog-secondary-card { margin-top: 10px; }
-.shelf-dialog-move-label {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
 
 /* 顶部待移动书本上下文摘要 */
 .move-context-card {
@@ -506,19 +501,12 @@ defineExpose({ focusInitial, primaryAction, runPrimaryAction });
   gap: 2px;
 }
 .move-context-title {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
   font-size: 13.5px;
   font-weight: 620;
   line-height: 1.35;
   color: var(--md-on-surface);
 }
 .move-context-sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 12px;
   line-height: 1.35;
   color: var(--md-on-surface-variant);

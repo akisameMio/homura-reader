@@ -7,6 +7,8 @@ import { JSDOM } from 'jsdom';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { transform } from 'esbuild';
 
+const MD_FADE_TEXT_STUB = `const MdFadeText = { props: { tag: { default: 'span' }, lines: { default: 1 } }, template: '<component :is="tag" class="md-fade-text"><slot /></component>' };`;
+
 const { window } = new JSDOM('<div id="app"></div>');
 Object.assign(globalThis, {
   window, document: window.document, Document: window.Document, Element: window.Element,
@@ -28,6 +30,7 @@ async function compile(name, replacements = []) {
   const { descriptor } = parse(source);
   let compiled = compileScript(descriptor, { id: name, inlineTemplate: true }).content;
   compiled = compiled.replace(/from ["']vue["']/g, `from '${pathToFileURL(require.resolve('vue')).href}'`);
+  compiled = compiled.replace("import MdFadeText from './MdFadeText.vue';", MD_FADE_TEXT_STUB);
   for (const [from, to] of replacements) compiled = compiled.replaceAll(from, to);
   compiled = compiled.replaceAll("'../composables/useI18n.ts'", `'${new URL('../src/composables/useI18n.ts', import.meta.url).href}'`);
   const { code } = await transform(compiled, { loader: 'ts', format: 'esm', target: 'esnext' });

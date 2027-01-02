@@ -88,7 +88,7 @@
       aria-hidden="true"
     >
       <Transition name="reader-title-swap" mode="out-in">
-        <span :key="runningHeaderTitle" class="reader-running-header-title">{{ runningHeaderTitle }}</span>
+        <MdFadeText :key="runningHeaderTitle" class="reader-running-header-title">{{ runningHeaderTitle }}</MdFadeText>
       </Transition>
     </header>
 
@@ -142,6 +142,7 @@ import ReaderFooter from './ReaderFooter.vue';
 import TtsContextMenu from './TtsContextMenu.vue';
 import TtsHoverPreviewOverlay from './TtsHoverPreviewOverlay.vue';
 import type { Book, ReaderPage } from '../types.ts';
+import MdFadeText from './MdFadeText.vue';
 
 interface SlotVM {
   mode: 'single' | 'double';

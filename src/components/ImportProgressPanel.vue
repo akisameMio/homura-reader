@@ -42,7 +42,7 @@
               <MdIcon :name="retryItemIcon(item.status)" />
             </span>
             <span class="md-mobile-sheet-copy">
-              <b class="import-retry-name">{{ item.name }}</b>
+              <MdFadeText tag="b" class="import-retry-name">{{ item.name }}</MdFadeText>
               <small>{{ retryItemDetail(item) }}</small>
             </span>
             <span v-if="item.status === 'running'" class="import-phase-pill">{{ shownPhaseLabel }}</span>
@@ -54,7 +54,7 @@
         <div class="md-mobile-sheet-card" :class="{ 'is-retry-feedback': retryFeedback }">
           <div v-for="(failure, index) in display.failures" :key="`${failure.name}-${index}`" class="md-mobile-sheet-row">
             <span class="md-mobile-sheet-icon is-danger"><MdIcon name="warning" /></span>
-            <span class="md-mobile-sheet-copy"><b class="import-failure-name">{{ failure.name }}</b><small>{{ t(failure.reason) }}</small></span>
+            <span class="md-mobile-sheet-copy"><MdFadeText tag="b" :lines="2" class="import-failure-name">{{ failure.name }}</MdFadeText><small>{{ t(failure.reason) }}</small></span>
           </div>
         </div>
       </div>
@@ -65,7 +65,7 @@
           <div class="md-mobile-sheet-row">
             <span class="md-mobile-sheet-icon is-accent"><MdIcon name="upload_file" /></span>
             <span class="md-mobile-sheet-copy">
-              <b class="import-current-name">{{ formattedCurrentName || t('准备下一本…') }}</b>
+              <MdFadeText tag="b" class="import-current-name">{{ formattedCurrentName || t('准备下一本') }}</MdFadeText>
               <small>{{ t('当前文件') }}</small>
             </span>
             <span class="import-phase-pill">{{ shownPhaseLabel }}</span>
@@ -104,6 +104,7 @@ import {
 import { prefersReducedMotion } from '../services/spring.ts';
 import MdIcon from './MdIcon.vue';
 import { useI18n } from '../composables/useI18n.ts';
+import MdFadeText from './MdFadeText.vue';
 
 export interface ImportProgressSource {
   status: string;
@@ -345,7 +346,7 @@ watch(
       shownPhase.value = phase;
       return;
     }
-    // 冲刺收尾期间保留最后一条文件名，避免切到“准备下一本…”。
+    // 冲刺收尾期间保留最后一条文件名，避免切到“准备下一本”。
     if (completing.value && !name) return;
     const elapsed = performance.now() - lastCurrentPaintAt;
     const apply = () => {
@@ -748,16 +749,9 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial, displayStatus });
 
 .import-current-name {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .import-failure-name {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
   overflow-wrap: anywhere;
 }
 
@@ -800,9 +794,6 @@ defineExpose({ primaryAction, runPrimaryAction, focusInitial, displayStatus });
 
 .import-retry-name {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: no-preference) {

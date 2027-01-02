@@ -56,12 +56,15 @@
             type="button"
             class="md-filled-button gdrive-oneclick-btn"
             :class="{ 'is-loading-action': busy }"
+            :aria-busy="busy"
             :disabled="busy"
             @click="connectBuiltin"
           >
             <MdStableLabel
               :label="oneClickLabel"
-              :candidates="[t('一键连接'), t('正在连接…'), t('登录 Google'), t('等待授权…')]"
+              :candidates="[t('一键连接'), t('登录 Google')]"
+              :loading="busy"
+              :loading-candidates="[t('连接中'), t('登录 Google'), t('授权中')]"
             />
           </button>
         </div>
@@ -119,8 +122,8 @@
           @click="startLogin"
         >
           <MdStableLabel
-            :label="t(gdrive.oauthPending ? '等待授权…' : '重新授权以启用同步')"
-            :candidates="[t('等待授权…'), t('重新授权以启用同步')]"
+            :label="t(gdrive.oauthPending ? '授权中' : '重新授权以启用同步')"
+            :candidates="[t('授权中'), t('重新授权以启用同步')]"
           />
         </button>
       </div>
@@ -144,12 +147,15 @@
           type="button"
           class="md-filled-button"
           :class="{ 'is-loading-action': syncBusy }"
+          :aria-busy="syncBusy"
           :disabled="busy || syncBusy || gdrive.tokenInvalid || gdrive.needsAppdataReauth"
           @click="synchronizeMetadata"
         >
           <MdStableLabel
-            :label="syncBusy ? t('正在同步…') : t('立即同步')"
-            :candidates="[t('正在同步…'), t('立即同步')]"
+            :label="syncBusy ? t('同步中') : t('立即同步')"
+            :candidates="[t('立即同步')]"
+            :loading="syncBusy"
+            :loading-candidates="[t('同步中')]"
           />
         </button>
       </div>
@@ -159,21 +165,11 @@
       <div class="connection-card gdrive-library-row">
         <div class="connection-copy">
           <strong>{{ t('书架已同步 {0} 本云端作品', { 0: gdriveShelfCount }) }}</strong>
-          <span v-if="gdrive.remoteSyncStatus === 'syncing'">{{ t('正在扫描 Google Drive…') }}</span>
+          <span v-if="gdrive.remoteSyncStatus === 'syncing'">{{ t('正在扫描 Google Drive') }}</span>
           <span v-else-if="gdrive.tokenInvalid">{{ t('授权已失效，请重新登录') }}</span>
           <span v-else>{{ t('书籍根目录：{0}', { 0: rootFolderDisplay }) }}</span>
         </div>
         <div class="remote-card-actions">
-          <button
-            v-if="isServiceAccount && gdriveShelfCount === 0 && gdrive.accountEmail"
-            type="button"
-            class="md-text-button gdrive-inline-copy-btn"
-            :disabled="busy"
-            @click="copyServiceAccountEmail"
-          >
-            <MdIcon name="content_copy" :size="15" />
-            <span>{{ t('复制邮箱') }}</span>
-          </button>
           <button
             v-if="shelf.hiddenGDriveCount > 0"
             type="button"
@@ -181,7 +177,7 @@
             :disabled="busy || remoteBusy || gdrive.tokenInvalid"
             @click="restoreHidden"
           >
-            {{ t('恢复已隐藏 ({0})', { 0: shelf.hiddenGDriveCount }) }}
+            {{ t('恢复已隐藏') }}
           </button>
           <button
             type="button"
@@ -195,12 +191,15 @@
             type="button"
             class="md-tonal-button"
             :class="{ 'is-loading-action': remoteBusy }"
+            :aria-busy="remoteBusy"
             :disabled="busy || remoteBusy || gdrive.tokenInvalid"
             @click="refreshLibrary"
           >
             <MdStableLabel
-              :label="t(remoteBusy ? '正在刷新…' : '刷新远程书目')"
-              :candidates="[t('正在刷新…'), t('刷新远程书目')]"
+              :label="t(remoteBusy ? '刷新中' : '刷新远程书目')"
+              :candidates="[t('刷新远程书目')]"
+              :loading="remoteBusy"
+              :loading-candidates="[t('刷新中')]"
             />
           </button>
         </div>
@@ -234,7 +233,7 @@
             >
               <MdStableLabel
                 :label="oneClickLabel"
-                :candidates="[t('一键连接'), t('正在连接…'), t('登录 Google'), t('等待授权…')]"
+                :candidates="[t('一键连接'), t('连接中'), t('登录 Google'), t('授权中')]"
               />
             </button>
           </div>
@@ -272,8 +271,8 @@
                   <span v-else class="gdrive-avatar-fallback" aria-hidden="true">{{ accountInitial }}</span>
                   <div class="gdrive-auth-copy">
                     <b>{{ gdrive.tokenInvalid ? t('授权已失效') : accountPrimaryName }}</b>
-                    <span v-if="gdrive.tokenInvalid && (gdrive.accountName || gdrive.accountEmail)" class="gdrive-acct-email">{{ gdrive.accountName || gdrive.accountEmail }}</span>
-                    <span v-else-if="accountSecondaryEmail" class="gdrive-acct-email">{{ accountSecondaryEmail }}</span>
+                    <MdFadeText v-if="gdrive.tokenInvalid && (gdrive.accountName || gdrive.accountEmail)" class="gdrive-acct-email">{{ gdrive.accountName || gdrive.accountEmail }}</MdFadeText>
+                    <MdFadeText v-else-if="accountSecondaryEmail" class="gdrive-acct-email">{{ accountSecondaryEmail }}</MdFadeText>
                   </div>
                 </div>
                 <div class="gdrive-auth-actions">
@@ -292,8 +291,8 @@
                     @click="startLogin"
                   >
                     <MdStableLabel
-                      :label="t(gdrive.oauthPending ? '等待授权…' : gdrive.tokenInvalid ? '重新授权' : '更换账号')"
-                      :candidates="[t('等待授权…'), t('重新授权'), t('更换账号')]"
+                      :label="t(gdrive.oauthPending ? '授权中' : gdrive.tokenInvalid ? '重新授权' : '更换账号')"
+                      :candidates="[t('授权中'), t('重新授权'), t('更换账号')]"
                     />
                   </button>
                 </div>
@@ -368,8 +367,8 @@
                   >
                     <MdIcon name="open_in_new" :size="15" />
                     <MdStableLabel
-                      :label="t(openingGuide ? '正在打开向导…' : '在浏览器打开图文向导')"
-                      :candidates="[t('正在打开向导…'), t('在浏览器打开图文向导')]"
+                      :label="t(openingGuide ? '打开向导中' : '在浏览器打开图文向导')"
+                      :candidates="[t('打开向导中'), t('在浏览器打开图文向导')]"
                     />
                   </button>
                 </div>
@@ -434,7 +433,7 @@
                 v-model="pastedJson"
                 class="gdrive-paste-input"
                 rows="5"
-                :placeholder="t('粘贴服务账号 JSON 或 client_secret.json 内容…')"
+                :placeholder="t('粘贴服务账号 JSON 或 client_secret.json 内容')"
                 :aria-label="t('粘贴 JSON')"
                 autocapitalize="off"
                 autocomplete="off"
@@ -522,8 +521,8 @@
                     @click="startLogin"
                   >
                     <MdStableLabel
-                      :label="t(gdrive.oauthPending ? '等待授权…' : '登录 Google 授权')"
-                      :candidates="[t('等待授权…'), t('登录 Google 授权')]"
+                      :label="t(gdrive.oauthPending ? '授权中' : '登录 Google 授权')"
+                      :candidates="[t('授权中'), t('登录 Google 授权')]"
                     />
                   </button>
                 </div>
@@ -607,6 +606,7 @@ import MdTooltip from './MdTooltip.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import RemoteBrowser from './RemoteBrowser.vue';
 import SheetFieldRow from './SheetFieldRow.vue';
+import MdFadeText from './MdFadeText.vue';
 
 const DRIVE_API_URL = 'https://console.cloud.google.com/apis/library/drive.googleapis.com';
 const OAUTH_AUDIENCE_URL = 'https://console.cloud.google.com/auth/audience';
@@ -655,12 +655,12 @@ const syncStatusLabel = computed(() => {
   if (syncBusy.value) {
     const progress = gdrive.syncPhase;
     switch (progress?.phase) {
-      case 'checking': return t('正在检查本机作品 {0}/{1}…', { 0: progress.checked, 1: progress.total });
-      case 'reading': return t('正在读取远端同步文档…');
-      case 'applying': return t('正在应用同步记录…');
-      case 'uploading': return t('正在上传同步文档…');
-      case 'refreshing': return t('正在刷新本机书架…');
-      default: return t('正在同步…');
+      case 'checking': return t('正在检查本机作品 {0}/{1}', { 0: progress.checked, 1: progress.total });
+      case 'reading': return t('正在读取远端同步文档');
+      case 'applying': return t('正在应用同步记录');
+      case 'uploading': return t('正在上传同步文档');
+      case 'refreshing': return t('正在刷新本机书架');
+      default: return t('正在同步');
     }
   }
   if (gdrive.syncError) return t('同步需要处理');
@@ -714,16 +714,16 @@ const accountLabel = computed(() => {
 });
 const oneClickLabel = computed(() => {
   if (gdrive.builtinMode === 'oauth') {
-    return t(gdrive.oauthPending ? '等待授权…' : '登录 Google');
+    return t(gdrive.oauthPending ? '授权中' : '登录 Google');
   }
-  return t(saving.value ? '正在连接…' : '一键连接');
+  return t(saving.value ? '连接中' : '一键连接');
 });
 const defaultRootLabel = computed(() => (isServiceAccount.value ? '已共享目录' : '我的云端硬盘'));
 const rootFolderDisplay = computed(() => (
   !gdrive.rootFolderId ? t(defaultRootLabel.value) : (gdrive.rootFolderName || gdrive.rootFolderId)
 ));
 const statusText = computed(() => {
-  if (gdrive.connectionState === 'checking') return t('正在检测…');
+  if (gdrive.connectionState === 'checking') return t('正在检测');
   if (gdrive.tokenInvalid) return t('授权已失效');
   if (gdrive.connectionState === 'connected') return t('已连接');
   if (gdrive.connectionState === 'error') return t('连接失败');
@@ -1159,8 +1159,33 @@ async function disconnect() {
 .sync-switch-copy { display: grid; gap: 4px; }
 .sync-switch-copy b { font-size: var(--settings-detail-row-title-size, 14px); font-weight: 500; }
 .remote-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
-.gdrive-inline-copy-btn { display: inline-flex; align-items: center; gap: 5px; }
 .remote-library-card { overflow: hidden; }
+/* 窄屏下「远程书籍」卡片改为上下结构：文案占满整行，按钮区落到下方避免挤压标题；
+   按钮收紧横向内边距与列间距，让「恢复已隐藏」「浏览目录」「刷新远程书目」尽量同排放下；
+   文字按钮用负外边距抵消自身内边距使文字对齐文案左边缘（胶囊底色仍留在卡片内边距内），
+   主按钮「刷新远程书目」靠右，确实放不下时才自然换行 */
+@media (max-width: 899px) {
+  .remote-library-card .connection-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .remote-library-card .remote-card-actions {
+    width: 100%;
+    flex-shrink: 1;
+    justify-content: flex-start;
+    column-gap: 12px;
+    row-gap: 8px;
+  }
+  .remote-library-card .remote-card-actions > .md-text-button {
+    padding-inline: 8px;
+    margin-inline-start: -8px;
+  }
+  .remote-library-card .remote-card-actions .md-tonal-button {
+    margin-inline-start: auto;
+    padding-inline: 8px;
+  }
+}
 .gdrive-form .sync-group { margin-bottom: 0; }
 .gdrive-guide-card {
   display: grid;
@@ -1346,9 +1371,7 @@ async function disconnect() {
   font-weight: 700;
 }
 .gdrive-acct-email {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
 }
 .gdrive-quota-section {
   display: grid;

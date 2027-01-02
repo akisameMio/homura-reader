@@ -11,12 +11,12 @@
         <slot name="leading" />
       </div>
       <div class="md-list-item-content">
-        <div class="md-list-item-title">
+        <MdFadeText tag="div" class="md-list-item-title">
           <slot>{{ title }}</slot>
-        </div>
-        <div v-if="subtitle || $slots.subtitle" class="md-list-item-subtitle">
+        </MdFadeText>
+        <MdFadeText v-if="subtitle || $slots.subtitle" tag="div" class="md-list-item-subtitle">
           <slot name="subtitle">{{ subtitle }}</slot>
-        </div>
+        </MdFadeText>
       </div>
       <div v-if="$slots.trailing" class="md-list-item-trailing">
         <slot name="trailing" />
@@ -26,6 +26,7 @@
 </template>
 
 <script setup lang="ts">
+import MdFadeText from './MdFadeText.vue';
 const props = withDefaults(defineProps<{
   title?: string;
   subtitle?: string;
@@ -101,9 +102,6 @@ function onClick(event: MouseEvent) {
 
 .md-list-item-title {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 13px;
   font-weight: 500;
   line-height: 1.4;
@@ -112,9 +110,6 @@ function onClick(event: MouseEvent) {
 
 .md-list-item-subtitle {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 12px;
   line-height: 1.35;
   color: var(--md-on-surface-variant);

@@ -5,14 +5,14 @@
       <div ref="coverEl" class="md-shelf-cover" :class="{ 'is-selected': selected }">
         <img v-if="coverUrl" :src="coverUrl" class="md-shelf-cover-image" alt="" loading="lazy" decoding="async" draggable="false" />
         <div v-else class="md-shelf-cover-fallback" aria-hidden="true">
-          <span v-if="leadBook" class="md-shelf-cover-title line-clamp-3" :style="leadCoverFontStyle">{{ leadBook.title }}</span>
+          <MdFadeText v-if="leadBook" :lines="3" class="md-shelf-cover-title" :style="leadCoverFontStyle">{{ leadBook.title }}</MdFadeText>
           <MdIcon v-else name="collections_bookmark" :size="36" />
         </div>
         <span v-if="!selecting" class="md-collection-badges" aria-hidden="true">
-          <span class="md-collection-badge"><span class="md-collection-badge-label">{{ t('{0} 册', { 0: books.length }) }}</span></span>
+          <span class="md-collection-badge"><MdFadeText class="md-collection-badge-label">{{ t('{0} 册', { 0: books.length }) }}</MdFadeText></span>
           <span class="md-collection-badge">
             <MdIcon name="collections_bookmark" :size="14" />
-            <span class="md-collection-badge-label">{{ t('系列') }}</span>
+            <MdFadeText class="md-collection-badge-label">{{ t('系列') }}</MdFadeText>
           </span>
         </span>
         <Transition name="md-select-badge">
@@ -23,7 +23,7 @@
         <span v-if="highlighted" class="md-collection-drop">{{ t('松开移入合集') }}</span>
       </div>
     </div>
-    <h4 class="md-shelf-caption line-clamp-2">{{ collection.title }}</h4>
+    <MdFadeText tag="h4" :lines="2" class="md-shelf-caption">{{ collection.title }}</MdFadeText>
   </article>
 </template>
 
@@ -39,6 +39,7 @@ import { useShelfStore } from '../stores/shelf.ts';
 import MdIcon from './MdIcon.vue';
 import type { Book, Collection } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const { t } = useI18n();
 

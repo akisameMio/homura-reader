@@ -36,7 +36,7 @@
         <slot name="option-leading" :option="option" :index="index">
           <span v-if="option.icon" class="md-segmented-icon"><MdIcon :name="option.icon" :size="iconSize" /></span>
         </slot>
-        <span v-if="!iconOnly" class="md-segmented-label">{{ labels[index] }}</span>
+        <MdFadeText v-if="!iconOnly" class="md-segmented-label">{{ labels[index] }}</MdFadeText>
       </button>
     </div>
     <div v-if="options.length" ref="selectionLayer" class="md-segmented-selection" aria-hidden="true">
@@ -51,7 +51,7 @@
           <slot name="option-leading" :option="option" :index="index">
             <span v-if="option.icon" class="md-segmented-icon"><MdIcon :name="option.icon" :size="iconSize" /></span>
           </slot>
-          <span v-if="!iconOnly" class="md-segmented-label">{{ labels[index] }}</span>
+          <MdFadeText v-if="!iconOnly" class="md-segmented-label">{{ labels[index] }}</MdFadeText>
         </span>
       </div>
     </div>
@@ -61,6 +61,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from 'vue';
 import MdIcon from './MdIcon.vue';
+import MdFadeText from './MdFadeText.vue';
 import { useI18n } from '../composables/useI18n.ts';
 import { axesSettled, makeAxis, runSpring, snapAxes } from '../services/spring.ts';
 
@@ -455,8 +456,6 @@ button.md-segmented-option:disabled {
 
 .md-segmented-label {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 @media (hover: hover) and (pointer: fine) {

@@ -99,10 +99,10 @@
           <button ref="fontEntry" type="button" class="reader-settings-font-row" @click="openFontSettings">
             <span class="reader-settings-font-label">{{ t('字体') }}</span>
             <span class="reader-settings-font-value">
-              <span class="reader-settings-font-name">{{ fontDisplayName }}</span>
+              <MdFadeText class="reader-settings-font-name">{{ fontDisplayName }}</MdFadeText>
               <template v-if="latinFontDisplayName">
                 <span aria-hidden="true">·</span>
-                <span class="reader-settings-font-name">{{ latinFontDisplayName }}</span>
+                <MdFadeText class="reader-settings-font-name">{{ latinFontDisplayName }}</MdFadeText>
               </template>
               <MdIcon name="chevron_right" :size="18" />
             </span>
@@ -269,6 +269,7 @@ import { extractBookmarkExcerpt } from '../services/bookmarks.ts';
 import { hasEpubShadowContent } from '../services/epubColumns.ts';
 import type { ImageEnhanceMode } from '../services/anime4kShaders.ts';
 import { IMAGE_ENHANCE_ENABLED, probeImageEnhanceSupport } from '../services/imageUpscaler.ts';
+import MdFadeText from './MdFadeText.vue';
 
 type SettingsDrawerPage = 'settings' | 'font';
 type FontTab = 'cjk' | 'latin';
@@ -681,7 +682,7 @@ html[data-surface-material="frosted"] .reader-font-range {
   color: var(--md-on-surface-variant);
   font-size: 12px;
 }
-.reader-settings-font-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reader-settings-font-name { min-width: 0; }
 .reader-settings-font-value > [aria-hidden="true"] { flex: none; }
 .reader-settings-selects :deep(.settings-select-row) { min-height: 48px; padding: 10px 16px; gap: 8px; }
 .reader-settings-selects :deep(.settings-select-label) { font-size: 13px; }

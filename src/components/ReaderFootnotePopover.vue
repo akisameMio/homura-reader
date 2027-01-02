@@ -40,9 +40,9 @@
           v-html="displayPreview.html"
         ></div>
         <div class="reader-footnote-footer">
-          <span class="reader-footnote-label">
+          <MdFadeText class="reader-footnote-label">
             {{ displayPreview.label ? t('注 {0}', { 0: displayPreview.label }) : t('注释') }}
-          </span>
+          </MdFadeText>
           <button
             type="button"
             class="reader-footnote-jump"
@@ -75,6 +75,7 @@ import { resolveFontStack } from '../services/readerLayout.ts';
 import { openReadingUrl } from '../services/external.ts';
 import { computeFootnotePopoverPosition, type ReaderFootnotePreview } from '../services/epubFootnotes.ts';
 import MdIcon from './MdIcon.vue';
+import MdFadeText from './MdFadeText.vue';
 
 const reader = useReaderStore();
 const ui = useUiStore();
@@ -302,9 +303,6 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
   line-height: 1.2;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .reader-footnote-jump {

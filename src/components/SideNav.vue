@@ -44,7 +44,7 @@
         <MdIcon :name="item.icon" :filled="active === item.key" />
         <template #label>
           <span class="sidenav-label-clip" aria-hidden="true">
-            <span class="sidenav-label">{{ t(item.label) }}</span>
+            <MdFadeText class="sidenav-label">{{ t(item.label) }}</MdFadeText>
           </span>
         </template>
       </MdIconButton>
@@ -65,7 +65,7 @@
       <MdIcon :name="collapsed ? 'menu' : 'menu_open'" />
       <template #label>
         <span class="sidenav-label-clip" aria-hidden="true">
-          <span class="sidenav-label">{{ t('折叠侧栏') }}</span>
+          <MdFadeText class="sidenav-label">{{ t('折叠侧栏') }}</MdFadeText>
         </span>
       </template>
     </MdIconButton>
@@ -169,6 +169,7 @@ import { useThemeStore } from '../stores/theme.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import { useI18n } from '../composables/useI18n.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const { t } = useI18n();
 
@@ -880,8 +881,6 @@ onBeforeUnmount(() => {
 
   .sidenav-label-clip .sidenav-label {
     display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   .sidenav-label.sidenav-wordmark {

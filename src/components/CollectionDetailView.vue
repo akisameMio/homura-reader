@@ -43,21 +43,22 @@
                 <nav v-if="breadcrumbs.length > 1" class="collection-detail-breadcrumbs" :aria-label="t('合集')">
                   <template v-for="(crumb, index) in breadcrumbs" :key="crumb.id">
                     <MdIcon name="chevron_right" :size="16" class="collection-detail-crumb-sep" />
-                    <button
+                    <MdFadeText
                       v-if="index < breadcrumbs.length - 1"
+                      tag="button"
                       type="button"
                       class="collection-detail-crumb-link"
                       @click="navigateToCollection(crumb.id)"
-                    >{{ crumb.title }}</button>
-                    <span v-else class="collection-detail-crumb-current">{{ crumb.title }}</span>
+                    >{{ crumb.title }}</MdFadeText>
+                    <MdFadeText v-else class="collection-detail-crumb-current">{{ crumb.title }}</MdFadeText>
                   </template>
                 </nav>
-                <span
+                <MdFadeText
                   v-else
                   class="collection-detail-compact-title"
                   :class="{ 'is-visible': showCompactTitle }"
                   aria-hidden="true"
-                >{{ collection.title }}</span>
+                >{{ collection.title }}</MdFadeText>
               </div>
 
             </header>
@@ -88,7 +89,7 @@
                   <img v-if="leadCoverUrl" :src="leadCoverUrl" alt="" draggable="false" />
                   <div v-else class="collection-detail-cover-fallback" aria-hidden="true">
                     <MdIcon name="collections_bookmark" :size="44" />
-                    <span v-if="leadBook" :style="leadCoverFontStyle">{{ leadBook.title }}</span>
+                    <MdFadeText v-if="leadBook" :lines="3" :style="leadCoverFontStyle">{{ leadBook.title }}</MdFadeText>
                   </div>
                 </div>
               </div>
@@ -121,7 +122,10 @@
                       <MdIcon name="play_arrow" :filled="true" :size="20" />
                       <MdStableLabel :label="t(hasAnyReadingProgress ? '继续阅读' : '从第一卷开始')" :candidates="[t('继续阅读'), t('从第一卷开始')]" />
                     </span>
-                    <span v-if="resumeHint" class="collection-detail-position">{{ resumeHint }}</span>
+                    <span v-if="resumeTitle || resumePercent" class="collection-detail-position">
+                      <MdFadeText v-if="resumeTitle" class="collection-detail-position-title">{{ resumeTitle }}</MdFadeText>
+                      <span v-if="resumePercent" class="collection-detail-position-percent"><template v-if="resumeTitle"> · </template>{{ resumePercent }}</span>
+                    </span>
                   </button>
 
                   <div class="collection-detail-secondary-group">
@@ -132,7 +136,7 @@
                       @click="importIntoCollection"
                     >
                       <MdIcon name="upload_file" :size="18" />
-                      <span>{{ t('导入到此合集') }}</span>
+                      <MdFadeText>{{ t('导入到此合集') }}</MdFadeText>
                     </button>
 
                     <button
@@ -244,21 +248,21 @@
               <dl class="collection-detail-metrics">
                 <div class="collection-detail-metric-chip is-secondary">
                   <div class="collection-detail-metric-top">
-                    <dt>{{ t('已读完') }}</dt>
+                    <MdFadeText tag="dt">{{ t('已读完') }}</MdFadeText>
                     <M3Shape name="cookie-7" icon="check_circle" :icon-size="16" tone="inherit" class="collection-detail-metric-badge" />
                   </div>
                   <dd>{{ t('{0} / {1} 册', { 0: finishedBookCount, 1: branchBooks.length }) }}</dd>
                 </div>
                 <div class="collection-detail-metric-chip is-tertiary">
                   <div class="collection-detail-metric-top">
-                    <dt>{{ t('累计时长') }}</dt>
+                    <MdFadeText tag="dt">{{ t('累计时长') }}</MdFadeText>
                     <M3Shape name="sunny" icon="history" :icon-size="16" tone="inherit" class="collection-detail-metric-badge" />
                   </div>
                   <dd>{{ totalReadingDuration }}</dd>
                 </div>
                 <div class="collection-detail-metric-chip is-primary">
                   <div class="collection-detail-metric-top">
-                    <dt>{{ t('上次阅读') }}</dt>
+                    <MdFadeText tag="dt">{{ t('上次阅读') }}</MdFadeText>
                     <M3Shape name="cookie-4" icon="auto_stories" :icon-size="16" tone="inherit" class="collection-detail-metric-badge" />
                   </div>
                   <dd>{{ lastReadLabel || t('尚未开始') }}</dd>
@@ -384,8 +388,8 @@
                           autocomplete="off"
                           autocapitalize="off"
                           spellcheck="false"
-                          :aria-label="t('搜索本合集…')"
-                          :placeholder="t('搜索本合集…')"
+                          :aria-label="t('搜索本合集')"
+                          :placeholder="t('搜索本合集')"
                           class="collection-detail-search-input"
                         />
                         <MdTooltip v-if="draftQuery || query" :label="t('清空搜索')" :disabled="pillMorphing">
@@ -532,8 +536,8 @@
                         </span>
                         <span class="collection-detail-list-main" :class="{ 'has-layouts': bookRowLayoutChips(item).length > 0 }">
                           <span class="collection-detail-list-copy">
-                            <strong class="collection-detail-list-title">{{ item.title }}</strong>
-                            <span class="collection-detail-list-meta">{{ bookRowMeta(item) }}</span>
+                            <MdFadeText tag="strong" :lines="2" class="collection-detail-list-title">{{ item.title }}</MdFadeText>
+                            <MdFadeText class="collection-detail-list-meta">{{ bookRowMeta(item) }}</MdFadeText>
                             <span v-if="bookRowPercent(item) !== null" class="collection-detail-list-progress" aria-hidden="true">
                               <span :style="{ width: `${bookRowPercent(item)}%` }"></span>
                             </span>
@@ -589,7 +593,7 @@
             >
               <MdIcon name="close" :size="18" />
               <span class="sr-only" role="status">{{ t(selectionCountMessage, { 0: selectionCount }) }}</span>
-              <span class="collection-detail-batch-count" aria-hidden="true">{{ t(selectionCountMessage, { 0: selectionCount }) }}</span>
+              <MdFadeText class="collection-detail-batch-count" aria-hidden="true">{{ t(selectionCountMessage, { 0: selectionCount }) }}</MdFadeText>
             </button>
 
             <div
@@ -750,6 +754,7 @@ import MdStableLabel from './MdStableLabel.vue';
 import MdIconButton from './MdIconButton.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import MdTooltip from './MdTooltip.vue';
+import MdFadeText from './MdFadeText.vue';
 
 const props = defineProps({
   blocked: Boolean,
@@ -1096,14 +1101,18 @@ const lastReadLabel = computed(() => {
 const hasAnyReadingProgress = computed(() => !!latestReadBook.value);
 const resumeTargetBook = computed(() => latestReadBook.value ?? branchBooks.value[0] ?? null);
 
-const resumeHint = computed(() => {
+const resumePercent = computed(() => {
   const target = resumeTargetBook.value;
   if (!target) return '';
   const info = shelf.progressInfoFor(target.id);
+  return info && typeof info.percent === 'number' && info.percent > 0 ? `${info.percent}%` : '';
+});
+
+const resumeTitle = computed(() => {
+  const target = resumeTargetBook.value;
+  if (!target) return '';
   const rawTitle = target.title ?? '';
-  const title = rawTitle.length > 16 ? `${rawTitle.slice(0, 15)}…` : rawTitle;
-  if (info && typeof info.percent === 'number' && info.percent > 0) return title ? `${title} · ${info.percent}%` : `${info.percent}%`;
-  return branchBooks.value.length > 1 ? title : '';
+  return resumePercent.value || branchBooks.value.length > 1 ? rawTitle : '';
 });
 
 // 排序下拉菜单
@@ -2331,9 +2340,6 @@ html[data-android-webview] .collection-detail-header-bar::before {
 .collection-detail-compact-title {
   min-width: 0;
   margin-inline-start: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 14px;
   font-weight: 600;
   color: var(--md-on-surface);
@@ -2367,9 +2373,6 @@ html[data-android-webview] .collection-detail-header-bar::before {
 .collection-detail-crumb-link,
 .collection-detail-crumb-current {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .collection-detail-crumb-link {
@@ -2727,11 +2730,8 @@ html[data-platform="android"] .collection-detail-cover {
   padding: 16px;
   text-align: center;
 }
-.collection-detail-cover-fallback span {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
+.collection-detail-cover-fallback > span {
+  max-width: 100%;
   font-size: 13px;
   font-weight: 650;
   line-height: 1.48;
@@ -2851,14 +2851,25 @@ html[data-platform="android"] .collection-detail-cover {
 }
 
 .collection-detail-position {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
   padding-inline-start: 10px;
   border-inline-start: 1px solid color-mix(in oklab, var(--md-on-primary) 34%, transparent);
   font-size: 12.5px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   opacity: 0.92;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.collection-detail-position-title {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.collection-detail-position-percent {
+  flex: none;
+  white-space: nowrap;
 }
 
 .collection-detail-icon-btn,
@@ -2891,9 +2902,8 @@ html[data-platform="android"] .collection-detail-cover {
   overflow: hidden;
 }
 
-.collection-detail-tonal-btn span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.collection-detail-tonal-btn > span {
+  min-width: 0;
 }
 
 .collection-detail-tonal-btn.is-active,
@@ -3082,8 +3092,6 @@ html[data-platform="android"] .collection-detail-cover {
   min-width: 5em;
   text-align: start;
   font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .collection-detail-batch-actions {
@@ -3293,9 +3301,6 @@ html[data-platform="android"] .collection-detail-cover {
   font-weight: 600;
   line-height: 1.25;
   opacity: 0.86;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .collection-detail-metric-badge {
@@ -3529,10 +3534,6 @@ html[data-platform="android"] .collection-detail-cover {
 }
 
 .collection-detail-list-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
   font-size: 14.5px;
   font-weight: 600;
   line-height: 1.35;
@@ -3543,9 +3544,6 @@ html[data-platform="android"] .collection-detail-cover {
 .collection-detail-list-meta {
   font-size: 12px;
   color: var(--md-on-surface-variant);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 

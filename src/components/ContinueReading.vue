@@ -23,7 +23,7 @@
             <span v-if="started">{{ lastReadLabel }}</span>
             <span v-else-if="totalPages">{{ totalPages }} {{ countUnit }}</span>
           </span>
-          <span class="book-title">{{ featured.book.title }}</span>
+          <MdFadeText :lines="2" class="book-title">{{ featured.book.title }}</MdFadeText>
         </div>
 
         <button
@@ -88,6 +88,7 @@ import MdStableLabel from './MdStableLabel.vue';
 import type { BookMetadata } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import { useVisibleBookCover } from '../composables/useVisibleBookCover.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const emit = defineEmits(['open', 'detail']);
 const { t, locale } = useI18n();
@@ -348,10 +349,6 @@ const progressWavePath = computed(() => {
 }
 
 .book-title {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
   font-size: clamp(17px, 3.8cqi, 21px);
   font-weight: 700;
   letter-spacing: -0.02em;

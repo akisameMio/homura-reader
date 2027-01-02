@@ -7,6 +7,8 @@ import { JSDOM } from 'jsdom';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { transform } from 'esbuild';
 
+const MD_FADE_TEXT_STUB = `const MdFadeText = { props: { tag: { default: 'span' }, lines: { default: 1 } }, template: '<component :is="tag" class="md-fade-text"><slot /></component>' };`;
+
 const { window } = new JSDOM('<div id="app"></div>', { url: 'http://localhost/' });
 Object.assign(globalThis, {
   window, document: window.document, Element: window.Element,
@@ -33,6 +35,7 @@ compiled = compiled.replace(/import .* from ['"]([^'"]+)['"];?/g, (line, specifi
   if (specifier.endsWith('/TtsContextMenu.vue')) return 'const TtsContextMenu = { render: () => null };';
   if (specifier.endsWith('/TtsHoverPreviewOverlay.vue')) return 'const TtsHoverPreviewOverlay = { render: () => null };';
   if (specifier.endsWith('/EpubScrollChapter.vue')) return 'const EpubScrollChapter = { render: () => null };';
+  if (specifier.endsWith('/MdFadeText.vue')) return MD_FADE_TEXT_STUB;
   if (specifier.startsWith('../')) return line.replace(specifier, new URL('../src/components/' + specifier, import.meta.url).href);
   return line;
 });

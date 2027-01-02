@@ -16,10 +16,10 @@
             :aria-label="t('重命名合集：{0}', { 0: title })"
             @click="$emit('rename')"
           >
-            <span class="min-w-0 truncate">{{ title }}</span>
+            <MdFadeText class="min-w-0">{{ title }}</MdFadeText>
             <MdIcon name="edit" :size="14" class="shrink-0 text-[var(--md-on-surface-variant)] opacity-50 group-hover:opacity-80 transition-opacity duration-200" />
           </button>
-          <h1 v-else :key="title" class="md-topbar-title library-title-text truncate">{{ title }}</h1>
+          <MdFadeText v-else :key="title" tag="h1" class="md-topbar-title library-title-text">{{ title }}</MdFadeText>
         </Transition>
       </div>
 
@@ -265,6 +265,7 @@ import { shelfCategoryFilters as categories, shelfFormatFilters, shelfSortOption
 import { makeAxis, prefersReducedMotion, runSpring, snapAxes } from '../services/spring.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
+import MdFadeText from './MdFadeText.vue';
 import MdTooltip from './MdTooltip.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import { useI18n } from '../composables/useI18n.ts';

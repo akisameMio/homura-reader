@@ -692,7 +692,7 @@ export const useGDriveStore = defineStore('gdrive', () => {
     syncError.value = '';
     syncErrorCode.value = '';
     lastSyncAttempt = Date.now();
-    if (isManual) toast.loading(t('正在同步…'), { id: 'gdrive-sync' });
+    if (isManual) toast.loading(t('正在同步'), { id: 'gdrive-sync' });
     try {
       const transport = createGDriveSyncTransport();
       const stats = await exclusive(() => target.sync(transport, phase => {
@@ -775,7 +775,7 @@ export const useGDriveStore = defineStore('gdrive', () => {
     activeScan = client;
     remoteSyncStatus.value = 'syncing';
     remoteSyncError.value = '';
-    if (isManual) toast.loading(t('正在扫描 Google Drive…'), { id: 'gdrive-remote-sync' });
+    if (isManual) toast.loading(t('正在扫描 Google Drive'), { id: 'gdrive-remote-sync' });
 
     try {
       const scan = await scanGDriveLibraryEntries(client, rootId);

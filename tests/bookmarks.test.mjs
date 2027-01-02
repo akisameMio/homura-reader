@@ -74,11 +74,10 @@ test('纯插图页或空正文页回退到 fallbackLabel，不会重复章节标
   assert.equal(mangaExcerpt, '第 12 页');
 });
 
-test('超长正文会被截断并附带省略号', () => {
+test('超长正文保留完整摘录内容', () => {
   const longText = `<p>${'猫猫在后宫配药。'.repeat(20)}</p>`;
   const excerpt = extractExcerptFromHtml(longText);
-  assert.equal(excerpt.endsWith('…'), true);
-  assert.equal(excerpt.length, 87);
+  assert.equal(excerpt, '猫猫在后宫配药。'.repeat(20));
 });
 
 test('摘录以替代字符处理越界数字实体', () => {

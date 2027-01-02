@@ -388,7 +388,7 @@ export const useSyncStore = defineStore('sync', () => {
     remoteSyncStatus.value = 'syncing';
     remoteSyncError.value = '';
     if (isManual) {
-      toast.loading(t('正在刷新远程书目…'), { id: 'webdav-remote-sync' });
+      toast.loading(t('正在刷新远程书目'), { id: 'webdav-remote-sync' });
     }
     let client: WebDavBooksClient | null = null;
     try {
@@ -589,7 +589,7 @@ export const useSyncStore = defineStore('sync', () => {
     error.value = '';
     lastAttempt = Date.now();
     if (isManual) {
-      toast.loading(t('正在同步…'), { id: 'webdav-sync' });
+      toast.loading(t('正在同步'), { id: 'webdav-sync' });
     }
     try {
       const client = new WebDavClient({ ...config.value, password: password.value });

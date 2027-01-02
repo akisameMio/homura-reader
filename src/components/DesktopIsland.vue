@@ -215,7 +215,7 @@
         aria-hidden="true"
       >
         <MdIcon v-if="heldAction?.icon" :name="heldAction.icon" />
-        <span>{{ heldAction?.label || '' }}</span>
+        <MdFadeText>{{ heldAction?.label || '' }}</MdFadeText>
       </span>
 
       <span
@@ -289,6 +289,7 @@ import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import ReaderDrawerHeader from './ReaderDrawerHeader.vue';
 import { useI18n } from '../composables/useI18n.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const { t } = useI18n();
 
@@ -1042,9 +1043,6 @@ onBeforeUnmount(() => {
 
 .island-action-face > span {
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .island-action-face :deep(.md3-icon) {

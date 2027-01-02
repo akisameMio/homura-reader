@@ -614,8 +614,7 @@
     }
     .md-collection-badge .md3-icon { flex: none; }
     .md-collection-badge-label {
-      overflow: hidden;
-      text-overflow: ellipsis;
+      min-width: 0;
     }
     .md-collection-drop {
       position: absolute;

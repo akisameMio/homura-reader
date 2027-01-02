@@ -20,7 +20,6 @@ export interface BookmarkExcerptOptions {
 }
 
 const BOOKMARKS_STORAGE_KEY = 'homura_bookmarks_v1';
-const EXCERPT_MAX_CHARS = 86;
 const SKIP_TEXT_ANCESTORS = 'style, script, svg, head, rt, rp, .reader-chapter';
 const HEADING_SELECTOR = 'h1, h2, h3, h4, h5, h6';
 
@@ -137,17 +136,11 @@ function stripLeadingChapterTitle(plain: string, chapterTitle: string): string {
   return plain;
 }
 
-function truncateExcerpt(text: string): string {
-  const clean = normalizeText(text);
-  if (!clean) return '';
-  return clean.length > EXCERPT_MAX_CHARS ? `${clean.slice(0, EXCERPT_MAX_CHARS)}…` : clean;
-}
-
 function slicePlainByRatio(plain: string, ratio: number): string {
   if (!plain) return '';
   const clamped = Number.isFinite(ratio) ? Math.min(0.95, Math.max(0, ratio)) : 0;
-  if (clamped <= 0.02 || plain.length <= EXCERPT_MAX_CHARS) {
-    return truncateExcerpt(plain);
+  if (clamped <= 0.02) {
+    return normalizeText(plain);
   }
   let start = Math.floor(plain.length * clamped);
   // 在偏移附近尽量对齐到下一句句首，避免从半个词中间截断
@@ -160,7 +153,7 @@ function slicePlainByRatio(plain: string, ratio: number): string {
     if (candidate < plain.length - 12) start = candidate;
   }
   const sliced = plain.slice(start).replace(/^[\s，,、。！？!?:：;；…—\-]+/, '').trim();
-  return truncateExcerpt(sliced || plain.slice(start));
+  return normalizeText(sliced || plain.slice(start));
 }
 
 function hasSkippedChapterClass(attrs: string): boolean {
@@ -332,7 +325,7 @@ export function extractExcerptFromHtml(
   if (options.ratio && options.ratio > 0) {
     return slicePlainByRatio(plain, options.ratio);
   }
-  return truncateExcerpt(plain);
+  return normalizeText(plain);
 }
 
 function rectIntersectsViewport(rect: DOMRect, vp: DOMRect): boolean {
@@ -417,23 +410,21 @@ export function extractVisibleEpubColumnExcerpt(
   const range = document.createRange();
   const walker = document.createTreeWalker(doc, NodeFilter.SHOW_TEXT);
   const parts: string[] = [];
-  let totalChars = 0;
 
   try {
     let node = walker.nextNode() as Text | null;
-    while (node && totalChars < EXCERPT_MAX_CHARS + 16) {
+    while (node) {
       const parent = node.parentElement;
       if (parent && !parent.closest(SKIP_TEXT_ANCESTORS)) {
         const piece = extractVisibleTextSlice(node, range, vp);
         const cleanPiece = normalizeText(piece);
         if (cleanPiece) {
-          const isRepeatedHeading = totalChars === 0
+          const isRepeatedHeading = parts.length === 0
             && normalizedTitle
             && Boolean(parent.closest(HEADING_SELECTOR))
             && cleanPiece === normalizedTitle;
           if (!isRepeatedHeading) {
             parts.push(cleanPiece);
-            totalChars += cleanPiece.length + 1;
           }
         }
       }
@@ -445,7 +436,7 @@ export function extractVisibleEpubColumnExcerpt(
 
   const combined = normalizeText(parts.join(' '));
   if (!combined) return '';
-  return truncateExcerpt(stripLeadingChapterTitle(combined, chapterTitle));
+  return normalizeText(stripLeadingChapterTitle(combined, chapterTitle));
 }
 
 export function extractBookmarkExcerpt(

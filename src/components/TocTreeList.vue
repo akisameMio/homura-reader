@@ -105,7 +105,8 @@
             @click="onNodeClick(row)"
           >
             <span v-if="row.indexLabel" class="toc-node-index" aria-hidden="true">{{ row.indexLabel }}</span>
-            <span class="toc-node-label">{{ row.title }}</span>
+            <MdFadeText v-if="virtualized" class="toc-node-label">{{ row.title }}</MdFadeText>
+            <span v-else class="toc-node-label">{{ row.title }}</span>
             <MdIcon v-if="showTrailingArrow && !row.hasChildren" class="toc-node-arrow" name="chevron_right" :size="18" />
           </button>
 
@@ -124,6 +125,7 @@ import MdIcon from './MdIcon.vue';
 import type { TocVisibleRow } from '../services/tocTree.ts';
 import { prefersReducedMotion } from '../services/spring.ts';
 import { useI18n } from '../composables/useI18n.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const props = withDefaults(defineProps<{
   visibleRows: TocVisibleRow<T>[];
@@ -843,12 +845,6 @@ defineExpose({ el: rootEl });
 
 .toc-node-btn.is-active .toc-node-label {
   font-weight: 600;
-}
-
-.toc-tree-row.is-virtual-item .toc-node-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .toc-node-arrow {

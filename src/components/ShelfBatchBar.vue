@@ -1,10 +1,10 @@
 <template>
   <div class="shelf-batch-bar" role="group" :aria-label="t('书本批量操作')">
     <span class="sr-only" role="status">{{ t(countMessage, { 0: count }) }}</span>
-    <span class="batch-count" aria-hidden="true">{{ countParts[0] }}<span class="batch-count-window">
+    <MdFadeText class="batch-count" aria-hidden="true">{{ countParts[0] }}<span class="batch-count-window">
       <span ref="countText">{{ count }}</span>
       <span ref="previousText" class="batch-count-previous">{{ previousCount }}</span>
-    </span>{{ countParts[1] }}</span>
+    </span>{{ countParts[1] }}</MdFadeText>
     <MdTooltip
       v-for="action in actions"
       :key="action.event"
@@ -31,6 +31,7 @@ import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdTooltip from './MdTooltip.vue';
 import { useI18n } from '../composables/useI18n.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const { t } = useI18n();
 
@@ -119,9 +120,6 @@ const actions = computed(() => {
   color: var(--md-on-surface);
 }
 .batch-count {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   flex: 0 1 8em;
   min-width: 0;
   margin-inline-end: 8px;

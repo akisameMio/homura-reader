@@ -38,7 +38,7 @@
           <span class="reading-hero-pill is-mono">{{ readerDefaults.fontSize }} px</span>
           <span class="reading-hero-pill is-mono">{{ lineHeightRatio }}×</span>
           <span class="reading-hero-pill">{{ isVerticalPreview ? t('竖排') : marginLabel }}</span>
-          <span class="reading-hero-pill is-font">{{ fontSummary }}</span>
+          <MdFadeText class="reading-hero-pill is-font">{{ fontSummary }}</MdFadeText>
         </div>
       </div>
     </div>
@@ -77,10 +77,10 @@
               <b>{{ t('字体') }}</b>
             </span>
             <span class="settings-font-entry-value">
-              <span class="settings-font-entry-name">{{ fontDisplayName }}</span>
+              <MdFadeText class="settings-font-entry-name">{{ fontDisplayName }}</MdFadeText>
               <template v-if="latinFontDisplayName">
                 <span aria-hidden="true">·</span>
-                <span class="settings-font-entry-name">{{ latinFontDisplayName }}</span>
+                <MdFadeText class="settings-font-entry-name">{{ latinFontDisplayName }}</MdFadeText>
               </template>
               <MdIcon name="chevron_right" :size="18" />
             </span>
@@ -196,6 +196,7 @@
    消除窄抽屉组件硬拉全宽导致的扁平感，同时保持阅读页抽屉实现独立不变。
    ========================================================================== */
 
+import MdFadeText from './MdFadeText.vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useSettingsStore } from '../stores/settings.ts';
 import { TRANSITION_OPTIONS, useThemeStore } from '../stores/theme.ts';
@@ -566,9 +567,7 @@ function changeDefaultFont(delta: number) {
 }
 
 .reading-hero-pill.is-font {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
 }
 
 .settings-detail-group {
@@ -668,9 +667,6 @@ button.settings-list-row {
 
 .settings-font-entry-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .settings-font-entry-value > .md3-icon {

@@ -7,6 +7,8 @@ import { JSDOM } from 'jsdom';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { transform } from 'esbuild';
 
+const MD_FADE_TEXT_STUB = `const MdFadeText = { props: { tag: { default: 'span' }, lines: { default: 1 } }, template: '<component :is="tag" class="md-fade-text"><slot /></component>' };`;
+
 const { window } = new JSDOM('<div id="app"></div>');
 const rafCallbacks = new Map();
 let rafId = 0;
@@ -46,6 +48,7 @@ const source = await readFile(new URL('../src/components/PaginatedView.vue', imp
 const { descriptor } = parse(source);
 let compiled = compileScript(descriptor, { id: 'paginated-tts-highlight-test', inlineTemplate: true }).content;
 compiled = compiled.replace(/from ["']vue["']/g, `from '${pathToFileURL(require.resolve('vue')).href}'`);
+compiled = compiled.replace("import MdFadeText from './MdFadeText.vue';", MD_FADE_TEXT_STUB);
 for (const [name, store] of [['Reader', 'reader'], ['Theme', 'theme'], ['Ui', 'ui'], ['Tts', 'tts']]) {
   compiled = compiled.replace(
     new RegExp(`import \\{ use${name}Store \\} from [^;]+;`),

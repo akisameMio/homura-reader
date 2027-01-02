@@ -7,6 +7,8 @@ import { JSDOM } from 'jsdom';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { transform } from 'esbuild';
 
+const MD_FADE_TEXT_STUB = `const MdFadeText = { props: { tag: { default: 'span' }, lines: { default: 1 } }, template: '<component :is="tag" class="md-fade-text"><slot /></component>' };`;
+
 const { window } = new JSDOM('<div id="app"></div>');
 Object.assign(globalThis, {
   window,
@@ -30,6 +32,7 @@ async function compileMdTooltip() {
   const { descriptor } = parse(source);
   let compiled = compileScript(descriptor, { id: 'MdTooltip', inlineTemplate: true }).content;
   compiled = compiled.replace(/from ["']vue["']/g, `from '${pathToFileURL(require.resolve('vue')).href}'`);
+  compiled = compiled.replace("import MdFadeText from './MdFadeText.vue';", MD_FADE_TEXT_STUB);
   compiled = compiled.replaceAll(
     "'../services/spring.ts'",
     `'${new URL('../src/services/spring.ts', import.meta.url).href}'`

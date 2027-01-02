@@ -702,7 +702,7 @@ export const useOneDriveStore = defineStore('onedrive', () => {
     syncError.value = '';
     syncErrorCode.value = '';
     lastSyncAttempt = Date.now();
-    if (isInteractive) toast.loading(t('正在同步…'), { id: 'onedrive-sync' });
+    if (isInteractive) toast.loading(t('正在同步'), { id: 'onedrive-sync' });
     try {
       const transport = createOneDriveSyncTransport();
       const stats = await exclusive(() => target.sync(transport, phase => {
@@ -788,7 +788,7 @@ export const useOneDriveStore = defineStore('onedrive', () => {
     activeScan = client;
     remoteSyncStatus.value = 'syncing';
     remoteSyncError.value = '';
-    if (isManual) toast.loading(t('正在扫描 OneDrive…'), { id: 'onedrive-remote-sync' });
+    if (isManual) toast.loading(t('正在扫描 OneDrive'), { id: 'onedrive-remote-sync' });
 
     try {
       const scan = await scanOneDriveLibraryEntries(client, rootId, rootDriveId);

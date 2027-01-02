@@ -38,11 +38,11 @@
           <img v-if="cover" :src="cover" alt="" draggable="false" @load="onCoverLoad" />
           <template v-else>
             <span class="rlp-art-word">HOMURA</span>
-            <span class="rlp-art-title">{{ title }}</span>
+            <MdFadeText :lines="3" class="rlp-art-title">{{ title }}</MdFadeText>
           </template>
         </div>
         <div ref="metaEl" class="rlp-meta" :class="{ 'is-visible': metaVisible }">
-          <p class="rlp-title">{{ title }}</p>
+          <MdFadeText tag="p" :lines="2" class="rlp-title">{{ title }}</MdFadeText>
           <p class="rlp-status font-mono" role="status">{{ t(status) }}</p>
           <div ref="barEl" class="rlp-bar" role="progressbar" :aria-label="t(status)" aria-valuenow="0">
             <i ref="fillEl"></i>
@@ -65,6 +65,7 @@ import {
 } from '../services/readerTransition.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import { useThemeStore } from '../stores/theme.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const { t } = useI18n();
 const theme = useThemeStore();
@@ -83,7 +84,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['retry', 'cancel', 'relink', 'expanding', 'revealed', 'error-revealed']);
-const status = computed(() => props.rendering ? '正在准备首屏…' : '正在解析内容…');
+const status = computed(() => props.rendering ? '正在准备首屏' : '正在解析内容');
 const shown = ref(false);
 const errorMounted = ref(false);
 const errorRevealed = ref(false);
@@ -457,10 +458,6 @@ onBeforeUnmount(hide);
   font-weight: 700;
   font-size: 13px;
   line-height: 1.3;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
   overflow-wrap: anywhere;
 }
 .rlp-meta {
@@ -487,10 +484,6 @@ onBeforeUnmount(hide);
   font-weight: 700;
   margin: 0 0 6px;
   line-height: 1.35;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
   overflow-wrap: anywhere;
 }
 .rlp-status {

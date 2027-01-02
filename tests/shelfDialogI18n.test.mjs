@@ -7,6 +7,8 @@ import { JSDOM } from 'jsdom';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { transform } from 'esbuild';
 
+const MD_FADE_TEXT_STUB = `const MdFadeText = { props: { tag: { default: 'span' }, lines: { default: 1 } }, template: '<component :is="tag" class="md-fade-text"><slot /></component>' };`;
+
 const { window } = new JSDOM('<div id="app"></div>');
 Object.assign(globalThis, {
   window, document: window.document, Element: window.Element,
@@ -20,6 +22,7 @@ const source = await readFile(new URL('../src/components/ShelfDialogContent.vue'
 const { descriptor } = parse(source);
 let compiled = compileScript(descriptor, { id: 'shelf-dialog-i18n', inlineTemplate: true }).content;
 compiled = compiled.replace(/from ["']vue["']/g, `from '${pathToFileURL(require.resolve('vue')).href}'`);
+compiled = compiled.replace("import MdFadeText from './MdFadeText.vue';", MD_FADE_TEXT_STUB);
 compiled = compiled.replace("import MdIcon from './MdIcon.vue';", 'const MdIcon = { render: () => null };');
 compiled = compiled.replace("import MdStableLabel from './MdStableLabel.vue';", "const MdStableLabel = { props: ['label', 'candidates'], render() { return this.label; } };");
 compiled = compiled.replace("import MdTextField from './MdTextField.vue';", `const MdTextField = { props: ['modelValue', 'id', 'label', 'placeholder', 'error', 'disabled', 'maxlength', 'showCount'], emits: ['update:modelValue', 'keydown'], methods: { focus() {}, select() {}, blur() {} }, render() { return null; } };`);

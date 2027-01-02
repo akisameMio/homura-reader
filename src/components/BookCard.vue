@@ -13,7 +13,7 @@
         draggable="false"
       />
       <div v-else class="md-shelf-cover-fallback" aria-hidden="true">
-        <span class="md-shelf-cover-title line-clamp-3" :style="coverFontStyle">{{ book.title }}</span>
+        <MdFadeText :lines="3" class="md-shelf-cover-title" :style="coverFontStyle">{{ book.title }}</MdFadeText>
       </div>
 
       <Transition name="md-select-badge">
@@ -35,7 +35,7 @@
       </div>
     </div>
 
-    <h4 class="md-shelf-caption line-clamp-2">{{ book.title }}</h4>
+    <MdFadeText tag="h4" :lines="2" class="md-shelf-caption">{{ book.title }}</MdFadeText>
   </article>
 </template>
 
@@ -50,6 +50,7 @@ import { useShelfStore } from '../stores/shelf.ts';
 import MdIcon from './MdIcon.vue';
 import { useI18n } from '../composables/useI18n.ts';
 import { useVisibleBookCover } from '../composables/useVisibleBookCover.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const { t } = useI18n();
 const shelf = useShelfStore();

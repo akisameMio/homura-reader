@@ -536,7 +536,7 @@ watch(
     }
     if (openingBook) {
       readerLoadingToastActive = true;
-      toast.loading(t('正在打开书本…'), { id: 'reader-status' });
+      toast.loading(t('正在打开书本'), { id: 'reader-status' });
       return;
     }
     if (readerLoadingToastActive) {
@@ -590,7 +590,7 @@ async function manageBookStorage(id) {
   nativeImportPending = true;
   const toastId = 'book-storage-action';
   toast.loading(
-    action === 'relink' ? t('正在重新定位原文件…') : t('正在保留自动存档…'),
+    action === 'relink' ? t('正在重新定位原文件') : t('正在保留自动存档'),
     { id: toastId }
   );
   let error;

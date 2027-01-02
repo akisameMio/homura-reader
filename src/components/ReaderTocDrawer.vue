@@ -51,7 +51,7 @@
               tone="primary"
             />
             <div class="reader-toc-summary-copy">
-              <h3>{{ reader.currentBook?.title }}</h3>
+              <MdFadeText tag="h3" :lines="2">{{ reader.currentBook?.title }}</MdFadeText>
               <p>{{ tocSubtitle }}</p>
             </div>
           </div>
@@ -93,7 +93,7 @@
             tone="primary"
           />
           <div class="reader-toc-summary-copy">
-            <h3>{{ reader.currentBook?.title }}</h3>
+            <MdFadeText tag="h3" :lines="2">{{ reader.currentBook?.title }}</MdFadeText>
             <p>{{ tocSubtitle }}</p>
           </div>
         </div>
@@ -157,7 +157,7 @@
             >
               <span class="reader-bookmark-head">
                 <MdIcon name="bookmark" :filled="true" :size="16" class="reader-bookmark-icon" />
-                <span class="reader-bookmark-chapter-text">{{ item.chapterTitle }}</span>
+                <MdFadeText class="reader-bookmark-chapter-text">{{ item.chapterTitle }}</MdFadeText>
               </span>
               <span
                 v-if="item.excerpt"
@@ -166,7 +166,7 @@
                 :data-mode="bookmarkPreviewMode"
                 :data-black="bookmarkPreviewBlack"
               >
-                <span class="reader-bookmark-excerpt" :style="{ fontFamily: bookmarkFontStack }">{{ item.excerpt }}</span>
+                <MdFadeText :lines="3" class="reader-bookmark-excerpt" :style="{ fontFamily: bookmarkFontStack }">{{ item.excerpt }}</MdFadeText>
               </span>
               <span class="reader-bookmark-foot">
                 <span class="reader-bookmark-meta-text">
@@ -221,7 +221,7 @@
             tone="secondary"
           />
           <div class="reader-toc-summary-copy">
-            <h3>{{ reader.currentCollection.title }}</h3>
+            <MdFadeText tag="h3" :lines="2">{{ reader.currentCollection.title }}</MdFadeText>
             <p>{{ t('{0} 本 · 按合集顺序阅读', { 0: reader.collectionBooks.length }) }}</p>
           </div>
         </div>
@@ -269,6 +269,7 @@ import { formatBookmarkTime, type BookBookmark } from '../services/bookmarks.ts'
 import { resolveFontStack } from '../services/readerLayout.ts';
 import type { BookTocEntry, ChmOutlineEntry, EpubOutlineEntry, PdfOutlineEntry, ReaderPage } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
+import MdFadeText from './MdFadeText.vue';
 
 type TocPayload =
   | { kind: 'pdf'; entry: PdfOutlineEntry }
@@ -938,10 +939,6 @@ function removeBookmarkItem(id: string) {
   flex: 1;
 }
 .reader-toc-summary h3 {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
   color: var(--md-on-surface);
   font-size: 13.5px;
   font-weight: 650;
@@ -1068,9 +1065,6 @@ function removeBookmarkItem(id: string) {
 }
 .reader-bookmark-chapter-text {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--md-on-surface);
   font-size: 13px;
   font-weight: 650;
@@ -1111,10 +1105,7 @@ html[data-surface-material="frosted"] .reader-bookmark-paper.is-paper-settings {
   --preview-rule: color-mix(in oklab, var(--md-reader-blue-rule) 52%, transparent);
 }
 .reader-bookmark-excerpt {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  display: block;
   font-size: 12.5px;
   line-height: 1.58;
   letter-spacing: 0.01em;

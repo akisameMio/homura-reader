@@ -59,12 +59,12 @@
       </div>
 
       <div class="md-reader-footer-side is-end">
-        <span
+        <MdFadeText
           v-if="reader.currentBook?.type !== 'manga' && displayChapterRemaining > 0"
           class="md-reader-footer-remaining"
           :class="{ 'is-hidden': !showChapterRemaining }"
           :aria-hidden="!showChapterRemaining || undefined"
-        >{{ t('本章还剩 {0} 页', { 0: displayChapterRemaining }) }}</span>
+        >{{ t('本章还剩 {0} 页', { 0: displayChapterRemaining }) }}</MdFadeText>
       </div>
     </div>
 
@@ -155,8 +155,8 @@
             :style="{ '--reader-footer-bubble-progress': `${bubbleProgress}%` }"
             aria-hidden="true"
           >
-            <p v-if="bubbleParentTitle" class="md-reader-footer-bubble-parent">{{ bubbleParentTitle }}</p>
-            <p class="md-reader-footer-bubble-title">{{ bubbleChapterTitle }}</p>
+            <MdFadeText v-if="bubbleParentTitle" tag="p" class="md-reader-footer-bubble-parent">{{ bubbleParentTitle }}</MdFadeText>
+            <MdFadeText tag="p" class="md-reader-footer-bubble-title">{{ bubbleChapterTitle }}</MdFadeText>
             <p class="md-reader-footer-bubble-page">{{ bubblePageLabel }}</p>
           </div>
         </Transition>
@@ -213,6 +213,7 @@ import MdIcon from './MdIcon.vue';
 import MdTooltip from './MdTooltip.vue';
 import type { ReaderPage } from '../types.ts';
 import { useI18n } from '../composables/useI18n.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const { t } = useI18n();
 

@@ -59,7 +59,7 @@
               <span class="stats-headline-unit">{{ part.unit }}</span>
             </template>
           </span>
-          <span class="stats-kpi-pill tabular-nums">{{ t('共 {0} 部作品', { 0: snapshot.totalBooks }) }}</span>
+          <MdFadeText class="stats-kpi-pill tabular-nums">{{ t('共 {0} 部作品', { 0: snapshot.totalBooks }) }}</MdFadeText>
         </button>
       </section>
 
@@ -76,7 +76,7 @@
               <span class="stats-headline-unit">{{ part.unit }}</span>
             </template>
           </span>
-          <span class="stats-kpi-pill tabular-nums">{{ t('今日 {0}', { 0: formatDuration(snapshot.todayDurationMs) }) }}</span>
+          <MdFadeText class="stats-kpi-pill tabular-nums">{{ t('今日 {0}', { 0: formatDuration(snapshot.todayDurationMs) }) }}</MdFadeText>
         </button>
 
         <button type="button" class="stats-kpi-bento is-tertiary" @click="focusSection('composition')">
@@ -101,7 +101,7 @@
             <strong class="stats-headline-num">{{ snapshot.finishedBooks }}</strong>
             <span class="stats-headline-unit">/ {{ snapshot.totalBooks }} {{ t('册') }}</span>
           </span>
-          <span class="stats-kpi-pill tabular-nums">{{ t('完成率 {0}%', { 0: finishedRate }) }}</span>
+          <MdFadeText class="stats-kpi-pill tabular-nums">{{ t('完成率 {0}%', { 0: finishedRate }) }}</MdFadeText>
         </button>
 
         <button
@@ -140,7 +140,7 @@
           </span>
           <span class="stats-kpi-pill tabular-nums" :class="{ 'is-achieved': snapshot.todayCheckedIn }">
             <MdIcon v-if="snapshot.todayCheckedIn" name="check" :size="13" class="stats-kpi-pill-icon" aria-hidden="true" />
-            <span>{{ snapshot.todayCheckedIn ? t('今日已打卡') : todayGoalProgressLabel }}</span>
+            <MdFadeText>{{ snapshot.todayCheckedIn ? t('今日已打卡') : todayGoalProgressLabel }}</MdFadeText>
           </span>
         </button>
       </section>
@@ -184,9 +184,9 @@
           </div>
 
           <div class="stats-readout-row" aria-live="polite" aria-atomic="true">
-            <span v-if="selectedTrendSummary" class="stats-readout-pill tabular-nums">
+            <MdFadeText v-if="selectedTrendSummary" class="stats-readout-pill tabular-nums">
               {{ selectedTrendSummary }}
-            </span>
+            </MdFadeText>
           </div>
 
           <p v-if="!snapshot.hasDailyLogs" class="stats-upgrade-hint">
@@ -262,9 +262,9 @@
           </div>
 
           <div class="stats-readout-row" aria-live="polite" aria-atomic="true">
-            <span v-if="activeHeatmapCell" class="stats-readout-pill tabular-nums">
+            <MdFadeText v-if="activeHeatmapCell" class="stats-readout-pill tabular-nums">
               {{ activeHeatmapCellSummary }}
-            </span>
+            </MdFadeText>
           </div>
 
           <div class="stats-heatmap-body">
@@ -549,12 +549,12 @@
                       </span>
                       <span class="stats-m3-body">
                         <span class="stats-m3-title-row">
-                          <b class="stats-m3-title">{{ item.book.title }}</b>
+                          <MdFadeText tag="b" class="stats-m3-title">{{ item.book.title }}</MdFadeText>
                           <span class="stats-m3-trailing tabular-nums">{{ formatDuration(item.durationMs) }}</span>
                         </span>
                         <span class="stats-m3-sub">
                           <span>{{ item.finished ? t('已读完') : t('{0}%', { 0: item.percent }) }}</span>
-                          <span v-if="item.book.author">{{ item.book.author }}</span>
+                          <MdFadeText v-if="item.book.author">{{ item.book.author }}</MdFadeText>
                         </span>
                         <span class="stats-m3-item-progress" aria-hidden="true">
                           <span class="stats-m3-item-active" :style="{ flexGrow: topBookBarPercent(item.durationMs) }"></span>
@@ -584,7 +584,7 @@
                       </span>
                       <span class="stats-m3-body">
                         <span class="stats-m3-title-row">
-                          <b class="stats-m3-title">{{ item.collection.title }}</b>
+                          <MdFadeText tag="b" class="stats-m3-title">{{ item.collection.title }}</MdFadeText>
                           <span class="stats-m3-trailing tabular-nums">{{ formatDuration(item.durationMs) }}</span>
                         </span>
                         <span class="stats-m3-sub tabular-nums">
@@ -830,6 +830,7 @@ import MdIcon from './MdIcon.vue';
 import MdTextField from './MdTextField.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import SystemDialog from './SystemDialog.vue';
+import MdFadeText from './MdFadeText.vue';
 
 const emit = defineEmits<{
   open: [bookId: string, cover: HTMLElement | null];
@@ -1868,10 +1869,8 @@ async function saveGoalDialog() {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
+.stats-kpi-pill > .md-fade-text { min-width: 0; }
 
 .stats-kpi-bento.is-primary .stats-kpi-pill {
   background: color-mix(in oklab, var(--md-on-primary-container) 12%, transparent);
@@ -2037,15 +2036,13 @@ async function saveGoalDialog() {
 
 .stats-readout-pill {
   max-width: 100%;
+  min-width: 0;
   padding: 3px 10px;
   border-radius: 999px;
   background: var(--md-surface-high);
   color: var(--md-on-surface-variant);
   font-size: 11px;
   font-weight: 550;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .stats-assist-chip {
@@ -2899,9 +2896,6 @@ async function saveGoalDialog() {
   min-width: 0;
   font-size: 14px;
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .stats-m3-trailing {
@@ -2920,9 +2914,8 @@ async function saveGoalDialog() {
 }
 
 .stats-m3-sub > span:last-child {
+  min-width: 0;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .stats-m3-item-progress {

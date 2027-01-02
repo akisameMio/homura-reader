@@ -34,9 +34,9 @@
     </div>
 
     <div class="md-reader-topbar-heading">
-      <p class="md-reader-topbar-title">{{ bookTitle }}</p>
+      <MdFadeText tag="p" class="md-reader-topbar-title">{{ bookTitle }}</MdFadeText>
       <Transition name="reader-title-swap" mode="out-in">
-        <p v-if="currentChapterTitle" :key="currentChapterTitle" class="md-reader-topbar-chapter">{{ currentChapterTitle }}</p>
+        <MdFadeText v-if="currentChapterTitle" :key="currentChapterTitle" tag="p" class="md-reader-topbar-chapter">{{ currentChapterTitle }}</MdFadeText>
       </Transition>
     </div>
 
@@ -129,6 +129,7 @@ import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdTooltip from './MdTooltip.vue';
 import { useI18n } from '../composables/useI18n.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const { t } = useI18n();
 

@@ -6,8 +6,8 @@
         <MdIcon v-else :name="tts.isPlaying ? 'graphic_eq' : 'headphones'" :size="20" />
       </div>
       <div class="tts-island-meta">
-        <p class="tts-island-book">{{ tts.bookTitle || t('未知书籍') }}</p>
-        <p class="tts-island-chapter">{{ tts.chapterTitle || t('正在听书') }}</p>
+        <MdFadeText tag="p" class="tts-island-book">{{ tts.bookTitle || t('未知书籍') }}</MdFadeText>
+        <MdFadeText tag="p" class="tts-island-chapter">{{ tts.chapterTitle || t('正在听书') }}</MdFadeText>
       </div>
       <span v-if="sleepLabel" class="tts-island-sleep">
         <MdIcon name="bedtime" :size="13" />
@@ -15,7 +15,7 @@
       </span>
     </div>
 
-    <p v-if="tts.currentText" class="tts-island-excerpt">{{ tts.currentText }}</p>
+    <MdFadeText v-if="tts.currentText" tag="p" :lines="2" class="tts-island-excerpt">{{ tts.currentText }}</MdFadeText>
     <p v-if="tts.status === 'error' && tts.errorMessage" class="tts-island-error" role="alert">{{ tts.errorMessage }}</p>
 
     <div class="tts-island-progress">
@@ -81,6 +81,7 @@ import { useTtsStore } from '../stores/tts.ts';
 import { useI18n } from '../composables/useI18n.ts';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
+import MdFadeText from './MdFadeText.vue';
 
 const tts = useTtsStore();
 const { t } = useI18n();
@@ -182,9 +183,6 @@ defineExpose({
   font-size: 13px;
   font-weight: 650;
   line-height: 1.3;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tts-island-chapter {
@@ -192,9 +190,6 @@ defineExpose({
   color: var(--md-on-surface-variant);
   font-size: 12px;
   line-height: 1.3;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tts-island-sleep {
@@ -218,10 +213,6 @@ defineExpose({
   color: var(--md-on-surface-variant);
   font-size: 12px;
   line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .tts-island-error {

@@ -182,10 +182,8 @@ function extractRawTtsErrorText(error: unknown): string {
   return '';
 }
 
-function truncateTtsError(text: string, maxLen = 84): string {
-  const normalized = text.replace(/\s+/g, ' ').trim();
-  if (normalized.length <= maxLen) return normalized;
-  return `${normalized.slice(0, maxLen - 1).trimEnd()}…`;
+function normalizeTtsErrorText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 function extractJsonErrorMessage(raw: string): string {
@@ -202,7 +200,7 @@ function extractJsonErrorMessage(raw: string): string {
       return candidate.trim();
     }
   } catch {
-    // 非标准 JSON 片段直接忽略，回退到截断后的原文本
+    // 非标准 JSON 片段直接忽略，回退到原文本
   }
   return '';
 }
@@ -224,9 +222,9 @@ export function formatTtsError(error: unknown): string {
   }
 
   const jsonMessage = extractJsonErrorMessage(raw);
-  if (jsonMessage) return truncateTtsError(jsonMessage);
+  if (jsonMessage) return normalizeTtsErrorText(jsonMessage);
 
-  return truncateTtsError(raw);
+  return normalizeTtsErrorText(raw);
 }
 
 function getTauriCore(): TauriCoreLike | null {

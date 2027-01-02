@@ -20,7 +20,7 @@
         </Transition>
         <template v-else>{{ title }}</template>
       </h2>
-      <p v-if="subtitle" class="md-drawer-subtitle">{{ subtitle }}</p>
+      <MdFadeText v-if="subtitle" tag="p" class="md-drawer-subtitle">{{ subtitle }}</MdFadeText>
     </div>
     <MdIconButton
       type="button"
@@ -40,6 +40,7 @@ import { computed, type PropType } from 'vue';
 import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import { useI18n } from '../composables/useI18n.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const { t } = useI18n();
 

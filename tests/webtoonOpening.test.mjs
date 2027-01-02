@@ -7,6 +7,8 @@ import { JSDOM } from 'jsdom';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { transform } from 'esbuild';
 
+const MD_FADE_TEXT_STUB = `const MdFadeText = { props: { tag: { default: 'span' }, lines: { default: 1 } }, template: '<component :is="tag" class="md-fade-text"><slot /></component>' };`;
+
 const require = createRequire(import.meta.url);
 const vueUrl = pathToFileURL(require.resolve('vue')).href;
 
@@ -131,6 +133,7 @@ async function loadWebtoonView() {
     if (specifier.endsWith('/runtimeLogs.ts')) return 'const logRuntimeOperation = () => {};';
     if (specifier.endsWith('/useI18n.ts')) return 'const useI18n = () => ({ t: value => value });';
     if (specifier.endsWith('/EpubScrollChapter.vue')) return 'const EpubScrollChapter = globalThis.__testEpubScrollChapter;';
+    if (specifier.endsWith('/MdFadeText.vue')) return MD_FADE_TEXT_STUB;
     if (specifier.endsWith('/ReaderFooter.vue')) return 'const ReaderFooter = { render: () => null };';
     if (specifier.endsWith('/TtsContextMenu.vue')) return 'const TtsContextMenu = { render: () => null };';
     if (specifier.endsWith('/TtsHoverPreviewOverlay.vue')) return 'const TtsHoverPreviewOverlay = { render: () => null };';

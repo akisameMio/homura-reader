@@ -18,7 +18,9 @@
         role="tooltip"
         aria-hidden="true"
         :popover="popoverSupported ? 'manual' : undefined"
-      >{{ label }}</span>
+      >
+        <MdFadeText>{{ label }}</MdFadeText>
+      </span>
     </Teleport>
   </span>
 </template>
@@ -30,6 +32,7 @@ let activeTooltipClose: (() => void) | null = null;
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { prefersReducedMotion } from '../services/spring.ts';
+import MdFadeText from './MdFadeText.vue';
 
 type TooltipPlacement = 'top' | 'bottom' | 'left' | 'right';
 
@@ -346,9 +349,6 @@ onBeforeUnmount(() => closeImmediate());
   font-size: 12px;
   font-weight: 550;
   line-height: 16px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   opacity: 0;
   pointer-events: none;
   transform: translate3d(0, -3px, 0);

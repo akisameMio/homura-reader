@@ -55,7 +55,7 @@
               <div class="book-detail-cover-wrap">
                 <div ref="heroCoverEl" class="book-detail-cover">
                   <img v-if="coverUrl" :src="coverUrl" alt="" draggable="false" />
-                  <span v-else aria-hidden="true" :style="coverFontStyleFor(book.id)">{{ book.title }}</span>
+                  <MdFadeText v-else :lines="3" aria-hidden="true" :style="coverFontStyleFor(book.id)">{{ book.title }}</MdFadeText>
                 </div>
                 <button
                   v-if="canEditCover"
@@ -115,7 +115,7 @@
                       @click="openBookAudiobook"
                     >
                       <MdIcon name="headphones" :size="18" />
-                      <span>{{ t('制作有声书') }}</span>
+                      <MdFadeText>{{ t('制作有声书') }}</MdFadeText>
                     </button>
 
                     <button
@@ -138,7 +138,7 @@
                       @click="moveBook"
                     >
                       <MdIcon name="folder_open" :size="18" />
-                      <span>{{ t('移动到合集') }}</span>
+                      <MdFadeText>{{ t('移动到合集') }}</MdFadeText>
                     </button>
 
                     <div ref="moreMenuWrapEl" class="book-detail-more-wrap">
@@ -268,21 +268,21 @@
                 <dl class="book-detail-metrics">
                   <div v-if="currentPage !== null" class="book-detail-metric-chip is-primary">
                     <div class="book-detail-metric-top">
-                      <dt>{{ t('当前页') }}</dt>
+                      <MdFadeText tag="dt">{{ t('当前页') }}</MdFadeText>
                       <M3Shape name="cookie-4" tone="inherit" icon="auto_stories" :icon-size="16" class="book-detail-metric-badge" />
                     </div>
                     <dd>{{ t('第 {0} 页', { 0: currentPage }) }}</dd>
                   </div>
                   <div v-if="totalPages !== null" class="book-detail-metric-chip is-secondary">
                     <div class="book-detail-metric-top">
-                      <dt>{{ t('总页数') }}</dt>
+                      <MdFadeText tag="dt">{{ t('总页数') }}</MdFadeText>
                       <M3Shape name="clover-4" tone="inherit" icon="article" :icon-size="16" class="book-detail-metric-badge" />
                     </div>
                     <dd>{{ t('{0} 页', { 0: totalPages }) }}</dd>
                   </div>
                   <div class="book-detail-metric-chip is-tertiary">
                     <div class="book-detail-metric-top">
-                      <dt>{{ t('阅读时长') }}</dt>
+                      <MdFadeText tag="dt">{{ t('阅读时长') }}</MdFadeText>
                       <M3Shape name="sunny" tone="inherit" icon="history" :icon-size="16" class="book-detail-metric-badge" />
                     </div>
                     <dd>{{ readingDuration }}</dd>
@@ -293,14 +293,14 @@
               <dl v-else class="book-detail-metrics">
                 <div class="book-detail-metric-chip is-secondary">
                   <div class="book-detail-metric-top">
-                    <dt>{{ t('阅读进度') }}</dt>
+                    <MdFadeText tag="dt">{{ t('阅读进度') }}</MdFadeText>
                     <M3Shape name="cookie-4" tone="inherit" icon="auto_stories" :icon-size="16" class="book-detail-metric-badge" />
                   </div>
                   <dd>{{ t('尚未开始阅读') }}</dd>
                 </div>
                 <div v-if="totalPages !== null" class="book-detail-metric-chip is-tertiary">
                   <div class="book-detail-metric-top">
-                    <dt>{{ t('总页数') }}</dt>
+                    <MdFadeText tag="dt">{{ t('总页数') }}</MdFadeText>
                     <M3Shape name="clover-4" tone="inherit" icon="article" :icon-size="16" class="book-detail-metric-badge" />
                   </div>
                   <dd>{{ t('{0} 页', { 0: totalPages }) }}</dd>
@@ -417,7 +417,7 @@
                 >
                   <div class="book-detail-sibling-cover">
                     <img v-if="shelf.coverFor(item)" :src="shelf.coverFor(item)!" alt="" draggable="false" />
-                    <span v-else aria-hidden="true" :style="coverFontStyleFor(item.id)">{{ item.title }}</span>
+                    <MdFadeText v-else :lines="3" aria-hidden="true" :style="coverFontStyleFor(item.id)">{{ item.title }}</MdFadeText>
                     <span v-if="item.id === book.id" class="book-detail-sibling-current-tag">{{ t('当前卷') }}</span>
                     <div
                       v-else-if="shelf.progressInfoFor(item.id)"
@@ -427,7 +427,7 @@
                       <span :style="{ width: `${shelf.progressInfoFor(item.id)?.percent ?? 0}%` }"></span>
                     </div>
                   </div>
-                  <span class="book-detail-sibling-title">{{ item.title }}</span>
+                  <MdFadeText :lines="2" class="book-detail-sibling-title">{{ item.title }}</MdFadeText>
                 </button>
               </div>
             </section>
@@ -604,17 +604,17 @@
           <img v-if="coverUrl" :src="coverUrl" :alt="t('当前书本封面')" draggable="false" />
           <div v-else class="book-detail-cover-placeholder" aria-hidden="true">
             <MdIcon name="auto_stories" :size="30" />
-            <span :style="coverFontStyleFor(book?.id)">{{ book?.title }}</span>
+            <MdFadeText :lines="3" :style="coverFontStyleFor(book?.id)">{{ book?.title }}</MdFadeText>
           </div>
         </div>
       </button>
-      <p class="book-detail-cover-book-title">{{ book?.title }}</p>
+      <MdFadeText tag="p" :lines="2" class="book-detail-cover-book-title">{{ book?.title }}</MdFadeText>
       <p class="book-detail-cover-note">{{ t('仅保存在本机') }} · {{ t('更换封面不会修改原书文件。') }}</p>
       <p v-if="book?.id.startsWith('demo_')" class="book-detail-cover-note">{{ t('示例书封面仅在本次打开期间保留。') }}</p>
     </div>
     <template #footer>
       <button type="button" class="md-filled-button" :disabled="busy" @click="pickCover">
-        <MdIcon name="upload_file" :size="20" />{{ busy ? t('正在保存…') : t('选择封面图片') }}
+        <MdIcon name="upload_file" :size="20" />{{ busy ? t('保存中') : t('选择封面图片') }}
       </button>
       <button v-if="hasCustomCover" type="button" class="md-tonal-button" :disabled="busy" @click="restoreCoverFromEditor">
         <MdIcon name="undo" :size="20" />{{ t('恢复原封面') }}
@@ -634,7 +634,7 @@
     :cancel-label="t('关闭')"
     :close-disabled="busy"
     :busy="busy"
-    :primary-action="{ label: busy ? t('正在保存…') : t('选择封面图片'), icon: 'upload_file', variant: 'primary', disabled: busy }"
+    :primary-action="{ label: busy ? t('保存中') : t('选择封面图片'), icon: 'upload_file', variant: 'primary', disabled: busy }"
     @close="closeCoverEditor"
     @cancel="closeCoverEditor"
     @primary="pickCover"
@@ -657,7 +657,7 @@
           <img v-if="coverUrl" :src="coverUrl" :alt="t('当前书本封面')" draggable="false" />
           <div v-else class="book-detail-cover-placeholder" aria-hidden="true">
             <MdIcon name="auto_stories" :size="30" />
-            <span :style="coverFontStyleFor(book?.id)">{{ book?.title }}</span>
+            <MdFadeText :lines="3" :style="coverFontStyleFor(book?.id)">{{ book?.title }}</MdFadeText>
           </div>
         </div>
       </button>
@@ -713,6 +713,7 @@ import DesktopScrollbar from './DesktopScrollbar.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import SystemDialog from './SystemDialog.vue';
 import TocTreeList from './TocTreeList.vue';
+import MdFadeText from './MdFadeText.vue';
 
 const props = defineProps({
   blocked: Boolean,
@@ -1922,12 +1923,8 @@ defineExpose({
   height: 100%;
   object-fit: cover;
 }
-.book-detail-cover span {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+.book-detail-cover > span {
   max-width: calc(100% - 24px);
-  overflow: hidden;
   font-weight: 650;
   line-height: 1.48;
   text-align: center;
@@ -2490,9 +2487,6 @@ defineExpose({
   font-weight: 600;
   line-height: 1.25;
   opacity: 0.86;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .book-detail-metric-badge {
@@ -2749,9 +2743,6 @@ defineExpose({
 .book-detail-toc-title {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .book-detail-toc-arrow {
@@ -2824,11 +2815,7 @@ defineExpose({
 }
 
 .book-detail-sibling-cover > span:not(.book-detail-sibling-current-tag) {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
   padding-inline: 8px;
-  overflow: hidden;
   font-size: 11px;
   font-weight: 600;
   line-height: 1.48;
@@ -2868,11 +2855,7 @@ defineExpose({
 }
 
 .book-detail-sibling-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
   width: 100%;
-  overflow: hidden;
   font-size: 12px;
   line-height: 1.35;
   font-weight: 520;
@@ -2946,9 +2929,8 @@ html[data-platform="android"] .book-detail-cover {
     padding-inline: 14px;
   }
 
-  .book-detail-tonal-btn span {
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .book-detail-tonal-btn > .md-fade-text {
+    min-width: 0;
   }
 
   .book-detail-metrics {
@@ -3108,12 +3090,8 @@ html[data-platform="android"] .book-detail-cover {
   padding: 16px;
   color: var(--md-on-secondary-container);
 }
-.book-detail-cover-placeholder span {
-  display: -webkit-box;
+.book-detail-cover-placeholder > span {
   max-width: 100%;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
   font-size: 13px;
   font-weight: 600;
   line-height: 1.48;
@@ -3123,10 +3101,6 @@ html[data-platform="android"] .book-detail-cover {
 
 .book-detail-cover-book-title {
   margin: 14px 0 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
   font-size: 15px;
   font-weight: 650;
   line-height: 1.4;

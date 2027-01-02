@@ -73,7 +73,7 @@
           class="webtoon-chapter border-b-[0.5px] border-[var(--md-reader-rule)] pb-6 last:border-none"
         >
           <div v-if="!isShadowChapter(p)" class="text-xs font-bold text-[var(--md-reader-ink-soft)] mb-4 flex items-center gap-2">
-            <span class="truncate">{{ p.title }}</span>
+            <MdFadeText class="min-w-0">{{ p.title }}</MdFadeText>
             <i class="block w-[0.5px] h-3 shrink-0 bg-current opacity-30"></i>
             <span class="shrink-0">{{ t('第 {0} 章', { 0: p.pageNumber }) }}</span>
           </div>
@@ -127,6 +127,7 @@ import { clearOriginalImageSource, enhanceImageElement, getOriginalImageSource, 
 import type { TaskPriority } from '../services/priorityQueue.ts';
 import type { Book, ReaderPage } from '../types.ts';
 import EpubScrollChapter from './EpubScrollChapter.vue';
+import MdFadeText from './MdFadeText.vue';
 import ReaderFooter from './ReaderFooter.vue';
 import TtsContextMenu from './TtsContextMenu.vue';
 import TtsHoverPreviewOverlay from './TtsHoverPreviewOverlay.vue';

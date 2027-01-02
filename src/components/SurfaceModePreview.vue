@@ -35,7 +35,7 @@
 
           <span class="surface-mode-meta">
             <span class="surface-mode-meta-head">
-              <span class="surface-mode-note">{{ t(option.label) }}</span>
+              <MdFadeText class="surface-mode-note">{{ t(option.label) }}</MdFadeText>
               <Transition name="surface-check">
                 <span v-if="selectedValue === option.value" class="surface-mode-check" aria-hidden="true">
                   <MdIcon name="check" />
@@ -106,7 +106,7 @@
             <span class="surface-mode-icon" aria-hidden="true">
               <MdIcon :name="option.icon" />
             </span>
-            <span class="surface-mode-note">{{ t(option.label) }}</span>
+            <MdFadeText class="surface-mode-note">{{ t(option.label) }}</MdFadeText>
             <Transition name="surface-check">
               <span v-if="cards && isReader && selectedValue === option.value" class="surface-mode-check" aria-hidden="true">
                 <MdIcon name="check" />
@@ -130,6 +130,7 @@ import {
 import MdIcon from './MdIcon.vue';
 import MdSegmentedControl from './MdSegmentedControl.vue';
 import { useI18n } from '../composables/useI18n.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const { t } = useI18n();
 
@@ -444,12 +445,9 @@ function selectFollowSurfaceMode(
 
 .surface-mode-note {
   min-width: 0;
-  overflow: hidden;
   color: var(--md-on-surface-variant);
   font-size: 8px;
   letter-spacing: 0.02em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .surface-mode-option:focus-visible {

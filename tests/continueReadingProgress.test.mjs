@@ -7,6 +7,8 @@ import { JSDOM } from 'jsdom';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { transform } from 'esbuild';
 
+const MD_FADE_TEXT_STUB = `const MdFadeText = { props: { tag: { default: 'span' }, lines: { default: 1 } }, template: '<component :is="tag" class="md-fade-text"><slot /></component>' };`;
+
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier.endsWith('?url')) return { url: 'data:text/javascript,export default "test-worker"', shortCircuit: true };
@@ -27,6 +29,7 @@ const source = await readFile(new URL('../src/components/ContinueReading.vue', i
 const { descriptor } = parse(source);
 let compiled = compileScript(descriptor, { id: 'continue-progress-test', inlineTemplate: true }).content;
 compiled = compiled.replace(/from ['"]vue['"]/g, `from '${pathToFileURL(require.resolve('vue')).href}'`);
+compiled = compiled.replace("import MdFadeText from './MdFadeText.vue';", MD_FADE_TEXT_STUB);
 compiled = compiled.replace(/from '(\.\.\/[^']+\.ts)'/g, (_, path) => `from '${new URL('../src/components/' + path, import.meta.url).href}'`);
 compiled = compiled.replace(/import MdIcon from '.\/MdIcon.vue';/, 'const MdIcon = { render: () => null };');
 compiled = compiled.replace(/import M3Shape from '.\/M3Shape.vue';/, 'const M3Shape = { render: () => null };');

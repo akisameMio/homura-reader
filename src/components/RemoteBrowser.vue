@@ -62,8 +62,8 @@
             v-model.trim="query"
             type="search"
             class="dav-search-input"
-            :placeholder="t(hasRemoteSearch ? '搜索远端书籍…' : '搜索当前目录…')"
-            :aria-label="t(hasRemoteSearch ? '搜索远端书籍…' : '搜索当前目录…')"
+            :placeholder="t(hasRemoteSearch ? '搜索远端书籍' : '搜索当前目录')"
+            :aria-label="t(hasRemoteSearch ? '搜索远端书籍' : '搜索当前目录')"
             :disabled="saving"
           />
           <button
@@ -192,7 +192,7 @@
                   <MdIcon :name="entryIconName(entry)" :size="20" />
                 </span>
                 <span class="dav-item-main">
-                  <span class="dav-item-name">{{ entry.name }}</span>
+                  <MdFadeText :lines="2" class="dav-item-name">{{ entry.name }}</MdFadeText>
                   <span class="dav-item-meta">
                     <span class="dav-item-badge" :class="entryToneClass(entry)">{{ entryFormatLabel(entry) }}</span>
                     <span v-if="entry.size !== null" class="dav-meta-sep">{{ formatBytes(entry.size) }}</span>
@@ -220,7 +220,7 @@
 
     <template v-if="showFooterBar" #footer>
       <div v-if="isFolderPicker" class="dav-footer-bar">
-        <span class="dav-footer-status">{{ breadcrumbs[breadcrumbs.length - 1]?.label || t(adapter?.rootLabel || '根目录') }}</span>
+        <MdFadeText class="dav-footer-status">{{ breadcrumbs[breadcrumbs.length - 1]?.label || t(adapter?.rootLabel || '根目录') }}</MdFadeText>
         <button
           type="button"
           class="md-filled-button dav-batch-add-btn"
@@ -231,7 +231,7 @@
         </button>
       </div>
       <div v-else-if="openingName && !adding" class="dav-footer-bar">
-        <span class="dav-footer-status">{{ t('正在打开：{0}', { 0: openingName }) }}</span>
+        <MdFadeText class="dav-footer-status">{{ t('正在打开：{0}', { 0: openingName }) }}</MdFadeText>
         <button type="button" class="md-text-button" :disabled="saving" @click="cancel">{{ t('取消') }}</button>
       </div>
       <div v-else-if="selectionMode" class="dav-footer-bar is-selection">
@@ -247,7 +247,7 @@
               :candidates="[t('取消全选'), t('全选')]"
             />
           </button>
-          <span class="dav-footer-status">{{ t('已选 {0} 本', { 0: selectedEntries.length }) }}</span>
+          <MdFadeText class="dav-footer-status">{{ t('已选 {0} 本', { 0: selectedEntries.length }) }}</MdFadeText>
         </div>
         <button
           type="button"
@@ -256,8 +256,8 @@
           @click="addEntries(selectedEntries)"
         >
           <MdStableLabel
-            :label="adding ? t('添加中…') : t('添加到书架 ({0})', { 0: selectedEntries.length })"
-            :candidates="[t('添加中…'), t('添加到书架 ({0})', { 0: selectedEntries.length })]"
+            :label="adding ? t('添加中') : t('添加到书架 ({0})', { 0: selectedEntries.length })"
+            :candidates="[t('添加中'), t('添加到书架 ({0})', { 0: selectedEntries.length })]"
           />
         </button>
       </div>
@@ -281,6 +281,7 @@ import MdSegmentedControl from './MdSegmentedControl.vue';
 import MdStableLabel from './MdStableLabel.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import { toast } from '../services/toast.ts';
+import MdFadeText from './MdFadeText.vue';
 
 type SortBy = 'name' | 'size' | 'modified';
 type SortDir = 'asc' | 'desc';
@@ -1202,10 +1203,6 @@ html[data-surface-material="frosted"] .dav-search {
   font-size: 13px;
   font-weight: 500;
   line-height: 1.38;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
   overflow-wrap: anywhere;
 }
 
@@ -1363,12 +1360,10 @@ html[data-surface-material="frosted"] .dav-search {
 }
 
 .dav-footer-status {
+  min-width: 0;
   font-size: 12px;
   color: var(--md-on-surface-variant);
   font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .dav-batch-add-btn {

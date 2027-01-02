@@ -23,9 +23,9 @@
                   {{ bytesLabel }}
                 </span>
               </span>
-              <span class="mt-1 block min-w-0 truncate text-[11px] text-[var(--md-on-surface-variant)]">
-                {{ t('{0} · 导入到：{1}', { 0: activeStore.currentName || t('准备下一本…'), 1: activeStore.targetLabel }) }}
-              </span>
+              <MdFadeText class="mt-1 block min-w-0 text-[11px] text-[var(--md-on-surface-variant)]">
+                {{ t('{0} · 导入到：{1}', { 0: activeStore.currentName || t('准备下一本'), 1: activeStore.targetLabel }) }}
+              </MdFadeText>
             </button>
             <button
               type="button"
@@ -35,7 +35,7 @@
               @click="activeStore.requestCancel()"
             >
               <MdIcon name="stop" :size="16" />
-              <span>{{ activeStore.cancelRequested ? t('正在停止…') : t('停止') }}</span>
+              <span>{{ activeStore.cancelRequested ? t('停止中') : t('停止') }}</span>
             </button>
           </div>
 
@@ -47,12 +47,12 @@
         <template v-else>
           <div class="flex items-center gap-3">
             <button type="button" class="import-status-main min-w-0 flex-1" @click="openDetails">
-              <span class="block truncate text-[13px] font-semibold">
+              <MdFadeText class="block text-[13px] font-semibold">
                 {{ summaryTitle }}
-              </span>
-              <span class="mt-1 block truncate font-mono text-[11px] text-[var(--md-on-surface-variant)]">
+              </MdFadeText>
+              <MdFadeText class="mt-1 block font-mono text-[11px] text-[var(--md-on-surface-variant)]">
                 {{ t('{0} · 导入到：{1}', { 0: bytesLabel, 1: activeStore.targetLabel }) }}
-              </span>
+              </MdFadeText>
             </button>
             <div class="flex shrink-0 items-center gap-1.5">
               <button
@@ -87,6 +87,7 @@ import {
   formatImportBytes
 } from '../stores/importProgress.ts';
 import MdIcon from './MdIcon.vue';
+import MdFadeText from './MdFadeText.vue';
 import { useI18n } from '../composables/useI18n.ts';
 
 export interface ImportStatusBarSource {

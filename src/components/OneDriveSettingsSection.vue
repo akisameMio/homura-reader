@@ -56,12 +56,15 @@
             type="button"
             class="md-filled-button onedrive-oneclick-btn"
             :class="{ 'is-loading-action': busy }"
+            :aria-busy="busy"
             :disabled="busy"
             @click="connectBuiltin"
           >
             <MdStableLabel
               :label="oneClickLabel"
-              :candidates="[t('登录 Microsoft'), t('等待授权…'), t('正在连接…')]"
+              :candidates="[t('登录 Microsoft')]"
+              :loading="busy"
+              :loading-candidates="[t('授权中'), t('连接中')]"
             />
           </button>
         </div>
@@ -122,8 +125,8 @@
           @click="startAppFolderUpgrade"
         >
           <MdStableLabel
-            :label="t(onedrive.oauthPending ? '等待授权…' : '补充应用空间权限')"
-            :candidates="[t('等待授权…'), t('补充应用空间权限')]"
+            :label="t(onedrive.oauthPending ? '授权中' : '补充应用空间权限')"
+            :candidates="[t('授权中'), t('补充应用空间权限')]"
           />
         </button>
       </div>
@@ -151,12 +154,15 @@
           type="button"
           class="md-filled-button"
           :class="{ 'is-loading-action': syncBusy }"
+          :aria-busy="syncBusy"
           :disabled="busy || syncBusy || onedrive.tokenInvalid || onedrive.needsAppFolderReauth"
           @click="synchronizeMetadata"
         >
           <MdStableLabel
-            :label="syncBusy ? t('正在同步…') : t('立即同步')"
-            :candidates="[t('正在同步…'), t('立即同步')]"
+            :label="syncBusy ? t('同步中') : t('立即同步')"
+            :candidates="[t('立即同步')]"
+            :loading="syncBusy"
+            :loading-candidates="[t('同步中')]"
           />
         </button>
       </div>
@@ -166,7 +172,7 @@
       <div class="connection-card onedrive-library-row">
         <div class="connection-copy">
           <strong>{{ t('书架已同步 {0} 本云端作品', { 0: onedriveShelfCount }) }}</strong>
-          <span v-if="onedrive.remoteSyncStatus === 'syncing'">{{ t('正在扫描 OneDrive…') }}</span>
+          <span v-if="onedrive.remoteSyncStatus === 'syncing'">{{ t('正在扫描 OneDrive') }}</span>
           <span v-else-if="onedrive.tokenInvalid">{{ t('授权已失效，请重新登录') }}</span>
           <span v-else>{{ t('书籍根目录：{0}', { 0: rootFolderDisplay }) }}</span>
         </div>
@@ -178,7 +184,7 @@
             :disabled="busy || remoteBusy || onedrive.tokenInvalid"
             @click="restoreHidden"
           >
-            {{ t('恢复已隐藏 ({0})', { 0: shelf.hiddenOneDriveCount }) }}
+            {{ t('恢复已隐藏') }}
           </button>
           <button
             type="button"
@@ -192,12 +198,15 @@
             type="button"
             class="md-tonal-button"
             :class="{ 'is-loading-action': remoteBusy }"
+            :aria-busy="remoteBusy"
             :disabled="busy || remoteBusy || onedrive.tokenInvalid"
             @click="refreshLibrary"
           >
             <MdStableLabel
-              :label="t(remoteBusy ? '正在刷新…' : '刷新远程书目')"
-              :candidates="[t('正在刷新…'), t('刷新远程书目')]"
+              :label="t(remoteBusy ? '刷新中' : '刷新远程书目')"
+              :candidates="[t('刷新远程书目')]"
+              :loading="remoteBusy"
+              :loading-candidates="[t('刷新中')]"
             />
           </button>
         </div>
@@ -231,7 +240,7 @@
             >
               <MdStableLabel
                 :label="oneClickLabel"
-                :candidates="[t('登录 Microsoft'), t('等待授权…'), t('正在连接…')]"
+                :candidates="[t('登录 Microsoft'), t('授权中'), t('连接中')]"
               />
             </button>
           </div>
@@ -253,8 +262,8 @@
                       <b>{{ onedrive.tokenInvalid ? t('授权已失效') : accountPrimaryName }}</b>
                       <span v-if="driveTypeBadgeLabel" class="onedrive-drive-badge">{{ driveTypeBadgeLabel }}</span>
                     </div>
-                    <span v-if="onedrive.tokenInvalid && (onedrive.accountName || onedrive.accountEmail)" class="onedrive-acct-email">{{ onedrive.accountName || onedrive.accountEmail }}</span>
-                    <span v-else-if="accountSecondaryEmail" class="onedrive-acct-email">{{ accountSecondaryEmail }}</span>
+                    <MdFadeText v-if="onedrive.tokenInvalid && (onedrive.accountName || onedrive.accountEmail)" class="onedrive-acct-email">{{ onedrive.accountName || onedrive.accountEmail }}</MdFadeText>
+                    <MdFadeText v-else-if="accountSecondaryEmail" class="onedrive-acct-email">{{ accountSecondaryEmail }}</MdFadeText>
                   </div>
                 </div>
                 <div class="onedrive-auth-actions">
@@ -273,8 +282,8 @@
                     @click="startLogin()"
                   >
                     <MdStableLabel
-                      :label="t(onedrive.oauthPending ? '等待授权…' : '重新登录')"
-                      :candidates="[t('等待授权…'), t('重新登录')]"
+                      :label="t(onedrive.oauthPending ? '授权中' : '重新登录')"
+                      :candidates="[t('授权中'), t('重新登录')]"
                     />
                   </button>
                 </div>
@@ -397,8 +406,8 @@
                   @click="startLogin()"
                 >
                   <MdStableLabel
-                    :label="t(onedrive.oauthPending ? '等待授权…' : '登录 Microsoft')"
-                    :candidates="[t('等待授权…'), t('登录 Microsoft')]"
+                    :label="t(onedrive.oauthPending ? '授权中' : '登录 Microsoft')"
+                    :candidates="[t('授权中'), t('登录 Microsoft')]"
                   />
                 </button>
               </div>
@@ -483,6 +492,7 @@ import MdTooltip from './MdTooltip.vue';
 import MobileBottomSheet from './MobileBottomSheet.vue';
 import RemoteBrowser from './RemoteBrowser.vue';
 import SheetFieldRow from './SheetFieldRow.vue';
+import MdFadeText from './MdFadeText.vue';
 
 type MetadataSyncMode = 'off' | 'manual' | 'auto';
 const METADATA_SYNC_MODE_OPTIONS = [
@@ -526,12 +536,12 @@ const syncStatusLabel = computed(() => {
   if (syncBusy.value) {
     const progress = onedrive.syncPhase;
     switch (progress?.phase) {
-      case 'checking': return t('正在检查本机作品 {0}/{1}…', { 0: progress.checked, 1: progress.total });
-      case 'reading': return t('正在读取远端同步文档…');
-      case 'applying': return t('正在应用同步记录…');
-      case 'uploading': return t('正在上传同步文档…');
-      case 'refreshing': return t('正在刷新本机书架…');
-      default: return t('正在同步…');
+      case 'checking': return t('正在检查本机作品 {0}/{1}', { 0: progress.checked, 1: progress.total });
+      case 'reading': return t('正在读取远端同步文档');
+      case 'applying': return t('正在应用同步记录');
+      case 'uploading': return t('正在上传同步文档');
+      case 'refreshing': return t('正在刷新本机书架');
+      default: return t('正在同步');
     }
   }
   if (onedrive.syncError) return t('同步需要处理');
@@ -592,8 +602,8 @@ const accountLabel = computed(() => {
   return onedrive.accountName || onedrive.accountEmail || 'OneDrive';
 });
 const oneClickLabel = computed(() => {
-  if (onedrive.oauthPending) return t('等待授权…');
-  if (saving.value) return t('正在连接…');
+  if (onedrive.oauthPending) return t('授权中');
+  if (saving.value) return t('连接中');
   return t('登录 Microsoft');
 });
 const rootFolderDisplay = computed(() => {
@@ -602,7 +612,7 @@ const rootFolderDisplay = computed(() => {
   return onedrive.rootFolderName || onedrive.rootFolderId;
 });
 const statusText = computed(() => {
-  if (onedrive.connectionState === 'checking') return t('正在检测…');
+  if (onedrive.connectionState === 'checking') return t('正在检测');
   if (onedrive.tokenInvalid) return t('授权已失效');
   if (onedrive.connectionState === 'connected') return t('已连接');
   if (onedrive.connectionState === 'error') return t('连接失败');
@@ -968,6 +978,32 @@ async function disconnect() {
 .sync-switch-copy b { font-size: var(--settings-detail-row-title-size, 14px); font-weight: 500; }
 .remote-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
 .remote-library-card { overflow: hidden; }
+/* 窄屏下「远程书籍」卡片改为上下结构：文案占满整行，按钮区落到下方避免挤压标题；
+   按钮收紧横向内边距与列间距，让「恢复已隐藏」「浏览目录」「刷新远程书目」尽量同排放下；
+   文字按钮用负外边距抵消自身内边距使文字对齐文案左边缘（胶囊底色仍留在卡片内边距内），
+   主按钮「刷新远程书目」靠右，确实放不下时才自然换行 */
+@media (max-width: 899px) {
+  .remote-library-card .connection-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .remote-library-card .remote-card-actions {
+    width: 100%;
+    flex-shrink: 1;
+    justify-content: flex-start;
+    column-gap: 12px;
+    row-gap: 8px;
+  }
+  .remote-library-card .remote-card-actions > .md-text-button {
+    padding-inline: 8px;
+    margin-inline-start: -8px;
+  }
+  .remote-library-card .remote-card-actions .md-tonal-button {
+    margin-inline-start: auto;
+    padding-inline: 8px;
+  }
+}
 .onedrive-form .sync-group { margin-bottom: 0; }
 .onedrive-builtin-card,
 .onedrive-auth-card,
@@ -1043,9 +1079,7 @@ async function disconnect() {
   font-weight: 700;
 }
 .onedrive-acct-email {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
 }
 .onedrive-quota-section {
   display: grid;

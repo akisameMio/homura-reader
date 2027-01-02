@@ -147,7 +147,7 @@
           </div>
 
           <div class="update-download-foot">
-            <span class="update-download-file">{{ download.fileName || t('正在下载 v{0}', { 0: release?.version || normalizedCurrentVersion }) }}</span>
+            <MdFadeText class="update-download-file">{{ download.fileName || t('正在下载 v{0}', { 0: release?.version || normalizedCurrentVersion }) }}</MdFadeText>
             <span class="update-download-size">{{ downloadSizeLabel }}</span>
           </div>
         </article>
@@ -262,6 +262,7 @@ import { getUpdateErrorMessage, RELEASES_PAGE_URL, type NormalizedRelease } from
 import { getDownloadErrorMessage } from '../services/updateDownload.ts';
 import MdIcon from './MdIcon.vue';
 import { useI18n } from '../composables/useI18n.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const { t } = useI18n();
 
@@ -1088,9 +1089,6 @@ html[data-surface-material="frosted"] .update-stage-card.is-error {
   font-size: 12px;
   font-weight: 550;
   color: var(--md-on-surface-variant);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .update-download-size {

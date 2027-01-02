@@ -15,7 +15,7 @@
           :disabled="opening"
           @click="openStorybook"
         >
-          {{ opening ? t('正在打开…') : t('打开') }}
+          {{ opening ? t('打开中') : t('打开') }}
         </button>
       </div>
     </div>
@@ -60,7 +60,7 @@ async function openStorybook() {
   }
 
   opening.value = true;
-  toast.loading(t('正在打开 Storybook 工作台…'), { id: TOAST_ID });
+  toast.loading(t('正在打开 Storybook 工作台'), { id: TOAST_ID });
   try {
     const result = await window.__TAURI__.core.invoke('open_storybook_window', { url });
     if (result === 'navigated') {

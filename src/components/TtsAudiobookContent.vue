@@ -5,7 +5,7 @@
       <div class="tts-ab-summary-head">
         <TtsProviderBadge v-if="tts.activeProvider" :type="tts.activeProvider.type" size="sm" />
         <div class="tts-ab-summary-copy">
-          <b class="tts-ab-book-title">{{ controller.targetBook.value.title }}</b>
+          <MdFadeText tag="b" class="tts-ab-book-title">{{ controller.targetBook.value.title }}</MdFadeText>
           <small class="tts-ab-provider-sub">{{ tts.activeProvider?.name || t('系统 TTS') }}</small>
         </div>
         <span class="tts-ab-count-pill tts-tabular">
@@ -45,7 +45,7 @@
         ></span>
       </div>
       <div class="tts-ab-job-foot">
-        <span class="tts-ab-job-chapter">{{ controller.activeJobForThisBook.value.currentChapterTitle }}</span>
+        <MdFadeText class="tts-ab-job-chapter">{{ controller.activeJobForThisBook.value.currentChapterTitle }}</MdFadeText>
         <div class="tts-ab-job-actions">
           <button
             v-if="controller.activeJobForThisBook.value.status === 'running' || controller.activeJobForThisBook.value.status === 'paused'"
@@ -135,7 +135,7 @@
     </div>
 
     <div v-if="tts.audiobookLoading" class="md-mobile-sheet-card tts-ab-empty" role="status">
-      {{ t('加载中…') }}
+      {{ t('加载中') }}
     </div>
     <div v-else-if="tts.audiobookChapters.length === 0" class="md-mobile-sheet-card tts-ab-empty">
       {{ t('暂无可制作的正文章节') }}
@@ -162,7 +162,7 @@
             <MdIcon v-if="controller.selectedSet.value.has(chapter.chapterIndex)" name="check" :size="14" />
           </span>
           <span class="tts-ab-chapter-copy">
-            <span class="tts-ab-chapter-title">{{ chapter.title }}</span>
+            <MdFadeText class="tts-ab-chapter-title">{{ chapter.title }}</MdFadeText>
             <small class="tts-ab-chapter-meta tts-tabular">
               {{ chapter.cachedChunks }} / {{ chapter.totalChunks }}
               <template v-if="chapter.completed || chapter.playableFromCache"> · {{ t('已完成') }}</template>
@@ -203,6 +203,7 @@ import MdIcon from './MdIcon.vue';
 import MdIconButton from './MdIconButton.vue';
 import MdStableLabel from './MdStableLabel.vue';
 import TtsProviderBadge from './TtsProviderBadge.vue';
+import MdFadeText from './MdFadeText.vue';
 
 defineProps<{
   controller: AudiobookMakerController;
@@ -241,9 +242,6 @@ const { t } = useI18n();
   font-size: 14px;
   font-weight: 600;
   color: var(--md-on-surface);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tts-ab-provider-sub {
@@ -307,9 +305,6 @@ const { t } = useI18n();
   min-width: 0;
   font-size: 12px;
   color: var(--md-on-surface-variant);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tts-ab-job-actions,
@@ -447,9 +442,6 @@ const { t } = useI18n();
 .tts-ab-chapter-title {
   font-size: 13.5px;
   font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tts-ab-chapter-meta {

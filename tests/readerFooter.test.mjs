@@ -7,6 +7,8 @@ import { JSDOM } from 'jsdom';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { transform } from 'esbuild';
 
+const MD_FADE_TEXT_STUB = `const MdFadeText = { props: { tag: { default: 'span' }, lines: { default: 1 } }, template: '<component :is="tag" class="md-fade-text"><slot /></component>' };`;
+
 const { window } = new JSDOM('<div id="app"></div>');
 Object.assign(globalThis, {
   window,
@@ -32,6 +34,7 @@ async function compileFooter() {
   const { descriptor } = parse(source);
   let compiled = compileScript(descriptor, { id: 'ReaderFooter', inlineTemplate: true }).content;
   compiled = compiled.replace(/from ["']vue["']/g, `from '${pathToFileURL(require.resolve('vue')).href}'`);
+  compiled = compiled.replace("import MdFadeText from './MdFadeText.vue';", MD_FADE_TEXT_STUB);
   compiled = compiled.replace("import MdIcon from './MdIcon.vue';", 'const MdIcon = { render: () => null };');
   compiled = compiled.replace("import MdTooltip from './MdTooltip.vue';", 'const MdTooltip = { setup(_, { slots }) { return () => slots.default?.(); } };');
   compiled = compiled.replace("import { useReaderStore } from '../stores/reader.ts';", 'const useReaderStore = () => globalThis.footerTestReader;');

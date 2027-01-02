@@ -28,8 +28,8 @@
                 class="tts-stage-badge"
               />
               <div class="tts-stage-copy">
-                <h2 id="tts-stage-title" class="tts-stage-title">{{ activeProvider.name }}</h2>
-                <p class="tts-stage-sub">{{ providerSummary(activeProvider) }}</p>
+                <MdFadeText tag="h2" id="tts-stage-title" class="tts-stage-title">{{ activeProvider.name }}</MdFadeText>
+                <MdFadeText tag="p" class="tts-stage-sub">{{ providerSummary(activeProvider) }}</MdFadeText>
               </div>
               <span class="tts-stage-mode">{{ providerModeTag(activeProvider) }}</span>
             </div>
@@ -113,7 +113,7 @@
               >
                 <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
               </div>
-              <p class="tts-stage-quote">{{ activePreviewText }}</p>
+              <MdFadeText tag="p" :lines="3" class="tts-stage-quote">{{ activePreviewText }}</MdFadeText>
             </section>
 
             <!-- 右下卡：Tertiary 柔和渐变（当前语速入口 + 注音文本偏好） -->
@@ -215,8 +215,8 @@
                     </span>
                   </span>
                   <span class="tts-provider-copy">
-                    <span class="tts-provider-title">{{ item.name }}</span>
-                    <span class="tts-provider-sub">{{ providerSummary(item) }}</span>
+                    <MdFadeText class="tts-provider-title">{{ item.name }}</MdFadeText>
+                    <MdFadeText class="tts-provider-sub">{{ providerSummary(item) }}</MdFadeText>
                   </span>
                 </button>
               </div>
@@ -291,8 +291,8 @@
                   class="tts-provider-avatar"
                 />
                 <div class="tts-local-model-info">
-                  <span class="tts-provider-title">{{ t(model.label) }}</span>
-                  <p class="tts-local-model-sub">{{ t(model.sub) }}</p>
+                  <MdFadeText class="tts-provider-title">{{ t(model.label) }}</MdFadeText>
+                  <MdFadeText tag="p" class="tts-local-model-sub">{{ t(model.sub) }}</MdFadeText>
                 </div>
               </div>
 
@@ -371,8 +371,8 @@
               >
                 <MdIcon name="sync" :size="16" />
                 <MdStableLabel
-                  :label="tts.voicePacksLoading ? t('扫描中…') : t('扫描本地')"
-                  :candidates="[t('扫描中…'), t('扫描本地')]"
+                  :label="tts.voicePacksLoading ? t('扫描中') : t('扫描本地')"
+                  :candidates="[t('扫描中'), t('扫描本地')]"
                 />
               </button>
               <button
@@ -406,8 +406,8 @@
                     <span v-else>{{ pack.avatarText }}</span>
                   </span>
                   <span class="tts-provider-copy">
-                    <span class="tts-provider-title">{{ pack.character }}</span>
-                    <span class="tts-provider-sub">{{ voicePackSubtitle(pack) }}</span>
+                    <MdFadeText class="tts-provider-title">{{ pack.character }}</MdFadeText>
+                    <MdFadeText class="tts-provider-sub">{{ voicePackSubtitle(pack) }}</MdFadeText>
                   </span>
                   <span
                     class="tts-selected-badge"
@@ -692,8 +692,8 @@
         >
           <MdIcon name="sync" :size="16" />
           <MdStableLabel
-            :label="tts.voicePacksLoading ? t('扫描中…') : t('扫描本地')"
-            :candidates="[t('扫描中…'), t('扫描本地')]"
+            :label="tts.voicePacksLoading ? t('扫描中') : t('扫描本地')"
+            :candidates="[t('扫描中'), t('扫描本地')]"
           />
         </button>
         <button
@@ -800,7 +800,7 @@
           </span>
           <div class="tts-status-meta">
             <p class="tts-status-title">{{ statusHeading }}</p>
-            <p v-if="statusSubline" class="tts-status-sub">{{ statusSubline }}</p>
+            <MdFadeText v-if="statusSubline" tag="p" class="tts-status-sub">{{ statusSubline }}</MdFadeText>
           </div>
           <div v-if="sleepCountdownText || tts.isActive" class="tts-status-trailing">
             <span v-if="sleepCountdownText" class="tts-status-badge">
@@ -810,7 +810,7 @@
           </div>
         </div>
 
-        <p v-if="isCurrentBookActive && tts.currentText" class="tts-excerpt">{{ tts.currentText }}</p>
+        <MdFadeText v-if="isCurrentBookActive && tts.currentText" tag="p" :lines="3" class="tts-excerpt">{{ tts.currentText }}</MdFadeText>
         <p v-if="tts.status === 'error' && tts.errorMessage" class="tts-error-box" role="alert">{{ tts.errorMessage }}</p>
 
         <!-- 可拖拽章节朗读进度条（含预缓冲指示与当前句时长） -->
@@ -913,7 +913,7 @@
           <span class="tts-drawer-entry-label">{{ t('角色音色') }}</span>
           <span class="tts-drawer-entry-value">
             <MdIcon name="record_voice_over" :size="16" class="tts-voice-row-icon" />
-            <span class="tts-drawer-entry-name">{{ activeVoicePackLabel }}</span>
+            <MdFadeText class="tts-drawer-entry-name">{{ activeVoicePackLabel }}</MdFadeText>
             <MdIcon name="chevron_right" :size="18" />
           </span>
         </button>
@@ -931,7 +931,7 @@
               size="sm"
               class="tts-entry-badge"
             />
-            <span class="tts-drawer-entry-name">{{ tts.activeProvider?.name }}</span>
+            <MdFadeText class="tts-drawer-entry-name">{{ tts.activeProvider?.name }}</MdFadeText>
             <MdIcon name="chevron_right" :size="18" />
           </span>
         </button>
@@ -1002,6 +1002,7 @@
    暴露 primaryAction / runPrimaryAction / focusInitial 以符合双端浮层约定。
    ========================================================================== */
 
+import MdFadeText from './MdFadeText.vue';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useI18n } from '../composables/useI18n.ts';
 import { toast } from '../services/toast.ts';
@@ -1092,7 +1093,7 @@ const isCurrentBookActive = computed(() => (
 ));
 
 const statusHeading = computed(() => {
-  if (tts.status === 'loading') return t('正在准备朗读…');
+  if (tts.status === 'loading') return t('正在准备朗读');
   if (tts.status === 'playing') return t('正在朗读');
   if (tts.status === 'paused' && tts.isActive) return t('已暂停');
   if (tts.status === 'error') return t('朗读出错');
@@ -1599,9 +1600,9 @@ const localProgressPercent = computed(() => {
 const localProgressLabel = computed(() => {
   const p = tts.localTtsProgress;
   if (!p) return '';
-  if (p.stage === 'verifying') return t('校验中…');
-  if (p.stage === 'extracting-runtime') return t('解压运行时…');
-  if (p.stage === 'extracting') return t('解压模型…');
+  if (p.stage === 'verifying') return t('校验中');
+  if (p.stage === 'extracting-runtime') return t('解压运行时');
+  if (p.stage === 'extracting') return t('解压模型');
   if (p.stage === 'done') return t('已完成');
   return `${localProgressPercent.value}%`;
 });
@@ -1770,9 +1771,6 @@ defineExpose({
   font-weight: 700;
   line-height: 1.24;
   letter-spacing: -0.015em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tts-stage-sub {
@@ -1780,9 +1778,6 @@ defineExpose({
   color: color-mix(in oklab, var(--md-on-primary-container) 74%, transparent);
   font-size: 12.5px;
   line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tts-stage-mode {
@@ -1870,10 +1865,6 @@ defineExpose({
   color: color-mix(in oklab, var(--md-on-surface) 84%, transparent);
   font-size: 12.5px;
   line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .tts-stage-actions {
@@ -2015,7 +2006,6 @@ defineExpose({
   color: color-mix(in oklab, var(--md-on-secondary-container) 84%, transparent);
   font-size: 13.5px;
   line-height: 1.55;
-  -webkit-line-clamp: 3;
 }
 
 .tts-utility-card {
@@ -2558,18 +2548,12 @@ defineExpose({
 }
 
 .tts-provider-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 13.5px;
   font-weight: 700;
   line-height: 1.3;
 }
 
 .tts-provider-sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 12px;
   line-height: 1.35;
   color: var(--md-on-surface-variant);
@@ -2764,9 +2748,6 @@ defineExpose({
   margin: 2px 0 0;
   font-size: 11.5px;
   color: var(--md-on-surface-variant);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tts-status-trailing {
@@ -2798,10 +2779,6 @@ defineExpose({
   color: var(--md-on-surface-variant);
   font-size: 12px;
   line-height: 1.55;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .tts-error-box {
@@ -2892,9 +2869,6 @@ defineExpose({
 
 .tts-drawer-entry-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tts-entry-chevron {
@@ -3291,9 +3265,6 @@ html[data-mode="dark"][data-black="pure"] .tts-provider-card {
 
 .tts-local-model-sub {
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--md-on-surface-variant);
   font-size: 12px;
   line-height: 1.38;

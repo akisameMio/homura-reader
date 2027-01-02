@@ -20,9 +20,9 @@
   >
     <div class="md-tf-box">
       <label :for="resolvedId" class="md-tf-field">
-        <span v-if="label" class="md-tf-label">
+        <MdFadeText v-if="label" class="md-tf-label">
           {{ label }}
-        </span>
+        </MdFadeText>
 
         <span v-if="showCounter && !$slots.trailing" class="md-tf-count tabular-nums" aria-hidden="true">
           {{ charCount }} / {{ maxlength }}
@@ -117,6 +117,7 @@
 
 <script setup lang="ts">
 import { computed, ref, shallowRef, useSlots } from 'vue';
+import MdFadeText from './MdFadeText.vue';
 
 let uidCounter = 0;
 
@@ -326,13 +327,10 @@ defineExpose({ focus, select, blur, el: inputEl });
   left: 16px;
   top: 50%;
   max-width: calc(100% - 32px);
-  overflow: hidden;
   color: var(--md-tf-label-color);
   font-size: 15px;
   font-weight: 450;
   line-height: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   transform: translateY(-50%);
   transform-origin: left center;
   pointer-events: none;

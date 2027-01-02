@@ -38,7 +38,7 @@
           <div v-if="sync.config.url">
             <button type="button" class="connection-status-btn" :disabled="checkingConnection || editorBusy"
               @click="recheckConnection">
-              {{ t('连通性') }}：<span class="connection-dot" :class="{ 'is-connected': connectionResult === true, 'is-failed': !!connectionErrorLabel }"></span>{{ t(checkingConnection ? '正在检测…' : connectionResult === true ? '已连接' : connectionErrorLabel ? '连接失败' : '未检测') }}
+              {{ t('连通性') }}：<span class="connection-dot" :class="{ 'is-connected': connectionResult === true, 'is-failed': !!connectionErrorLabel }"></span>{{ t(checkingConnection ? '正在检测' : connectionResult === true ? '已连接' : connectionErrorLabel ? '连接失败' : '未检测') }}
             </button>
           </div>
           <span v-else>{{ t('请绑定 WebDAV') }}</span>
@@ -189,12 +189,12 @@
         <div class="connection-card">
           <div class="connection-copy">
             <strong>{{ t('书架已同步 {0} 本云端作品', { 0: remoteShelfCount }) }}</strong>
-            <span v-if="remoteBusy">{{ t('正在扫描远程书目…') }}</span>
+            <span v-if="remoteBusy">{{ t('正在扫描远程书目') }}</span>
             <span v-else>{{ t('在书架直接点开即可按需阅读') }}</span>
           </div>
           <div class="remote-card-actions">
             <button v-if="shelf.hiddenWebDavCount > 0" type="button" class="md-text-button" :disabled="editorBusy || remoteBusy || dirty" @click="restoreHiddenRemote">
-              {{ t('恢复已隐藏 ({0})', { 0: shelf.hiddenWebDavCount }) }}
+              {{ t('恢复已隐藏') }}
             </button>
             <button
               type="button"
@@ -207,10 +207,12 @@
             >
               {{ t('浏览目录') }}
             </button>
-            <button type="button" class="md-tonal-button" :class="{ 'is-loading-action': remoteBusy }" :disabled="editorBusy || remoteBusy || dirty" @click="refreshRemoteLibrary">
+            <button type="button" class="md-tonal-button" :class="{ 'is-loading-action': remoteBusy }" :aria-busy="remoteBusy" :disabled="editorBusy || remoteBusy || dirty" @click="refreshRemoteLibrary">
               <MdStableLabel
-                :label="t(remoteBusy ? '正在刷新…' : '刷新远程书目')"
-                :candidates="[t('正在刷新…'), t('刷新远程书目')]"
+                :label="t(remoteBusy ? '刷新中' : '刷新远程书目')"
+                :candidates="[t('刷新远程书目')]"
+                :loading="remoteBusy"
+                :loading-candidates="[t('刷新中')]"
               />
             </button>
           </div>
@@ -246,10 +248,12 @@
           <div><dt>{{ t('仅远端有记录') }}</dt><dd>{{ sync.remoteOnlyCount }}</dd></div>
         </dl>
         <div class="sync-actions">
-          <button type="button" class="md-filled-button" :class="{ 'is-loading-action': syncBusy }" :disabled="editorBusy || syncBusy || dirty" @click="synchronize">
+          <button type="button" class="md-filled-button" :class="{ 'is-loading-action': syncBusy }" :aria-busy="syncBusy" :disabled="editorBusy || syncBusy || dirty" @click="synchronize">
             <MdStableLabel
-              :label="syncBusy ? t('正在同步…') : t('立即同步')"
-              :candidates="[t('正在同步…'), t('立即同步')]"
+              :label="syncBusy ? t('同步中') : t('立即同步')"
+              :candidates="[t('立即同步')]"
+              :loading="syncBusy"
+              :loading-candidates="[t('同步中')]"
             />
           </button>
         </div>
@@ -581,12 +585,12 @@ const statusLabel = computed(() => {
   if (syncBusy.value) {
     const progress = sync.syncPhase;
     switch (progress?.phase) {
-      case 'checking': return t('正在检查本机作品 {0}/{1}…', { 0: progress.checked, 1: progress.total });
-      case 'reading': return t('正在读取远端同步文档…');
-      case 'applying': return t('正在应用同步记录…');
-      case 'uploading': return t('正在上传同步文档…');
-      case 'refreshing': return t('正在刷新本机书架…');
-      default: return t('正在同步…');
+      case 'checking': return t('正在检查本机作品 {0}/{1}', { 0: progress.checked, 1: progress.total });
+      case 'reading': return t('正在读取远端同步文档');
+      case 'applying': return t('正在应用同步记录');
+      case 'uploading': return t('正在上传同步文档');
+      case 'refreshing': return t('正在刷新本机书架');
+      default: return t('正在同步');
     }
   }
   if (displayError.value) return t('同步需要处理');
@@ -906,7 +910,9 @@ async function disconnect() {
 .connection-dot.is-failed { background: var(--md-error); }
 .remote-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
 /* 窄屏下「远程书籍」卡片改为上下结构：文案占满整行，按钮区落到下方避免挤压标题；
-   辅助文字按钮靠左，主按钮「刷新远程书目」靠右，放不下时自然换行 */
+   按钮收紧横向内边距与列间距，让「恢复已隐藏」「浏览目录」「刷新远程书目」尽量同排放下；
+   文字按钮用负外边距抵消自身内边距使文字对齐文案左边缘（胶囊底色仍留在卡片内边距内），
+   主按钮「刷新远程书目」靠右，确实放不下时才自然换行 */
 @media (max-width: 899px) {
   .remote-library-card .connection-card {
     flex-direction: column;
@@ -917,9 +923,16 @@ async function disconnect() {
     width: 100%;
     flex-shrink: 1;
     justify-content: flex-start;
+    column-gap: 12px;
+    row-gap: 8px;
+  }
+  .remote-library-card .remote-card-actions > .md-text-button {
+    padding-inline: 8px;
+    margin-inline-start: -8px;
   }
   .remote-library-card .remote-card-actions .md-tonal-button {
     margin-inline-start: auto;
+    padding-inline: 8px;
   }
 }
 .remote-library-card { overflow: hidden; }

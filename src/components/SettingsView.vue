@@ -233,7 +233,7 @@
           </div>
           <h2 id="settings-tts-title" class="settings-tile-title">{{ t('听书') }}</h2>
           <div class="settings-tile-foot">
-            <p class="settings-note settings-tts-summary">{{ ttsCardSummary }}</p>
+            <MdFadeText tag="p" :lines="2" class="settings-note settings-tts-summary">{{ ttsCardSummary }}</MdFadeText>
           </div>
         </section>
         <section class="settings-card settings-tile settings-sync" aria-labelledby="settings-sync-title">
@@ -259,7 +259,7 @@
               <i class="settings-sync-dot" aria-hidden="true"></i>
               <span>{{ syncCardNote }}</span>
             </p>
-            <p v-else class="settings-note">{{ syncCardNote }}</p>
+            <MdFadeText v-else tag="p" :lines="2" class="settings-note">{{ syncCardNote }}</MdFadeText>
           </div>
         </section>
         <section class="settings-card settings-tile settings-import" aria-labelledby="settings-import-title">
@@ -351,7 +351,7 @@
           </div>
           <h2 id="settings-debug-title" class="settings-tile-title">{{ t('调试') }}</h2>
           <div class="settings-tile-foot">
-            <p class="settings-note">{{ t('自动检查更新、全屏入口与示例内容。') }}</p>
+            <MdFadeText tag="p" :lines="2" class="settings-note">{{ t('自动检查更新、全屏入口与示例内容。') }}</MdFadeText>
           </div>
         </section>
         <section class="settings-card settings-about" aria-labelledby="settings-about-title">
@@ -375,7 +375,7 @@
               </button>
             </div>
           </div>
-          <p class="settings-note settings-about-desc">{{ t('本地优先的 ACGN 阅读器') }}</p>
+          <MdFadeText tag="p" :lines="2" class="settings-note settings-about-desc">{{ t('本地优先的 ACGN 阅读器') }}</MdFadeText>
           <div class="settings-card-actions">
             <button type="button" class="settings-tonal-button" aria-haspopup="dialog"
               :aria-expanded="updates.updateDialogOpen" @click="openUpdatePanel($event, updates.handlePrimaryUpdateAction)">{{ updateActionLabel }}</button>
@@ -1186,6 +1186,7 @@ import RuntimeLogsSettings from './RuntimeLogsSettings.vue';
 import TtsSettingsContent from './TtsSettingsContent.vue';
 import DesktopScrollbar from './DesktopScrollbar.vue';
 import { useI18n } from '../composables/useI18n.ts';
+import MdFadeText from './MdFadeText.vue';
 
 const { t, locale, localeOptions, setLocale } = useI18n();
 
@@ -2534,13 +2535,6 @@ html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])
   color: var(--md-on-surface-variant);
 }
 
-.settings-tile .settings-note {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
 .settings-sync-pending {
   display: inline-flex;
   align-items: center;
@@ -2968,9 +2962,7 @@ html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])
 }
 
 .settings-about-desc {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .about-log-new {
@@ -3073,9 +3065,6 @@ html[data-mode="dark"][data-black="pure"]:not([data-surface-material="frosted"])
     display: none;
   }
 
-  .settings-about-desc {
-    white-space: normal;
-  }
 }
 
 

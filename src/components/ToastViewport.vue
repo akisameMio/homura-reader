@@ -50,8 +50,8 @@
             aria-hidden="true"
           />
           <div class="md-toast-body">
-            <p class="md-toast-title">{{ item.title }}</p>
-            <p v-if="item.description" class="md-toast-desc">{{ item.description }}</p>
+            <MdFadeText tag="p" :lines="item.description ? 2 : 1" class="md-toast-title">{{ item.title }}</MdFadeText>
+            <MdFadeText v-if="item.description" tag="p" :lines="2" class="md-toast-desc">{{ item.description }}</MdFadeText>
             <div v-if="item.description && item.action" class="md-toast-card-actions">
               <button
                 type="button"
@@ -95,6 +95,7 @@
    之上；新 dialog 打开时自动重提层级。不支持 popover 的环境回退 z-index: 65。
    ========================================================================== */
 
+import MdFadeText from './MdFadeText.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import MdIcon from './MdIcon.vue';
 import { useI18n } from '../composables/useI18n.ts';
@@ -545,16 +546,9 @@ onBeforeUnmount(() => {
   font-size: 13px;
   font-weight: 600;
   line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .md-toast.is-card .md-toast-title {
-  white-space: normal;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -564,10 +558,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.4;
   color: var(--md-on-surface-variant);
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
   word-break: break-word;
 }
 
